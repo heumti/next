@@ -42,7 +42,31 @@ test.describe('주식 정보 30초 체크 (stock-check)', () => {
       'href',
       /^https:\/\/dart\.fss\.or\.kr\//
     );
-    await expect(page.getByTestId(`${SLUG}-signal`)).toContainText(['과장·사기성 문구']);
+    await expect(page.getByTestId(`${SLUG}-signal`)).toContainText(['과장·사기성 문구', '급등', '시장경보', '전환사채·유상증자']);
+
+    // 캔들 차트: 캔버스가 그려지고, 표시 지점(급등 시작·시장경보·글 받은 날)이 글로도 보임
+    await expect(page.getByTestId(`${SLUG}-chart`).locator('canvas').first()).toBeVisible();
+    await expect(page.getByTestId(`${SLUG}-marker`)).toHaveCount(4);
+    await expect(page.getByTestId(`${SLUG}-marker`)).toContainText(['급등 시작', '전환사채권발행결정', '투자주의', '글 받은 날']);
+  });
+
+  test('주가 주장을 실제 종가 등락률과 대조한다', async ({ page }) => {
+    await page.getByTestId(`service-icon-${SLUG}`).first().click();
+    // 한빛전자 마지막 5거래일 실제 등락률은 -4.0%
+    await page.getByTestId(`${SLUG}-input`).fill('한빛전자 최근 5일 4% 하락. 한빛전자 5일 만에 35% 급등');
+    await page.getByTestId(`${SLUG}-submit`).click();
+    await expect(page.getByTestId(`${SLUG}-grade`)).toHaveText(['일치', '불일치']);
+    await expect(page.getByTestId(`${SLUG}-claim`).nth(1)).toContainText('실제 -4.0%');
+  });
+
+  test('분기 실적 전환과 오래된 공시를 구분한다', async ({ page }) => {
+    await page.getByTestId(`service-icon-${SLUG}`).first().click();
+    // 한빛전자 2026 3분기 영업이익: 전년 동기 -30억 → 120억 (흑자전환), 회사합병결정은 200일 전 공시
+    await page.getByTestId(`${SLUG}-input`).fill('한빛전자 2026년 3분기 영업이익 흑자전환. 한빛전자 합병 공시 나왔다');
+    await page.getByTestId(`${SLUG}-submit`).click();
+    await expect(page.getByTestId(`${SLUG}-grade`)).toHaveText(['일치', '맥락 누락']);
+    await expect(page.getByTestId(`${SLUG}-claim`).nth(0)).toContainText('3분기보고서');
+    await expect(page.getByTestId(`${SLUG}-claim`).nth(1)).toContainText('200일 전 공시');
   });
 
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {

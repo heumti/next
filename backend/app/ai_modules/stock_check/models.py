@@ -5,7 +5,9 @@
 
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
+from datetime import date
+
+from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.database import Base
@@ -23,6 +25,22 @@ class StockCheckCorp(Base):
     corp_code: Mapped[str] = mapped_column(String(8), primary_key=True)
     stock_code: Mapped[str] = mapped_column(String(6), index=True)
     corp_name: Mapped[str] = mapped_column(String(100), index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class StockCheckPrice(Base):
+    """일별 시세 저장 (금융위 API). 지난 날짜의 시세는 바뀌지 않으므로 한 번 받으면 다시 받지 않습니다."""
+
+    __tablename__ = "app_stock_check_price"
+
+    # (종목코드, 날짜) 두 칸을 합쳐 기본키로 씁니다: 같은 종목의 같은 날 시세가 두 번 저장되지 않게.
+    stock_code: Mapped[str] = mapped_column(String(6), primary_key=True)
+    bas_dt: Mapped[date] = mapped_column(Date, primary_key=True)
+    open: Mapped[float] = mapped_column(Float)
+    high: Mapped[float] = mapped_column(Float)
+    low: Mapped[float] = mapped_column(Float)
+    close: Mapped[float] = mapped_column(Float)
+    volume: Mapped[float] = mapped_column(Float)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
