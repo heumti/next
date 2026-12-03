@@ -63,6 +63,8 @@ export default defineConfig({
         ADMIN_USERNAME: process.env.E2E_ADMIN_USERNAME!,
         ADMIN_PASSWORD: process.env.E2E_ADMIN_PASSWORD!,
         ENABLE_TEST_FIXTURE_SERVICES: 'true',
+        // backend/.env에 실제 DART 키가 있어도 E2E는 외부 API를 부르지 않습니다.
+        EXTERNAL_DATA_MOCK_MODE: 'true',
       },
     },
     {

@@ -25,6 +25,13 @@ class Settings(BaseSettings):
     OPENAI_DEFAULT_MODEL: str = "gpt-4o-mini"
     OPENAI_MOCK_MODE: bool = False
 
+    # 외부 공공 데이터 (서비스 공통, 선택값)
+    # 필수(OPENAI_API_KEY 등)와 달리 비어 있어도 서버가 뜨게 둡니다: 이 키를 쓰는 서비스만 필요하기 때문입니다.
+    DART_API_KEY: str = ""  # opendart.fss.or.kr 인증키
+    DATA_GO_KR_API_KEY: str = ""  # 공공데이터포털 서비스키 (금융위 시세 등)
+    # true면 서비스가 실제 외부 API 대신 고정 샘플 데이터를 씁니다 (테스트·오프라인 개발용).
+    EXTERNAL_DATA_MOCK_MODE: bool = False
+
     # Database
     DATABASE_URL: str = "sqlite:///./app.db"
 
