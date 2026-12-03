@@ -1,0 +1,85 @@
+"""입출력 형식(스키마). 설계서 docs/services/stock-check.md 3장과 1:1로 맞춥니다.
+
+세 종류로 나뉩니다.
+1. 요청(StockCheckRequest): 라우터가 이 형식으로 먼저 검사하고, 어긋나면 422로 돌려보냅니다.
+2. AI 출력(SplitResult, Explanations): chat_json이 이 형식으로만 답하게 강제합니다.
+   OpenAI 구조화 출력 규칙상 모든 필드를 기본값 없이 required로 둡니다 (없으면 null).
+3. 응답(StockCheckResponse): 화면이 받는 최종 결과. 등급(grade)은 코드만 채웁니다.
+"""
+
+from typing import Literal, Optional
+
+from pydantic import BaseModel, Field
+
+ClaimKind = Literal["실적", "공시", "주가", "전망", "기타"]
+Grade = Literal["일치", "맥락 누락", "불일치", "확인 불가", "판단 제외"]
+Metric = Literal["매출액", "영업이익"]
+
+DISCLAIMER = (
+    "이 서비스는 매수·매도를 추천하지 않습니다. "
+    "공개 자료(DART)와 대조한 결과일 뿐이며, 투자 판단과 책임은 이용자에게 있습니다."
+)
+
+
+# ---------- 1. 요청 ----------
+class StockCheckRequest(BaseModel):
+    # 이후 단계(check_image, quiz_* 등)가 추가되면 action 값으로 나눕니다 (설계서 3장).
+    action: Literal["check"] = "check"
+    text: str = Field(min_length=1, max_length=4000)
+
+
+# ---------- 2. AI 출력 ----------
+class SplitClaim(BaseModel):
+    text: str  # 원문에서 뽑은 주장 한 개 (짧게 다듬은 문장)
+    kind: ClaimKind
+    stock_name: Optional[str]  # 주장에 나온 회사 이름 (없으면 null)
+    metric: Optional[Metric]  # 실적 주장일 때 어떤 숫자인지
+    amount_text: Optional[str]  # 숫자 표현 원문 그대로 (예: "5,000억", "1.2조"). 단위 변환은 코드가 함
+    year: Optional[int]  # 주장이 가리키는 사업연도 (예: 2025). 없으면 null
+    disclosure_keyword: Optional[str]  # 공시 주장일 때 공시 제목에 나올 핵심어 (예: "공급계약")
+
+
+class SplitResult(BaseModel):
+    claims: list[SplitClaim]
+
+
+class ClaimExplanation(BaseModel):
+    index: int
+    explanation: str
+
+
+class Explanations(BaseModel):
+    items: list[ClaimExplanation]
+
+
+# ---------- 3. 응답 ----------
+class Stock(BaseModel):
+    code: str  # 6자리 종목코드
+    name: str
+
+
+class Evidence(BaseModel):
+    source: str  # 예: "DART 사업보고서 2025 (연결)"
+    value: Optional[str] = None  # 공개 자료의 실제 값 (예: "5,000억 원")
+    url: Optional[str] = None  # DART 원문 링크 (불일치면 필수)
+
+
+class ClaimResult(BaseModel):
+    text: str
+    kind: ClaimKind
+    grade: Grade
+    evidence: Optional[Evidence] = None
+    explanation: str = ""
+
+
+class RiskSignal(BaseModel):
+    code: str  # 예: "no_disclosure", "scam_phrase"
+    label: str
+
+
+class StockCheckResponse(BaseModel):
+    stock: Optional[Stock]
+    claims: list[ClaimResult]
+    risk_signals: list[RiskSignal]
+    disclaimer: str = DISCLAIMER
+    cached: bool = False  # 같은 입력을 저장된 결과로 돌려줬는지 (비용 절감 확인용)

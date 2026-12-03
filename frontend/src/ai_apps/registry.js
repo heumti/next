@@ -5,6 +5,7 @@ import PlaceholderApp from './PlaceholderApp';
 // 서비스당 1줄만 추가합니다 (scripts/new_service.py가 자동 추가, 다른 서비스 줄은 수정 금지).
 export const APP_REGISTRY = {
   // --- SERVICE APPS ---
+  'stock-check': lazy(() => import('./StockCheckApp')),
   // --- END SERVICE APPS ---
 };
 
