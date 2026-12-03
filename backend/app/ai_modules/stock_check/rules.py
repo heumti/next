@@ -230,18 +230,74 @@ def risk_signals(
     return signals
 
 
+# 사람들이 흔히 쓰는 줄임말 → 정식 상장 이름. 정식 이름이 상장사 목록에 있을 때만 씁니다.
+# (예: "하이닉스" 안의 "이닉스", "LG엔솔" 안의 "LG"처럼 다른 회사가 잘못 잡히던 문제, 2026-12-03)
+STOCK_ALIASES = {
+    "하이닉스": "SK하이닉스", "하닉": "SK하이닉스", "삼전": "삼성전자",
+    "현대차": "현대자동차", "기아차": "기아", "엘지전자": "LG전자", "엘지화학": "LG화학",
+    "LG엔솔": "LG에너지솔루션", "엘지엔솔": "LG에너지솔루션", "엔솔": "LG에너지솔루션",
+    "LG디플": "LG디스플레이", "엘지디스플레이": "LG디스플레이", "한화에어로": "한화에어로스페이스",
+    "네이버": "NAVER", "포스코홀딩스": "POSCO홀딩스", "포스코": "POSCO홀딩스", "삼바": "삼성바이오로직스",
+    "SK이노": "SK이노베이션", "한전": "한국전력공사", "한국전력": "한국전력공사", "두산에너빌": "두산에너빌리티",
+    "카뱅": "카카오뱅크", "SK텔레콤": "SK텔레콤", "SKT": "SK텔레콤", "삼성SDS": "삼성에스디에스",
+    "현대중공업": "HD현대중공업", "한국조선해양": "HD한국조선해양", "JYP": "JYP Ent.", "SM엔터": "에스엠",
+    "YG": "와이지엔터테인먼트", "YG엔터": "와이지엔터테인먼트", "에코프로BM": "에코프로비엠",
+}
+# 회사명 뒤에 붙어도 같은 회사로 보는 조사 (예: "삼성전자가", "하이닉스는")
+_PARTICLES = {
+    "은", "는", "이", "가", "을", "를", "의", "도", "만", "에", "와", "과", "로", "으로", "랑", "이랑",
+    "에서", "까지", "부터", "에게", "한테", "께서", "처럼", "보다", "이나", "나", "주", "株",
+    # 우선주 표기: DART 회사 목록에는 우선주가 따로 없어 같은 회사로 봅니다 (예: "삼성전자우" → 삼성전자)
+    "우", "우B", "우선주",
+}
+
+
+def _whole_word(text: str, start: int, end: int) -> bool:
+    """text[start:end]가 다른 단어의 일부가 아니라 독립된 이름인지.
+    앞 글자가 한글·영문·숫자면 안 되고, 뒤에는 숫자·기호·공백이나 조사만 올 수 있습니다
+    ("하이닉스" 안의 "이닉스", "LG엔솔" 안의 "LG"를 거르기 위해)."""
+    if start > 0 and text[start - 1].isalnum():
+        return False
+    tail = re.match(r"[A-Za-z가-힣]*", text[end:]).group()
+    return tail == "" or tail in _PARTICLES
+
+
+def _find_word(text: str, name: str) -> bool:
+    return any(_whole_word(text, m.start(), m.end()) for m in re.finditer(re.escape(name), text))
+
+
+def _match_name(candidate: str, corps: dict[str, str]) -> Optional[str]:
+    """AI가 뽑은 이름 하나 → 정식 회사명. 정확히 같음 → 줄임말 사전 → '영문 그룹명 + 이름'(예: 하이닉스 → SK하이닉스)이
+    딱 하나일 때. 애매하면 None (틀린 종목으로 판정하는 것보다 '못 찾음'이 낫다)."""
+    name = candidate.strip()
+    if name in corps:
+        return name
+    alias = STOCK_ALIASES.get(name) or STOCK_ALIASES.get(name.upper())
+    if alias in corps:
+        return alias
+    if len(name) >= 3:
+        grouped = [c for c in corps if c.endswith(name) and re.fullmatch(r"[A-Z&]{2,4}", c[: -len(name)])]
+        if len(grouped) == 1:
+            return grouped[0]
+    return None
+
+
 def recognize_stock(text: str, ai_names: list[Optional[str]], corps: dict[str, str]) -> Optional[str]:
     """종목 인식: corps는 {회사명: 종목코드}. 찾은 회사명을 돌려줍니다.
 
-    1순위로 AI가 뽑은 회사명이 목록과 정확히 같은지 보고, 없으면 글 안에서 목록의 회사명을 직접 찾습니다.
-    긴 이름부터 찾는 이유: "삼성전자우"와 "삼성전자"처럼 짧은 이름이 긴 이름 안에 들어 있는 경우를 피하려고.
+    1순위로 AI가 뽑은 회사명을 정식 이름에 맞춰 보고(_match_name), 없으면 글 안에서 회사명·줄임말을 직접 찾습니다.
+    글에서 찾을 때는 독립된 단어만 인정하고(_whole_word), 긴 이름부터 봅니다
+    ("삼성전자우"와 "삼성전자"처럼 짧은 이름이 긴 이름 안에 들어 있는 경우를 피하려고).
     """
     for name in ai_names:
-        if name and name.strip() in corps:
-            return name.strip()
-    for name in sorted(corps, key=len, reverse=True):
-        if len(name) >= 2 and name in text:
-            return name
+        if name:
+            found = _match_name(name, corps)
+            if found:
+                return found
+    names = [n for n in corps if len(n) >= 2] + [a for a, target in STOCK_ALIASES.items() if target in corps]
+    for name in sorted(names, key=len, reverse=True):
+        if _find_word(text, name):
+            return name if name in corps else STOCK_ALIASES[name]
     return None
 
 

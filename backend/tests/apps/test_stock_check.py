@@ -62,6 +62,24 @@ def test_recognize_stock_prefers_longer_name():
     assert rules.recognize_stock("아무 글", [None], corps) is None
 
 
+def test_recognize_stock_needs_whole_words_and_knows_nicknames():
+    """실제 사례(2026-12-03): "12월 하이닉스 140만원 돌파 예상"에서 '이닉스'(452400)가 잡히던 문제."""
+    corps = {"SK하이닉스": "000660", "이닉스": "452400", "LG": "003550", "LG에너지솔루션": "373220",
+             "한화": "000880", "한화에어로스페이스": "012450", "삼성전자": "005930", "NAVER": "035420"}
+    text = "12월 하이닉스 140만원 돌파 예상"
+    assert rules.recognize_stock(text, ["하이닉스"], corps) == "SK하이닉스"  # AI 이름 → 줄임말 사전
+    assert rules.recognize_stock(text, [None], corps) == "SK하이닉스"  # 글에서 찾기도 '이닉스'를 거름
+    assert rules.recognize_stock("LG엔솔 수주 대박", [None], corps) == "LG에너지솔루션"
+    assert rules.recognize_stock("한화에어로 수주", [None], corps) == "한화에어로스페이스"
+    assert rules.recognize_stock("한화에어로 수주", ["한화에어로"], corps) == "한화에어로스페이스"
+    assert rules.recognize_stock("삼전이 10만원 간다", [None], corps) == "삼성전자"
+    assert rules.recognize_stock("네이버 실적", ["네이버"], corps) == "NAVER"
+    assert rules.recognize_stock("LG가 지주사 할인", [None], corps) == "LG"  # 조사가 붙은 독립 단어는 인정
+    assert rules.recognize_stock("이닉스 주가", [None], corps) == "이닉스"  # 진짜 이닉스는 그대로
+    # 영문 그룹명 + 이름이 딱 하나면 찾음 (사전에 없어도)
+    assert rules.recognize_stock("아무 글", ["에너지솔루션"], {"LG에너지솔루션": "1", "SK에너지솔루션": "2"}) is None  # 둘이면 고르지 않음
+
+
 def test_scam_phrases_ignore_spacing():
     assert rules.find_scam_phrases("지금 안 사면 늦어요, 원금 보장") == ["원금보장", "지금안사면"]
 
