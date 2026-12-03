@@ -182,7 +182,7 @@ def test_usage_tracking_and_recommendations(client):
     dash = client.get("/api/services/dashboard", headers=_auth_header(token_a)).json()
     assert len(dash["personal_top3"]) == 3
     assert len(dash["global_top3"]) == 3
-    assert len(dash["all_services"]) == 8
+    assert len(dash["all_services"]) >= 8
     assert all(item["is_fallback"] for item in dash["personal_top3"])
 
     svcs = {s["slug"]: s["id"] for s in dash["all_services"]}

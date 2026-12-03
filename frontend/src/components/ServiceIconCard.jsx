@@ -3,6 +3,7 @@ import {
   Bot,
   Code,
   FileText,
+  GitBranch,
   Image,
   Languages,
   Layers,
@@ -20,6 +21,7 @@ export const ICON_MAP = {
   Image,
   BarChart,
   Mic,
+  GitBranch,
 };
 
 const COLOR_MAP = {

@@ -5,12 +5,12 @@ import {
   resetTestDb,
 } from '../../fixtures/auth.fixture';
 
-test.describe('Standalone App-01 Spec', () => {
+test.describe('Standalone App-01 Spec (AI Story Tree Builder)', () => {
   test.beforeEach(() => {
     resetTestDb();
   });
 
-  test('app-01 mounts independently with scoped mock', async ({
+  test('app-01 mounts AI Story Tree Builder independently with scoped mock', async ({
     page,
     request,
   }) => {
@@ -29,15 +29,16 @@ test.describe('Standalone App-01 Spec', () => {
         contentType: 'application/json',
         body: JSON.stringify({
           slug: 'app-01',
-          status: 'placeholder',
-          message: '단독 모킹 응답 정상 확인',
+          status: 'ok',
+          result: { projects: [] },
         }),
       });
     });
 
     await page.getByTestId('service-icon-app-01').click();
     await expect(page).toHaveURL(/\/apps\/app-01/);
-    await expect(page.getByText('단독 모킹 응답 정상 확인')).toBeVisible();
+    await expect(page.getByTestId('story-tree-app')).toBeVisible();
+    await expect(page.getByTestId('story-draft-step')).toBeVisible();
     await expect(page.getByTestId('connection-timer')).toBeVisible();
   });
 });

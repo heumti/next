@@ -3,7 +3,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { expect, Page, APIRequestContext } from '@playwright/test';
 
-export const BACKEND_URL = 'http://localhost:8000';
+export const BACKEND_URL = `http://localhost:${process.env.E2E_BACKEND_PORT || '8000'}`;
 
 export function readBackendEnv(): Record<string, string> {
   const envPath = path.resolve(__dirname, '../../backend/.env');
@@ -32,7 +32,9 @@ export function getAdminCredentials() {
 
 export function resetTestDb() {
   const backendDir = path.resolve(__dirname, '../../backend');
-  const pythonExe = path.join(backendDir, '.venv', 'Scripts', 'python.exe');
+  const backendVenvPython = path.join(backendDir, '.venv', 'Scripts', 'python.exe');
+  const rootVenvPython = path.resolve(__dirname, '../../.venv/Scripts/python.exe');
+  const pythonExe = fs.existsSync(backendVenvPython) ? backendVenvPython : rootVenvPython;
   const dbPath = path.join(backendDir, 'test_app.db');
   if (!fs.existsSync(dbPath)) return;
 
@@ -41,16 +43,25 @@ export function resetTestDb() {
     [
       '-c',
       [
-        'import sqlite3, sys',
+        'import sqlite3, sys, glob, os',
         'conn = sqlite3.connect(sys.argv[1])',
         'conn.execute("PRAGMA foreign_keys=ON")',
         'conn.execute("DELETE FROM service_usage_logs")',
         'conn.execute("DELETE FROM user_service_stats")',
+        'conn.execute("DELETE FROM user_ai_settings")',
         'conn.execute("DELETE FROM blocked_emails")',
         'conn.execute("DELETE FROM users WHERE role != \'ADMIN\'")',
         'conn.commit()',
         'conn.close()',
-      ].join('; '),
+        'svc_dir = os.path.join(os.path.dirname(sys.argv[1]), "test_service_dbs")',
+        'for sdb in glob.glob(os.path.join(svc_dir, "*.db")):',
+        '    sc = sqlite3.connect(sdb)',
+        '    sc.execute("PRAGMA foreign_keys=ON")',
+        '    for (tbl,) in sc.execute("SELECT name FROM sqlite_master WHERE type=\'table\' AND name NOT LIKE \'sqlite_%\'").fetchall():',
+        '        sc.execute(f"DELETE FROM \\"{tbl}\\"")',
+        '    sc.commit()',
+        '    sc.close()',
+      ].join('\n'),
       dbPath,
     ],
     { cwd: backendDir }
