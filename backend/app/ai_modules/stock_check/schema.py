@@ -35,7 +35,7 @@ class QuizNextRequest(BaseModel):
     action: Literal["quiz_next"]
 
 
-Choice = Literal["buy", "hold", "sell"]  # 매수 / 현금 관망 / 매도
+Choice = Literal["up", "flat", "down"]  # 상승 / 보합 / 하락 (20거래일 뒤 결과 예측)
 
 
 class QuizAnswerRequest(BaseModel):
@@ -116,6 +116,7 @@ class Candle(BaseModel):
 MarkerType = Literal[
     "surge_start", "market_warning", "funding", "received",  # 실전 체크
     "event", "entry", "high", "low", "exit",  # 훈련 정답 공개 (공시일, 판단 실행, 최고, 최저, 20거래일 뒤)
+    "ma20_cross", "stop_loss", "trailing",  # 기술적 대응 지점 (5차: 20일선, 손실 제한선, 고점 대비 하락)
 ]
 
 
@@ -146,10 +147,23 @@ class StockCheckResponse(BaseModel):
 
 
 # ---------- 4. 판단 훈련 (4차, 설계서 §11) ----------
+class QuizFigure(BaseModel):
+    """공시 핵심 숫자 (6차, 설계서 §13). 문제 화면에는 비율·방향만 담습니다 (원 단위 금액은 회사 규모가 드러나 힌트가 됨)."""
+
+    name: str  # 예: "영업이익"
+    value: str  # 예: "전년 동기 대비 -36.9% · 직전 분기 대비 -40.9%"
+    basis: str = ""  # 예: "이번 분기, 연결"
+
+
+class QuizRevealFigure(QuizFigure):
+    amount: str = ""  # 답한 뒤에만 공개하는 금액 글자, 예: "이번 분기 223억 원 / 전년 동기 354억 원"
+
+
 class QuizDisclosure(BaseModel):
     title: str  # 공시 제목 (회사명이 들어 있지 않은 것만 문제로 씀)
     kind_label: str  # 예: "전환사채 발행"
     meaning: str  # 공시 종류의 일반적 의미 (코드 고정 문구)
+    figures: list[QuizFigure] = []
 
 
 class QuizChoiceOption(BaseModel):
@@ -185,10 +199,31 @@ class QuizPath(BaseModel):
 
 
 class QuizReveal(BaseModel):
+    figures: list[QuizRevealFigure] = []  # 공시 핵심 숫자 + 금액
     stock: Stock
     event_date: str  # YYYY-MM-DD
     title: str
     url: str  # DART 원문
+
+
+class TechSignal(BaseModel):
+    """공시 전(D-1까지) 기술적 신호. 값·판정(tone)은 코드가 정합니다 (설계서 12-2)."""
+
+    code: str
+    name: str  # 예: "RSI(14)"
+    value: str  # 화면 표시용 값, 예: "72"
+    tone: Literal["up", "down", "neutral"]  # 보통 상승 쪽 / 하락·경계 쪽 / 중립으로 읽는 신호
+    label: str
+
+
+class Checkpoint(BaseModel):
+    """공시 뒤 대응 지점 (설계서 12-3). day가 없으면 20거래일 안에 닿지 않음."""
+
+    code: str
+    name: str
+    day: Optional[int]  # D+n
+    exit_return_pct: Optional[float]  # 그날 종가에 나갔다면 진입가 대비 %
+    label: str
 
 
 class QuizAnswerResponse(BaseModel):
@@ -199,6 +234,9 @@ class QuizAnswerResponse(BaseModel):
     path: QuizPath
     facts: list[QuizFact]  # 문제를 낼 때(D-1까지) 보이던 사실 (코드가 뽑음)
     model_answer: str  # AI 설명 (사실·정답은 바꾸지 못함)
+    technical: list[TechSignal] = []  # 예전 사례에서 시세를 다시 받지 못하면 빈 목록
+    checkpoints: list[Checkpoint] = []
+    technical_answer: str = ""  # AI가 쓴 기술적 분석 해설
     reveal: QuizReveal
     chart: Chart  # 실제 날짜·가격, D-60 ~ D+20
     caution: str
@@ -206,6 +244,7 @@ class QuizAnswerResponse(BaseModel):
 
 
 class ModelAnswer(BaseModel):
-    """AI 출력: 모범답안 설명 한 덩어리."""
+    """AI 출력: 모범답안 설명(text)과 기술적 분석 해설(technical). 둘 다 필수 (기본값을 두지 않음)."""
 
     text: str
+    technical: str

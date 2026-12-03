@@ -124,4 +124,7 @@ def fake_explain(messages: list[dict]) -> Explanations:
 
 def fake_model_answer(messages: list[dict]) -> ModelAnswer:
     payload = json.loads(messages[-1]["content"])
-    return ModelAnswer(text=f"[Mock 모범답안] 결과 기준 정답은 '{payload['correct_label']}'였습니다.")
+    return ModelAnswer(
+        text=f"[Mock 모범답안] 결과 기준 정답은 '{payload['correct_label']}'였습니다.",
+        technical=f"[Mock 기술적 해설] 공시 전 신호 {len(payload['technical'])}개, 대응 지점 {len(payload['checkpoints'])}개를 근거로 설명합니다.",
+    )

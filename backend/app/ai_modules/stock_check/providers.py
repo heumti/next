@@ -6,7 +6,9 @@
 """
 
 import io
+import logging
 import random
+import re
 import zipfile
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -14,6 +16,8 @@ from typing import Optional, Protocol
 from xml.etree import ElementTree
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 DART_BASE = "https://opendart.fss.or.kr/api"
 DART_VIEW_URL = "https://dart.fss.or.kr/dsaf001/main.do?rcpNo={rcept_no}"
@@ -81,6 +85,7 @@ class Price:
     low: float
     close: float
     volume: float
+    market_cap: float = 0.0  # 시가총액(원). 전환사채 규모를 비율로 볼 때만 씀 (없으면 0)
 
 
 class DataProvider(Protocol):
@@ -89,6 +94,8 @@ class DataProvider(Protocol):
     async def recent_disclosures(self, corp_code: str, days: int) -> list[Disclosure]: ...
     async def daily_prices(self, stock_code: str, start: date, end: date) -> list[Price]: ...
     async def quiz_candidates(self) -> list[DisclosureHit]: ...
+    async def disclosure_text(self, rcept_no: str) -> Optional[str]: ...
+    async def major_report(self, api: str, corp_code: str, yyyymmdd: str, rcept_no: str) -> Optional[dict]: ...
     def today(self) -> date: ...
 
 
@@ -193,12 +200,14 @@ def _weekdays_around(event: date, before: int, after: int) -> list[date]:
     return days
 
 
-def _quiz_series(event: date, before: list[float], d0: float, after: list[float], volumes: list[float]) -> list[Price]:
+def _quiz_series(
+    event: date, before: list[float], d0: float, after: list[float], volumes: list[float], shares: float = 10_000_000
+) -> list[Price]:
     days = _weekdays_around(event, len(before), len(after))
     closes = before + [d0] + after
     out, prev = [], closes[0]
     for d, close, vol in zip(days, closes, volumes):
-        out.append(Price(d, prev, max(prev, close) * 1.01, min(prev, close) * 0.99, close, vol))
+        out.append(Price(d, prev, max(prev, close) * 1.01, min(prev, close) * 0.99, close, vol, close * shares))
         prev = close
     return out
 
@@ -207,15 +216,15 @@ def _linear(start: float, end: float, n: int) -> list[float]:
     return [round(start + (end - start) * (k + 1) / n, 2) for k in range(n)]
 
 
-# A 가온테크: 공급계약 뒤 20거래일 +25% → 정답 매수
+# A 가온테크: 공급계약 뒤 20거래일 +25% → 정답 상승
 _A_EVENT = date(2023, 3, 15)
 _A = _quiz_series(_A_EVENT, [1000.0] * 260, 1000.0, _linear(1000, 1250, 20) + [1250.0] * 10, [100_000.0] * 291)
-# B 누리소재: 공시 2~3주 전 급등(+40%)과 직전 거래량 급증 뒤 전환사채 발행 → 20거래일 -20% → 정답 매도
+# B 누리소재: 공시 2~3주 전 급등(+40%)과 직전 거래량 급증 뒤 전환사채 발행 → 20거래일 -20% → 정답 하락
 _B_EVENT = date(2023, 6, 14)
 _B_BEFORE = [2000.0] * 245 + [2160.0, 2340.0, 2520.0, 2680.0, 2800.0] + [2800.0] * 10
 _B_VOL = [100_000.0] * 245 + [500_000.0] * 5 + [100_000.0] * 5 + [450_000.0] * 5 + [100_000.0] * 31
 _B = _quiz_series(_B_EVENT, _B_BEFORE, 2800.0, _linear(2800, 2240, 20) + [2240.0] * 10, _B_VOL)
-# C 다솜푸드: 풍문 해명(미확정) 뒤 ±3% 안에서 움직임 → 정답 현금 관망
+# C 다솜푸드: 잠정 실적(매출 +2%, 영업이익 -3%) 뒤 ±3% 안에서 움직임 → 정답 보합
 _C_EVENT = date(2023, 9, 13)
 _C_AFTER = [3030.0, 2990.0, 3050.0, 2980.0, 3020.0] * 3 + [3010.0, 2970.0, 3040.0, 3000.0, 3060.0] + [3060.0] * 10
 _C = _quiz_series(_C_EVENT, [3000.0] * 260, 3000.0, _C_AFTER, [100_000.0] * 291)
@@ -225,10 +234,36 @@ FAKE_QUIZ_HITS = [
                   DART_VIEW_URL.format(rcept_no="20230315000101")),
     DisclosureHit("00900102", "900102", "누리소재", "주요사항보고서(전환사채권발행결정)", "20230614", "20230614000102",
                   DART_VIEW_URL.format(rcept_no="20230614000102")),
-    DisclosureHit("00900103", "900103", "다솜푸드", "풍문또는보도에대한해명(미확정)", "20230913", "20230913000103",
+    DisclosureHit("00900103", "900103", "다솜푸드", "연결재무제표기준영업(잠정)실적(공정공시)", "20230913", "20230913000103",
                   DART_VIEW_URL.format(rcept_no="20230913000103")),
 ]
 FAKE_PRICES.update({"900101": _A, "900102": _B, "900103": _C})
+
+# 공시 원문(글자만 뽑은 것)과 주요사항 API 응답의 가짜 값 (설계서 13-9). 실제 양식을 줄여 흉내 냅니다.
+FAKE_DOCUMENTS = {
+    "20230315000101": (
+        "가온테크/단일판매ㆍ공급계약체결 단일판매ㆍ공급계약체결 1. 판매ㆍ공급계약 내용 제조장비 공급 2. 계약내역 "
+        "조건부 계약여부 미해당 확정 계약금액 35,000,000,000 조건부 계약금액 - 계약금액 총액(원) 35,000,000,000 "
+        "최근 매출액(원) 100,000,000,000 매출액 대비(%) 35.0 3. 계약상대방 가상상사 5. 계약기간 시작일 2023-03-15 "
+        "종료일 2025-03-14 8. 계약(수주)일자 2023-03-15"
+    ),
+    "20230913000103": (
+        "다솜푸드/연결재무제표기준영업(잠정)실적(공정공시) 1. 연결실적내용 단위 : 백만원, % 구분 당기실적 전기실적 "
+        "전기대비증감율(%) 전년동기실적 전년동기대비증감율(%) ('23.2Q) ('23.1Q) ('22.2Q) "
+        "매출액 당해실적 51,000 50,000 2.0 50,000 2.0 누계실적 101,000 50,000 - 99,000 2.0 "
+        "영업이익 당해실적 4,850 5,000 -3.0 5,000 -3.0 누계실적 9,850 5,000 - 9,900 -0.5 "
+        "법인세비용차감전계속사업이익 당해실적 4,000 3,800 5.3 3,900 2.6 누계실적 7,800 3,800 - 7,600 2.6 "
+        "당기순이익 당해실적 3,000 2,800 7.1 2,900 3.4 누계실적 5,800 2,800 - 5,700 1.8"
+    ),
+}
+FAKE_MAJOR = {
+    # 누리소재 전환사채: 발행 33.6억(시가총액 280억의 12%), 전환 시 주식 +15%, 전환가 2,240원(D-1 종가 2,800원의 -20%), 채무상환 80%
+    ("cvbdIsDecsn", "20230614000102"): {
+        "bd_fta": "3,360,000,000", "cvisstk_tisstk_vs": "15.00", "cv_prc": "2,240", "bdis_mthn": "사모",
+        "bd_intr_ex": "0.0", "bd_intr_sf": "3.0", "fdpp_fclt": "-", "fdpp_bsninh": "-", "fdpp_op": "672,000,000",
+        "fdpp_dtrp": "2,688,000,000", "fdpp_ocsa": "-", "fdpp_etc": "-",
+    },
+}
 
 
 class FakeDartProvider:
@@ -248,6 +283,12 @@ class FakeDartProvider:
     async def quiz_candidates(self) -> list[DisclosureHit]:
         return list(FAKE_QUIZ_HITS)  # 순서 고정: 테스트에서 늘 같은 문제가 같은 순서로 나옴
 
+    async def disclosure_text(self, rcept_no: str) -> Optional[str]:
+        return FAKE_DOCUMENTS.get(rcept_no)
+
+    async def major_report(self, api: str, corp_code: str, yyyymmdd: str, rcept_no: str) -> Optional[dict]:
+        return FAKE_MAJOR.get((api, rcept_no))
+
     def today(self) -> date:
         return FAKE_TODAY
 
@@ -263,6 +304,20 @@ def _to_number(raw: Optional[str]) -> Optional[float]:
         return float(cleaned)
     except ValueError:
         return None
+
+
+def _plain_text(raw: bytes) -> str:
+    """공시 원문 XML → 태그와 줄바꿈 표시를 지우고 공백을 하나로 줄인 글자. 오래된 공시는 EUC-KR일 수 있습니다."""
+    for encoding in ("utf-8", "euc-kr"):
+        try:
+            text = raw.decode(encoding)
+            break
+        except UnicodeDecodeError:
+            continue
+    else:
+        text = raw.decode("utf-8", errors="ignore")
+    text = re.sub(r"<[^>]+>", " ", text.replace("&cr;", " "))
+    return re.sub(r"\s+", " ", text)
 
 
 # 금융위원회_주식시세정보 V2 (2026-12 실제 호출로 확인). 예전 주소(/service/GetStockSecuritiesInfoService/getStockPriceInfo)는
@@ -313,7 +368,7 @@ class DartProvider:
             day = date(int(row["basDt"][:4]), int(row["basDt"][4:6]), int(row["basDt"][6:]))
             nums = [_to_number(row.get(k)) for k in ("mkp", "hipr", "lopr", "clpr", "trqu")]
             if None not in nums:
-                prices.append(Price(day, *nums))
+                prices.append(Price(day, *nums, _to_number(row.get("mrktTotAmt")) or 0.0))
         return sorted(prices, key=lambda p: p.day)
 
     async def quiz_candidates(self) -> list[DisclosureHit]:
@@ -345,6 +400,36 @@ class DartProvider:
         ]
         rng.shuffle(hits)
         return hits
+
+    async def disclosure_text(self, rcept_no: str) -> Optional[str]:
+        """공시 원문(document.xml, zip 안의 XML)을 받아 태그를 지운 글자만 돌려줍니다. 원문 자체는 화면에 보내지 않고
+        rules.py가 정해진 숫자만 뽑습니다 (원문에 회사명·주소 등이 있어서, 설계서 13-1)."""
+        r = await self._get("document.xml", rcept_no=rcept_no)
+        try:
+            with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
+                texts = [_plain_text(zf.read(name)) for name in zf.namelist()]
+        except zipfile.BadZipFile:  # 오류 응답은 zip이 아니라 XML로 옴 (예: 014 파일 없음, 020 요청 제한 초과)
+            code = re.search(rb"<status>(\d+)</status>", r.content)
+            logger.warning("stock-check: 공시 원문 없음 (DART 상태 %s)", code.group(1).decode() if code else "알 수 없음")
+            if code and code.group(1) == b"020":  # 호출 한도 초과는 '숫자 없음'이 아니라 잠깐의 실패로 처리
+                raise RuntimeError("DART 요청 제한 초과")
+            return None
+        return " ".join(texts)
+
+    async def major_report(self, api: str, corp_code: str, yyyymmdd: str, rcept_no: str) -> Optional[dict]:
+        """주요사항보고서 항목별 API (cvbdIsDecsn 전환사채, piicDecsn 유상증자). 같은 날 여러 건이면 접수번호로 고릅니다.
+        나중에 정정 공시가 나오면 이 API는 정정된 최종본만 돌려줘서 원래 접수번호로는 찾을 수 없습니다(2026-12-03 확인).
+        그때는 공시일부터 180일 안에 같은 종류가 딱 1건일 때만 그 정정본을 쓰고 "_corrected" 표시를 붙입니다."""
+        data = (await self._get(f"{api}.json", corp_code=corp_code, bgn_de=yyyymmdd, end_de=yyyymmdd)).json()
+        row = next((r for r in data.get("list", []) if r.get("rcept_no") == rcept_no), None)
+        if row is not None:
+            return row
+        day = date(int(yyyymmdd[:4]), int(yyyymmdd[4:6]), int(yyyymmdd[6:]))
+        wide = (
+            await self._get(f"{api}.json", corp_code=corp_code, bgn_de=yyyymmdd, end_de=(day + timedelta(days=180)).strftime("%Y%m%d"))
+        ).json()
+        later = [r for r in wide.get("list", []) if r.get("rcept_no", "") > rcept_no]
+        return {**later[0], "_corrected": True} if len(later) == 1 else None
 
     def today(self) -> date:
         return date.today()

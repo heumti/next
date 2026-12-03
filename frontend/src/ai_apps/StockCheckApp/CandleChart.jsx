@@ -27,6 +27,10 @@ const MARKER_STYLE = {
   high: { color: '#ef4444', shape: 'circle', position: 'aboveBar', text: '최고' },
   low: { color: '#3b82f6', shape: 'circle', position: 'belowBar', text: '최저' },
   exit: { color: '#334155', shape: 'square', position: 'aboveBar', text: 'D+20' },
+  // 기술적 대응 지점 (5차)
+  ma20_cross: { color: '#a16207', shape: 'circle', position: 'belowBar', text: '20일선' },
+  stop_loss: { color: '#1d4ed8', shape: 'square', position: 'belowBar', text: '손절' },
+  trailing: { color: '#9a3412', shape: 'square', position: 'aboveBar', text: '-10%' },
 };
 
 const DEFAULT_NOTE = '시세: 금융위원회 주식시세정보(전일 종가 기준). 차트는 과거 사실 확인용이며 매매 신호가 아닙니다.';

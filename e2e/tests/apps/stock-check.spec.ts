@@ -84,15 +84,36 @@ test.describe('주식 정보 30초 체크 (stock-check)', () => {
     await expect(page.getByTestId(`${SLUG}-quiz-disclosure`)).toContainText('A사');
     await expect(page.getByTestId(`${SLUG}-quiz-chart`).locator('canvas').first()).toBeVisible();
     await expect(page.getByText(/가온테크|누리소재|다솜푸드/)).toHaveCount(0);
+    // 공시 핵심 숫자: 문제 화면에는 비율만, 금액은 답한 뒤에
+    await expect(page.getByTestId(`${SLUG}-quiz-figure`)).toHaveCount(2);
+    await expect(page.getByTestId(`${SLUG}-quiz-disclosure`)).toContainText('최근 매출액 대비 35.0%');
+    await expect(page.getByText('350억')).toHaveCount(0);
 
-    await page.getByTestId(`${SLUG}-quiz-choice-hold`).click();
+    // 푸는 중에는 다음 문제 버튼이 없고, 답한 뒤 해설 맨 아래에 나타남
+    await expect(page.getByTestId(`${SLUG}-quiz-next`)).toHaveCount(0);
+    await page.getByTestId(`${SLUG}-quiz-choice-flat`).click();
     await expect(page.getByTestId(`${SLUG}-quiz-verdict`)).toHaveText(/정답|오답/);
     await expect(page.getByTestId(`${SLUG}-quiz-reveal`)).toContainText(/가온테크|누리소재|다솜푸드/);
     await expect(page.getByTestId(`${SLUG}-quiz-model-answer`)).toContainText('모범답안');
     await expect(page.getByTestId(`${SLUG}-quiz-fact`).first()).toBeVisible();
+    await expect(page.getByTestId(`${SLUG}-quiz-reveal-figure`).first()).toContainText('계약금액 350억 원');
+    // 기술적 해설 (5차): 신호 목록, 대응 지점 3개, 해설 상자
+    await expect(page.getByTestId(`${SLUG}-quiz-tech`).first()).toBeVisible();
+    await expect(page.getByTestId(`${SLUG}-quiz-checkpoint`)).toHaveCount(3);
+    await expect(page.getByTestId(`${SLUG}-quiz-technical-answer`)).toContainText('기술적 해설');
     await expect(page.getByTestId(`${SLUG}-quiz-reveal-chart-marker`)).toHaveCount(5);
+    // 결과 차트가 해설 글(모범답안)보다 먼저(위에) 보여야 함
+    const chartBox = await page.getByTestId(`${SLUG}-quiz-reveal-chart`).boundingBox();
+    const answerBox = await page.getByTestId(`${SLUG}-quiz-model-answer`).boundingBox();
+    expect(chartBox!.y).toBeLessThan(answerBox!.y);
     // 답한 뒤에는 선택을 바꿀 수 없음
-    await expect(page.getByTestId(`${SLUG}-quiz-choice-buy`)).toBeDisabled();
+    await expect(page.getByTestId(`${SLUG}-quiz-choice-up`)).toBeDisabled();
+
+    const next = page.getByTestId(`${SLUG}-quiz-result`).getByTestId(`${SLUG}-quiz-next`);
+    await expect(next).toHaveText('다음 문제');
+    await next.click();
+    await expect(page.getByTestId(`${SLUG}-quiz-result`)).toHaveCount(0);
+    await expect(page.getByTestId(`${SLUG}-quiz-choice-up`)).toBeEnabled();
   });
 
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {

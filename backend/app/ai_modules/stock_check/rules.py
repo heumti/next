@@ -247,28 +247,34 @@ def recognize_stock(text: str, ai_names: list[Optional[str]], corps: dict[str, s
 
 # ---------- 판단 훈련 (4차, 설계서 §11) ----------
 QUIZ_HORIZON = 20  # 결과를 보는 기간: 판단 실행(D+1 시가) 뒤 20거래일
-QUIZ_THRESHOLD_PCT = 10.0  # +10% 이상 매수, -10% 이하 매도, 그 사이 관망 (임시값)
+QUIZ_THRESHOLD_PCT = 10.0  # +10% 이상 상승, -10% 이하 하락, 그 사이 보합 (임시값)
 QUIZ_BEFORE_DAYS = 260  # 문제 차트에 필요한 공시 전 거래일 수 (주봉 52주 = 약 260거래일)
 VOLUME_SPIKE_RATIO = 3.0  # 직전 5일 평균 거래량이 그 전 55일 평균의 3배 이상이면 급증
 MA_DAYS = 20
 
-CHOICE_LABEL = {"buy": "매수", "hold": "현금 관망", "sell": "매도"}
+CHOICE_LABEL = {"up": "상승", "flat": "보합", "down": "하락"}
+# 2026-12-03 이전(매수·관망·매도 질문)에 저장된 사례·답안을 읽을 때 새 값으로 바꿔 씁니다.
+LEGACY_CHOICE = {"buy": "up", "hold": "flat", "sell": "down"}
 
 # (제목 핵심어, 종류 이름, 일반적 의미). 의미 문구는 AI가 아니라 코드가 고정합니다 (설명이 사례마다 흔들리지 않게).
 QUIZ_KINDS = (
     ("공급계약", "공급계약 체결", "회사가 큰 판매·공급 계약을 맺었다는 공시입니다. 매출이 늘 것이라는 기대가 생기지만, 계약 규모가 매출에 비해 얼마나 큰지와 실제로 이행되는지가 중요합니다."),
     ("유상증자결정", "유상증자", "새 주식을 발행해 돈을 모은다는 공시입니다. 주식 수가 늘어 기존 주주의 몫이 줄어들(희석) 수 있습니다."),
     ("전환사채권발행결정", "전환사채 발행", "나중에 주식으로 바꿀 수 있는 채권을 발행한다는 공시입니다. 주식으로 바뀌면 시장에 풀리는 물량이 늘 수 있습니다."),
-    ("풍문또는보도에대한해명", "풍문·보도 해명", "시장에 도는 소문이나 보도에 대해 회사가 사실 여부를 밝히는 공시입니다. '미확정'이면 아직 정해진 것이 없다는 뜻입니다."),
-    ("투자주의종목지정", "투자주의 지정", "주가가 이상하게 오르는 등의 이유로 거래소가 투자자에게 주의를 요구한 것입니다."),
-    ("투자경고종목지정", "투자경고 지정", "투자주의보다 한 단계 높은 거래소 경고입니다. 계속되면 거래가 정지될 수도 있습니다."),
     ("영업(잠정)실적", "잠정 실적 발표", "정식 보고서 전에 회사가 먼저 알리는 실적 추정치입니다. 시장 예상보다 좋은지 나쁜지에 따라 반응이 갈립니다."),
 )
 
 
+# 6차(설계서 §13): 공시 숫자를 뽑을 수 있는 종류만 문제로 씁니다. 풍문 해명·투자주의/경고는 숫자가 없어 뺐습니다.
+# 종류 이름 → 숫자를 가져오는 방법 (원문에서 뽑기 / 주요사항 API)
+KIND_SOURCE = {"공급계약 체결": "supply", "유상증자": "rights", "전환사채 발행": "cb", "잠정 실적 발표": "earnings"}
+
+
 def quiz_kind(title: str) -> Optional[tuple[str, str]]:
-    """문제로 쓸 공시면 (종류 이름, 의미). 정정 공시는 원래 공시와 겹치므로 쓰지 않습니다."""
-    if is_correction(title):
+    """문제로 쓸 공시면 (종류 이름, 의미). 정정 공시는 원래 공시와 겹치므로 쓰지 않습니다.
+    자회사 실적·계약 공시는 모회사 주가와 연결이 약해 쓰지 않습니다."""
+    # '주권매매거래정지(단일판매공급계약)' 같은 거래정지 안내는 공시 내용이 아니라서 제외 (실제 자료 시험에서 발견)
+    if is_correction(title) or "자회사" in title or "매매거래정지" in title:
         return None
     squashed = re.sub(r"[\sㆍ·]", "", title)
     for word, label, meaning in QUIZ_KINDS:
@@ -279,10 +285,10 @@ def quiz_kind(title: str) -> Optional[tuple[str, str]]:
 
 def correct_choice(return_pct: float) -> str:
     if return_pct >= QUIZ_THRESHOLD_PCT:
-        return "buy"
+        return "up"
     if return_pct <= -QUIZ_THRESHOLD_PCT:
-        return "sell"
-    return "hold"
+        return "down"
+    return "flat"
 
 
 def quiz_path(entry: float, closes_after: list[float]) -> tuple[float, int, float, int]:
@@ -317,3 +323,406 @@ def quiz_facts(closes: list[float], volumes: list[float]) -> list[tuple[str, str
         where = "위" if gap >= 0 else "아래"
         facts.append(("ma20", f"공시 전날 종가가 20일 평균 가격보다 {abs(gap):.1f}% {where}에 있었습니다"))
     return facts
+
+
+# ---------- 기술적 분석 해설 (5차, 설계서 §12) ----------
+# 지표 계산과 신호 판정은 여기(코드)에서만 합니다. AI는 이 결과를 문장으로 풀기만 합니다 (원칙 1).
+# 기준값은 흔히 쓰는 값으로 시작하는 임시값입니다 (설계서 12-10).
+RSI_DAYS = 14
+RSI_HOT, RSI_COLD = 70.0, 30.0
+BB_DAYS, BB_K = 20, 2.0
+NEAR_52W_PCT = 5.0  # 52주 고점 대비 -5% 안쪽이면 고점 근처, 저점 대비 +5% 안쪽이면 저점 근처
+MIN_52W_RANGE = 1.2  # 1년 고점/저점 비율이 이보다 작으면(거의 안 움직임) 고점·저점 위치를 따지지 않음
+WICK_BODY_RATIO, WICK_RANGE_RATIO = 2.0, 0.5
+STOP_LOSS_PCT = -7.0  # 진입가 대비 손실 제한선
+TRAIL_PCT = -10.0  # 그때까지 최고 종가 대비 하락 기준
+
+TONE_LABEL = {"up": "상승 쪽", "down": "하락·경계 쪽", "neutral": "중립"}
+
+
+def moving_average(values: list[float], days: int) -> Optional[float]:
+    return sum(values[-days:]) / days if len(values) >= days else None
+
+
+def rsi(closes: list[float], days: int = RSI_DAYS) -> Optional[float]:
+    """RSI(상대강도지수): 최근 오른 폭과 내린 폭의 비율을 0~100으로 나타냅니다.
+    처음 14일은 단순 평균, 그 뒤로는 와일더(Wilder) 방식으로 부드럽게 이어 갑니다 (가장 널리 쓰는 계산법)."""
+    if len(closes) < days + 1:
+        return None
+    changes = [b - a for a, b in zip(closes, closes[1:])]
+    gain = sum(max(c, 0) for c in changes[:days]) / days
+    loss = sum(max(-c, 0) for c in changes[:days]) / days
+    for c in changes[days:]:
+        gain = (gain * (days - 1) + max(c, 0)) / days
+        loss = (loss * (days - 1) + max(-c, 0)) / days
+    if loss == 0:
+        return 100.0 if gain > 0 else 50.0  # 내린 날이 없으면 100, 아예 움직임이 없으면 중간값
+    return 100 - 100 / (1 + gain / loss)
+
+
+def bollinger(closes: list[float], days: int = BB_DAYS, k: float = BB_K) -> Optional[tuple[float, float, float]]:
+    """(하단, 가운데, 상단). 가운데는 20일 평균, 위아래는 표준편차의 2배만큼 떨어진 선입니다."""
+    if len(closes) < days:
+        return None
+    window = closes[-days:]
+    mid = sum(window) / days
+    std = (sum((c - mid) ** 2 for c in window) / days) ** 0.5
+    return mid - k * std, mid, mid + k * std
+
+
+def technical_signals(
+    opens: list[float], highs: list[float], lows: list[float], closes: list[float]
+) -> list[dict]:
+    """공시 전날(D-1, 목록의 마지막)까지의 일봉으로 기술적 신호를 뽑습니다.
+    각 신호: code, name, value(화면 표시용 값), tone(up/down/neutral, 코드 고정), label(풀어 쓴 한 줄)."""
+    out: list[dict] = []
+
+    def add(code: str, name: str, value: str, tone: str, label: str) -> None:
+        out.append({"code": code, "name": name, "value": value, "tone": tone, "label": label})
+
+    ma5, ma20, ma60 = (moving_average(closes, d) for d in (5, 20, 60))
+    if ma60 is not None:
+        if ma5 > ma20 > ma60:
+            add("ma_align", "이동평균 배열", "정배열", "up",
+                "5일·20일·60일 평균이 위에서부터 차례로 놓인 정배열이었습니다. 보통 오르는 추세로 봅니다.")
+        elif ma5 < ma20 < ma60:
+            add("ma_align", "이동평균 배열", "역배열", "down",
+                "5일·20일·60일 평균이 아래에서부터 차례로 놓인 역배열이었습니다. 보통 내리는 추세로 봅니다.")
+        else:
+            add("ma_align", "이동평균 배열", "혼조", "neutral", "이동평균선들이 섞여 있어 뚜렷한 추세가 보이지 않았습니다.")
+
+    value = rsi(closes)
+    if value is not None:
+        if value >= RSI_HOT:
+            add("rsi", "RSI(14)", f"{value:.0f}", "down",
+                f"RSI가 {value:.0f}로 과열 구간({RSI_HOT:.0f} 이상)이었습니다. 짧은 기간 많이 올라 쉬어 갈 수 있다고 봅니다.")
+        elif value <= RSI_COLD:
+            add("rsi", "RSI(14)", f"{value:.0f}", "up",
+                f"RSI가 {value:.0f}로 침체 구간({RSI_COLD:.0f} 이하)이었습니다. 많이 내려 되돌림이 나올 수 있다고 봅니다.")
+        else:
+            add("rsi", "RSI(14)", f"{value:.0f}", "neutral", f"RSI가 {value:.0f}로 과열도 침체도 아니었습니다.")
+
+    band = bollinger(closes)
+    if band is not None:
+        low_band, _, high_band = band
+        if closes[-1] > high_band:
+            add("bollinger", "볼린저 밴드", "상단 위", "down",
+                "종가가 볼린저 밴드 상단 위에 있었습니다. 평소 움직임 범위를 벗어난 과열 경계로 봅니다.")
+        elif closes[-1] < low_band:
+            add("bollinger", "볼린저 밴드", "하단 아래", "up",
+                "종가가 볼린저 밴드 하단 아래에 있었습니다. 평소보다 많이 내려 되돌림이 나올 수 있다고 봅니다.")
+
+    year_high, year_low = max(highs[-250:]), min(lows[-250:])
+    if year_low > 0 and year_high / year_low >= MIN_52W_RANGE:
+        from_high = (closes[-1] / year_high - 1) * 100
+        from_low = (closes[-1] / year_low - 1) * 100
+        if from_high >= -NEAR_52W_PCT:
+            add("high_52w", "52주 위치", f"고점 대비 {from_high:+.1f}%", "down",
+                "1년 중 가장 높은 자리 근처였습니다. 예전에 산 사람들의 매도 물량이 나올 수 있는 자리로 봅니다.")
+        elif from_low <= NEAR_52W_PCT:
+            add("high_52w", "52주 위치", f"저점 대비 {from_low:+.1f}%", "neutral",
+                "1년 중 가장 낮은 자리 근처였습니다. 싸 보이지만 내리는 추세가 이어지는 중일 수도 있습니다.")
+
+    o, h, l, c = opens[-1], highs[-1], lows[-1], closes[-1]
+    body, upper, lower, full = abs(c - o), h - max(o, c), min(o, c) - l, h - l
+    # 윗꼬리가 몸통보다 충분히 길고, 하루 변동폭의 절반 이상이며, 아랫꼬리보다 길 때만 (꼬리만 짧게 있는 보합 캔들 제외)
+    if full > 0 and upper >= WICK_BODY_RATIO * body and upper >= WICK_RANGE_RATIO * full and upper > lower:
+        add("upper_wick", "D-1 캔들", "긴 윗꼬리", "down",
+            "공시 전날 장중에 올랐다가 밀려 긴 윗꼬리를 남겼습니다. 위에서 파는 힘이 있었다고 봅니다.")
+    return out
+
+
+def _exit_pct(entry: float, close: float) -> float:
+    return round((close / entry - 1) * 100, 1)
+
+
+def checkpoints(entry: float, closes_before: list[float], d0_close: float, closes_after: list[float]) -> list[dict]:
+    """공시 뒤(D+1~D+20) 대응 지점. 모두 종가 기준이며, 그날 종가에 나갔다면 수익률을 함께 계산합니다.
+    closes_before의 마지막이 D-1, closes_after[0]이 D+1입니다."""
+    out: list[dict] = []
+    final = _exit_pct(entry, closes_after[-1])
+
+    def add(code: str, name: str, day: Optional[int], label: str) -> None:
+        pct = _exit_pct(entry, closes_after[day - 1]) if day else None
+        out.append({"code": code, "name": name, "day": day, "exit_return_pct": pct, "label": label})
+
+    # 20일선: D-1에 위였으면 처음 아래로, 아래였으면 처음 위로 넘어간 날. 평균은 그날까지의 20일로 매일 다시 계산
+    series = closes_before + [d0_close]
+    was_above = closes_before[-1] >= sum(closes_before[-MA_DAYS:]) / MA_DAYS
+    cross = None
+    for n, close in enumerate(closes_after, start=1):
+        series.append(close)
+        above = close >= sum(series[-MA_DAYS:]) / MA_DAYS
+        if above != was_above:
+            cross = n
+            break
+    name = "20일선 이탈" if was_above else "20일선 회복"
+    if cross:
+        pct = _exit_pct(entry, closes_after[cross - 1])
+        where = "아래로 내려갔습니다" if was_above else "위로 올라섰습니다"
+        add("ma20_cross", name, cross, f"D+{cross} 종가가 20일 평균 {where}. 그날 종가 기준 수익률은 {pct:+.1f}%였습니다.")
+    else:
+        where = "아래로 내려가지" if was_above else "위로 올라서지"
+        add("ma20_cross", name, None, f"20거래일 안에 20일 평균 {where} 않았습니다.")
+
+    stop = next((n for n, c in enumerate(closes_after, start=1) if _exit_pct(entry, c) <= STOP_LOSS_PCT), None)
+    if stop:
+        pct = _exit_pct(entry, closes_after[stop - 1])
+        add("stop_loss", f"손실 제한 {STOP_LOSS_PCT:.0f}%", stop,
+            f"D+{stop} 종가가 진입가 대비 {pct:+.1f}%로 손실 제한선에 닿았습니다. 끝까지 들고 있었다면 {final:+.1f}%였습니다.")
+    else:
+        add("stop_loss", f"손실 제한 {STOP_LOSS_PCT:.0f}%", None, f"20거래일 안에 진입가 대비 {STOP_LOSS_PCT:.0f}%에 닿지 않았습니다.")
+
+    peak, trail = entry, None
+    for n, close in enumerate(closes_after, start=1):
+        peak = max(peak, close)
+        if round((close / peak - 1) * 100, 1) <= TRAIL_PCT:  # 손실 제한선과 같이 소수 첫째 자리로 비교 (계산 오차 방지)
+            trail = n
+            break
+    if trail:
+        pct = _exit_pct(entry, closes_after[trail - 1])
+        add("trailing", f"고점 대비 {TRAIL_PCT:.0f}%", trail,
+            f"D+{trail} 종가가 그때까지 최고 가격보다 {abs(TRAIL_PCT):.0f}% 넘게 내려갔습니다. 그날 나갔다면 {pct:+.1f}%, "
+            f"끝까지 들고 있었다면 {final:+.1f}%였습니다.")
+    else:
+        add("trailing", f"고점 대비 {TRAIL_PCT:.0f}%", None, f"20거래일 안에 최고 가격 대비 {abs(TRAIL_PCT):.0f}% 넘게 내려간 날이 없었습니다.")
+    return out
+
+
+
+# ---------- 공시 핵심 숫자 (6차, 설계서 §13) ----------
+# 원문 글은 화면에 보내지 않고, 정해진 항목의 숫자만 뽑습니다 (원문에 회사명·주소·거래 상대방이 있어서).
+# 문제 화면에는 비율·방향만(value), 원 단위 금액(amount)은 답한 뒤에만 보여 줍니다 (금액이 회사 규모를 드러내 힌트가 됨).
+UNIT_WON = {"원": 1, "천원": 1_000, "백만원": 1_000_000, "억원": 100_000_000}
+EARNING_METRICS = (("매출액", "매출액"), ("영업수익", "매출액"), ("영업이익", "영업이익"), ("당기순이익", "당기순이익"))
+CHECK_TOLERANCE_PCT = 1.0  # 원문 증감률과 코드 계산이 이보다 많이 다르면 뽑기 오류로 보고 버림
+FUND_KEYS = {
+    "fdpp_fclt": "시설", "fdpp_bsninh": "영업양수", "fdpp_op": "운영", "fdpp_dtrp": "채무상환",
+    "fdpp_ocsa": "타법인 증권 취득", "fdpp_etc": "기타",
+}
+_AMOUNT = re.compile(r"^-?[\d,]+$")  # 쉼표 숫자만 (증감 '+1,531', '(2.4%)', '4.84' 같은 칸과 구별)
+_PCT = re.compile(r"^\(?([+-]?[\d,]*\.?\d+)%?\)?$")
+_STATUS = ("흑자전환", "적자전환", "적자지속", "흑자지속", "적자확대", "적자축소")
+
+
+def _num(raw: Optional[str]) -> Optional[float]:
+    if raw is None:
+        return None
+    cleaned = raw.replace(",", "").strip()
+    try:
+        return float(cleaned)
+    except ValueError:
+        return None
+
+
+def _change(now: float, before: float) -> tuple[Optional[float], Optional[str]]:
+    """(증감률 %, 상태 글자). 비교 기간이 적자(0 이하)면 %는 의미가 없어 상태만 씁니다."""
+    if before <= 0:
+        if now > 0:
+            return None, "흑자전환"
+        return None, "적자지속"
+    if now <= 0:
+        return None, "적자전환"
+    return round((now / before - 1) * 100, 1), None
+
+
+def _row_amounts(tokens: list[str]) -> Optional[tuple[float, Optional[float], Optional[float], Optional[str]]]:
+    """'당해실적' 행의 칸들 → (당기, 전기, 전년 동기, 원문 전년 대비 칸). 증감 칸 모양이 회사마다 달라
+    (4.84 / -5.5% / +1,531 (+2.4%) / 적자전환) 금액 칸만 골라냅니다. 표준 5칸이면 위치로 바로 읽습니다."""
+    if not tokens or not _AMOUNT.match(tokens[0]):
+        return None
+    now = _num(tokens[0])
+    prev = _num(tokens[1]) if len(tokens) > 1 and _AMOUNT.match(tokens[1]) else None
+    rest = tokens[2:]
+    if len(rest) == 3:  # 표준 양식: 전기 증감 · 전년 동기 · 전년 증감
+        year_ago = _num(rest[1]) if _AMOUNT.match(rest[1]) else None
+        return now, prev, year_ago, rest[2]
+    # 그 밖의 양식: '증감액 (증감률)'처럼 칸이 나뉜 경우. 괄호·%·부호(+)·소수·상태 글자가 아닌 금액 칸이 하나뿐이어야 함
+    candidates = [
+        i for i, t in enumerate(rest)
+        if _AMOUNT.match(t) and not t.startswith("+") and not (i + 1 < len(rest) and rest[i + 1].startswith("("))
+    ]
+    if len(candidates) != 1:
+        return None
+    i = candidates[0]
+    tail = " ".join(rest[i + 1 :])
+    return now, prev, _num(rest[i]), tail or None
+
+
+def _reported_pct(cell: Optional[str]) -> Optional[float]:
+    """원문 증감률 칸에서 % 숫자를 읽습니다 (대조용). '+2,960 (+4.7%)'처럼 금액이 앞에 붙은 것도 괄호 안을 읽습니다."""
+    if not cell:
+        return None
+    inside = re.search(r"\(([+-]?[\d.]+)%?\)", cell)  # '(+4.7%)'와 '(+3.6)' 둘 다 (괄호 안 %가 없는 양식도 있음)
+    if inside:
+        return float(inside.group(1))
+    m = _PCT.match(cell.split()[0])
+    return _num(m.group(1)) if m else None
+
+
+def parse_earnings(text: str) -> Optional[dict]:
+    """잠정 실적 원문 → {"basis", "metrics": {이름: {"now", "prev", "year_ago"}}} (원 단위).
+    매출액(금융사는 영업수익)과 영업이익을 모두 뽑아야 성공입니다."""
+    unit = re.search(r"단위\s*:\s*(백만원|천원|억원|원)", text)
+    if not unit:
+        return None
+    scale = UNIT_WON[unit.group(1)]
+    metrics: dict[str, dict] = {}
+    for word, name in EARNING_METRICS:
+        if name in metrics:
+            continue
+        m = re.search(word + r"\s*당해실적\s+(.*?)\s+누계실적", text)
+        if not m:
+            continue
+        row = _row_amounts(m.group(1).split())
+        if row is None:
+            continue
+        now, prev, year_ago, reported = row
+        if year_ago is None:
+            continue
+        pct, _ = _change(now, year_ago)
+        claimed = _reported_pct(reported)
+        if pct is not None and claimed is not None and abs(pct - claimed) > CHECK_TOLERANCE_PCT:
+            continue  # 칸을 잘못 읽었을 가능성 → 이 항목은 버림
+        metrics[name] = {
+            "now": now * scale,
+            "prev": prev * scale if prev is not None else None,
+            "year_ago": year_ago * scale,
+        }
+    if "매출액" not in metrics or "영업이익" not in metrics:
+        return None
+    basis = "연결" if "연결" in text[:400] else "별도"
+    return {"basis": basis, "metrics": metrics}
+
+
+def _change_text(now: float, before: Optional[float], label: str) -> Optional[str]:
+    if before is None:
+        return None
+    pct, status = _change(now, before)
+    return f"{label} {status}" if status else f"{label} {pct:+.1f}%"
+
+
+def earnings_figures(parsed: dict) -> list[dict]:
+    out = []
+    for name in ("매출액", "영업이익", "당기순이익"):
+        m = parsed["metrics"].get(name)
+        if not m:
+            continue
+        parts = [_change_text(m["now"], m["year_ago"], "전년 동기 대비"), _change_text(m["now"], m["prev"], "직전 분기 대비")]
+        out.append({
+            "name": name,
+            "value": " · ".join(p for p in parts if p),
+            "basis": f"이번 분기, {parsed['basis']}",
+            "amount": f"이번 분기 {format_krw(m['now'])} / 전년 동기 {format_krw(m['year_ago'])}",
+        })
+    sales, op = parsed["metrics"]["매출액"], parsed["metrics"]["영업이익"]
+    if sales["now"] > 0 and sales["year_ago"] > 0:
+        out.append({
+            "name": "영업이익률",
+            "value": f"{op['now'] / sales['now'] * 100:.1f}% (전년 동기 {op['year_ago'] / sales['year_ago'] * 100:.1f}%)",
+            "basis": "영업이익 ÷ 매출액",
+            "amount": "",
+        })
+    return out
+
+
+def parse_supply(text: str) -> Optional[dict]:
+    """공급계약 원문 → {"ratio", "amount", "sales", "months", "conditional"}. 매출 대비 %가 없으면(금액 유보) None."""
+    amount = _num((re.search(r"계약금액\s*총액\s*\(원\)\s*([\d,]+)", text) or [None, None])[1])
+    sales = _num((re.search(r"최근\s*매출액\s*\(원\)\s*([\d,]+)", text) or [None, None])[1])
+    ratio = _num((re.search(r"매출액\s*대비\s*\(%\)\s*([\d.]+)", text) or [None, None])[1])
+    if ratio is None and amount and sales:
+        ratio = round(amount / sales * 100, 2)
+    if ratio is None:
+        return None
+    period = re.search(r"시작일\s*(\d{4})-(\d{2})-(\d{2})\s*종료일\s*(\d{4})-(\d{2})-(\d{2})", text)
+    months = None
+    if period:
+        y1, m1, d1, y2, m2, d2 = (int(x) for x in period.groups())
+        months = max(1, round(((date(y2, m2, d2) - date(y1, m1, d1)).days + 1) / 30.44))
+    conditional = re.search(r"조건부\s*계약여부\s*(해당|미해당)", text)
+    return {
+        "ratio": ratio, "amount": amount, "sales": sales, "months": months,
+        "conditional": bool(conditional and conditional.group(1) == "해당"),
+    }
+
+
+def supply_figures(parsed: dict) -> list[dict]:
+    amount = (
+        f"계약금액 {format_krw(parsed['amount'])} / 최근 매출액 {format_krw(parsed['sales'])}"
+        if parsed["amount"] and parsed["sales"] else ""
+    )
+    out = [{
+        "name": "계약 규모",
+        "value": f"최근 매출액 대비 {parsed['ratio']:.1f}%",
+        "basis": "조건부 계약 포함" if parsed["conditional"] else "확정 계약",
+        "amount": amount,
+    }]
+    if parsed["months"]:
+        # 시작·종료 날짜는 공시 시점을 드러내므로 기간(개월)만 보여 줍니다 (원칙 4)
+        out.append({"name": "계약 기간", "value": f"{parsed['months']}개월", "basis": "시작일~종료일", "amount": ""})
+    return out
+
+
+def _funds(row: dict) -> Optional[str]:
+    """자금 목적별 금액 → '채무상환 80% · 운영 20%' (큰 순서)."""
+    amounts = {label: _num(row.get(key)) or 0 for key, label in FUND_KEYS.items()}
+    total = sum(amounts.values())
+    if total <= 0:
+        return None
+    parts = sorted(((v / total * 100, k) for k, v in amounts.items() if v > 0), reverse=True)
+    return " · ".join(f"{k} {pct:.0f}%" for pct, k in parts)
+
+
+def _mark_corrected(row: dict, figures: list[dict]) -> list[dict]:
+    """정정 공시 최종본으로 채운 값이면 첫 줄 기준에 표시합니다 (원래 공시 숫자와 다를 수 있어서)."""
+    if row.get("_corrected") and figures:
+        figures[0]["basis"] = (figures[0]["basis"] + " · " if figures[0]["basis"] else "") + "정정 공시 반영 값"
+    return figures
+
+
+def cb_figures(row: dict, d1_close: float, market_cap: float) -> Optional[list[dict]]:
+    """전환사채 주요사항 API 응답 → 숫자. 전환 시 주식 비율이 없으면 None (핵심 숫자가 없음)."""
+    ratio = _num(row.get("cvisstk_tisstk_vs"))
+    if ratio is None:
+        return None
+    total = _num(row.get("bd_fta"))
+    out = [{
+        "name": "전환 시 늘어나는 주식",
+        "value": f"발행주식의 {ratio:.1f}%",
+        "basis": "모두 주식으로 바뀔 때",
+        "amount": f"발행 총액 {format_krw(total)}" if total else "",
+    }]
+    if total and market_cap > 0:
+        out.append({"name": "발행 규모", "value": f"시가총액의 {total / market_cap * 100:.1f}%", "basis": "공시 전날 시가총액", "amount": ""})
+    price = _num(row.get("cv_prc"))
+    if price and d1_close > 0:
+        out.append({"name": "전환가액", "value": f"공시 전날 종가 대비 {(price / d1_close - 1) * 100:+.1f}%", "basis": "1주를 바꿔 주는 가격", "amount": ""})
+    funds = _funds(row)
+    if funds:
+        out.append({"name": "자금 목적", "value": funds, "basis": "조달 금액 비중", "amount": ""})
+    method = (row.get("bdis_mthn") or "").strip()
+    rates = f"표면 {row.get('bd_intr_ex', '-')}% / 만기 {row.get('bd_intr_sf', '-')}%"
+    out.append({"name": "발행 방식·이율", "value": f"{method or '-'} · {rates}", "basis": "", "amount": ""})
+    return _mark_corrected(row, out)
+
+
+def rights_figures(row: dict) -> Optional[list[dict]]:
+    """유상증자 주요사항 API 응답 → 숫자. 신주 수·기존 주식 수를 못 읽으면 None."""
+    new = (_num(row.get("nstk_ostk_cnt")) or 0) + (_num(row.get("nstk_estk_cnt")) or 0)
+    old = (_num(row.get("bfic_tisstk_ostk")) or 0) + (_num(row.get("bfic_tisstk_estk")) or 0)
+    if new <= 0 or old <= 0:
+        return None
+    out = [{
+        "name": "새로 발행하는 주식",
+        "value": f"기존 발행주식의 {new / old * 100:.1f}%",
+        "basis": "주식 수 기준 (희석률)",
+        "amount": f"신주 {new:,.0f}주",
+    }]
+    method = (row.get("ic_mthn") or "").strip()
+    if method:
+        out.append({"name": "증자 방식", "value": method, "basis": "누구에게 새 주식을 파는지", "amount": ""})
+    funds = _funds(row)
+    if funds:
+        out.append({"name": "자금 목적", "value": funds, "basis": "조달 금액 비중", "amount": ""})
+    return _mark_corrected(row, out)
