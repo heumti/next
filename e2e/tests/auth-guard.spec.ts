@@ -11,11 +11,11 @@ test.describe('Auth Guard & Registration (TC-01, TC-02)', () => {
     resetTestDb();
   });
 
-  test('TC-01: unauthenticated access to /, /admin, /apps/app-01 is blocked and redirected to /login', async ({
+  test('TC-01: unauthenticated access to /, /admin, /apps/fx-01 is blocked and redirected to /login', async ({
     page,
     request,
   }) => {
-    for (const route of ['/', '/admin', '/apps/app-01']) {
+    for (const route of ['/', '/admin', '/apps/fx-01']) {
       await page.goto(route);
       await expect(page).toHaveURL(/\/login$/);
       await expect(page.getByTestId('all-services-section')).toHaveCount(0);

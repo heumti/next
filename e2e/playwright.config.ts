@@ -1,6 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 import path from 'node:path';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 
 // Ensure local E2E health checks and browser requests bypass any host HTTP proxy
 delete process.env.http_proxy;
@@ -9,6 +10,12 @@ delete process.env.HTTP_PROXY;
 delete process.env.HTTPS_PROXY;
 process.env.NO_PROXY = 'localhost,127.0.0.1';
 process.env.no_proxy = 'localhost,127.0.0.1';
+
+// E2E 전용 시크릿: backend/.env 실값 없이도 검증이 가능하도록 실행마다 생성합니다.
+// (메인 프로세스에서 한 번 만들고 워커는 환경변수로 상속받습니다.)
+process.env.E2E_ADMIN_USERNAME ??= 'admin';
+process.env.E2E_ADMIN_PASSWORD ??= `E2e!${crypto.randomBytes(12).toString('hex')}`;
+process.env.E2E_JWT_SECRET_KEY ??= crypto.randomBytes(32).toString('hex');
 
 const testDbPath = path.resolve(__dirname, '../backend/test_app.db');
 for (const suffix of ['', '-journal', '-wal', '-shm']) {
@@ -51,6 +58,11 @@ export default defineConfig({
         ...process.env,
         DATABASE_URL: 'sqlite:///./test_app.db',
         OPENAI_MOCK_MODE: 'true',
+        OPENAI_API_KEY: 'sk-e2e-mock-key',
+        JWT_SECRET_KEY: process.env.E2E_JWT_SECRET_KEY!,
+        ADMIN_USERNAME: process.env.E2E_ADMIN_USERNAME!,
+        ADMIN_PASSWORD: process.env.E2E_ADMIN_PASSWORD!,
+        ENABLE_TEST_FIXTURE_SERVICES: 'true',
       },
     },
     {

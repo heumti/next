@@ -941,6 +941,14 @@ flowchart TB
    - Web E2E 단독: `npx playwright test e2e/tests/apps/{slug}.spec.ts`
 3. **[2단계: 타 서비스 무영향(Non-Regression) 전체 검증]** 포털 코어 및 기존 모든 서비스 스펙(`npx playwright test`)을 실행하여 기존 서비스와 추천·트래킹·인증에 영향이 0건임을 최종 확인
 
+### 7.6 하네스 확정 사항 (2026-12-03 추가)
+§7.3~§7.5의 선택지 중 아래로 확정했습니다. 생성·검증 명령은 README §7을 참고하세요.
+- **슬롯 재활용**: 서비스 메타데이터는 `seed.py`가 아니라 서비스 패키지의 `MODULE = ServiceModule(slot=..., slug=..., ...)`에 둡니다. `seed.py`는 placeholder 위에 등록 모듈을 덮어쓴 카탈로그로 `ai_services`를 동기화합니다. slot 1~8은 같은 번호의 `app-0N` 행을 그대로 전환(같은 `id` 유지, 기존 이용 통계 유지)하고, 9 이상은 새 행을 추가합니다. 등록은 `ai_modules/registry.py` 1줄 + `ai_apps/registry.js` 1줄입니다.
+- **핸들러 계약 변경**: `handler(payload, user_id)` → `handler(req, ctx: ServiceContext)`. `ctx`는 `db`, `user`, `settings`, `openai`, `slug`를 제공하고, `request_model`이 있으면 라우터가 검증 후 넘깁니다(실패 시 422). 서비스 예외는 502 + DB 롤백으로 격리합니다.
+- **코어 회귀 테스트 분리**: 코어 pytest/E2E는 테스트 전용 fixture 서비스(`fx-01`~`fx-08`, `ENABLE_TEST_FIXTURE_SERVICES=true`)를 사용해 슬롯 전환과 무관하게 유지됩니다. E2E는 실행마다 테스트용 Admin 비밀번호·JWT 키·Mock OpenAI 키를 주입하므로 `backend/.env` 실값 없이 검증할 수 있습니다.
+- **기계적 격리 검사**: `backend/tests/test_boundaries.py`(서비스 간 import, 코어→서비스 import, 테이블 접두사, 프론트 참조, E2E 모킹 범위, 단독 테스트 존재)로 §7.2를 검증합니다.
+- **SSE·파일 업로드·비채팅 OpenAI API**는 아직 미지원입니다. 첫 수요가 생기는 서비스에서 `core/<주제>` 브랜치로 확장합니다.
+
 ---
 
 ## 8. Playwright 기반 Web E2E 검증 설계

@@ -3,6 +3,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.core.config import Settings
+from app.db.seed import build_service_catalog
 from app.db.database import SessionLocal
 from app.models.usage import ServiceUsageLog, UserServiceStat
 
@@ -182,13 +183,13 @@ def test_usage_tracking_and_recommendations(client):
     dash = client.get("/api/services/dashboard", headers=_auth_header(token_a)).json()
     assert len(dash["personal_top3"]) == 3
     assert len(dash["global_top3"]) == 3
-    assert len(dash["all_services"]) == 8
+    assert len(dash["all_services"]) == len(build_service_catalog(include_fixtures=True))
     assert all(item["is_fallback"] for item in dash["personal_top3"])
 
     svcs = {s["slug"]: s["id"] for s in dash["all_services"]}
 
-    # User A uses app-05, app-06, app-07 heavily
-    for slug in ["app-05", "app-05", "app-06", "app-07"]:
+    # User A uses fx-05, fx-06, fx-07 heavily
+    for slug in ["fx-05", "fx-05", "fx-06", "fx-07"]:
         res = client.post(
             "/api/usage/start",
             headers=_auth_header(token_a),
@@ -212,16 +213,16 @@ def test_usage_tracking_and_recommendations(client):
         assert end_res.json()["duration_seconds"] >= 30
         assert end_res.json()["status"] == "CLOSED"
 
-    # User B only uses app-02
+    # User B only uses fx-02
     res_b = client.post(
         "/api/usage/start",
         headers=_auth_header(token_b),
-        json={"service_id": svcs["app-02"]},
+        json={"service_id": svcs["fx-02"]},
     )
     sid_b = res_b.json()["session_id"]
     client.post("/api/usage/end", headers=_auth_header(token_b), json={"session_id": sid_b})
 
     dash_b = client.get("/api/services/dashboard", headers=_auth_header(token_b)).json()
-    assert dash_b["personal_top3"][0]["slug"] == "app-02"
+    assert dash_b["personal_top3"][0]["slug"] == "fx-02"
     assert dash_b["personal_top3"][0]["is_fallback"] is False
-    assert dash_b["global_top3"][0]["slug"] == "app-05"
+    assert dash_b["global_top3"][0]["slug"] == "fx-05"

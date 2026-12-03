@@ -13,6 +13,7 @@ os.environ["ADMIN_USERNAME"] = "admin"
 os.environ["ADMIN_NAME"] = "테스트관리자"
 os.environ["ADMIN_EMAIL"] = "admin@test.local"
 os.environ["ADMIN_PASSWORD"] = "PytestAdmin!123"
+os.environ["ENABLE_TEST_FIXTURE_SERVICES"] = "true"
 
 from app.core.config import get_settings  # noqa: E402
 from app.db.database import Base, SessionLocal, engine  # noqa: E402

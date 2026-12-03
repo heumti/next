@@ -55,12 +55,12 @@ test.describe('Recommendations & Layout (TC-05)', () => {
       await expect(pageA.getByTestId(`global-rec-item-${i}`)).toBeVisible();
     }
 
-    // User A clicks and stays in app-05 (x2), app-06, app-07
+    // User A clicks and stays in fx-05 (x2), fx-06, fx-07
     for (const [slug, waitMs] of [
-      ['app-05', 1500],
-      ['app-05', 1500],
-      ['app-06', 1200],
-      ['app-07', 1000],
+      ['fx-05', 1500],
+      ['fx-05', 1500],
+      ['fx-06', 1200],
+      ['fx-07', 1000],
     ] as const) {
       await pageA.getByTestId(`service-icon-${slug}`).click();
       await expect(pageA).toHaveURL(new RegExp(`/apps/${slug}`));
@@ -69,26 +69,26 @@ test.describe('Recommendations & Layout (TC-05)', () => {
       await expect(pageA).toHaveURL('/');
     }
 
-    // User B in separate context clicks app-02 exclusively
+    // User B in separate context clicks fx-02 exclusively
     const ctxB = await browser.newContext();
     const pageB = await ctxB.newPage();
     await loginViaUI(pageB, { username: userB.username, password: userB.password });
 
-    await pageB.getByTestId('service-icon-app-02').click();
-    await expect(pageB).toHaveURL(/\/apps\/app-02/);
+    await pageB.getByTestId('service-icon-fx-02').click();
+    await expect(pageB).toHaveURL(/\/apps\/fx-02/);
     await pageB.waitForTimeout(1500);
     await pageB.getByTestId('back-to-dashboard-btn').click();
     await expect(pageB).toHaveURL('/');
 
-    // User B personal top 1 should be app-02
+    // User B personal top 1 should be fx-02
     await expect(pageB.getByTestId('personal-rec-item-0')).toHaveAttribute(
       'data-slug',
-      'app-02'
+      'fx-02'
     );
-    // Global top 3 should reflect combined usage (app-05 as #1)
+    // Global top 3 should reflect combined usage (fx-05 as #1)
     await expect(pageB.getByTestId('global-rec-item-0')).toHaveAttribute(
       'data-slug',
-      'app-05'
+      'fx-05'
     );
 
     await ctxA.close();

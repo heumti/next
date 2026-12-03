@@ -18,18 +18,18 @@ def test_ai_app_exception_isolation(client):
     ).json()["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
 
-    async def failing_handler(payload, user_id):
+    async def failing_handler(payload, ctx):
         raise RuntimeError("Simulated service failure")
 
-    SERVICE_HANDLERS["app-01"] = failing_handler
+    SERVICE_HANDLERS["fx-01"] = failing_handler
     try:
         # Failing app returns 502 with isolated error
-        r1 = client.post("/api/ai-apps/app-01/run", headers=headers, json={"prompt": "hi"})
+        r1 = client.post("/api/ai-apps/fx-01/run", headers=headers, json={"prompt": "hi"})
         assert r1.status_code == 502
 
-        # Other service app-02 remains 100% healthy
-        r2 = client.post("/api/ai-apps/app-02/run", headers=headers, json={"prompt": "hi"})
+        # Other service fx-02 remains 100% healthy
+        r2 = client.post("/api/ai-apps/fx-02/run", headers=headers, json={"prompt": "hi"})
         assert r2.status_code == 200
         assert r2.json()["status"] == "placeholder"
     finally:
-        SERVICE_HANDLERS.pop("app-01", None)
+        SERVICE_HANDLERS.pop("fx-01", None)

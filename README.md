@@ -186,15 +186,11 @@ npx playwright test tests/apps/app-01.spec.ts
 
 ## 7. 신규 AI 서비스 추가 방법 (격리 개발 가이드)
 
-새로운 AI 서비스(`{slug}`)를 추가할 때 기존 포털 코어나 다른 AI 서비스 코드는 수정하지 않습니다.
+새로운 AI 서비스(`{slug}`)를 추가할 때 기존 포털 코어나 다른 AI 서비스 코드는 수정하지 않습니다. 설계 배경은 [DESIGN.md](./DESIGN.md) §7을 참고하세요.
 
-1. **DB 등록**: `backend/app/db/seed.py` (또는 `ai_services` 테이블)에 신규 서비스 메타데이터 등록 (`app_{slug}_*` 전용 테이블 필요 시 별도 모델 추가).
-2. **Backend 구현**:
-   - `backend/app/ai_modules/{slug}/` 폴더에 해당 서비스의 스키마·프롬프트·핸들러 작성 (`app/core/openai_client.py` 사용).
-   - `backend/app/ai_modules/registry.py`의 `SERVICE_HANDLERS["{slug}"]`에 1줄 등록.
-   - `backend/tests/apps/test_{slug}.py` 단독 테스트 작성.
-3. **Frontend 구현**:
-   - `frontend/src/ai_apps/{AppName}/index.jsx` 작성.
-   - `frontend/src/ai_apps/registry.js`의 `APP_REGISTRY`에 `lazy(() => import('./{AppName}'))` 1줄 등록.
-4. **E2E 검증**:
-   - `e2e/tests/apps/{slug}.spec.ts` 단독 스펙 실행 후 전체 `npx playwright test`로 타 서비스 무영향 확인.
+1. **브랜치**: `git checkout -b service/{slug}`
+2. **스캐폴드**: `backend\.venv\Scripts\python.exe scripts\new_service.py {slug} --slot N --name "..." --description "..." --icon X --color Y`
+   - `--slot` 1~8은 같은 번호의 placeholder(`app-0N`)를 이 서비스로 전환하고, 9 이상은 새 슬롯을 추가합니다.
+   - 설계서(`docs/services/{slug}.md`), 백엔드 패키지(`backend/app/ai_modules/{pkg}/`), 프론트 UI(`frontend/src/ai_apps/{AppName}/`), 단독 테스트 2종을 만들고 두 레지스트리에 1줄씩 등록합니다.
+3. **설계 → 구현**: 설계서를 채운 뒤 소유 경로 안에서만 구현합니다. 핸들러는 `async def run(req, ctx: ServiceContext)` 형태이며, 전용 테이블은 `app_{pkg}_*` 접두사를 씁니다.
+4. **검증**: `backend\.venv\Scripts\python.exe scripts\verify.py --service {slug}` (1단계 단독 → 2단계 전체 회귀). `backend/.env` 실값 없이 동작합니다.

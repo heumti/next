@@ -24,7 +24,7 @@ test.describe('All AI Apps Routing (TC-06)', () => {
     await loginViaUI(page, { username: user.username, password: user.password });
 
     await expect(page.getByTestId('all-services-section')).toBeVisible();
-    await expect(page.getByTestId('service-icon-app-01')).toBeVisible();
+    await expect(page.getByTestId('service-icon-fx-01')).toBeVisible();
 
     const allIcons = page.locator('[data-testid^="service-icon-"]');
     const count = await allIcons.count();

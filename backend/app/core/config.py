@@ -45,6 +45,10 @@ class Settings(BaseSettings):
     # CORS
     CORS_ORIGINS: str = "http://localhost:5173"
 
+    # 테스트 전용: 코어 회귀 테스트가 쓰는 fixture 서비스(fx-01~fx-08) 시딩 여부.
+    # pytest(conftest)와 Playwright(webServer env)에서만 true로 켭니다.
+    ENABLE_TEST_FIXTURE_SERVICES: bool = False
+
     @field_validator("OPENAI_API_KEY", "JWT_SECRET_KEY", "ADMIN_PASSWORD")
     @classmethod
     def validate_required_secret(cls, v: str, info) -> str:

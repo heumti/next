@@ -31,17 +31,17 @@ test.describe('Usage Tracking (TC-04)', () => {
       password: user.password,
     });
 
-    // Click app-03 and wait for /api/usage/start
+    // Click fx-03 and wait for /api/usage/start
     const [startRes] = await Promise.all([
       page.waitForResponse(
         (res) =>
           res.url().includes('/api/usage/start') &&
           res.request().method() === 'POST'
       ),
-      page.getByTestId('service-icon-app-03').click(),
+      page.getByTestId('service-icon-fx-03').click(),
     ]);
     expect(startRes.status()).toBe(200);
-    await expect(page).toHaveURL(/\/apps\/app-03/);
+    await expect(page).toHaveURL(/\/apps\/fx-03/);
     await expect(page.getByTestId('connection-timer')).toBeVisible();
 
     // Wait > 3 seconds so elapsed duration >= 3s
@@ -66,10 +66,10 @@ test.describe('Usage Tracking (TC-04)', () => {
       headers: { Authorization: `Bearer ${token}` },
     });
     const dash = await dashRes.json();
-    const app03Personal = dash.personal_top3.find((s: any) => s.slug === 'app-03');
-    expect(app03Personal).toBeTruthy();
-    expect(app03Personal.my_clicks).toBe(1);
-    expect(app03Personal.my_duration_seconds).toBeGreaterThanOrEqual(3);
+    const fx03Personal = dash.personal_top3.find((s: any) => s.slug === 'fx-03');
+    expect(fx03Personal).toBeTruthy();
+    expect(fx03Personal.my_clicks).toBe(1);
+    expect(fx03Personal.my_duration_seconds).toBeGreaterThanOrEqual(3);
 
     // Test tab force close (keepalive)
     await Promise.all([
@@ -78,7 +78,7 @@ test.describe('Usage Tracking (TC-04)', () => {
           res.url().includes('/api/usage/start') &&
           res.request().method() === 'POST'
       ),
-      page.getByTestId('service-icon-app-03').click(),
+      page.getByTestId('service-icon-fx-03').click(),
     ]);
     await page.waitForTimeout(2200);
 
@@ -98,7 +98,7 @@ test.describe('Usage Tracking (TC-04)', () => {
         );
         const dashAfter = await dashResAfterClose.json();
         const app03After = dashAfter.personal_top3.find(
-          (s: any) => s.slug === 'app-03'
+          (s: any) => s.slug === 'fx-03'
         );
         return {
           clicks: app03After?.my_clicks ?? 0,
@@ -118,7 +118,7 @@ test.describe('Usage Tracking (TC-04)', () => {
     );
     const dashAfter = await dashResAfterClose.json();
     const app03After = dashAfter.personal_top3.find(
-      (s: any) => s.slug === 'app-03'
+      (s: any) => s.slug === 'fx-03'
     );
     expect(app03After.my_clicks).toBe(2);
     expect(app03After.my_duration_seconds).toBeGreaterThanOrEqual(5);

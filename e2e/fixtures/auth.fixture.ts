@@ -23,6 +23,13 @@ export function readBackendEnv(): Record<string, string> {
 }
 
 export function getAdminCredentials() {
+  // playwright.config.ts가 실행마다 생성해 백엔드에 주입한 값을 우선 사용합니다.
+  if (process.env.E2E_ADMIN_PASSWORD) {
+    return {
+      username: process.env.E2E_ADMIN_USERNAME || 'admin',
+      password: process.env.E2E_ADMIN_PASSWORD,
+    };
+  }
   const env = readBackendEnv();
   return {
     username: env.ADMIN_USERNAME || 'admin',
@@ -36,25 +43,21 @@ export function resetTestDb() {
   const dbPath = path.join(backendDir, 'test_app.db');
   if (!fs.existsSync(dbPath)) return;
 
-  execFileSync(
-    pythonExe,
-    [
-      '-c',
-      [
-        'import sqlite3, sys',
-        'conn = sqlite3.connect(sys.argv[1])',
-        'conn.execute("PRAGMA foreign_keys=ON")',
-        'conn.execute("DELETE FROM service_usage_logs")',
-        'conn.execute("DELETE FROM user_service_stats")',
-        'conn.execute("DELETE FROM blocked_emails")',
-        'conn.execute("DELETE FROM users WHERE role != \'ADMIN\'")',
-        'conn.commit()',
-        'conn.close()',
-      ].join('; '),
-      dbPath,
-    ],
-    { cwd: backendDir }
-  );
+  // 서비스 전용 테이블(app_{pkg}_*)도 함께 비웁니다.
+  const script = `
+import sqlite3, sys
+conn = sqlite3.connect(sys.argv[1])
+conn.execute("PRAGMA foreign_keys=ON")
+for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'app!_%' ESCAPE '!'").fetchall():
+    conn.execute(f'DELETE FROM "{name}"')
+conn.execute("DELETE FROM service_usage_logs")
+conn.execute("DELETE FROM user_service_stats")
+conn.execute("DELETE FROM blocked_emails")
+conn.execute("DELETE FROM users WHERE role != 'ADMIN'")
+conn.commit()
+conn.close()
+`;
+  execFileSync(pythonExe, ['-c', script, dbPath], { cwd: backendDir });
 }
 
 export async function registerUserViaApi(
