@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import json
 from typing import Any, Type
 
 from fastapi import HTTPException, status
@@ -6,17 +7,20 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy.orm import Session
 
 from app.ai_modules.story_tree.ai_engine import (
+    auto_expand_story_stages,
     expand_single_sentence_guarded,
     find_similar_sentence,
     generate_expanded_story,
     generate_modified_and_expanded_story,
     generate_modified_story,
+    generate_story_illustration,
     normalize_sentence,
     split_into_sentences,
     split_story_text,
     summarize_line,
 )
 from app.ai_modules.story_tree.db import (
+    StoryAutoExpansion,
     StoryNode,
     StoryProject,
     StoryReference,
@@ -26,6 +30,8 @@ from app.ai_modules.story_tree.db import (
 )
 from app.ai_modules.story_tree.schemas import (
     AddReferencePayload,
+    ApplyAutoExpansionPayload,
+    AutoExpandStoryPayload,
     CommitRoundPayload,
     CompileStoryPayload,
     CreateProjectPayload,
@@ -38,6 +44,7 @@ from app.ai_modules.story_tree.schemas import (
     ModifyNodePayload,
     ProjectIdPayload,
     ReExpandRoundItemPayload,
+    RegenerateStoryImagePayload,
     RequestRoundExpandPayload,
     SplitNodeToSentencesPayload,
     SplitTextPayload,
@@ -253,11 +260,47 @@ def _collect_reference_context(
     return "\n".join(parts)
 
 
+def _serialize_auto_expansion(exp: StoryAutoExpansion | None) -> dict[str, Any] | None:
+    if exp is None:
+        return None
+    try:
+        staged = json.loads(exp.staged_sentences_json or "[]")
+    except Exception:
+        staged = []
+    return {
+        "expansion_id": exp.id,
+        "location_info": exp.location_info,
+        "time_info": exp.time_info,
+        "related_info": exp.related_info,
+        "target_stages": exp.target_stages,
+        "staged_sentences": staged,
+        "removed_duplicates_count": exp.removed_duplicates_count,
+        "image_url": exp.image_url,
+        "image_prompt": exp.image_prompt,
+        "image_model": exp.image_model,
+        "image_provider": exp.image_provider,
+        "image_fallback_notice": exp.image_fallback_notice,
+        "created_at": exp.created_at.isoformat() if exp.created_at else None,
+    }
+
+
+def _get_latest_auto_expansion(
+    db: Session, project_id: int
+) -> StoryAutoExpansion | None:
+    return (
+        db.query(StoryAutoExpansion)
+        .filter(StoryAutoExpansion.project_id == project_id)
+        .order_by(StoryAutoExpansion.id.desc())
+        .first()
+    )
+
+
 def _build_project_response(db: Session, project: StoryProject) -> dict[str, Any]:
     nodes = _get_project_nodes(db, project.id)
     used_sentences = _get_used_sentences(db, project.id)
     active_items = _get_active_round_items(db, project.id)
     refs = _get_project_references(db, project.id)
+    latest_auto = _get_latest_auto_expansion(db, project.id)
     base_sents = split_into_sentences(project.source_text)
 
     seen_in_base: list[str] = []
@@ -286,6 +329,7 @@ def _build_project_response(db: Session, project: StoryProject) -> dict[str, Any
         "base_sentences": base_sentence_items,
         "round_items": [_serialize_round_item(it) for it in active_items],
         "references": [_serialize_reference(r) for r in refs],
+        "auto_expansion": _serialize_auto_expansion(latest_auto),
         "used_sentence_count": len(used_sentences),
         "nodes": [_serialize_node(n) for n in nodes],
     }
@@ -451,6 +495,9 @@ async def run_story_tree(payload: dict[str, Any], user_id: int) -> dict[str, Any
                 "add_reference",
                 "toggle_reference",
                 "delete_reference",
+                "auto_expand_story",
+                "regenerate_story_image",
+                "apply_auto_expansion_to_base",
                 "keep_node",
                 "modify_node",
                 "modify_and_expand_node",
@@ -1141,6 +1188,137 @@ async def run_story_tree(payload: dict[str, Any], user_id: int) -> dict[str, Any
                 "project_title": project.title,
                 **compiled,
             }
+
+        if action == "auto_expand_story":
+            req = _parse_payload(AutoExpandStoryPayload, payload)
+            project = _get_owned_project(db, req.project_id, user_id)
+            proj_ref_context = _collect_reference_context(db, project.id)
+
+            loc = (req.location_info or "").strip()
+            t_info = (req.time_info or "").strip()
+            rel = (req.related_info or "").strip()
+
+            stage_result = await auto_expand_story_stages(
+                source_text=project.source_text,
+                location_info=loc,
+                time_info=t_info,
+                related_info=rel,
+                project_references_context=proj_ref_context,
+                target_stages=req.target_stages,
+            )
+            staged_sentences = stage_result["staged_sentences"]
+
+            img_result: dict[str, Any] = {
+                "image_url": None,
+                "image_prompt": None,
+                "image_model": "",
+                "provider": "openai",
+                "fallback_notice": None,
+            }
+            if req.generate_image:
+                img_result = await generate_story_illustration(
+                    title=project.title,
+                    staged_sentences=staged_sentences,
+                    location_info=loc,
+                    time_info=t_info,
+                    related_info=rel or proj_ref_context,
+                )
+
+            exp_row = StoryAutoExpansion(
+                project_id=project.id,
+                location_info=loc,
+                time_info=t_info,
+                related_info=rel,
+                target_stages=req.target_stages,
+                staged_sentences_json=json.dumps(staged_sentences, ensure_ascii=False),
+                removed_duplicates_count=stage_result["removed_duplicates_count"],
+                image_url=img_result.get("image_url"),
+                image_prompt=img_result.get("image_prompt"),
+                image_model=img_result.get("image_model") or "",
+                image_provider=img_result.get("provider") or "openai",
+                image_fallback_notice=img_result.get("fallback_notice"),
+            )
+            db.add(exp_row)
+            project.updated_at = datetime.now(timezone.utc)
+            db.commit()
+            db.refresh(exp_row)
+
+            res = _build_project_response(db, project)
+            res["removed_duplicates"] = stage_result["removed_duplicates"]
+            return res
+
+        if action == "regenerate_story_image":
+            req = _parse_payload(RegenerateStoryImagePayload, payload)
+            project = _get_owned_project(db, req.project_id, user_id)
+            if req.expansion_id:
+                exp_row = (
+                    db.query(StoryAutoExpansion)
+                    .filter(
+                        StoryAutoExpansion.id == req.expansion_id,
+                        StoryAutoExpansion.project_id == project.id,
+                    )
+                    .first()
+                )
+            else:
+                exp_row = _get_latest_auto_expansion(db, project.id)
+
+            if exp_row is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="먼저 3단계 자동 확장을 실행한 뒤 그림을 다시 생성해 주세요.",
+                )
+
+            try:
+                staged_sentences = json.loads(exp_row.staged_sentences_json or "[]")
+            except Exception:
+                staged_sentences = []
+
+            img_result = await generate_story_illustration(
+                title=project.title,
+                staged_sentences=staged_sentences,
+                location_info=exp_row.location_info,
+                time_info=exp_row.time_info,
+                related_info=exp_row.related_info,
+                custom_image_prompt=req.custom_image_prompt,
+            )
+            exp_row.image_url = img_result.get("image_url")
+            exp_row.image_prompt = img_result.get("image_prompt")
+            exp_row.image_model = img_result.get("image_model") or ""
+            exp_row.image_provider = img_result.get("provider") or "openai"
+            exp_row.image_fallback_notice = img_result.get("fallback_notice")
+            project.updated_at = datetime.now(timezone.utc)
+            db.commit()
+            return _build_project_response(db, project)
+
+        if action == "apply_auto_expansion_to_base":
+            req = _parse_payload(ApplyAutoExpansionPayload, payload)
+            project = _get_owned_project(db, req.project_id, user_id)
+            exp_row = (
+                db.query(StoryAutoExpansion)
+                .filter(
+                    StoryAutoExpansion.id == req.expansion_id,
+                    StoryAutoExpansion.project_id == project.id,
+                )
+                .first()
+                if req.expansion_id
+                else _get_latest_auto_expansion(db, project.id)
+            )
+            if exp_row is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="적용할 자동 확장 결과가 없습니다.",
+                )
+            staged = json.loads(exp_row.staged_sentences_json or "[]")
+            combined = " ".join(str(s.get("text", "")).strip() for s in staged if s.get("text")).strip()
+            if not combined:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="적용할 확장 문장이 비어 있습니다.",
+                )
+            project.source_text = combined
+            project.updated_at = datetime.now(timezone.utc)
+            db.commit()
+            return _build_project_response(db, project)
 
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

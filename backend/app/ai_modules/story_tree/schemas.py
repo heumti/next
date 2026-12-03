@@ -120,3 +120,23 @@ class ToggleReferencePayload(BaseModel):
 class DeleteReferencePayload(BaseModel):
     project_id: int = Field(..., ge=1)
     reference_id: int = Field(..., ge=1)
+
+
+class AutoExpandStoryPayload(BaseModel):
+    project_id: int = Field(..., ge=1)
+    location_info: Optional[str] = Field(default="", max_length=1000)
+    time_info: Optional[str] = Field(default="", max_length=1000)
+    related_info: Optional[str] = Field(default="", max_length=5000)
+    target_stages: int = Field(default=3, ge=1, le=3)
+    generate_image: bool = True
+
+
+class RegenerateStoryImagePayload(BaseModel):
+    project_id: int = Field(..., ge=1)
+    expansion_id: Optional[int] = Field(default=None, ge=1)
+    custom_image_prompt: Optional[str] = Field(default=None, max_length=2000)
+
+
+class ApplyAutoExpansionPayload(BaseModel):
+    project_id: int = Field(..., ge=1)
+    expansion_id: Optional[int] = Field(default=None, ge=1)

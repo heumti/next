@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     OPENAI_BASE_URL: str = ""
     OPENAI_DEFAULT_MODEL: str = "gpt-4o-mini"
     OPENAI_MODELS: str = "gpt-4o-mini,gpt-4o,gpt-4.1-mini,gpt-4.1"
+    OPENAI_IMAGE_MODEL: str = "GPT-Image-2.6 Flare"
     OPENAI_MOCK_MODE: bool = False
 
     # NVIDIA NIM API configuration (optional API key read strictly from .env)
@@ -42,12 +43,14 @@ class Settings(BaseSettings):
         "nvidia/llama-3.1-nemotron-70b-instruct,"
         "qwen/qwen2.5-72b-instruct"
     )
+    NVIDIA_IMAGE_MODEL: str = "Qwen-Image"
 
     # Custom user-configured OpenAI-compatible API (API key read strictly from .env)
     CUSTOM_AI_API_KEY: str = ""
     CUSTOM_AI_BASE_URL: str = "http://localhost:11434/v1"
     CUSTOM_AI_DEFAULT_MODEL: str = "llama3.2"
     CUSTOM_AI_MODELS: str = "llama3.2,qwen2.5:14b,gemma2:9b"
+    CUSTOM_AI_IMAGE_MODEL: str = "Qwen-Image"
 
     # Database
     DATABASE_URL: str = "sqlite:///./app.db"
@@ -113,6 +116,7 @@ class Settings(BaseSettings):
                 "api_key_configured": self.is_key_configured(self.OPENAI_API_KEY),
                 "default_base_url": self.OPENAI_BASE_URL.strip() or "https://api.openai.com/v1",
                 "default_model": self.OPENAI_DEFAULT_MODEL.strip(),
+                "image_model": self.OPENAI_IMAGE_MODEL.strip() or "GPT-Image-2.6 Flare",
                 "models": self._parse_models(self.OPENAI_MODELS, self.OPENAI_DEFAULT_MODEL.strip()),
                 "allows_custom_base_url": False,
             },
@@ -124,6 +128,7 @@ class Settings(BaseSettings):
                 "api_key_configured": self.is_key_configured(self.NVIDIA_API_KEY),
                 "default_base_url": self.NVIDIA_BASE_URL.strip() or "https://integrate.api.nvidia.com/v1",
                 "default_model": self.NVIDIA_DEFAULT_MODEL.strip(),
+                "image_model": self.NVIDIA_IMAGE_MODEL.strip() or "Qwen-Image",
                 "models": self._parse_models(self.NVIDIA_MODELS, self.NVIDIA_DEFAULT_MODEL.strip()),
                 "allows_custom_base_url": False,
             },
@@ -135,6 +140,7 @@ class Settings(BaseSettings):
                 "api_key_configured": self.is_key_configured(self.CUSTOM_AI_API_KEY),
                 "default_base_url": self.CUSTOM_AI_BASE_URL.strip() or "http://localhost:11434/v1",
                 "default_model": self.CUSTOM_AI_DEFAULT_MODEL.strip(),
+                "image_model": self.CUSTOM_AI_IMAGE_MODEL.strip() or "Qwen-Image",
                 "models": self._parse_models(self.CUSTOM_AI_MODELS, self.CUSTOM_AI_DEFAULT_MODEL.strip()),
                 "allows_custom_base_url": True,
             },

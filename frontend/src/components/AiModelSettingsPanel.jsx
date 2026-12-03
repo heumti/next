@@ -249,6 +249,7 @@ export default function AiModelSettingsPanel() {
                     </p>
                     <div className="mt-2 text-[10px] font-mono text-slate-400 truncate">
                       ENV: {item.env_key_name}
+                      {item.image_model ? ` · 이미지: ${item.image_model}` : ''}
                     </div>
                   </button>
                 );

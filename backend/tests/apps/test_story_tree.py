@@ -658,3 +658,139 @@ def test_story_tree_per_sentence_note_expansion(client):
     updated = re_res.json()["result"]["round_items"][0]
     assert updated["note"] == "빨간 리본이 묶인 대형 나무 장난감 상자"
     assert "빨간 리본" in updated["expanded_text"]
+
+
+def test_story_tree_auto_3stage_dedup_and_provider_image_models(
+    client, isolated_story_tree_db
+):
+    from app.ai_modules.story_tree.ai_engine import is_near_duplicate
+
+    headers = _register_and_login(client, "auto3_writer", "auto3_writer@example.com")
+
+    # Source text intentionally includes a near-identical duplicate sentence to verify removal
+    source_text = (
+        "작은 상자가 있다.\n"
+        "작은 상자가 있다!\n"
+        "창밖에는 비가 내리고 있었다."
+    )
+    create_res = client.post(
+        "/api/ai-apps/app-01/run",
+        json={
+            "action": "create_project",
+            "title": "영도 부두의 장난감 상자",
+            "source_text": source_text,
+            "segments": [{"title": "초안", "story_text": source_text}],
+            "auto_expand": False,
+        },
+        headers=headers,
+    )
+    assert create_res.status_code == 200
+    project_id = create_res.json()["result"]["project"]["project_id"]
+
+    # 1) Default OpenAI provider (text model gpt-4o-mini -> image model MUST be GPT-Image-2.6 Flare)
+    auto_res = client.post(
+        "/api/ai-apps/app-01/run",
+        json={
+            "action": "auto_expand_story",
+            "project_id": project_id,
+            "location_info": "부산 영도 안개 낀 부두",
+            "time_info": "비가 쏟아지는 깊은 자정",
+            "related_info": "해당 상자는 장난감 상자이고 크기가 크다",
+            "target_stages": 3,
+            "generate_image": True,
+        },
+        headers=headers,
+    )
+    assert auto_res.status_code == 200
+    exp = auto_res.json()["result"]["auto_expansion"]
+    assert exp is not None
+    assert exp["target_stages"] == 3
+    assert exp["removed_duplicates_count"] >= 1
+    assert exp["image_provider"] == "openai"
+    assert exp["image_model"] == "GPT-Image-2.6 Flare"
+    assert exp["image_model"] != "gpt-4o-mini"
+    assert (exp["image_url"] or "").startswith("data:image/svg+xml;base64,")
+
+    staged = exp["staged_sentences"]
+    stages_present = {s["stage"] for s in staged}
+    assert stages_present == {0, 1, 2, 3}
+
+    # Verify location, time, and related info are woven into stages 1..3
+    full_text = " ".join(s["text"] for s in staged)
+    assert "부산 영도 안개 낀 부두" in full_text
+    assert "비가 쏟아지는 깊은 자정" in full_text
+    assert "장난감 상자" in full_text
+
+    # Verify zero near-duplicate sentences survive in staged output
+    for i in range(len(staged)):
+        for j in range(i + 1, len(staged)):
+            assert not is_near_duplicate(staged[j]["text"], [staged[i]["text"]])
+
+    # Verify physical DB separation: story_auto_expansions exists ONLY in story_tree.db
+    svc_conn = sqlite3.connect(isolated_story_tree_db)
+    try:
+        svc_tables = {
+            row[0]
+            for row in svc_conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+        assert "story_auto_expansions" in svc_tables
+    finally:
+        svc_conn.close()
+
+    core_db_path = Path(__file__).resolve().parents[1] / "pytest_test.db"
+    core_conn = sqlite3.connect(core_db_path)
+    try:
+        core_tables = {
+            row[0]
+            for row in core_conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+        assert "story_auto_expansions" not in core_tables
+    finally:
+        core_conn.close()
+
+    # 2) Switch active provider to NVIDIA -> image model MUST switch to Qwen-Image
+    nv_set = client.put(
+        "/api/ai-settings/me",
+        json={
+            "provider": "nvidia",
+            "model": "meta/llama-3.1-70b-instruct",
+            "temperature": 0.7,
+        },
+        headers=headers,
+    )
+    assert nv_set.status_code == 200
+    nv_regen = client.post(
+        "/api/ai-apps/app-01/run",
+        json={"action": "regenerate_story_image", "project_id": project_id},
+        headers=headers,
+    )
+    assert nv_regen.status_code == 200
+    nv_exp = nv_regen.json()["result"]["auto_expansion"]
+    assert nv_exp["image_provider"] == "nvidia"
+    assert nv_exp["image_model"] == "Qwen-Image"
+
+    # 3) Switch active provider to Custom -> image model MUST also use Qwen-Image
+    custom_set = client.put(
+        "/api/ai-settings/me",
+        json={
+            "provider": "custom",
+            "model": "llama3.2",
+            "custom_base_url": "http://localhost:11434/v1",
+            "temperature": 0.7,
+        },
+        headers=headers,
+    )
+    assert custom_set.status_code == 200
+    custom_regen = client.post(
+        "/api/ai-apps/app-01/run",
+        json={"action": "regenerate_story_image", "project_id": project_id},
+        headers=headers,
+    )
+    assert custom_regen.status_code == 200
+    custom_exp = custom_regen.json()["result"]["auto_expansion"]
+    assert custom_exp["image_provider"] == "custom"
+    assert custom_exp["image_model"] == "Qwen-Image"
