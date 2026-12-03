@@ -391,6 +391,11 @@ test.describe('Standalone AI Story Tree Builder Spec', () => {
       'OPENAI · GPT-Image-2.6 Flare'
     );
     await expect(page.getByTestId('auto-story-dedup-badge')).toContainText(/[1-9]\d*건 제거됨/);
+    const enPromptEl = page.getByTestId('auto-story-english-prompt');
+    await expect(enPromptEl).toBeVisible();
+    const enPromptText = await enPromptEl.locator('.font-mono').innerText();
+    expect(enPromptText.toLowerCase()).toContain('toy box');
+    expect(/[가-힣]/.test(enPromptText)).toBe(false);
 
     const imgBox = await imgEl.boundingBox();
     const textBox = await page.getByTestId('auto-story-colored-text').boundingBox();

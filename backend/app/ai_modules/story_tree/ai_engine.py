@@ -796,6 +796,159 @@ async def auto_expand_story_stages(
     }
 
 
+_KO_VISUAL_TERMS: list[tuple[str, str]] = [
+    ("장난감 상자", "wooden toy box"),
+    ("장난감", "colorful toys"),
+    ("크기가 크다", "oversized large"),
+    ("큰 상자", "large box"),
+    ("작은 상자", "small box"),
+    ("상자", "mysterious box"),
+    ("부두", "harbor pier"),
+    ("항구", "coastal harbor"),
+    ("등대", "old stone lighthouse"),
+    ("바다", "dark sea"),
+    ("안개", "thick swirling mist"),
+    ("자정", "deep midnight"),
+    ("밤", "nighttime"),
+    ("새벽", "quiet dawn"),
+    ("노을", "glowing sunset"),
+    ("석양", "warm sunset"),
+    ("오후", "late afternoon"),
+    ("비", "falling rain"),
+    ("폭풍", "dramatic storm"),
+    ("눈", "falling snow"),
+    ("숲", "dense mystical forest"),
+    ("창밖", "outside the window"),
+    ("창문", "rain-streaked window"),
+    ("시계탑", "ancient clock tower"),
+    ("회중시계", "antique silver pocket watch"),
+    ("열쇠", "weathered brass key"),
+    ("리본", "bright red ribbon"),
+    ("지도", "aged hand-drawn map"),
+    ("일지", "old leather journal"),
+    ("계단", "spiral staircase"),
+    ("골목", "narrow atmospheric alleyway"),
+    ("한옥", "traditional Korean hanok"),
+    ("창고", "weathered wooden warehouse"),
+    ("여객선", "vintage passenger ship"),
+    ("푸른 빛", "faint glowing blue light"),
+]
+
+
+def _build_english_fallback_prompt(
+    title: str,
+    story_excerpt: str,
+    location_info: str = "",
+    time_info: str = "",
+    related_info: str = "",
+    custom_image_prompt: Optional[str] = None,
+) -> str:
+    combined = " ".join(
+        p for p in (title, location_info, time_info, related_info, story_excerpt, custom_image_prompt or "") if p
+    )
+    matched: list[str] = []
+    for ko, en in _KO_VISUAL_TERMS:
+        if ko in combined and en not in matched:
+            matched.append(en)
+
+    # Preserve any ASCII/English phrases the user already wrote (e.g. "1920", "watercolor", "cyberpunk")
+    ascii_words = re.findall(r"[A-Za-z][A-Za-z0-9\-']{2,}|\b1[89]\d{2}s?\b|\b20\d{2}s?\b", combined)
+    extra_en = " ".join(dict.fromkeys(ascii_words[:12]))
+
+    elements = ", ".join(matched) if matched else "evocative storybook landscape with a quiet dramatic focal point"
+    parts = [
+        f"A cinematic storybook illustration depicting {elements}.",
+        f"Additional visual cues: {extra_en}." if extra_en else "",
+        "Rich atmospheric lighting, painterly detail, expressive composition, vivid depth, no text or letters in the image.",
+    ]
+    cleaned = " ".join(p for p in parts if p).strip()
+    # Guarantee zero Korean characters in the English prompt
+    cleaned = re.sub(r"[가-힣]+", "", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    return cleaned
+
+
+async def translate_story_to_english_image_prompt(
+    title: str,
+    staged_sentences: list[dict],
+    location_info: str = "",
+    time_info: str = "",
+    related_info: str = "",
+    custom_image_prompt: Optional[str] = None,
+) -> str:
+    """Translate Korean story details into a pure English image-generation prompt via the active LLM."""
+    story_excerpt = " ".join(s.get("text", "") for s in staged_sentences[:6]).strip()
+    settings = get_settings()
+
+    if settings.OPENAI_MOCK_MODE:
+        return _build_english_fallback_prompt(
+            title=title,
+            story_excerpt=story_excerpt,
+            location_info=location_info,
+            time_info=time_info,
+            related_info=related_info,
+            custom_image_prompt=custom_image_prompt,
+        )
+
+    source_lines = [
+        f"- 제목: {title.strip()}" if title.strip() else "",
+        f"- 지역 정보: {location_info.strip()}" if location_info.strip() else "",
+        f"- 시간 정보: {time_info.strip()}" if time_info.strip() else "",
+        f"- 관련 정보: {related_info.strip()[:500]}" if related_info.strip() else "",
+        f"- 이야기 본문: {story_excerpt[:700]}" if story_excerpt else "",
+        f"- 추가 그림 스타일/요청: {custom_image_prompt.strip()[:300]}"
+        if (custom_image_prompt and custom_image_prompt.strip())
+        else "",
+    ]
+    korean_brief = "\n".join(line for line in source_lines if line)
+
+    client = get_openai_client()
+    try:
+        translated = await client.chat_completion(
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "You are an expert Korean-to-English visual prompt translator for AI image generation models "
+                        "(GPT-Image-2.6 Flare and Qwen-Image). Translate the provided Korean story scene, location, "
+                        "time of day, weather, objects, characters, and optional style direction into ONE vivid, "
+                        "cohesive English image-generation prompt (60 to 120 words).\n"
+                        "Strict Rules:\n"
+                        "1) Output ONLY pure English text. Do NOT include any Korean characters, quotes, bullets, or markdown.\n"
+                        "2) Faithfully capture key details (e.g., object size/type, setting, era, lighting, mood).\n"
+                        "3) End with 'cinematic storybook illustration, rich lighting, no text or letters in the image.'"
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": (
+                        "Translate the following story scene into a detailed English image generation prompt:\n\n"
+                        f"{korean_brief}"
+                    ),
+                },
+            ],
+            temperature=0.4,
+        )
+        cleaned = re.sub(r"```[a-zA-Z]*|```", "", (translated or "")).strip().strip('"').strip("'")
+        # Strip any accidental Hangul leftovers
+        if re.search(r"[가-힣]", cleaned):
+            cleaned = re.sub(r"[가-힣]+", "", cleaned)
+            cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+        if len(cleaned) >= 15:
+            return cleaned[:1500]
+    except Exception:
+        pass
+
+    return _build_english_fallback_prompt(
+        title=title,
+        story_excerpt=story_excerpt,
+        location_info=location_info,
+        time_info=time_info,
+        related_info=related_info,
+        custom_image_prompt=custom_image_prompt,
+    )
+
+
 async def generate_story_illustration(
     title: str,
     staged_sentences: list[dict],
@@ -804,28 +957,25 @@ async def generate_story_illustration(
     related_info: str = "",
     custom_image_prompt: Optional[str] = None,
 ) -> dict:
-    """Generate an illustration matching the expanded story using the active provider's image model.
+    """1) Translate Korean story context to English via the active LLM,
+    2) Request illustration from the active provider's image model using the English prompt.
 
     - OpenAI provider -> GPT-Image-2.6 Flare (never gpt-4o-mini)
     - NVIDIA / Custom provider -> Qwen-Image
     """
     story_excerpt = " ".join(s.get("text", "") for s in staged_sentences[:5]).strip()
-    if custom_image_prompt and custom_image_prompt.strip():
-        prompt = custom_image_prompt.strip()
-    else:
-        details = [
-            f"Story Title: {title}",
-            f"Location/Setting: {location_info.strip()}" if location_info.strip() else "",
-            f"Time/Atmosphere: {time_info.strip()}" if time_info.strip() else "",
-            f"Key Context/Details: {related_info.strip()[:300]}" if related_info.strip() else "",
-            f"Scene Narrative: {story_excerpt[:420]}",
-            "Style: Rich cinematic storybook illustration, expressive lighting, detailed environment, no text overlay.",
-        ]
-        prompt = " | ".join(d for d in details if d)
+    english_prompt = await translate_story_to_english_image_prompt(
+        title=title,
+        staged_sentences=staged_sentences,
+        location_info=location_info,
+        time_info=time_info,
+        related_info=related_info,
+        custom_image_prompt=custom_image_prompt,
+    )
 
     client = get_openai_client()
     return await client.generate_image(
-        prompt=prompt,
+        prompt=english_prompt,
         metadata={
             "title": title,
             "location_info": location_info,
