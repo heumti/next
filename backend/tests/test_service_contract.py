@@ -20,8 +20,17 @@ async def _echo_handler(req: _EchoRequest, ctx: ServiceContext):
     return {"echo": req.text, "slug": ctx.slug}
 
 
+# 실제 서비스가 쓰지 않는 placeholder 슬롯을 스스로 고릅니다.
+# 왜: 슬롯 번호를 못 박으면 실제 서비스가 그 슬롯으로 옮겨 올 때마다 코어 테스트가 깨지기 때문입니다.
+FREE_SLOT = next(
+    s
+    for s in range(1, seed_module.PLACEHOLDER_SLOT_COUNT + 1)
+    if s not in {m.slot for m in seed_module.SERVICE_MODULES}
+)
+FREE_SLUG = f"app-{FREE_SLOT:02d}"
+
 SAMPLE = ServiceModule(
-    slot=3,
+    slot=FREE_SLOT,
     slug="sample-echo",
     name="샘플 에코",
     description="계약 테스트용",
@@ -46,18 +55,18 @@ def _headers(client):
 def test_slot_reuse_converts_placeholder_row(monkeypatch):
     db = SessionLocal()
     try:
-        placeholder = db.query(AIService).filter(AIService.slug == "app-03").one()
+        placeholder = db.query(AIService).filter(AIService.slug == FREE_SLUG).one()
         original_id = placeholder.id
 
         monkeypatch.setattr(seed_module, "SERVICE_MODULES", [SAMPLE])
         seed_initial_data(db)
         db.expire_all()
 
-        assert db.query(AIService).filter(AIService.slug == "app-03").first() is None
+        assert db.query(AIService).filter(AIService.slug == FREE_SLUG).first() is None
         converted = db.query(AIService).filter(AIService.slug == "sample-echo").one()
         assert converted.id == original_id  # 같은 행을 전환 (신규 INSERT 아님)
         assert converted.route_path == "/apps/sample-echo"
-        assert converted.default_order == 3
+        assert converted.default_order == FREE_SLOT
 
         # 재시딩해도 중복 생성 없이 동일 (멱등)
         before = db.query(AIService).count()
@@ -79,9 +88,9 @@ def test_unregistered_service_slot_reverts_to_placeholder(monkeypatch):
         db.expire_all()
 
         assert db.query(AIService).filter(AIService.slug == "sample-echo").first() is None
-        reverted = db.query(AIService).filter(AIService.slug == "app-03").one()
+        reverted = db.query(AIService).filter(AIService.slug == FREE_SLUG).one()
         assert reverted.id == converted_id and reverted.is_active
-        assert db.query(AIService).filter(AIService.default_order == 3).count() == 1
+        assert db.query(AIService).filter(AIService.default_order == FREE_SLOT).count() == 1
     finally:
         db.close()
 
@@ -94,7 +103,7 @@ def test_new_slot_beyond_placeholders_is_inserted(monkeypatch):
         monkeypatch.setattr(seed_module, "SERVICE_MODULES", [extra])
         seed_initial_data(db)
         assert db.query(AIService).count() == before + 1
-        assert db.query(AIService).filter(AIService.slug == "app-03").one()
+        assert db.query(AIService).filter(AIService.slug == FREE_SLUG).one()
     finally:
         db.close()
 
