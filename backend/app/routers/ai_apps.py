@@ -1,3 +1,5 @@
+import logging
+import traceback
 from typing import Any
 from fastapi import APIRouter, Body, Depends, HTTPException, status
 from pydantic import ValidationError
@@ -7,12 +9,14 @@ from app.ai_modules.base import ServiceContext
 from app.ai_modules.registry import MODULES_BY_SLUG, SERVICE_HANDLERS
 from app.core.config import get_settings
 from app.core.openai_client import get_openai_client
+from app.core.redact import redact
 from app.core.security import get_current_user
 from app.db.database import get_db
 from app.models.service import AIService
 from app.models.user import User
 
 router = APIRouter(prefix="/api/ai-apps", tags=["AI Apps"])
+logger = logging.getLogger(__name__)
 
 
 @router.post("/{slug}/run")
@@ -69,7 +73,14 @@ async def run_ai_app(
     except Exception as exc:
         # 서비스 내부 예외는 해당 서비스 요청에만 격리 (DB 변경 롤백)
         db.rollback()
+        # 예외 내용은 서버 로그에만, 비밀 값을 가린 뒤 남깁니다.
+        # 응답(브라우저)에 str(exc)를 넣지 않는 이유: 외부 API 오류 메시지에 키가 든 주소가 포함될 수 있기 때문.
+        logger.error(
+            "AI 서비스(%s) 실행 오류\n%s",
+            slug,
+            redact("".join(traceback.format_exception(exc)), ctx.settings),
+        )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"AI 서비스({slug}) 실행 중 격리된 오류가 발생했습니다: {str(exc)}",
+            detail=f"AI 서비스({slug}) 실행 중 격리된 오류가 발생했습니다. 잠시 뒤 다시 시도해 주세요.",
         )

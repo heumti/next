@@ -122,7 +122,7 @@ def test_base_url_is_passed_to_client(monkeypatch):
 
 def test_empty_base_url_means_openai_default(monkeypatch):
     monkeypatch.setenv("OPENAI_MOCK_MODE", "false")
-    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)  # SDK가 OS 환경변수를 직접 읽지 않게
+    monkeypatch.setenv("OPENAI_BASE_URL", "")  # 빈 값 = 개인 .env와 무관하게 OpenAI 기본 주소
     get_settings.cache_clear()
     try:
         assert "api.openai.com" in str(OpenAIClientWrapper()._client.base_url)

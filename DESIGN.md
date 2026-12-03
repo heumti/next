@@ -958,6 +958,7 @@ flowchart TB
 - **기계적 격리 검사**: `backend/tests/test_boundaries.py`(서비스 간 import, 코어→서비스 import, 테이블 접두사, 프론트 참조, E2E 모킹 범위, 단독 테스트 존재)로 §7.2를 검증합니다.
 - **SSE·파일 업로드·Vision 등 비채팅 OpenAI API**는 아직 미지원입니다. 첫 수요가 생기는 서비스에서 `core/<주제>` 브랜치로 확장합니다.
 - **구조화 JSON 응답 (`core/openai-json`, 2026-12-03)**: `ctx.openai.chat_json(messages, Schema, mock=...)`이 OpenAI 구조화 출력을 pydantic 모델로 돌려줍니다. Mock 모드에서는 서비스가 넘긴 `mock`(값 또는 `messages`를 받는 함수)을 같은 스키마로 검증해 반환하므로 결정적으로 테스트할 수 있습니다. 외부 공공 데이터용 선택 설정 `DART_API_KEY`, `DATA_GO_KR_API_KEY`, `EXTERNAL_DATA_MOCK_MODE`를 추가했고, pytest·E2E는 `EXTERNAL_DATA_MOCK_MODE=true`로 실제 외부 API를 호출하지 않습니다.
+- **오류 내용 노출 차단 (`core/safe-error-detail`, 2026-12-03)**: 서비스 예외로 502를 돌려줄 때 응답에는 일반 안내 문구만 넣고, 예외 내용(traceback)은 `app.core.redact.redact()`로 API 키·`serviceKey=`·`crtfc_key=` 등을 가린 뒤 서버 로그에만 남깁니다. 외부 API 오류 메시지에 키가 든 요청 주소가 포함될 수 있기 때문입니다.
 - **OpenAI 호환 제공자 (`core/llm-provider`, 2026-12-03)**: `OPENAI_BASE_URL`로 접속 주소를 바꿔 엔비디아 NIM 등 OpenAI 호환 API를 쓸 수 있습니다(비우면 OpenAI). 제공자·모델마다 구조화 출력 지원이 달라 `OPENAI_JSON_STRATEGY`를 둡니다: `schema`(엄격한 스키마 강제, 기본), `json_object`(JSON 모드 + 지시문에 스키마 첨부), `prompt`(지시문만). 뒤의 두 방식은 받은 글을 코드가 스키마로 검사하고, 틀리면 오류 내용을 알려 주며 한 번만 다시 요청합니다. 서비스 코드는 `ctx.openai.chat_json(...)` 그대로 쓰면 됩니다.
 
 ---

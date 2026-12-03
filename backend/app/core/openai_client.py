@@ -9,6 +9,8 @@ from app.core.config import get_settings
 
 T = TypeVar("T", bound=BaseModel)
 
+OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
+
 # Mock 모드에서 chat_json이 돌려줄 값: 완성된 모델, dict, 또는 messages를 받아 둘 중 하나를 만드는 함수.
 # 함수를 허용하는 이유: 입력 글에 따라 달라지는 "결정적" 가짜 응답을 서비스가 직접 만들 수 있게 하려는 것.
 MockValue = Union[BaseModel, dict, Callable[[list[dict[str, Any]]], Union[BaseModel, dict]]]
@@ -35,10 +37,11 @@ class OpenAIClientWrapper:
         self._json_strategy = settings.OPENAI_JSON_STRATEGY
         self._client: Optional[AsyncOpenAI] = None
         if not self._mock_mode:
-            # base_url이 비어 있으면 None을 넘겨 OpenAI 기본 주소를 씁니다.
+            # base_url이 비어 있으면 OpenAI 기본 주소를 직접 넘깁니다.
+            # None을 넘기면 SDK가 OS 환경변수를 다시 읽어, 우리 설정(Settings)과 다른 주소로 갈 수 있기 때문.
             self._client = AsyncOpenAI(
                 api_key=settings.OPENAI_API_KEY,
-                base_url=settings.OPENAI_BASE_URL.strip() or None,
+                base_url=settings.OPENAI_BASE_URL.strip() or OPENAI_DEFAULT_BASE_URL,
             )
 
     async def chat_completion(

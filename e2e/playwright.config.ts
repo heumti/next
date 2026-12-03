@@ -65,6 +65,9 @@ export default defineConfig({
         ENABLE_TEST_FIXTURE_SERVICES: 'true',
         // backend/.env에 실제 DART 키가 있어도 E2E는 외부 API를 부르지 않습니다.
         EXTERNAL_DATA_MOCK_MODE: 'true',
+        // 개인 backend/.env의 AI 제공자 설정이 E2E에 섞이지 않게 기본값으로 고정
+        OPENAI_BASE_URL: '',
+        OPENAI_JSON_STRATEGY: 'schema',
       },
     },
     {
