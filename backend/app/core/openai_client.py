@@ -1,7 +1,9 @@
+import json
+import re
 from typing import Any, Callable, Optional, TypeVar, Union
 
 from openai import AsyncOpenAI
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.core.config import get_settings
 
@@ -11,17 +13,33 @@ T = TypeVar("T", bound=BaseModel)
 # 함수를 허용하는 이유: 입력 글에 따라 달라지는 "결정적" 가짜 응답을 서비스가 직접 만들 수 있게 하려는 것.
 MockValue = Union[BaseModel, dict, Callable[[list[dict[str, Any]]], Union[BaseModel, dict]]]
 
+# 모델이 ```json ... ``` 처럼 코드 블록으로 감싸 답하는 경우가 많아, 안쪽만 꺼내기 위한 패턴
+_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.DOTALL)
+
+
+def _extract_json(content: str) -> str:
+    match = _FENCE_RE.match(content or "")
+    return match.group(1) if match else (content or "").strip()
+
 
 class OpenAIClientWrapper:
-    """Common OpenAI API wrapper injected with OPENAI_API_KEY from .env."""
+    """Common OpenAI API wrapper injected with OPENAI_API_KEY from .env.
+
+    OPENAI_BASE_URL을 바꾸면 OpenAI와 같은 호출 방식을 쓰는 다른 제공자(엔비디아 NIM 등)에도 연결됩니다.
+    """
 
     def __init__(self) -> None:
         settings = get_settings()
         self._mock_mode = settings.OPENAI_MOCK_MODE
         self._default_model = settings.OPENAI_DEFAULT_MODEL
+        self._json_strategy = settings.OPENAI_JSON_STRATEGY
         self._client: Optional[AsyncOpenAI] = None
         if not self._mock_mode:
-            self._client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
+            # base_url이 비어 있으면 None을 넘겨 OpenAI 기본 주소를 씁니다.
+            self._client = AsyncOpenAI(
+                api_key=settings.OPENAI_API_KEY,
+                base_url=settings.OPENAI_BASE_URL.strip() or None,
+            )
 
     async def chat_completion(
         self,
@@ -58,10 +76,11 @@ class OpenAIClientWrapper:
     ) -> T:
         """AI 응답을 `schema`(pydantic 모델) 형식으로 받아 검증된 객체로 돌려줍니다.
 
-        - 실제 모드: OpenAI 구조화 출력(JSON 스키마 강제)을 쓰므로 형식이 어긋난 답이 오지 않습니다.
-          schema의 모든 필드는 기본값 없이 required로 두는 것이 안전합니다 (strict 스키마 규칙).
-        - Mock 모드: 테스트가 실제 OpenAI를 부르지 않도록 `mock` 값을 그대로 검증해 돌려줍니다.
+        - Mock 모드: 테스트가 실제 API를 부르지 않도록 `mock` 값을 그대로 검증해 돌려줍니다.
           그래서 JSON을 쓰는 서비스는 반드시 mock을 넘겨야 합니다.
+        - 실제 모드: OPENAI_JSON_STRATEGY에 따라 방법이 다릅니다.
+          schema 는 제공자가 형식을 강제하고, json_object·prompt 는 받은 글을 코드가 스키마로 검사합니다.
+          schema의 모든 필드는 기본값 없이 required로 두는 것이 안전합니다 (strict 스키마 규칙).
         - temperature 기본값 0: 같은 입력에 최대한 같은 구조를 받기 위해서입니다.
         """
         if self._mock_mode or self._client is None:
@@ -75,8 +94,14 @@ class OpenAIClientWrapper:
                 value.model_dump() if isinstance(value, BaseModel) else value
             )
 
+        target_model = model or self._default_model
+        if self._json_strategy == "schema":
+            return await self._json_by_schema(messages, schema, target_model, temperature, **kwargs)
+        return await self._json_by_instruction(messages, schema, target_model, temperature, **kwargs)
+
+    async def _json_by_schema(self, messages, schema: type[T], model, temperature, **kwargs) -> T:
         response = await self._client.chat.completions.parse(
-            model=model or self._default_model,
+            model=model,
             messages=messages,
             response_format=schema,
             temperature=temperature,
@@ -89,6 +114,42 @@ class OpenAIClientWrapper:
                 f"chat_json({schema.__name__}): 구조화 응답을 받지 못했습니다 ({message.refusal or 'parsed=None'})."
             )
         return message.parsed
+
+    async def _json_by_instruction(self, messages, schema: type[T], model, temperature, **kwargs) -> T:
+        """제공자가 스키마 강제를 지원하지 않을 때: 지시문에 스키마를 붙여 요청하고, 받은 글을 코드가 검사합니다.
+
+        한 번 틀리면 '무엇이 틀렸는지'를 알려 주고 딱 한 번만 다시 요청합니다 (비용이 두 배 넘게 늘지 않도록).
+        """
+        instruction = (
+            "반드시 아래 JSON 스키마에 맞는 JSON 객체 하나만 출력하세요. 설명 문장이나 코드 블록 표시는 쓰지 마세요.\n"
+            + json.dumps(schema.model_json_schema(), ensure_ascii=False)
+        )
+        conversation = [{"role": "system", "content": instruction}, *messages]
+        if self._json_strategy == "json_object":
+            kwargs = {"response_format": {"type": "json_object"}, **kwargs}
+
+        last_error: Exception | None = None
+        for _attempt in range(2):
+            response = await self._client.chat.completions.create(
+                model=model, messages=conversation, temperature=temperature, **kwargs
+            )
+            content = response.choices[0].message.content or ""
+            try:
+                return schema.model_validate_json(_extract_json(content))
+            except ValidationError as exc:
+                last_error = exc
+                conversation = [
+                    *conversation,
+                    {"role": "assistant", "content": content},
+                    {
+                        "role": "user",
+                        "content": "형식 오류가 있습니다. 스키마에 맞는 JSON만 다시 출력하세요.\n"
+                        + str(exc)[:1000],
+                    },
+                ]
+        raise RuntimeError(
+            f"chat_json({schema.__name__}): {self._json_strategy} 방식으로 올바른 JSON을 받지 못했습니다 ({last_error})."
+        )
 
 
 def get_openai_client() -> OpenAIClientWrapper:

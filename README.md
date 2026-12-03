@@ -88,6 +88,8 @@ Copy-Item backend\.env-example backend\.env
 | `OPENAI_API_KEY`                             | OpenAI API 키                         | 필수 (플레이스홀더 불가)         |
 | `OPENAI_DEFAULT_MODEL`                       | 기본 OpenAI 모델                      | 기본값 `gpt-4o-mini`           |
 | `OPENAI_MOCK_MODE`                           | OpenAI 모킹 모드 (`true`/`false`) | 로컬/테스트 시 `true` 권장     |
+| `OPENAI_BASE_URL`                            | OpenAI 호환 제공자 접속 주소          | 비우면 OpenAI (예: 엔비디아 NIM `https://integrate.api.nvidia.com/v1`) |
+| `OPENAI_JSON_STRATEGY`                       | JSON 응답 방식 (`schema`/`json_object`/`prompt`) | 기본값 `schema`. 스키마 강제를 지원하지 않는 모델이면 `json_object` 또는 `prompt` |
 | `DART_API_KEY`                               | DART OpenAPI 인증키                   | 선택 (쓰는 서비스만 필요)        |
 | `DATA_GO_KR_API_KEY`                         | 공공데이터포털 서비스키               | 선택 (쓰는 서비스만 필요)        |
 | `EXTERNAL_DATA_MOCK_MODE`                    | 외부 공공 데이터 모킹 (`true`/`false`) | 테스트는 자동으로 `true`        |

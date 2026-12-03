@@ -1,5 +1,6 @@
 from pathlib import Path
 from functools import lru_cache
+from typing import Literal
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -24,6 +25,14 @@ class Settings(BaseSettings):
     # OpenAI configuration
     OPENAI_DEFAULT_MODEL: str = "gpt-4o-mini"
     OPENAI_MOCK_MODE: bool = False
+    # OpenAI와 같은 호출 방식을 쓰는 다른 제공자(엔비디아 NIM 등)로 바꿀 때 접속 주소를 넣습니다.
+    # 비어 있으면 OpenAI 기본 주소. 예) 엔비디아: https://integrate.api.nvidia.com/v1
+    OPENAI_BASE_URL: str = ""
+    # chat_json이 JSON 형식을 받아 내는 방법 (제공자·모델마다 지원 범위가 달라서 고를 수 있게 함)
+    #   schema      : 엄격한 JSON 스키마 강제 (OpenAI 구조화 출력, 가장 안전)
+    #   json_object : "JSON 객체로만 답하기" 모드 + 지시문에 스키마 첨부 → 코드가 검사
+    #   prompt      : 형식 옵션 없이 지시문만으로 요청 → 코드가 검사 (가장 넓게 호환)
+    OPENAI_JSON_STRATEGY: Literal["schema", "json_object", "prompt"] = "schema"
 
     # 외부 공공 데이터 (서비스 공통, 선택값)
     # 필수(OPENAI_API_KEY 등)와 달리 비어 있어도 서버가 뜨게 둡니다: 이 키를 쓰는 서비스만 필요하기 때문입니다.
