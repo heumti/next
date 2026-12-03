@@ -7,9 +7,9 @@
 3. 응답(StockCheckResponse): 화면이 받는 최종 결과. 등급(grade)은 코드만 채웁니다.
 """
 
-from typing import Literal, Optional
+from typing import Literal, Optional, Union
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, RootModel
 
 ClaimKind = Literal["실적", "공시", "주가", "전망", "기타"]
 Grade = Literal["일치", "맥락 누락", "불일치", "확인 불가", "판단 제외"]
@@ -26,10 +26,27 @@ DISCLAIMER = (
 
 
 # ---------- 1. 요청 ----------
-class StockCheckRequest(BaseModel):
-    # 이후 단계(check_image, quiz_* 등)가 추가되면 action 값으로 나눕니다 (설계서 3장).
-    action: Literal["check"] = "check"
+class CheckRequest(BaseModel):
+    action: Literal["check"] = "check"  # 예전 요청(action 없이 text만)도 받도록 기본값을 둡니다
     text: str = Field(min_length=1, max_length=4000)
+
+
+class QuizNextRequest(BaseModel):
+    action: Literal["quiz_next"]
+
+
+Choice = Literal["buy", "hold", "sell"]  # 매수 / 현금 관망 / 매도
+
+
+class QuizAnswerRequest(BaseModel):
+    action: Literal["quiz_answer"]
+    quiz_id: str = Field(min_length=8, max_length=64)
+    choice: Choice
+
+
+class StockCheckRequest(RootModel[Union[CheckRequest, QuizNextRequest, QuizAnswerRequest]]):
+    """포털은 서비스마다 요청 모델을 하나만 받으므로, action 값에 따라 세 형식 중 하나로 검사합니다 (설계서 3장).
+    어느 형식에도 맞지 않으면 라우터가 422로 돌려보냅니다. 핸들러에서는 req.root로 실제 요청을 꺼냅니다."""
 
 
 # ---------- 2. AI 출력 ----------
@@ -87,23 +104,35 @@ class RiskSignal(BaseModel):
 
 
 class Candle(BaseModel):
-    time: str  # YYYY-MM-DD (차트 라이브러리가 이 형식을 그대로 받음)
+    time: str  # YYYY-MM-DD (차트 라이브러리가 이 형식을 그대로 받음). 훈련 문제에서는 가짜 날짜
     open: float
     high: float
     low: float
     close: float
     volume: float
+    label: Optional[str] = None  # 훈련 문제의 눈금 글자 (예: "D-5"). 실제 날짜를 숨길 때만 채움
+
+
+MarkerType = Literal[
+    "surge_start", "market_warning", "funding", "received",  # 실전 체크
+    "event", "entry", "high", "low", "exit",  # 훈련 정답 공개 (공시일, 판단 실행, 최고, 최저, 20거래일 뒤)
+]
 
 
 class ChartMarker(BaseModel):
     time: str
-    type: Literal["surge_start", "market_warning", "funding", "received"]
+    type: MarkerType
     label: str
 
 
+class ChartSeries(BaseModel):
+    candles: list[Candle]
+    markers: list[ChartMarker] = []
+
+
 class Chart(BaseModel):
-    candles: list[Candle]  # 최근 30거래일, 실제 가격·날짜 (실전 모드라 가리지 않음)
-    markers: list[ChartMarker]
+    # 봉 단위별 캔들: day(일봉) / week(주봉) / month(월봉). 주·월봉은 서버가 일봉을 묶어 만듭니다 (설계서 11-6).
+    series: dict[Literal["day", "week", "month"], ChartSeries]
 
 
 class StockCheckResponse(BaseModel):
@@ -114,3 +143,69 @@ class StockCheckResponse(BaseModel):
     notices: list[str] = []  # 외부 조회 실패로 건너뛴 판정 안내 (예: "주식시세 조회에 실패해 ...")
     disclaimer: str = DISCLAIMER
     cached: bool = False  # 같은 입력을 저장된 결과로 돌려줬는지 (비용 절감 확인용)
+
+
+# ---------- 4. 판단 훈련 (4차, 설계서 §11) ----------
+class QuizDisclosure(BaseModel):
+    title: str  # 공시 제목 (회사명이 들어 있지 않은 것만 문제로 씀)
+    kind_label: str  # 예: "전환사채 발행"
+    meaning: str  # 공시 종류의 일반적 의미 (코드 고정 문구)
+
+
+class QuizChoiceOption(BaseModel):
+    value: Choice
+    label: str
+
+
+class QuizQuestion(BaseModel):
+    quiz_id: str
+    company: str = "A사"
+    disclosure: QuizDisclosure
+    chart: Chart  # D-1까지, 가격 지수(D-1 종가 = 100), 날짜는 가짜 + D-n 눈금
+    question: str
+    choices: list[QuizChoiceOption]
+
+
+class QuizNextResponse(BaseModel):
+    question: Optional[QuizQuestion]
+    message: Optional[str] = None  # 문제를 만들지 못했을 때 안내
+    disclaimer: str = ""
+
+
+class QuizFact(BaseModel):
+    code: str
+    label: str
+
+
+class QuizPath(BaseModel):
+    high_pct: float  # 판단 실행 가격 대비 기간 중 최고 종가 %
+    high_day: int  # D+n
+    low_pct: float
+    low_day: int
+
+
+class QuizReveal(BaseModel):
+    stock: Stock
+    event_date: str  # YYYY-MM-DD
+    title: str
+    url: str  # DART 원문
+
+
+class QuizAnswerResponse(BaseModel):
+    choice: Choice
+    correct_choice: Choice
+    is_correct: bool
+    return_pct: float  # D+1 시가 → D+20 종가
+    path: QuizPath
+    facts: list[QuizFact]  # 문제를 낼 때(D-1까지) 보이던 사실 (코드가 뽑음)
+    model_answer: str  # AI 설명 (사실·정답은 바꾸지 못함)
+    reveal: QuizReveal
+    chart: Chart  # 실제 날짜·가격, D-60 ~ D+20
+    caution: str
+    disclaimer: str = ""
+
+
+class ModelAnswer(BaseModel):
+    """AI 출력: 모범답안 설명 한 덩어리."""
+
+    text: str

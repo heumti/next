@@ -6,6 +6,7 @@
 """
 
 import io
+import random
 import zipfile
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -60,6 +61,19 @@ class Disclosure:
 
 
 @dataclass(frozen=True)
+class DisclosureHit:
+    """회사를 정하지 않은 공시 검색 결과 1건 (판단 훈련 문제 후보)."""
+
+    corp_code: str
+    stock_code: str
+    corp_name: str
+    title: str
+    date: str  # YYYYMMDD
+    rcept_no: str
+    url: str
+
+
+@dataclass(frozen=True)
 class Price:
     day: date
     open: float
@@ -74,6 +88,7 @@ class DataProvider(Protocol):
     async def financial(self, corp_code: str, year: int, report: str) -> Optional[Financial]: ...
     async def recent_disclosures(self, corp_code: str, days: int) -> list[Disclosure]: ...
     async def daily_prices(self, stock_code: str, start: date, end: date) -> list[Price]: ...
+    async def quiz_candidates(self) -> list[DisclosureHit]: ...
     def today(self) -> date: ...
 
 
@@ -162,6 +177,60 @@ FAKE_PRICES = {
 }
 
 
+# ---- 판단 훈련용 가짜 사례 3개 (설계서 11-9). 실전 체크의 가짜 회사와 겹치지 않게 따로 둡니다. ----
+def _weekdays_around(event: date, before: int, after: int) -> list[date]:
+    days, d = [], event
+    while len(days) < before:
+        d -= timedelta(days=1)
+        if d.weekday() < 5:
+            days.append(d)
+    days = list(reversed(days)) + [event]
+    d = event
+    while len(days) < before + 1 + after:
+        d += timedelta(days=1)
+        if d.weekday() < 5:
+            days.append(d)
+    return days
+
+
+def _quiz_series(event: date, before: list[float], d0: float, after: list[float], volumes: list[float]) -> list[Price]:
+    days = _weekdays_around(event, len(before), len(after))
+    closes = before + [d0] + after
+    out, prev = [], closes[0]
+    for d, close, vol in zip(days, closes, volumes):
+        out.append(Price(d, prev, max(prev, close) * 1.01, min(prev, close) * 0.99, close, vol))
+        prev = close
+    return out
+
+
+def _linear(start: float, end: float, n: int) -> list[float]:
+    return [round(start + (end - start) * (k + 1) / n, 2) for k in range(n)]
+
+
+# A 가온테크: 공급계약 뒤 20거래일 +25% → 정답 매수
+_A_EVENT = date(2023, 3, 15)
+_A = _quiz_series(_A_EVENT, [1000.0] * 260, 1000.0, _linear(1000, 1250, 20) + [1250.0] * 10, [100_000.0] * 291)
+# B 누리소재: 공시 2~3주 전 급등(+40%)과 직전 거래량 급증 뒤 전환사채 발행 → 20거래일 -20% → 정답 매도
+_B_EVENT = date(2023, 6, 14)
+_B_BEFORE = [2000.0] * 245 + [2160.0, 2340.0, 2520.0, 2680.0, 2800.0] + [2800.0] * 10
+_B_VOL = [100_000.0] * 245 + [500_000.0] * 5 + [100_000.0] * 5 + [450_000.0] * 5 + [100_000.0] * 31
+_B = _quiz_series(_B_EVENT, _B_BEFORE, 2800.0, _linear(2800, 2240, 20) + [2240.0] * 10, _B_VOL)
+# C 다솜푸드: 풍문 해명(미확정) 뒤 ±3% 안에서 움직임 → 정답 현금 관망
+_C_EVENT = date(2023, 9, 13)
+_C_AFTER = [3030.0, 2990.0, 3050.0, 2980.0, 3020.0] * 3 + [3010.0, 2970.0, 3040.0, 3000.0, 3060.0] + [3060.0] * 10
+_C = _quiz_series(_C_EVENT, [3000.0] * 260, 3000.0, _C_AFTER, [100_000.0] * 291)
+
+FAKE_QUIZ_HITS = [
+    DisclosureHit("00900101", "900101", "가온테크", "단일판매ㆍ공급계약체결", "20230315", "20230315000101",
+                  DART_VIEW_URL.format(rcept_no="20230315000101")),
+    DisclosureHit("00900102", "900102", "누리소재", "주요사항보고서(전환사채권발행결정)", "20230614", "20230614000102",
+                  DART_VIEW_URL.format(rcept_no="20230614000102")),
+    DisclosureHit("00900103", "900103", "다솜푸드", "풍문또는보도에대한해명(미확정)", "20230913", "20230913000103",
+                  DART_VIEW_URL.format(rcept_no="20230913000103")),
+]
+FAKE_PRICES.update({"900101": _A, "900102": _B, "900103": _C})
+
+
 class FakeDartProvider:
     async def list_corps(self) -> list[Corp]:
         return list(FAKE_CORPS)
@@ -175,6 +244,9 @@ class FakeDartProvider:
 
     async def daily_prices(self, stock_code: str, start: date, end: date) -> list[Price]:
         return [p for p in FAKE_PRICES.get(stock_code, []) if start <= p.day <= end]
+
+    async def quiz_candidates(self) -> list[DisclosureHit]:
+        return list(FAKE_QUIZ_HITS)  # 순서 고정: 테스트에서 늘 같은 문제가 같은 순서로 나옴
 
     def today(self) -> date:
         return FAKE_TODAY
@@ -212,22 +284,28 @@ class DartProvider:
         if not self._price_key:
             return []  # 시세 키가 없으면 차트·주가 대조만 빠지고 나머지 판정은 그대로 동작
         # 공공데이터포털 키는 '디코딩(Decoding)' 키를 넣어야 합니다. httpx가 주소용 인코딩을 한 번 더 하기 때문.
+        # 1년 넘는 기간은 한 페이지(500건)를 넘을 수 있어 전체 건수만큼 페이지를 넘겨 받습니다.
+        rows: list[dict] = []
         async with httpx.AsyncClient(timeout=self._timeout) as client:
-            r = await client.get(
-                PRICE_URL,
-                params={
-                    "serviceKey": self._price_key,
-                    "resultType": "json",
-                    "numOfRows": "200",
-                    "pageNo": "1",
-                    "likeSrtnCd": stock_code,
-                    "beginBasDt": start.strftime("%Y%m%d"),
-                    "endBasDt": end.strftime("%Y%m%d"),
-                },
-            )
-            r.raise_for_status()
-        items = r.json().get("response", {}).get("body", {}).get("items", {}) or {}
-        rows = items.get("item", []) if isinstance(items, dict) else []
+            for page in range(1, 6):
+                r = await client.get(
+                    PRICE_URL,
+                    params={
+                        "serviceKey": self._price_key,
+                        "resultType": "json",
+                        "numOfRows": "500",
+                        "pageNo": str(page),
+                        "likeSrtnCd": stock_code,
+                        "beginBasDt": start.strftime("%Y%m%d"),
+                        "endBasDt": end.strftime("%Y%m%d"),
+                    },
+                )
+                r.raise_for_status()
+                body = r.json().get("response", {}).get("body", {})
+                items = body.get("items", {}) or {}
+                rows += items.get("item", []) if isinstance(items, dict) else []
+                if page * 500 >= int(body.get("totalCount") or 0):
+                    break
         prices = []
         for row in rows:
             if row.get("srtnCd") != stock_code:  # likeSrtnCd는 '포함' 검색이라 정확히 같은 코드만 남김
@@ -237,6 +315,36 @@ class DartProvider:
             if None not in nums:
                 prices.append(Price(day, *nums))
         return sorted(prices, key=lambda p: p.day)
+
+    async def quiz_candidates(self) -> list[DisclosureHit]:
+        """판단 훈련 후보: 2021-02 ~ 오늘 2개월 전 사이 임의의 3개월 구간에서 주요사항(B) 또는 거래소(I) 공시 한 페이지.
+        회사를 정하지 않은 공시 검색은 기간이 3개월로 제한되어 구간을 3개월로 잡습니다.
+        시세 API가 2020-01부터라, 공시 전 1년 차트를 채우려면 2021년 이후 공시만 씁니다."""
+        rng = random.Random()
+        first, last = date(2021, 5, 1), date.today() - timedelta(days=60)
+        win_end = first + timedelta(days=rng.randrange(max(1, (last - first).days)))
+        params = {
+            "bgn_de": (win_end - timedelta(days=89)).strftime("%Y%m%d"),
+            "end_de": win_end.strftime("%Y%m%d"),
+            "pblntf_ty": rng.choice(("B", "I")),
+            "page_count": "100",
+        }
+        data = (await self._get("list.json", page_no="1", **params)).json()
+        if data.get("status") != "000":
+            return []
+        pages = int(data.get("total_page") or 1)
+        if pages > 1:
+            data = (await self._get("list.json", page_no=str(rng.randint(1, pages)), **params)).json()
+        hits = [
+            DisclosureHit(
+                item["corp_code"], item["stock_code"].strip(), item["corp_name"].strip(), item["report_nm"].strip(),
+                item["rcept_dt"], item["rcept_no"], DART_VIEW_URL.format(rcept_no=item["rcept_no"]),
+            )
+            for item in data.get("list", [])
+            if item.get("corp_cls") in ("Y", "K") and (item.get("stock_code") or "").strip()  # 코스피·코스닥 상장사만
+        ]
+        rng.shuffle(hits)
+        return hits
 
     def today(self) -> date:
         return date.today()

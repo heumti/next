@@ -8,7 +8,7 @@ import json
 import re
 
 from .providers import FAKE_CORPS
-from .schema import ClaimExplanation, Explanations, SplitClaim, SplitResult
+from .schema import ClaimExplanation, Explanations, ModelAnswer, SplitClaim, SplitResult
 
 _KIND_KEYWORDS = (
     # 순서가 중요합니다: "매출 1조 전망"처럼 섞이면 미래 주장(전망)으로 먼저 분류합니다.
@@ -120,3 +120,8 @@ def fake_explain(messages: list[dict]) -> Explanations:
             for it in items
         ]
     )
+
+
+def fake_model_answer(messages: list[dict]) -> ModelAnswer:
+    payload = json.loads(messages[-1]["content"])
+    return ModelAnswer(text=f"[Mock 모범답안] 결과 기준 정답은 '{payload['correct_label']}'였습니다.")

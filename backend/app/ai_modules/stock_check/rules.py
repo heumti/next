@@ -243,3 +243,77 @@ def recognize_stock(text: str, ai_names: list[Optional[str]], corps: dict[str, s
         if len(name) >= 2 and name in text:
             return name
     return None
+
+
+# ---------- 판단 훈련 (4차, 설계서 §11) ----------
+QUIZ_HORIZON = 20  # 결과를 보는 기간: 판단 실행(D+1 시가) 뒤 20거래일
+QUIZ_THRESHOLD_PCT = 10.0  # +10% 이상 매수, -10% 이하 매도, 그 사이 관망 (임시값)
+QUIZ_BEFORE_DAYS = 260  # 문제 차트에 필요한 공시 전 거래일 수 (주봉 52주 = 약 260거래일)
+VOLUME_SPIKE_RATIO = 3.0  # 직전 5일 평균 거래량이 그 전 55일 평균의 3배 이상이면 급증
+MA_DAYS = 20
+
+CHOICE_LABEL = {"buy": "매수", "hold": "현금 관망", "sell": "매도"}
+
+# (제목 핵심어, 종류 이름, 일반적 의미). 의미 문구는 AI가 아니라 코드가 고정합니다 (설명이 사례마다 흔들리지 않게).
+QUIZ_KINDS = (
+    ("공급계약", "공급계약 체결", "회사가 큰 판매·공급 계약을 맺었다는 공시입니다. 매출이 늘 것이라는 기대가 생기지만, 계약 규모가 매출에 비해 얼마나 큰지와 실제로 이행되는지가 중요합니다."),
+    ("유상증자결정", "유상증자", "새 주식을 발행해 돈을 모은다는 공시입니다. 주식 수가 늘어 기존 주주의 몫이 줄어들(희석) 수 있습니다."),
+    ("전환사채권발행결정", "전환사채 발행", "나중에 주식으로 바꿀 수 있는 채권을 발행한다는 공시입니다. 주식으로 바뀌면 시장에 풀리는 물량이 늘 수 있습니다."),
+    ("풍문또는보도에대한해명", "풍문·보도 해명", "시장에 도는 소문이나 보도에 대해 회사가 사실 여부를 밝히는 공시입니다. '미확정'이면 아직 정해진 것이 없다는 뜻입니다."),
+    ("투자주의종목지정", "투자주의 지정", "주가가 이상하게 오르는 등의 이유로 거래소가 투자자에게 주의를 요구한 것입니다."),
+    ("투자경고종목지정", "투자경고 지정", "투자주의보다 한 단계 높은 거래소 경고입니다. 계속되면 거래가 정지될 수도 있습니다."),
+    ("영업(잠정)실적", "잠정 실적 발표", "정식 보고서 전에 회사가 먼저 알리는 실적 추정치입니다. 시장 예상보다 좋은지 나쁜지에 따라 반응이 갈립니다."),
+)
+
+
+def quiz_kind(title: str) -> Optional[tuple[str, str]]:
+    """문제로 쓸 공시면 (종류 이름, 의미). 정정 공시는 원래 공시와 겹치므로 쓰지 않습니다."""
+    if is_correction(title):
+        return None
+    squashed = re.sub(r"[\sㆍ·]", "", title)
+    for word, label, meaning in QUIZ_KINDS:
+        if word in squashed:
+            return label, meaning
+    return None
+
+
+def correct_choice(return_pct: float) -> str:
+    if return_pct >= QUIZ_THRESHOLD_PCT:
+        return "buy"
+    if return_pct <= -QUIZ_THRESHOLD_PCT:
+        return "sell"
+    return "hold"
+
+
+def quiz_path(entry: float, closes_after: list[float]) -> tuple[float, int, float, int]:
+    """판단 실행 가격 대비 기간 중 최고·최저 종가 (%와 D+n). closes_after[0]이 D+1."""
+    hi = max(range(len(closes_after)), key=lambda i: closes_after[i])
+    lo = min(range(len(closes_after)), key=lambda i: closes_after[i])
+    return (
+        round((closes_after[hi] / entry - 1) * 100, 1), hi + 1,
+        round((closes_after[lo] / entry - 1) * 100, 1), lo + 1,
+    )
+
+
+def quiz_facts(closes: list[float], volumes: list[float]) -> list[tuple[str, str]]:
+    """문제를 낼 때(D-1까지) 차트에서 보이던 사실. 마지막 값이 D-1입니다.
+    결과를 보기 전 정보만 쓰므로, '그때 무엇을 볼 수 있었나'를 알려 주는 근거가 됩니다."""
+    facts: list[tuple[str, str]] = []
+    n = len(closes)
+    if n > 60 and closes[-61]:
+        change = (closes[-1] / closes[-61] - 1) * 100
+        facts.append(("change_60", f"공시 전 60거래일 동안 주가가 {change:+.1f}% 움직였습니다"))
+    surge = find_surge_start(closes)
+    if surge is not None:
+        facts.append(("surge", f"공시 직전 D-{n - surge}부터 5거래일 동안 +{SURGE_THRESHOLD_PCT:.0f}% 이상 급등했습니다"))
+    if len(volumes) >= 60:
+        recent = sum(volumes[-5:]) / 5
+        before = sum(volumes[-60:-5]) / 55
+        if before and recent / before >= VOLUME_SPIKE_RATIO:
+            facts.append(("volume_spike", f"공시 직전 5일 평균 거래량이 그 전보다 {recent / before:.1f}배 많았습니다"))
+    if n >= MA_DAYS:
+        ma = sum(closes[-MA_DAYS:]) / MA_DAYS
+        gap = (closes[-1] / ma - 1) * 100
+        where = "위" if gap >= 0 else "아래"
+        facts.append(("ma20", f"공시 전날 종가가 20일 평균 가격보다 {abs(gap):.1f}% {where}에 있었습니다"))
+    return facts

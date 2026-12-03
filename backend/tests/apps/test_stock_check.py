@@ -163,24 +163,52 @@ def test_price_claims_are_compared_with_closes(client):
     assert evidence["value"] == "실제 -4.0% (2026-11-27 종가 12,000원)"
 
 
-def test_chart_has_30_candles_and_markers(client):
-    chart = _check(client, "한빛전자 대박")["chart"]
-    assert len(chart["candles"]) == 30
-    assert chart["candles"][-1]["time"] == "2026-11-27" and chart["candles"][-1]["close"] == 12000
-    times = [m["time"] for m in chart["markers"]]
+def test_chart_has_day_week_month_series_and_markers(client):
+    series = _check(client, "한빛전자 대박")["chart"]["series"]
+    day = series["day"]
+    assert len(day["candles"]) == 60  # 가짜 시세 60거래일 전부 (일봉은 최근 60개까지)
+    assert day["candles"][-1]["time"] == "2026-11-27" and day["candles"][-1]["close"] == 12000
+    times = [m["time"] for m in day["markers"]]
     assert times == sorted(times)  # 차트 라이브러리 요구사항: 시간순
-    assert {m["type"]: m["time"] for m in chart["markers"]} == {
-        "surge_start": chart["candles"][10]["time"],  # 60일 중 41번째 날 = 차트 30일 중 11번째
+    assert {m["type"]: m["time"] for m in day["markers"]} == {
+        "surge_start": day["candles"][40]["time"],  # 60일 중 41번째 날
         "market_warning": "2026-11-10",
-        "funding": "2026-11-03",  # 전환사채 발행결정 (정정 공시는 빼고, 차트 밖인 10-15 유상증자는 표시 안 함)
+        "funding": "2026-11-03",  # 전환사채 발행결정 (정정 공시 제외). 10-15 유상증자는 일봉 범위(60일) 안이라 함께 표시
         "received": "2026-11-27",
-    }
+    } | {"funding": "2026-11-03"}  # 딕셔너리는 같은 종류의 마지막 값만 남으므로, 조달 두 건은 아래에서 따로 확인
+    assert [m["time"] for m in day["markers"] if m["type"] == "funding"] == ["2026-10-15", "2026-11-03"]
+
+    # 주봉: 같은 주의 일봉을 묶음 (첫날 시가, 최고·최저, 마지막 날 종가, 거래량 합)
+    week = series["week"]["candles"]
+    assert len(week) == 12 and week[-1]["close"] == 12000
+    assert sum(c["volume"] for c in week) == sum(c["volume"] for c in day["candles"])
+    # 월봉: 9~11월 세 개, 표시 지점은 그 날이 속한 달의 첫 거래일에 붙음
+    month = series["month"]
+    assert [c["time"][:7] for c in month["candles"]] == ["2026-09", "2026-10", "2026-11"]
+    assert {m["type"] for m in month["markers"]} == {"surge_start", "market_warning", "funding", "received"}
 
     db = SessionLocal()
     try:
         assert db.query(StockCheckPrice).filter(StockCheckPrice.stock_code == "900001").count() == 60
     finally:
         db.close()
+
+
+def test_aggregate_week_and_month():
+    from datetime import date
+
+    from app.ai_modules.stock_check.charting import aggregate
+    from app.ai_modules.stock_check.providers import Price
+
+    days = [date(2026, 3, 27), date(2026, 3, 30), date(2026, 3, 31), date(2026, 4, 1)]  # 금 / 월 화 수
+    prices = [Price(d, 10 + i, 20 + i, 5 + i, 11 + i, 100) for i, d in enumerate(days)]
+    weeks = aggregate(prices, "week")
+    assert [(w.first_day, w.open, w.high, w.low, w.close, w.volume) for w in weeks] == [
+        (days[0], 10, 20, 5, 11, 100),
+        (days[1], 11, 23, 6, 14, 300),
+    ]
+    months = aggregate(prices, "month")
+    assert [(m.first_day, m.last_day, m.close) for m in months] == [(days[0], days[2], 13), (days[3], days[3], 14)]
 
 
 def _fail(*_args, **_kwargs):
@@ -303,6 +331,101 @@ def test_same_input_reuses_saved_result(client):
         assert db.query(StockCheckCorp).count() == 2  # 가짜 상장사 목록이 캐시됨
     finally:
         db.close()
+
+
+# ---------------- 판단 훈련 (4차) ----------------
+# 가짜 사례(순서 고정): A 가온테크 공급계약 → +25%(매수), B 누리소재 급등 뒤 전환사채 → -20%(매도), C 다솜푸드 풍문 해명 → +2%(관망)
+def _quiz(client, headers, **body) -> dict:
+    r = client.post(RUN_URL, headers=headers, json=body)
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+def test_quiz_question_hides_name_date_and_future(client):
+    headers = _headers(client)
+    raw = client.post(RUN_URL, headers=headers, json={"action": "quiz_next"}).text
+    # 답하기 전 응답에는 회사명·종목코드·실제 날짜·정답이 없어야 함 (원칙 4)
+    for secret in ("가온테크", "900101", "2023-03", "correct", "return_pct"):
+        assert secret not in raw
+    q = _quiz(client, headers, action="quiz_next")["question"]
+    assert q["company"] == "A사" and q["disclosure"]["kind_label"] == "공급계약 체결"
+    assert [c["value"] for c in q["choices"]] == ["buy", "hold", "sell"]
+    day = q["chart"]["series"]["day"]["candles"]
+    assert len(day) == 60 and day[-1]["label"] == "D-1" and day[0]["label"] == "D-60"
+    assert day[-1]["close"] == 100.0  # D-1 종가 = 100 지수
+    assert day[0]["time"].startswith("2000-")  # 가짜 날짜
+    assert len(q["chart"]["series"]["week"]["candles"]) == 52
+
+
+def test_quiz_answer_reveals_result_and_keeps_first_answer(client):
+    headers = _headers(client)
+    quiz_id = _quiz(client, headers, action="quiz_next")["question"]["quiz_id"]
+    first = _quiz(client, headers, action="quiz_answer", quiz_id=quiz_id, choice="buy")
+    assert first["correct_choice"] == "buy" and first["is_correct"] is True
+    assert first["return_pct"] == 25.0
+    assert first["path"] == {"high_pct": 25.0, "high_day": 20, "low_pct": 1.2, "low_day": 1}
+    assert first["reveal"]["stock"] == {"code": "900101", "name": "가온테크"}
+    assert first["reveal"]["event_date"] == "2023-03-15"
+    assert first["model_answer"].startswith("[Mock 모범답안]")
+    day = first["chart"]["series"]["day"]
+    assert len(day["candles"]) == 81  # D-60 ~ D+20, 실제 날짜
+    assert {m["type"] for m in day["markers"]} == {"event", "entry", "high", "low", "exit"}
+
+    # 답을 바꿔 다시 보내도 처음 답이 유지됨
+    again = _quiz(client, headers, action="quiz_answer", quiz_id=quiz_id, choice="sell")
+    assert again["choice"] == "buy" and again["is_correct"] is True
+
+
+def test_quiz_cases_follow_code_rules_and_run_out(client):
+    headers = _headers(client)
+    expected = [("가온테크", "buy"), ("누리소재", "sell"), ("다솜푸드", "hold")]
+    for name, correct in expected:
+        q = _quiz(client, headers, action="quiz_next")["question"]
+        result = _quiz(client, headers, action="quiz_answer", quiz_id=q["quiz_id"], choice="hold")
+        assert result["reveal"]["stock"]["name"] == name
+        assert result["correct_choice"] == correct
+        if name == "누리소재":  # 공시 2~3주 전 급등과 직전 거래량 급증이 '당시 보이던 사실'로 잡혀야 함
+            assert {"surge", "volume_spike", "ma20", "change_60"} <= {f["code"] for f in result["facts"]}
+    # 가짜 후보 3개를 다 풀면 새 문제를 만들 수 없음
+    done = _quiz(client, headers, action="quiz_next")
+    assert done["question"] is None and "만들지 못했습니다" in done["message"]
+
+    db = SessionLocal()
+    try:
+        from app.ai_modules.stock_check.models import StockCheckQuizCase
+
+        assert db.query(StockCheckQuizCase).count() == 3  # 사례는 저장되어 다른 사람도 다시 씀
+    finally:
+        db.close()
+
+
+def test_quiz_model_answer_falls_back_when_ai_fails(client, monkeypatch):
+    from app.ai_modules.stock_check import quiz
+
+    def broken(_messages):
+        raise RuntimeError("AI 실패 (테스트)")
+
+    monkeypatch.setattr(quiz, "fake_model_answer", broken)
+    headers = _headers(client)
+    quiz_id = _quiz(client, headers, action="quiz_next")["question"]["quiz_id"]
+    result = _quiz(client, headers, action="quiz_answer", quiz_id=quiz_id, choice="buy")
+    assert "결과 기준으로는 '매수'가 유리했습니다" in result["model_answer"]  # 코드로 만든 대체 설명
+
+
+def test_quiz_rejects_unknown_id_and_bad_choice(client):
+    headers = _headers(client)
+    r = client.post(RUN_URL, headers=headers, json={"action": "quiz_answer", "quiz_id": "0" * 32, "choice": "buy"})
+    assert r.status_code == 404
+    r = client.post(RUN_URL, headers=headers, json={"action": "quiz_answer", "quiz_id": "0" * 32, "choice": "all-in"})
+    assert r.status_code == 422
+
+
+def test_quiz_rules():
+    assert rules.correct_choice(10.0) == "buy" and rules.correct_choice(-10.0) == "sell"
+    assert rules.correct_choice(9.9) == "hold"
+    assert rules.quiz_path(100, [101, 99, 120, 90]) == (20.0, 3, -10.0, 4)
+    assert rules.quiz_kind("[기재정정]주요사항보고서(전환사채권발행결정)") is None  # 정정 공시는 문제로 안 씀
+    assert rules.quiz_kind("주요사항보고서(전환사채권발행결정)")[0] == "전환사채 발행"
 
 
 def test_stock_check_rejects_invalid_payload(client):

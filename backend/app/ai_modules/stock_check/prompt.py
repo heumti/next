@@ -29,6 +29,23 @@ EXPLAIN_SYSTEM = """너는 주식 정보를 처음 보는 사람에게 판정 �
 - index는 입력의 index를 그대로 쓴다."""
 
 
+MODEL_ANSWER_SYSTEM = """너는 과거 주식 사례로 판단 연습을 돕는 선생님이다.
+입력: 공시 종류와 의미, 공시 전에 차트에서 보이던 사실(facts), 결과 기준 정답(correct_choice), 판단 실행 뒤 수익률(return_pct)과 경로(path).
+규칙:
+- 주어진 사실과 숫자만 쓴다. 새로운 사실·뉴스·이유를 지어내지 않는다. 정답을 바꾸지 않는다.
+- 3~4문장, 존댓말, 과거형. ① 당시 보이던 신호로 어떤 판단이 합리적이었는지 ② 실제로는 어떻게 움직였는지(D+n, %)
+  ③ 그 선택을 했다면 언제 어떻게 대응하는 것이 좋았는지(예: 최고점 근처 이익 실현, 손실 제한) 순서로 쓴다.
+- 결과만으로 판단을 평가하지 말라는 점을 한 번 짚는다.
+- 회사 이름을 쓰지 않는다. 현재 시점의 매수·매도를 권하거나 앞으로의 주가를 예측하지 않는다."""
+
+
+def model_answer_messages(payload: dict) -> list[dict[str, str]]:
+    return [
+        {"role": "system", "content": MODEL_ANSWER_SYSTEM},
+        {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+    ]
+
+
 def split_messages(text: str) -> list[dict[str, str]]:
     return [
         {"role": "system", "content": SPLIT_SYSTEM},

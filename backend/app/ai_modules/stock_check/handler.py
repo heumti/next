@@ -1,4 +1,4 @@
-"""check 액션 처리 흐름 (설계서 3장 '1차 처리 흐름').
+"""요청 처리 입구(run)와 check 액션 처리 흐름 (설계서 3장 '1차 처리 흐름'). 판단 훈련은 quiz.py.
 
 글 → [AI] 주장 쪼개기 → [코드] 종목 인식 → [코드] 주장별 DART 대조·등급
    → [코드] 위험 신호 → [AI] 설명 (등급은 바꿀 수 없음) → 결과 저장·응답
@@ -12,15 +12,15 @@ from typing import Optional
 
 from app.ai_modules.base import ServiceContext
 
-from . import rules
+from . import quiz, rules
+from .charting import build_chart
 from .mock import fake_explain, fake_split
 from .models import StockCheckCorp, StockCheckPrice, StockCheckResult
 from .prompt import explain_messages, split_messages
 from .providers import Corp, DataProvider, Disclosure, Price, get_provider
 from .schema import (
-    Candle,
     Chart,
-    ChartMarker,
+    CheckRequest,
     ClaimResult,
     Evidence,
     Explanations,
@@ -34,8 +34,7 @@ from .schema import (
 CORP_CACHE_TTL = timedelta(days=7)  # 상장사 목록은 자주 안 바뀌므로 1주일마다 갱신
 RESULT_CACHE_TTL = timedelta(hours=24)  # 같은 글은 하루 동안 저장된 결과를 재사용
 PRICE_REFRESH = timedelta(hours=6)  # 같은 종목 시세는 6시간 안에 다시 받지 않음
-PRICE_HISTORY_DAYS = 100  # 처음 받을 때 달력 기준 100일(약 60거래일): 차트 30일 + 급등 확인 25일
-CHART_DAYS = 30
+PRICE_HISTORY_DAYS = 400  # 달력 기준 약 13개월: 주봉 52주·월봉 12개월을 채우기 위해 (4차, 설계서 11-6)
 DISCLOSURE_DAYS = 365  # 3차: 공시는 1년 치를 봅니다. 90일 안은 '최근', 그 밖은 오래된 소식 (rules.RECENT_DISCLOSURE_DAYS)
 REPORT_LABEL = {"연간": "사업보고서", "1분기": "1분기보고서", "반기": "반기보고서", "3분기": "3분기보고서"}
 
@@ -66,7 +65,7 @@ def _as_utc(dt: datetime) -> datetime:
 
 
 # 응답 형식이나 판정 규칙이 바뀌면 올립니다. 해시에 섞여 있어서 예전 형식의 저장 결과를 재사용하지 않게 됩니다.
-RESULT_VERSION = "3"  # 2: 차트·주가 대조·급등/시장경보, 3: 분기 실적·공시 1년·자금 조달 신호
+RESULT_VERSION = "4"  # 2: 차트·주가 대조·급등/시장경보, 3: 분기 실적·공시 1년·자금 조달, 4: 일·주·월봉
 
 
 def _input_hash(text: str) -> str:
@@ -104,7 +103,10 @@ async def _load_prices(
     now = datetime.now(timezone.utc)
     if not rows or max(_as_utc(r.updated_at) for r in rows) < now - PRICE_REFRESH:
         today = provider.today()
-        start = rows[-1].bas_dt + timedelta(days=1) if rows else today - timedelta(days=PRICE_HISTORY_DAYS)
+        oldest = today - timedelta(days=PRICE_HISTORY_DAYS)
+        # 처음이거나, 예전(3차까지 100일)에 받은 범위보다 더 오래된 시세가 필요하면 처음부터 다시 받습니다.
+        # 이미 있는 날짜는 아래에서 건너뛰므로 중복 저장되지 않습니다.
+        start = oldest if not rows or rows[0].bas_dt > oldest + timedelta(days=14) else rows[-1].bas_dt + timedelta(days=1)
         known = {r.bas_dt for r in rows}
         fetched = await _fetch("주식시세 조회", lambda: provider.daily_prices(stock_code, start, today), notices)
         if fetched is _FAILED:
@@ -139,28 +141,17 @@ def _snap(day: date, prices: list[Price]) -> Optional[str]:
 def _build_chart(
     prices: list[Price], surge_idx: Optional[int], warnings: list[Disclosure], funding: list[Disclosure]
 ) -> Optional[Chart]:
+    """실전 체크 차트: 실제 날짜·가격 그대로 (가리지 않음). 표시 지점은 봉 단위마다 그 날이 속한 봉에 붙습니다."""
     if not prices:
         return None
-    shown = prices[-CHART_DAYS:]
-    markers: list[ChartMarker] = []
-    if surge_idx is not None and prices[surge_idx].day >= shown[0].day:
-        markers.append(ChartMarker(time=prices[surge_idx].day.isoformat(), type="surge_start", label="급등 시작"))
-    for marker_type, items in (("market_warning", warnings), ("funding", funding)):
-        for d in items:
-            # 차트 첫날보다 오래된 공시는 표시하지 않습니다 (_snap이 첫 거래일로 끌어와 날짜가 틀어지므로)
-            day = _snap(_day(d.date), shown) if _day(d.date) >= shown[0].day else None
-            if day:
-                markers.append(ChartMarker(time=day, type=marker_type, label=d.title))
+    markers: list[tuple[date, str, str]] = []
+    if surge_idx is not None:
+        markers.append((prices[surge_idx].day, "surge_start", "급등 시작"))
+    markers += [(_day(d.date), "market_warning", d.title) for d in warnings]
+    markers += [(_day(d.date), "funding", d.title) for d in funding]
     # '글 받은 날' = 체크한 날. 시세는 전일 종가 기준이라 마지막 거래일에 표시합니다.
-    markers.append(ChartMarker(time=shown[-1].day.isoformat(), type="received", label="글 받은 날(체크 시점)"))
-    markers.sort(key=lambda m: m.time)  # 차트 라이브러리는 표시 지점이 시간순이어야 함
-    return Chart(
-        candles=[
-            Candle(time=p.day.isoformat(), open=p.open, high=p.high, low=p.low, close=p.close, volume=p.volume)
-            for p in shown
-        ],
-        markers=markers,
-    )
+    markers.append((prices[-1].day, "received", "글 받은 날(체크 시점)"))
+    return build_chart(prices, markers)
 
 
 def _grade_price_claim(claim: SplitClaim, prices: list[Price]) -> ClaimResult:
@@ -303,7 +294,17 @@ async def _grade_financial_claim(claim, corp, provider, financials, notices, res
     return result(grade, evidence(f"{picked[0]} {rules.format_krw(picked[1])}"))
 
 
-async def run(req: StockCheckRequest, ctx: ServiceContext) -> StockCheckResponse:
+async def run(req: StockCheckRequest, ctx: ServiceContext):
+    """action 값으로 기능을 나눕니다: check(글 판정) / quiz_next·quiz_answer(판단 훈련)."""
+    body = req.root
+    if body.action == "quiz_next":
+        return await quiz.quiz_next(ctx)
+    if body.action == "quiz_answer":
+        return await quiz.quiz_answer(body, ctx)
+    return await _check(body, ctx)
+
+
+async def _check(req: CheckRequest, ctx: ServiceContext) -> StockCheckResponse:
     text = req.text
     digest = _input_hash(text)
 
