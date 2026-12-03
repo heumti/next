@@ -1,0 +1,57 @@
+# ==========================================
+# 1. Python Virtual Environment & Cache
+# ==========================================
+.venv/
+venv/
+env/
+backend/.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# ==========================================
+# 2. Environment Variables (API Keys 보호)
+# ==========================================
+.env
+.env.*
+backend/.env
+frontend/.env
+!.env-example
+!backend/.env-example
+!frontend/.env-example
+
+# ==========================================
+# 3. SQLite Database & Journal Files
+# ==========================================
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+
+# ==========================================
+# 4. Node.js / Vite Frontend & E2E
+# ==========================================
+node_modules/
+dist/
+dist-ssr/
+.vite/
+*.local
+
+# ==========================================
+# 5. Playwright Test Artifacts
+# ==========================================
+playwright-report/
+test-results/
+blob-report/
+playwright/.cache/
+
+# ==========================================
+# 6. OS & IDE Metadata
+# ==========================================
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
