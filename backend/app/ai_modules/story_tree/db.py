@@ -58,6 +58,43 @@ class StoryProject(StoryTreeBase):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    auto_expansions = relationship(
+        "StoryAutoExpansion",
+        back_populates="project",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class StoryAutoExpansion(StoryTreeBase):
+    __tablename__ = "story_auto_expansions"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("story_projects.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    location_info: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    time_info: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    related_info: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    target_stages: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+    # JSON list of {"stage": 0|1|2|3, "stage_label": str, "order": int, "text": str}
+    staged_sentences_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    removed_duplicates_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    image_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    image_prompt: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    image_model: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    image_provider: Mapped[str] = mapped_column(String(32), default="openai", nullable=False)
+    image_fallback_notice: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    project = relationship("StoryProject", back_populates="auto_expansions")
 
 
 class StoryReference(StoryTreeBase):

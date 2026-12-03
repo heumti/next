@@ -1,11 +1,123 @@
+import base64
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from html import escape as html_escape
 from typing import Any, Optional
 
 from openai import AsyncOpenAI
 
 from app.core.config import get_settings
+
+
+def _build_storyboard_svg_data_uri(
+    prompt: str,
+    provider: str,
+    image_model: str,
+    metadata: Optional[dict[str, str]] = None,
+) -> str:
+    """Create a rich atmospheric SVG storyboard illustration matched to story time/location/mood."""
+    meta = metadata or {}
+    title = (meta.get("title") or "AI Story Illustration").strip()[:36]
+    location = (meta.get("location_info") or "").strip()[:40]
+    time_info = (meta.get("time_info") or "").strip()[:40]
+    excerpt = (meta.get("excerpt") or prompt).strip().replace("\n", " ")[:78]
+    combined = f"{title} {location} {time_info} {prompt}".lower()
+
+    # Select atmospheric sky & ground palette from time/location/weather cues
+    if any(k in combined for k in ("밤", "자정", "어두", "달", "새벽", "night", "midnight")):
+        sky_top, sky_mid, sky_bot = "#0f172a", "#1e1b4b", "#312e81"
+        orb_color, orb_glow = "#fef08a", "#fde047"
+        hill_back, hill_front = "#1e293b", "#0f172a"
+        accent = "#38bdf8"
+        show_stars = True
+    elif any(k in combined for k in ("노을", "석양", "해질", "해 질", "황혼", "저녁", "sunset", "dusk")):
+        sky_top, sky_mid, sky_bot = "#3b0764", "#be185d", "#fb923c"
+        orb_color, orb_glow = "#fef3c7", "#fdba74"
+        hill_back, hill_front = "#4c1d95", "#2e1065"
+        accent = "#fbbf24"
+        show_stars = False
+    elif any(k in combined for k in ("숲", "산", "나무", "정원", "초원", "forest", "garden")):
+        sky_top, sky_mid, sky_bot = "#0ea5e9", "#38bdf8", "#bae6fd"
+        orb_color, orb_glow = "#fef9c3", "#fde047"
+        hill_back, hill_front = "#065f46", "#064e3b"
+        accent = "#34d399"
+        show_stars = False
+    else:
+        sky_top, sky_mid, sky_bot = "#1d4ed8", "#3b82f6", "#bfdbfe"
+        orb_color, orb_glow = "#fffbeb", "#fde68a"
+        hill_back, hill_front = "#334155", "#1e293b"
+        accent = "#818cf8"
+        show_stars = False
+
+    has_rain = any(k in combined for k in ("비", "폭풍", "소나기", "rain", "storm"))
+    has_sea = any(k in combined for k in ("바다", "부두", "항구", "등대", "강", "호수", "sea", "harbor"))
+
+    stars_svg = ""
+    if show_stars:
+        star_coords = [
+            (90, 58, 1.8), (180, 92, 1.3), (265, 45, 2.1), (360, 74, 1.4),
+            (470, 52, 1.7), (585, 86, 1.2), (690, 48, 2.0), (770, 95, 1.5),
+            (145, 130, 1.1), (520, 118, 1.4), (645, 128, 1.2),
+        ]
+        stars_svg = "".join(
+            f'<circle cx="{x}" cy="{y}" r="{r}" fill="#ffffff" opacity="0.85"/>'
+            for x, y, r in star_coords
+        )
+
+    rain_svg = ""
+    if has_rain:
+        drops = [
+            f'<line x1="{x}" y1="{y}" x2="{x - 10}" y2="{y + 28}" stroke="#e0f2fe" stroke-width="1.3" opacity="0.45"/>'
+            for x in range(60, 860, 55)
+            for y in (70, 150, 230)
+        ]
+        rain_svg = "".join(drops)
+
+    water_svg = ""
+    if has_sea:
+        water_svg = (
+            f'<rect x="0" y="335" width="900" height="115" fill="{sky_mid}" opacity="0.55"/>'
+            f'<ellipse cx="700" cy="368" rx="95" ry="10" fill="{orb_glow}" opacity="0.28"/>'
+            f'<ellipse cx="700" cy="396" rx="135" ry="8" fill="{orb_glow}" opacity="0.18"/>'
+        )
+
+    meta_line = " · ".join(p for p in (location, time_info) if p) or "AI Story Scene"
+    badge_text = f"{provider.upper()} · {image_model}"
+
+    svg = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 450" width="900" height="450">
+  <defs>
+    <linearGradient id="skyGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="{sky_top}"/>
+      <stop offset="55%" stop-color="{sky_mid}"/>
+      <stop offset="100%" stop-color="{sky_bot}"/>
+    </linearGradient>
+    <radialGradient id="orbGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="{orb_glow}" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="{orb_glow}" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="captionGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#020617" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#020617" stop-opacity="0.88"/>
+    </linearGradient>
+  </defs>
+  <rect width="900" height="450" fill="url(#skyGrad)"/>
+  {stars_svg}
+  <circle cx="700" cy="128" r="95" fill="url(#orbGlow)"/>
+  <circle cx="700" cy="128" r="34" fill="{orb_color}"/>
+  <path d="M0 325 Q160 235 320 295 T640 270 T900 310 L900 450 L0 450 Z" fill="{hill_back}" opacity="0.88"/>
+  <path d="M0 365 Q210 295 430 345 T900 330 L900 450 L0 450 Z" fill="{hill_front}"/>
+  {water_svg}
+  {rain_svg}
+  <rect x="0" y="305" width="900" height="145" fill="url(#captionGrad)"/>
+  <rect x="28" y="24" width="330" height="32" rx="16" fill="#0f172a" fill-opacity="0.7" stroke="{accent}" stroke-opacity="0.5"/>
+  <text x="46" y="45" fill="#f8fafc" font-family="sans-serif" font-size="13" font-weight="700">{html_escape(badge_text)}</text>
+  <text x="34" y="360" fill="#f8fafc" font-family="sans-serif" font-size="22" font-weight="700">{html_escape(title)}</text>
+  <text x="34" y="388" fill="{orb_color}" font-family="sans-serif" font-size="14" font-weight="600">{html_escape(meta_line)}</text>
+  <text x="34" y="416" fill="#cbd5e1" font-family="sans-serif" font-size="13">{html_escape(excerpt)}</text>
+</svg>"""
+    encoded = base64.b64encode(svg.encode("utf-8")).decode("ascii")
+    return f"data:image/svg+xml;base64,{encoded}"
 
 
 @dataclass(frozen=True)
@@ -52,11 +164,13 @@ class OpenAIClientWrapper:
 
         if self._provider == "nvidia":
             self._default_model = (cfg.model if cfg and cfg.model else settings.NVIDIA_DEFAULT_MODEL)
+            self._image_model = settings.NVIDIA_IMAGE_MODEL.strip() or "Qwen-Image"
             self._base_url: Optional[str] = settings.NVIDIA_BASE_URL.strip() or "https://integrate.api.nvidia.com/v1"
             self._api_key = settings.NVIDIA_API_KEY.strip()
             self._key_configured = settings.is_key_configured(self._api_key)
         elif self._provider == "custom":
             self._default_model = (cfg.model if cfg and cfg.model else settings.CUSTOM_AI_DEFAULT_MODEL)
+            self._image_model = settings.CUSTOM_AI_IMAGE_MODEL.strip() or "Qwen-Image"
             self._base_url = (
                 (cfg.custom_base_url or "").strip()
                 or settings.CUSTOM_AI_BASE_URL.strip()
@@ -67,6 +181,7 @@ class OpenAIClientWrapper:
         else:
             self._provider = "openai"
             self._default_model = (cfg.model if cfg and cfg.model else settings.OPENAI_DEFAULT_MODEL)
+            self._image_model = settings.OPENAI_IMAGE_MODEL.strip() or "GPT-Image-2.6 Flare"
             self._base_url = settings.OPENAI_BASE_URL.strip() or None
             self._api_key = settings.OPENAI_API_KEY.strip()
             self._key_configured = settings.is_key_configured(self._api_key)
@@ -90,6 +205,101 @@ class OpenAIClientWrapper:
     @property
     def default_model(self) -> str:
         return self._default_model
+
+    @property
+    def image_model(self) -> str:
+        return self._image_model
+
+    async def generate_image(
+        self,
+        prompt: str,
+        model: Optional[str] = None,
+        size: str = "1024x1024",
+        metadata: Optional[dict[str, str]] = None,
+    ) -> dict[str, Any]:
+        """Generate an illustration using the provider's configured image model.
+
+        - openai -> GPT-Image-2.6 Flare (never gpt-4o-mini)
+        - nvidia -> Qwen-Image
+        - custom -> Qwen-Image
+        """
+        target_model = (model or self._image_model).strip()
+
+        if self._mock_mode:
+            return {
+                "image_url": _build_storyboard_svg_data_uri(
+                    prompt=prompt,
+                    provider=self._provider,
+                    image_model=target_model,
+                    metadata=metadata,
+                ),
+                "image_model": target_model,
+                "provider": self._provider,
+                "image_prompt": prompt,
+                "is_fallback": False,
+                "fallback_notice": None,
+            }
+
+        if self._client is None:
+            return {
+                "image_url": _build_storyboard_svg_data_uri(
+                    prompt=prompt,
+                    provider=self._provider,
+                    image_model=target_model,
+                    metadata=metadata,
+                ),
+                "image_model": target_model,
+                "provider": self._provider,
+                "image_prompt": prompt,
+                "is_fallback": True,
+                "fallback_notice": (
+                    f"선택한 공급자({self._provider.upper()})의 API Key가 설정되지 않아 "
+                    f"{target_model} 대신 스토리보드 삽화로 표시했습니다."
+                ),
+            }
+
+        try:
+            response = await self._client.images.generate(
+                model=target_model,
+                prompt=prompt,
+                size=size,
+                n=1,
+            )
+            first = response.data[0] if getattr(response, "data", None) else None
+            b64_data = getattr(first, "b64_json", None) if first is not None else None
+            url_data = getattr(first, "url", None) if first is not None else None
+
+            if b64_data:
+                image_url = f"data:image/png;base64,{b64_data}"
+            elif url_data:
+                image_url = url_data
+            else:
+                raise RuntimeError("이미지 생성 응답에 유효한 이미지 데이터가 없습니다.")
+
+            return {
+                "image_url": image_url,
+                "image_model": target_model,
+                "provider": self._provider,
+                "image_prompt": prompt,
+                "is_fallback": False,
+                "fallback_notice": None,
+            }
+        except Exception as exc:
+            return {
+                "image_url": _build_storyboard_svg_data_uri(
+                    prompt=prompt,
+                    provider=self._provider,
+                    image_model=target_model,
+                    metadata=metadata,
+                ),
+                "image_model": target_model,
+                "provider": self._provider,
+                "image_prompt": prompt,
+                "is_fallback": True,
+                "fallback_notice": (
+                    f"이미지 모델({target_model}) 호출 중 응답 오류로 스토리보드 삽화를 대신 표시했습니다: {str(exc)[:180]}"
+                ),
+            }
 
     async def chat_completion(
         self,

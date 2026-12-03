@@ -1,7 +1,10 @@
 import { useRef, useState } from 'react';
 import {
   ArrowUpToLine,
+  Clock,
   FileUp,
+  Layers,
+  MapPin,
   Plus,
   Scissors,
   Sparkles,
@@ -22,6 +25,9 @@ export default function DraftInputStep({ slug, onProjectCreated, onCancel, hasEx
   const fileInputRef = useRef(null);
   const [title, setTitle] = useState('');
   const [sourceText, setSourceText] = useState('');
+  const [locationInfo, setLocationInfo] = useState('');
+  const [timeInfo, setTimeInfo] = useState('');
+  const [relatedInfo, setRelatedInfo] = useState('');
   const [splitMode, setSplitMode] = useState('auto');
   const [segments, setSegments] = useState([]);
   const [splitting, setSplitting] = useState(false);
@@ -200,6 +206,48 @@ export default function DraftInputStep({ slug, onProjectCreated, onCancel, hasEx
     }
   };
 
+  const handleQuickAutoExpand3Stages = async () => {
+    if (!sourceText.trim()) {
+      setErrorMsg('자동 확장할 초안 텍스트를 입력해 주세요.');
+      return;
+    }
+    setCreating(true);
+    setErrorMsg('');
+    try {
+      const projectTitle =
+        title.trim() || sourceText.trim().slice(0, 32) || '새 AI 스토리';
+      const created = await callStoryTree(slug, 'create_project', {
+        title: projectTitle,
+        source_text: sourceText.trim(),
+        segments: [
+          {
+            title: projectTitle,
+            story_text: sourceText.trim(),
+          },
+        ],
+        auto_expand: false,
+      });
+      const autoRes = await callStoryTree(slug, 'auto_expand_story', {
+        project_id: created.project.project_id,
+        location_info: locationInfo.trim(),
+        time_info: timeInfo.trim(),
+        related_info: relatedInfo.trim(),
+        target_stages: 3,
+        generate_image: true,
+      });
+      onProjectCreated(autoRes, 'auto-story');
+    } catch (err) {
+      const detail = err.response?.data?.detail;
+      setErrorMsg(
+        typeof detail === 'string'
+          ? detail
+          : '3단계 자동 확장 및 삽화 생성 중 오류가 발생했습니다.'
+      );
+    } finally {
+      setCreating(false);
+    }
+  };
+
   return (
     <div className="space-y-6" data-testid="story-draft-step">
       <div className="rounded-2xl bg-white border border-slate-200 shadow-sm p-6">
@@ -286,6 +334,85 @@ export default function DraftInputStep({ slug, onProjectCreated, onCancel, hasEx
               data-testid="story-source-textarea"
               className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm text-slate-900 leading-relaxed focus:border-violet-500 focus:outline-none focus:ring-2 focus:ring-violet-200"
             />
+          </div>
+
+          {/* 지역·시간·관련 정보 입력 (자동 3단계 확장 + 삽화용) */}
+          <div className="rounded-xl border border-indigo-100 bg-indigo-50/40 p-4 space-y-3">
+            <div className="text-xs font-bold text-indigo-900 flex items-center gap-1.5">
+              <Layers className="w-3.5 h-3.5 text-indigo-600" aria-hidden="true" />
+              <span>(선택) 지역·시간·관련 정보로 바로 3단계 자동 확장 + 삽화 생성</span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              <div>
+                <label
+                  htmlFor="draft-location-input"
+                  className="flex items-center gap-1 text-[11px] font-semibold text-slate-700 mb-1"
+                >
+                  <MapPin className="w-3 h-3 text-blue-600" aria-hidden="true" />
+                  <span>지역 정보</span>
+                </label>
+                <input
+                  id="draft-location-input"
+                  type="text"
+                  value={locationInfo}
+                  onChange={(e) => setLocationInfo(e.target.value)}
+                  placeholder="예: 1920년대 안개 낀 부산 영도 부두"
+                  data-testid="draft-location-input"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="draft-time-input"
+                  className="flex items-center gap-1 text-[11px] font-semibold text-slate-700 mb-1"
+                >
+                  <Clock className="w-3 h-3 text-emerald-600" aria-hidden="true" />
+                  <span>시간 정보</span>
+                </label>
+                <input
+                  id="draft-time-input"
+                  type="text"
+                  value={timeInfo}
+                  onChange={(e) => setTimeInfo(e.target.value)}
+                  placeholder="예: 비가 내리는 깊은 자정"
+                  data-testid="draft-time-input"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+            </div>
+            <div>
+              <label
+                htmlFor="draft-related-info"
+                className="block text-[11px] font-semibold text-slate-700 mb-1"
+              >
+                관련 정보 텍스트
+              </label>
+              <textarea
+                id="draft-related-info"
+                rows={2}
+                value={relatedInfo}
+                onChange={(e) => setRelatedInfo(e.target.value)}
+                placeholder="예: 해당 상자는 장난감 상자이고 크기가 크다. 인물 설정·소품·배경 단서를 자유롭게 입력하세요."
+                data-testid="draft-related-info-textarea"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                disabled={creating || splitting}
+                onClick={handleQuickAutoExpand3Stages}
+                data-testid="story-quick-auto-expand-btn"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors"
+              >
+                <Wand2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  {creating
+                    ? '3단계 자동 확장 및 삽화 생성 중...'
+                    : '✨ 3단계 자동 확장 + 삽화 바로 생성'}
+                </span>
+              </button>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">

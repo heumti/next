@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { BookOpen, Columns2, FilePlus2, GitBranch, Trash2 } from 'lucide-react';
+import { BookOpen, Columns2, FilePlus2, GitBranch, Layers, Trash2 } from 'lucide-react';
 import { ServiceBadgeIcon } from '../../components/ServiceIconCard';
 import { callStoryTree } from './api';
+import AutoStoryStageView from './AutoStoryStageView';
 import DraftInputStep from './DraftInputStep';
 import NodeEditorPanel from './NodeEditorPanel';
 import ReferenceInfoPanel from './ReferenceInfoPanel';
@@ -17,6 +18,7 @@ export default function StoryTreeApp({ service }) {
   const [baseSentences, setBaseSentences] = useState([]);
   const [roundItems, setRoundItems] = useState([]);
   const [references, setReferences] = useState([]);
+  const [autoExpansion, setAutoExpansion] = useState(null);
   const [usedSentenceCount, setUsedSentenceCount] = useState(0);
   const [roundSummary, setRoundSummary] = useState(null);
   const [commitMessage, setCommitMessage] = useState('');
@@ -42,6 +44,7 @@ export default function StoryTreeApp({ service }) {
     setBaseSentences(res.base_sentences || []);
     setRoundItems(res.round_items || []);
     setReferences(res.references || []);
+    setAutoExpansion(res.auto_expansion || null);
     setUsedSentenceCount(res.used_sentence_count || 0);
     const nextNodes = res.nodes || [];
     setNodes(nextNodes);
@@ -129,10 +132,13 @@ export default function StoryTreeApp({ service }) {
     refreshProjects().catch(() => {});
   };
 
-  const handleProjectCreated = (res) => {
+  const handleProjectCreated = (res, initialViewMode = null) => {
     setRoundSummary(null);
     setCommitMessage('');
     applyFullProjectState(res);
+    if (initialViewMode) {
+      setViewMode(initialViewMode);
+    }
     setShowDraftForm(false);
     refreshProjects().catch(() => {});
   };
@@ -153,6 +159,7 @@ export default function StoryTreeApp({ service }) {
         setBaseSentences([]);
         setRoundItems([]);
         setReferences([]);
+        setAutoExpansion(null);
         setUsedSentenceCount(0);
         setNodes([]);
         setSelectedNodeId(null);
@@ -220,6 +227,79 @@ export default function StoryTreeApp({ service }) {
     } catch (err) {
       setErrorMsg(
         err.response?.data?.detail || '관련 정보 삭제에 실패했습니다.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // --- Auto 3-Stage Story Expansion & Illustration Handlers ---
+  const handleRunAutoExpand = async ({
+    location_info,
+    time_info,
+    related_info,
+    target_stages = 3,
+    generate_image = true,
+  }) => {
+    if (!activeProject) return;
+    setBusy(true);
+    setErrorMsg('');
+    try {
+      const res = await callStoryTree(slug, 'auto_expand_story', {
+        project_id: activeProject.project_id,
+        location_info,
+        time_info,
+        related_info,
+        target_stages,
+        generate_image,
+      });
+      applyProjectUpdate(res);
+    } catch (err) {
+      setErrorMsg(
+        err.response?.data?.detail ||
+          '자동 3단계 확장 및 삽화 생성에 실패했습니다.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRegenerateStoryImage = async ({
+    expansion_id,
+    custom_image_prompt,
+  }) => {
+    if (!activeProject) return;
+    setBusy(true);
+    setErrorMsg('');
+    try {
+      const res = await callStoryTree(slug, 'regenerate_story_image', {
+        project_id: activeProject.project_id,
+        expansion_id: expansion_id || undefined,
+        custom_image_prompt: custom_image_prompt || undefined,
+      });
+      applyProjectUpdate(res);
+    } catch (err) {
+      setErrorMsg(
+        err.response?.data?.detail || '삽화 다시 생성에 실패했습니다.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleApplyAutoExpansionToBase = async (expansionId) => {
+    if (!activeProject) return;
+    setBusy(true);
+    setErrorMsg('');
+    try {
+      const res = await callStoryTree(slug, 'apply_auto_expansion_to_base', {
+        project_id: activeProject.project_id,
+        expansion_id: expansionId || undefined,
+      });
+      applyProjectUpdate(res);
+    } catch (err) {
+      setErrorMsg(
+        err.response?.data?.detail || '확장 결과 기본 문서 반영에 실패했습니다.'
       );
     } finally {
       setBusy(false);
@@ -545,9 +625,22 @@ export default function StoryTreeApp({ service }) {
           </div>
         </div>
 
-        {/* 보기 모드 전환 탭 (좌/우 1:1 문장 대응 편집 <-> 트리 계보 보기) */}
+        {/* 보기 모드 전환 탭 (3단계 자동 확장·삽화 <-> 좌/우 1:1 문장 대응 편집 <-> 트리 계보 보기) */}
         {activeProject && !showDraftForm && (
           <div className="flex flex-wrap items-center gap-2 mt-4 pt-3 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setViewMode('auto-story')}
+              data-testid="view-mode-auto-story"
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                viewMode === 'auto-story'
+                  ? 'bg-violet-600 text-white'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>3단계 자동 확장 · 삽화 스토리</span>
+            </button>
             <button
               type="button"
               onClick={() => setViewMode('side-by-side')}
@@ -608,7 +701,16 @@ export default function StoryTreeApp({ service }) {
             onDeleteReference={handleDeleteReference}
           />
 
-          {viewMode === 'side-by-side' ? (
+          {viewMode === 'auto-story' ? (
+            <AutoStoryStageView
+              project={activeProject}
+              autoExpansion={autoExpansion}
+              busy={busy}
+              onRunAutoExpand={handleRunAutoExpand}
+              onRegenerateImage={handleRegenerateStoryImage}
+              onApplyToBase={handleApplyAutoExpansionToBase}
+            />
+          ) : viewMode === 'side-by-side' ? (
             <SideBySideEditor
               project={activeProject}
               baseSentences={baseSentences}

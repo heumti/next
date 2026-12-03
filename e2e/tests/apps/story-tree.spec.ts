@@ -351,4 +351,79 @@ test.describe('Standalone AI Story Tree Builder Spec', () => {
     await page.getByTestId('round-item-note-reexpand-0').click();
     await expect(page.getByTestId('expanded-text-0')).toContainText('빨간 리본');
   });
+
+  test('auto 3-stage expansion removes duplicates, draws provider-specific illustration, and renders distinct stage colors below image', async ({
+    page,
+    request,
+  }) => {
+    const user = {
+      username: 'auto3_e2e_user',
+      name: '자동3단계유저',
+      email: 'auto3_e2e@example.com',
+      password: 'Password!123',
+    };
+    await registerUserViaApi(request, user);
+    await loginViaUI(page, { username: user.username, password: user.password });
+
+    await page.getByTestId('service-icon-app-01').click();
+    await expect(page).toHaveURL(/\/apps\/app-01/);
+
+    // Fill draft (with an intentional duplicate sentence) + location, time, related info
+    await page.getByTestId('story-title-input').fill('영도 부두의 장난감 상자');
+    await page
+      .getByTestId('story-source-textarea')
+      .fill('작은 상자가 있다.\n작은 상자가 있다!\n창밖에는 비가 내리고 있었다.');
+    await page.getByTestId('draft-location-input').fill('부산 영도 안개 낀 부두');
+    await page.getByTestId('draft-time-input').fill('비가 쏟아지는 깊은 자정');
+    await page
+      .getByTestId('draft-related-info-textarea')
+      .fill('해당 상자는 장난감 상자이고 크기가 크다');
+
+    // One-click 3-stage auto expansion + illustration generation
+    await page.getByTestId('story-quick-auto-expand-btn').click();
+    await expect(page.getByTestId('auto-story-stage-view')).toBeVisible();
+
+    // 1) Illustration sits ABOVE color-coded story text & uses GPT-Image-2.6 Flare for OpenAI
+    const imgEl = page.getByTestId('auto-story-image');
+    await expect(imgEl).toBeVisible();
+    await expect(imgEl).toHaveAttribute('src', /^data:image\/svg\+xml;base64,/);
+    await expect(page.getByTestId('auto-story-image-model')).toContainText(
+      'OPENAI · GPT-Image-2.6 Flare'
+    );
+    await expect(page.getByTestId('auto-story-dedup-badge')).toContainText(/[1-9]\d*건 제거됨/);
+
+    const imgBox = await imgEl.boundingBox();
+    const textBox = await page.getByTestId('auto-story-colored-text').boundingBox();
+    expect(imgBox).not.toBeNull();
+    expect(textBox).not.toBeNull();
+    expect(imgBox!.y).toBeLessThan(textBox!.y);
+
+    // 2) Verify all 4 stages (0, 1, 2, 3) exist and have 4 distinct text colors
+    const stageColors: string[] = [];
+    for (const stageNum of [0, 1, 2, 3]) {
+      const sent = page
+        .locator(`[data-testid="staged-story-flow"] [data-stage="${stageNum}"]`)
+        .first();
+      await expect(sent).toBeVisible();
+      const color = await sent.evaluate((el) => getComputedStyle(el).color);
+      stageColors.push(color);
+    }
+    expect(new Set(stageColors).size).toBe(4);
+
+    // 3) Switch AI provider to NVIDIA API on Main Page -> regenerating image switches to Qwen-Image
+    await page.getByTestId('back-to-dashboard-btn').click();
+    await expect(page).toHaveURL(/\/$/);
+    await page.getByTestId('ai-model-settings-toggle').click();
+    await page.getByTestId('ai-provider-nvidia').click();
+    await page.getByTestId('ai-settings-save-btn').click();
+    await expect(page.getByTestId('ai-settings-saved-msg')).toBeVisible();
+
+    await page.getByTestId('service-icon-app-01').click();
+    await expect(page).toHaveURL(/\/apps\/app-01/);
+    await page.getByTestId('view-mode-auto-story').click();
+    await page.getByTestId('auto-regenerate-image-btn').click();
+    await expect(page.getByTestId('auto-story-image-model')).toContainText(
+      'NVIDIA · Qwen-Image'
+    );
+  });
 });

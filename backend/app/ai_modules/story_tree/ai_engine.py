@@ -563,3 +563,273 @@ async def generate_modified_and_expanded_story(
         return {"title": title[:200], "story_text": body}
     body = raw.strip() or base_text
     return {"title": summarize_line(body), "story_text": body}
+
+
+STAGE_LABELS = {
+    0: "원문 (0단계)",
+    1: "1단계 확장 · 지역·시간·배경 묘사",
+    2: "2단계 확장 · 인물·감정·대사 심화",
+    3: "3단계 확장 · 전개·전환·여운 완성",
+}
+
+
+def _content_tokens(text: str) -> set[str]:
+    return set(re.findall(r"[가-힣a-zA-Z0-9]{2,}", (text or "").lower()))
+
+
+def is_near_duplicate(
+    candidate: str,
+    existing_pool: list[str],
+    sim_threshold: float = 0.72,
+    token_threshold: float = 0.65,
+) -> bool:
+    """Detect identical or near-identical repeated sentences across stages."""
+    cand_norm = normalize_sentence(candidate)
+    if len(cand_norm) < 4:
+        return True
+    cand_tokens = _content_tokens(candidate)
+
+    for existing in existing_pool:
+        if sentence_similarity(candidate, existing) >= sim_threshold:
+            return True
+        if len(cand_tokens) >= 3:
+            ex_tokens = _content_tokens(existing)
+            if len(ex_tokens) >= 3:
+                denom = min(len(cand_tokens), len(ex_tokens))
+                overlap = len(cand_tokens & ex_tokens) / denom if denom else 0.0
+                if overlap >= token_threshold:
+                    return True
+    return False
+
+
+def _generate_mock_stage_sentences(
+    stage: int,
+    base_sentences: list[str],
+    location_info: str,
+    time_info: str,
+    related_info: str,
+    project_references_context: str,
+) -> list[str]:
+    loc = location_info.strip() or "낯설지만 생생한 현장의 공간"
+    t_info = time_info.strip() or "고요한 시간이 흐르는 순간"
+    rel = related_info.strip()
+    ref_summary = summarize_line(
+        (rel or project_references_context or "").replace("\n", " / "),
+        max_len=120,
+    )
+    first_anchor = summarize_line(base_sentences[0] if base_sentences else "", max_len=32)
+
+    if stage == 1:
+        s1 = (
+            f"{t_info}의 빛과 그림자가 {loc} 구석구석에 천천히 내려앉으며 "
+            f"공기의 결까지 선명하게 달라졌다."
+        )
+        s2 = (
+            f"주변을 감싸는 소리와 냄새 속에서 '{first_anchor}'로 시작된 장면은 "
+            f"한층 입체적인 공간감과 현장감을 갖추어 나갔다."
+        )
+        return [s1, s2]
+
+    if stage == 2:
+        if ref_summary:
+            s1 = (
+                f"특히 {ref_summary}라는 배경이 인물들의 시선과 행동에 고스란히 스며들며 "
+                f"서로의 의도가 뚜렷하게 교차했다."
+            )
+        else:
+            s1 = (
+                "인물은 잠시 숨을 고른 뒤 손끝의 떨림을 감추며 눈앞의 단서를 차분히 되짚어 보았다."
+            )
+        s2 = (
+            f"\"지금 {loc}에서 벌어지는 이 변화는 우연이 아니야.\" "
+            f"낮게 울린 목소리가 정적을 가르며 인물의 결심이 분명해졌다."
+        )
+        return [s1, s2]
+
+    # Stage 3
+    s1 = (
+        f"이윽고 {t_info}의 절정에 다다르자 예상치 못한 전환점이 열리며 "
+        f"그동안 숨겨져 있던 이야기의 핵심 실마리가 수면 위로 떠올랐다."
+    )
+    s2 = (
+        f"마침내 발걸음을 내디딘 순간, {loc} 너머로 새로운 국면이 펼쳐지며 "
+        f"깊고 오래 남는 여운으로 이야기가 완성되었다."
+    )
+    return [s1, s2]
+
+
+async def auto_expand_story_stages(
+    source_text: str,
+    location_info: str = "",
+    time_info: str = "",
+    related_info: str = "",
+    project_references_context: str = "",
+    target_stages: int = 3,
+) -> dict:
+    """Automatically expand a story up to target_stages (default 3) using location/time/related info,
+    removing identical or near-identical repetitive sentences across all stages.
+    """
+    stages_limit = max(1, min(3, int(target_stages or 3)))
+    loc = (location_info or "").strip()
+    t_info = (time_info or "").strip()
+    rel = (related_info or "").strip()
+    proj_ref = (project_references_context or "").strip()
+
+    staged_sentences: list[dict] = []
+    accepted_texts: list[str] = []
+    removed_duplicates: list[str] = []
+
+    # Stage 0: Original sentences (also deduplicate near-identical lines in user draft)
+    raw_base_sents = split_into_sentences(source_text)
+    for sent in raw_base_sents:
+        cleaned = sent.strip()
+        if not cleaned:
+            continue
+        if accepted_texts and is_near_duplicate(cleaned, accepted_texts):
+            removed_duplicates.append(cleaned)
+            continue
+        accepted_texts.append(cleaned)
+        staged_sentences.append(
+            {
+                "stage": 0,
+                "stage_label": STAGE_LABELS[0],
+                "order": len(staged_sentences),
+                "text": cleaned,
+            }
+        )
+
+    settings = get_settings()
+    stage_goals = {
+        1: (
+            "1단계(시공간·배경 묘사): 주어진 지역 정보와 시간 정보를 생생하게 반영하여 "
+            "장면의 공간, 날씨, 빛, 소리, 분위기를 구체적으로 확장하는 새 문장 2~3개를 작성하세요."
+        ),
+        2: (
+            "2단계(인물·감정·대사 심화): 주어진 관련 정보(인물·사물·설정)를 자연스럽게 녹여 "
+            "인물의 내면, 세밀한 행동, 그리고 생동감 있는 대사를 덧붙이는 새 문장 2~3개를 작성하세요."
+        ),
+        3: (
+            "3단계(사건 전개·전환·여운): 앞선 0~2단계 흐름을 자연스럽게 이어받아 "
+            "새로운 사건 전개, 발견 또는 전환점과 깊은 여운을 남기는 새 문장 2~3개를 작성하세요."
+        ),
+    }
+
+    for stage in range(1, stages_limit + 1):
+        if settings.OPENAI_MOCK_MODE:
+            candidates = _generate_mock_stage_sentences(
+                stage=stage,
+                base_sentences=accepted_texts,
+                location_info=loc,
+                time_info=t_info,
+                related_info=rel,
+                project_references_context=proj_ref,
+            )
+        else:
+            client = get_openai_client()
+            so_far = "\n".join(f"- {s}" for s in accepted_texts[-18:])
+            context_block = "\n".join(
+                line
+                for line in [
+                    f"- 지역 정보: {loc}" if loc else "",
+                    f"- 시간 정보: {t_info}" if t_info else "",
+                    f"- 관련 정보: {rel}" if rel else "",
+                    f"- 프로젝트 참고 자료: {proj_ref[:1500]}" if proj_ref else "",
+                ]
+                if line
+            ) or "- 없음"
+            raw = await client.chat_completion(
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "당신은 한국어 스토리 다단계 자동 확장 작가입니다.\n"
+                            "주어진 단계 목표에 따라 기존 이야기 뒤를 자연스럽게 잇는 2~3개의 **완전히 새로운 문장**만 작성하세요.\n"
+                            "절대 규칙:\n"
+                            "1) 이미 작성된 문장 목록과 동일하거나 말만 바꾼 거의 동일한 내용을 절대 반복하지 마세요.\n"
+                            "2) 지역 정보, 시간 정보, 관련 정보가 주어졌다면 사실과 분위기를 정확히 녹여 넣으세요.\n"
+                            '3) 반드시 JSON으로만 응답하세요: {"sentences": ["새 문장 1.", "새 문장 2."]}'
+                        ),
+                    },
+                    {
+                        "role": "user",
+                        "content": (
+                            f"현재 단계 목표:\n{stage_goals[stage]}\n\n"
+                            f"제공된 배경 및 관련 정보:\n{context_block}\n\n"
+                            f"이미 작성된 이야기 문장 (중복·유사 반복 절대 금지):\n{so_far}"
+                        ),
+                    },
+                ],
+            )
+            parsed = _extract_json_block(raw)
+            candidates = []
+            if parsed and isinstance(parsed.get("sentences"), list):
+                for item in parsed["sentences"]:
+                    for piece in split_into_sentences(str(item)):
+                        if piece.strip():
+                            candidates.append(piece.strip())
+            else:
+                candidates = split_into_sentences(raw)
+
+        # Strict near-duplicate removal across all stages
+        for cand in candidates:
+            cleaned = cand.strip()
+            if not cleaned:
+                continue
+            if is_near_duplicate(cleaned, accepted_texts):
+                removed_duplicates.append(cleaned)
+                continue
+            accepted_texts.append(cleaned)
+            staged_sentences.append(
+                {
+                    "stage": stage,
+                    "stage_label": STAGE_LABELS[stage],
+                    "order": len(staged_sentences),
+                    "text": cleaned,
+                }
+            )
+
+    return {
+        "staged_sentences": staged_sentences,
+        "removed_duplicates_count": len(removed_duplicates),
+        "removed_duplicates": removed_duplicates[:10],
+        "full_text": " ".join(item["text"] for item in staged_sentences),
+    }
+
+
+async def generate_story_illustration(
+    title: str,
+    staged_sentences: list[dict],
+    location_info: str = "",
+    time_info: str = "",
+    related_info: str = "",
+    custom_image_prompt: Optional[str] = None,
+) -> dict:
+    """Generate an illustration matching the expanded story using the active provider's image model.
+
+    - OpenAI provider -> GPT-Image-2.6 Flare (never gpt-4o-mini)
+    - NVIDIA / Custom provider -> Qwen-Image
+    """
+    story_excerpt = " ".join(s.get("text", "") for s in staged_sentences[:5]).strip()
+    if custom_image_prompt and custom_image_prompt.strip():
+        prompt = custom_image_prompt.strip()
+    else:
+        details = [
+            f"Story Title: {title}",
+            f"Location/Setting: {location_info.strip()}" if location_info.strip() else "",
+            f"Time/Atmosphere: {time_info.strip()}" if time_info.strip() else "",
+            f"Key Context/Details: {related_info.strip()[:300]}" if related_info.strip() else "",
+            f"Scene Narrative: {story_excerpt[:420]}",
+            "Style: Rich cinematic storybook illustration, expressive lighting, detailed environment, no text overlay.",
+        ]
+        prompt = " | ".join(d for d in details if d)
+
+    client = get_openai_client()
+    return await client.generate_image(
+        prompt=prompt,
+        metadata={
+            "title": title,
+            "location_info": location_info,
+            "time_info": time_info,
+            "excerpt": story_excerpt[:100],
+        },
+    )
