@@ -8,10 +8,10 @@ from app.models.user import User
 DEFAULT_SERVICES = [
     {
         "slug": "app-01",
-        "name": "AI Service 01",
-        "description": "추후 AI 서비스 연결 예정 (아이콘 슬롯 01)",
-        "icon_key": "Layers",
-        "badge_color": "blue",
+        "name": "AI Service 01 · 스토리 트리",
+        "description": "AI 스토리 확장 및 트리 편집기 (줄거리 분리·AI 확장·분기 편집)",
+        "icon_key": "GitBranch",
+        "badge_color": "violet",
         "route_path": "/apps/app-01",
         "is_active": True,
         "default_order": 1,
@@ -126,5 +126,17 @@ def seed_initial_data(db: Session) -> None:
         existing = db.query(AIService).filter(AIService.slug == svc_data["slug"]).first()
         if existing is None:
             db.add(AIService(**svc_data))
+        elif svc_data["slug"] == "app-01" and existing.icon_key == "Layers":
+            # Upgrade previously seeded placeholder slot 01 to AI Story Tree Builder
+            existing.name = svc_data["name"]
+            existing.description = svc_data["description"]
+            existing.icon_key = svc_data["icon_key"]
+            existing.badge_color = svc_data["badge_color"]
+            db.add(existing)
+
+    # Remove deprecated standalone story-tree slot if it existed in a prior local DB
+    old_story_slot = db.query(AIService).filter(AIService.slug == "story-tree").first()
+    if old_story_slot is not None:
+        db.delete(old_story_slot)
 
     db.commit()

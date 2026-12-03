@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import apiClient from '../api/client';
+import AiModelSettingsPanel from '../components/AiModelSettingsPanel';
 import Header from '../components/Header';
 import RecommendBanner from '../components/RecommendBanner';
 import ServiceIconCard from '../components/ServiceIconCard';
@@ -68,6 +69,8 @@ export default function DashboardPage() {
           </div>
         ) : (
           <>
+            <AiModelSettingsPanel />
+
             <RecommendBanner
               personalTop3={dashboard.personal_top3}
               globalTop3={dashboard.global_top3}

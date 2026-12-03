@@ -21,6 +21,7 @@ def test_ai_app_exception_isolation(client):
     async def failing_handler(payload, user_id):
         raise RuntimeError("Simulated service failure")
 
+    prev_handler = SERVICE_HANDLERS.get("app-01")
     SERVICE_HANDLERS["app-01"] = failing_handler
     try:
         # Failing app returns 502 with isolated error
@@ -32,4 +33,7 @@ def test_ai_app_exception_isolation(client):
         assert r2.status_code == 200
         assert r2.json()["status"] == "placeholder"
     finally:
-        SERVICE_HANDLERS.pop("app-01", None)
+        if prev_handler is None:
+            SERVICE_HANDLERS.pop("app-01", None)
+        else:
+            SERVICE_HANDLERS["app-01"] = prev_handler

@@ -6,7 +6,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 ENV_FILE = BACKEND_DIR / ".env"
 
-PLACEHOLDER_PREFIXES = ("change-this-", "sk-your-openai-api-key-here")
+PLACEHOLDER_PREFIXES = (
+    "change-this-",
+    "sk-your-openai-api-key-here",
+    "nvapi-your-nvidia-api-key-here",
+    "custom-your-api-key-here",
+)
 
 
 class Settings(BaseSettings):
@@ -22,8 +27,27 @@ class Settings(BaseSettings):
     ADMIN_PASSWORD: str
 
     # OpenAI configuration
+    OPENAI_BASE_URL: str = ""
     OPENAI_DEFAULT_MODEL: str = "gpt-4o-mini"
+    OPENAI_MODELS: str = "gpt-4o-mini,gpt-4o,gpt-4.1-mini,gpt-4.1"
     OPENAI_MOCK_MODE: bool = False
+
+    # NVIDIA NIM API configuration (optional API key read strictly from .env)
+    NVIDIA_API_KEY: str = ""
+    NVIDIA_BASE_URL: str = "https://integrate.api.nvidia.com/v1"
+    NVIDIA_DEFAULT_MODEL: str = "meta/llama-3.1-70b-instruct"
+    NVIDIA_MODELS: str = (
+        "meta/llama-3.1-70b-instruct,"
+        "meta/llama-3.3-70b-instruct,"
+        "nvidia/llama-3.1-nemotron-70b-instruct,"
+        "qwen/qwen2.5-72b-instruct"
+    )
+
+    # Custom user-configured OpenAI-compatible API (API key read strictly from .env)
+    CUSTOM_AI_API_KEY: str = ""
+    CUSTOM_AI_BASE_URL: str = "http://localhost:11434/v1"
+    CUSTOM_AI_DEFAULT_MODEL: str = "llama3.2"
+    CUSTOM_AI_MODELS: str = "llama3.2,qwen2.5:14b,gemma2:9b"
 
     # Database
     DATABASE_URL: str = "sqlite:///./app.db"
@@ -61,6 +85,60 @@ class Settings(BaseSettings):
     @property
     def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+
+    @staticmethod
+    def _parse_models(raw: str, default_model: str) -> list[str]:
+        items = [m.strip() for m in (raw or "").split(",") if m.strip()]
+        if default_model and default_model not in items:
+            items.insert(0, default_model)
+        return items
+
+    @staticmethod
+    def is_key_configured(raw_key: str) -> bool:
+        val = (raw_key or "").strip()
+        if not val:
+            return False
+        for prefix in PLACEHOLDER_PREFIXES:
+            if val.startswith(prefix):
+                return False
+        return True
+
+    def get_provider_catalog(self) -> list[dict]:
+        return [
+            {
+                "id": "openai",
+                "label": "OPENAI API",
+                "description": "OpenAI 공식 Chat Completions API (backend/.env의 OPENAI_API_KEY 사용)",
+                "env_key_name": "OPENAI_API_KEY",
+                "api_key_configured": self.is_key_configured(self.OPENAI_API_KEY),
+                "default_base_url": self.OPENAI_BASE_URL.strip() or "https://api.openai.com/v1",
+                "default_model": self.OPENAI_DEFAULT_MODEL.strip(),
+                "models": self._parse_models(self.OPENAI_MODELS, self.OPENAI_DEFAULT_MODEL.strip()),
+                "allows_custom_base_url": False,
+            },
+            {
+                "id": "nvidia",
+                "label": "NVIDIA API",
+                "description": "NVIDIA NIM OpenAI 호환 API (backend/.env의 NVIDIA_API_KEY 사용)",
+                "env_key_name": "NVIDIA_API_KEY",
+                "api_key_configured": self.is_key_configured(self.NVIDIA_API_KEY),
+                "default_base_url": self.NVIDIA_BASE_URL.strip() or "https://integrate.api.nvidia.com/v1",
+                "default_model": self.NVIDIA_DEFAULT_MODEL.strip(),
+                "models": self._parse_models(self.NVIDIA_MODELS, self.NVIDIA_DEFAULT_MODEL.strip()),
+                "allows_custom_base_url": False,
+            },
+            {
+                "id": "custom",
+                "label": "사용자 설정",
+                "description": "Ollama, vLLM, OpenRouter 등 OpenAI 호환 커스텀 서버 (backend/.env의 CUSTOM_AI_API_KEY 사용)",
+                "env_key_name": "CUSTOM_AI_API_KEY",
+                "api_key_configured": self.is_key_configured(self.CUSTOM_AI_API_KEY),
+                "default_base_url": self.CUSTOM_AI_BASE_URL.strip() or "http://localhost:11434/v1",
+                "default_model": self.CUSTOM_AI_DEFAULT_MODEL.strip(),
+                "models": self._parse_models(self.CUSTOM_AI_MODELS, self.CUSTOM_AI_DEFAULT_MODEL.strip()),
+                "allows_custom_base_url": True,
+            },
+        ]
 
 
 @lru_cache

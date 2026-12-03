@@ -10,7 +10,18 @@ delete process.env.HTTPS_PROXY;
 process.env.NO_PROXY = 'localhost,127.0.0.1';
 process.env.no_proxy = 'localhost,127.0.0.1';
 
+const BACKEND_PORT = process.env.E2E_BACKEND_PORT || '8000';
+const FRONTEND_PORT = process.env.E2E_FRONTEND_PORT || '5173';
+const BACKEND_URL = `http://localhost:${BACKEND_PORT}`;
+const FRONTEND_URL = `http://localhost:${FRONTEND_PORT}`;
+
 const testDbPath = path.resolve(__dirname, '../backend/test_app.db');
+const testServiceDbDir = path.resolve(__dirname, '../backend/test_service_dbs');
+
+const backendVenvPython = path.resolve(__dirname, '../backend/.venv/Scripts/python.exe');
+const rootVenvPython = path.resolve(__dirname, '../.venv/Scripts/python.exe');
+const pythonExe = fs.existsSync(backendVenvPython) ? backendVenvPython : rootVenvPython;
+
 for (const suffix of ['', '-journal', '-wal', '-shm']) {
   const target = `${testDbPath}${suffix}`;
   if (fs.existsSync(target)) {
@@ -22,6 +33,14 @@ for (const suffix of ['', '-journal', '-wal', '-shm']) {
   }
 }
 
+if (fs.existsSync(testServiceDbDir)) {
+  try {
+    fs.rmSync(testServiceDbDir, { recursive: true, force: true });
+  } catch {
+    // ignore if locked
+  }
+}
+
 export default defineConfig({
   testDir: './tests',
   fullyParallel: false,
@@ -30,7 +49,7 @@ export default defineConfig({
   timeout: 45_000,
   reporter: [['list']],
   use: {
-    baseURL: 'http://localhost:5173',
+    baseURL: FRONTEND_URL,
     trace: 'on-first-retry',
   },
   projects: [
@@ -41,24 +60,29 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command:
-        '..\\backend\\.venv\\Scripts\\python.exe -m uvicorn app.main:app --port 8000 --timeout-graceful-shutdown 1',
+      command: `"${pythonExe}" -m uvicorn app.main:app --port ${BACKEND_PORT} --timeout-graceful-shutdown 1`,
       cwd: path.resolve(__dirname, '../backend'),
-      url: 'http://localhost:8000/api/health',
+      url: `${BACKEND_URL}/api/health`,
       reuseExistingServer: false,
       timeout: 30_000,
       env: {
         ...process.env,
         DATABASE_URL: 'sqlite:///./test_app.db',
+        SERVICE_DB_DIR: testServiceDbDir,
+        CORS_ORIGINS: FRONTEND_URL,
         OPENAI_MOCK_MODE: 'true',
       },
     },
     {
-      command: 'node ./node_modules/vite/bin/vite.js --port 5173',
+      command: `node ./node_modules/vite/bin/vite.js --port ${FRONTEND_PORT}`,
       cwd: path.resolve(__dirname, '../frontend'),
-      url: 'http://localhost:5173',
+      url: FRONTEND_URL,
       reuseExistingServer: false,
       timeout: 30_000,
+      env: {
+        ...process.env,
+        VITE_API_BASE_URL: BACKEND_URL,
+      },
     },
   ],
 });
