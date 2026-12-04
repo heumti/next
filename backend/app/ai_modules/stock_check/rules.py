@@ -764,17 +764,42 @@ def cb_figures(row: dict, d1_close: float, market_cap: float) -> Optional[list[d
     return _mark_corrected(row, out)
 
 
+SMALL_ISSUE_PCT = 1.0  # 희석률이 이보다 작으면 '소규모 발행'으로 표시 (희석 효과가 거의 없음)
+
+
+def approx_shares(n: float) -> str:
+    """주식 수를 앞 두 자리만 남겨 어림합니다: 5,431 → '5,400주', 1,234,567 → '120만 주'."""
+    digits = len(str(int(n)))
+    rounded = round(n, -(digits - 2)) if digits > 2 else round(n)
+    if rounded >= 10_000:
+        return f"{rounded / 10_000:,.0f}만 주" if rounded % 10_000 == 0 else f"{rounded / 10_000:,.1f}만 주"
+    return f"{rounded:,.0f}주"
+
+
+def dilution_pct(pct: float) -> str:
+    """희석률 자릿수: 1% 이상은 소수 첫째 자리, 0.01~1%는 둘째 자리, 그보다 작으면 '0.01% 미만'.
+    왜: 소수 첫째 자리로만 반올림하면 작은 발행이 '0.0%'로 보여 '없음'과 구분되지 않았습니다."""
+    if pct >= 1:
+        return f"{pct:.1f}%"
+    if pct >= 0.01:
+        return f"{pct:.2f}%"
+    return "0.01% 미만"
+
+
 def rights_figures(row: dict) -> Optional[list[dict]]:
     """유상증자 주요사항 API 응답 → 숫자. 신주 수·기존 주식 수를 못 읽으면 None."""
     new = (_num(row.get("nstk_ostk_cnt")) or 0) + (_num(row.get("nstk_estk_cnt")) or 0)
     old = (_num(row.get("bfic_tisstk_ostk")) or 0) + (_num(row.get("bfic_tisstk_estk")) or 0)
     if new <= 0 or old <= 0:
         return None
+    ratio = new / old * 100
+    small = " (소규모 발행)" if ratio < SMALL_ISSUE_PCT else ""
     out = [{
         "name": "새로 발행하는 주식",
-        "value": f"기존 발행주식의 {new / old * 100:.1f}%",
+        # 문제 화면: 어림한 주식 수 + 희석률. 정확한 주식 수는 검색하면 회사를 찾을 수 있는 단서라 답한 뒤에만 보여 줍니다.
+        "value": f"신주 약 {approx_shares(new)} · 기존 발행주식의 {dilution_pct(ratio)}{small}",
         "basis": "주식 수 기준 (희석률)",
-        "amount": f"신주 {new:,.0f}주",
+        "amount": f"신주 {new:,.0f}주 / 기존 {old:,.0f}주",
     }]
     method = (row.get("ic_mthn") or "").strip()
     if method:

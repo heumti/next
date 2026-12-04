@@ -620,7 +620,13 @@ def test_supply_rights_cb_figures():
     assert rules.parse_supply("계약금액 총액(원) - 최근 매출액(원) 516,698,011,486 매출액 대비(%) -") is None  # 금액 유보
     rights = rules.rights_figures({"nstk_ostk_cnt": "5,431", "nstk_estk_cnt": "-", "bfic_tisstk_ostk": "22,726,298",
                                    "bfic_tisstk_estk": "225,732", "ic_mthn": "제3자배정증자"})
-    assert rights[0]["value"] == "기존 발행주식의 0.0%" and rights[1]["value"] == "제3자배정증자"
+    # 작은 발행도 '0.0%'가 아니라 어림한 주식 수와 자릿수를 늘린 희석률로. 정확한 수는 답한 뒤(amount)에만
+    assert rights[0]["value"] == "신주 약 5,400주 · 기존 발행주식의 0.02% (소규모 발행)"
+    assert rights[0]["amount"] == "신주 5,431주 / 기존 22,952,030주"
+    assert rights[1]["value"] == "제3자배정증자"
+    big = rules.rights_figures({"nstk_ostk_cnt": "1,234,567", "bfic_tisstk_ostk": "8,000,000"})
+    assert big[0]["value"] == "신주 약 120만 주 · 기존 발행주식의 15.4%"
+    assert rules.dilution_pct(0.004) == "0.01% 미만"
     cb = rules.cb_figures({"cvisstk_tisstk_vs": "12.25", "bd_fta": "10,000,000,000", "cv_prc": "3,288",
                            "fdpp_op": "950,000,000", "fdpp_dtrp": "9,050,000,000", "bdis_mthn": "사모",
                            "bd_intr_ex": "0.0", "bd_intr_sf": "2.0"}, d1_close=3000, market_cap=50_000_000_000)
@@ -869,3 +875,14 @@ def test_sim_rules():
     chase = [{"stage": 0, "side": "buy"}, {"stage": 1, "side": "buy"}, {"stage": 2, "side": "sell"}]
     habits = rules.sim_habits(chase, [100, 106, 100], [None, 6.0, 0.0], 200)
     assert [h["code"] for h in habits] == ["chase", "overtrade"]
+
+
+def test_quiz_refills_old_format_rights_figures():
+    """표시 형식이 바뀐 유상증자 사례(figures_v 1)만 다시 계산 대상. 다른 종류는 그대로 씀 (DART 호출 절약)."""
+    from app.ai_modules.stock_check import quiz
+
+    rights = {"disclosure": {"kind_label": "유상증자", "figures": [{"name": "새로 발행하는 주식"}]}}
+    assert quiz._needs_figures(rights) is True
+    assert quiz._needs_figures({**rights, "figures_v": quiz.FIGURES_VERSION}) is False
+    assert quiz._needs_figures({"disclosure": {"kind_label": "전환사채 발행", "figures": []}}) is False
+    assert quiz._needs_figures({"disclosure": {"kind_label": "전환사채 발행"}}) is True  # 6차 전 사례

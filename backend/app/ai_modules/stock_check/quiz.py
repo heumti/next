@@ -61,6 +61,9 @@ REVEAL_SHOW = {"day": 81, "week": 52, "month": 12}  # 공개 차트: D-60 ~ D+20
 ANSWER_VERSION = 3  # 해설 저장 형식. 2: 기술적 분석 해설 추가, 3: 공시 핵심 숫자를 근거로 씀 (그 전 것은 한 번 다시 씀)
 RETIRED = '"retired": true'  # 더 이상 내지 않는 예전 사례 표시 (question_json 안, 설계서 13-7)
 LEGACY_SCAN = 10  # 문제를 낼 때 숫자를 채워 볼 예전 사례 최대 수 (외부 호출이 너무 늘지 않게)
+# 공시 숫자 표시 형식. 2: 유상증자에 어림한 신주 수·희석률 자릿수 (2026-12-04). 예전 형식 사례는 한 번 다시 계산합니다.
+FIGURES_VERSION = 2
+REFIGURE_KINDS = {"유상증자"}  # 형식이 바뀐 공시 종류 (이것만 다시 조회해 호출을 아낌)
 
 
 def _day(yyyymmdd: str) -> date:
@@ -85,7 +88,7 @@ async def pick_case(ctx: ServiceContext) -> Optional[StockCheckQuizCase]:
         .all()
     )
     for candidate in stored:
-        if "figures" in json.loads(candidate.question_json)["disclosure"] or await _fill_figures(ctx, candidate):
+        if not _needs_figures(json.loads(candidate.question_json)) or await _fill_figures(ctx, candidate):
             return candidate
     return await _create_case(ctx)
 
@@ -127,6 +130,14 @@ async def _fetch_figures(provider, source: str, corp_code: str, rcept_no: str, y
     return rules.cb_figures(row, d1.close, d1.market_cap) if source == "cb" else rules.rights_figures(row)
 
 
+def _needs_figures(question: dict) -> bool:
+    """숫자가 없거나(6차 전 사례), 표시 형식이 바뀐 종류인데 예전 형식이면 다시 채웁니다."""
+    disclosure = question["disclosure"]
+    if "figures" not in disclosure:
+        return True
+    return disclosure["kind_label"] in REFIGURE_KINDS and question.get("figures_v", 1) < FIGURES_VERSION
+
+
 def _public(figures: list[dict]) -> list[dict]:
     """문제 화면용: 금액(amount)을 뺀 비율·방향만."""
     return [QuizFigure(**{k: f[k] for k in ("name", "value", "basis")}).model_dump() for f in figures]
@@ -156,6 +167,7 @@ async def _fill_figures(ctx: ServiceContext, case: StockCheckQuizCase) -> bool:
         ctx.db.commit()
         return False
     question["disclosure"]["figures"] = _public(figures)
+    question["figures_v"] = FIGURES_VERSION
     data["reveal"]["figures"] = figures
     case.question_json = json.dumps(question, ensure_ascii=False)
     case.reveal_json = json.dumps(data, ensure_ascii=False)
@@ -299,7 +311,8 @@ def _build_case(
         event_date=event,
         correct_choice=correct,
         return_pct=return_pct,
-        question_json=question.model_dump_json(),
+        # figures_v는 화면에 보내지 않는 표시 형식 번호라 모델 밖에 덧붙입니다 (읽을 때 pydantic이 무시함)
+        question_json=json.dumps({**question.model_dump(), "figures_v": FIGURES_VERSION}, ensure_ascii=False),
         reveal_json=json.dumps(reveal, ensure_ascii=False),
     )
 
