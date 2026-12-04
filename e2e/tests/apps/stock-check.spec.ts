@@ -116,6 +116,49 @@ test.describe('주식 정보 30초 체크 (stock-check)', () => {
     await expect(page.getByTestId(`${SLUG}-quiz-choice-up`)).toBeEnabled();
   });
 
+  test('모의 대응: 금액으로 주문하고, 진행 중에는 수량·가격 없이 진행하다 끝나면 결과를 공개한다', async ({ page }) => {
+    await page.getByTestId(`service-icon-${SLUG}`).first().click();
+    await page.getByTestId(`${SLUG}-tab-quiz`).click();
+    await page.getByTestId(`${SLUG}-mode-sim`).click();
+    await page.getByTestId(`${SLUG}-sim-start`).click();
+    await expect(page.getByTestId(`${SLUG}-sim-weight`)).toHaveText('0.0%');
+    // 처음에는 보유분이 없어 매도 버튼이 꺼져 있음
+    await expect(page.getByTestId(`${SLUG}-sim-side-sell`)).toBeDisabled();
+
+    await page.getByTestId(`${SLUG}-sim-side-buy`).click();
+    await page.getByTestId(`${SLUG}-sim-amount`).fill('5000000');
+    await expect(page.getByTestId(`${SLUG}-sim-amount`)).toHaveValue('5,000,000');
+    await expect(page.getByTestId(`${SLUG}-sim-preview`)).toContainText('50%');
+    const [first] = await Promise.all([
+      page.waitForResponse((r) => r.url().includes(`/api/ai-apps/${SLUG}/run`) && r.request().method() === 'POST'),
+      page.getByTestId(`${SLUG}-sim-submit`).click(),
+    ]);
+    // 진행 중 응답에는 주식 수·체결가·회사명이 없어야 함 (가림, 설계서 14-1)
+    const body = await first.text();
+    for (const secret of ['"qty"', '"price"', '가온테크', '900101']) expect(body).not.toContain(secret);
+    await expect(page.getByTestId(`${SLUG}-sim-fill`)).toContainText('체결 4,999,000원');
+    await expect(page.getByTestId(`${SLUG}-sim-weight`)).toHaveText('51.5%');
+
+    await page.getByTestId(`${SLUG}-sim-side-sell`).click();
+    await page.getByTestId(`${SLUG}-sim-quick-50`).click();
+    await page.getByTestId(`${SLUG}-sim-submit`).click();
+    await expect(page.getByTestId(`${SLUG}-sim-fill`)).toHaveCount(2);
+
+    await page.getByTestId(`${SLUG}-sim-side-hold`).click();
+    await page.getByTestId(`${SLUG}-sim-submit`).click();
+    await expect(page.getByTestId(`${SLUG}-sim-final`)).toBeVisible();
+    await expect(page.getByTestId(`${SLUG}-sim-reveal`)).toContainText('가온테크');
+    await expect(page.getByTestId(`${SLUG}-sim-fill-detail`)).toHaveCount(2);
+    await expect(page.getByTestId(`${SLUG}-sim-fill-detail`).first()).toContainText('4,999주');
+    await expect(page.getByTestId(`${SLUG}-sim-benchmark`)).toHaveCount(4);
+    await expect(page.getByTestId(`${SLUG}-sim-explanation`)).toContainText('모의 대응 해설');
+    // 결과 예상 탭으로 바꿔도 같은 사례(가온테크)는 다시 나오지 않음: 결과를 이미 알기 때문
+    await page.getByTestId(`${SLUG}-mode-quiz`).click();
+    await page.getByTestId(`${SLUG}-quiz-next`).click();
+    await page.getByTestId(`${SLUG}-quiz-choice-flat`).click();
+    await expect(page.getByTestId(`${SLUG}-quiz-reveal`)).toContainText('누리소재');
+  });
+
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {
     await page.route('**/api/ai-apps/stock-check/**', (route) =>
       route.fulfill({

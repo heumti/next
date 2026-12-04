@@ -4,6 +4,7 @@ AI가 아니라 이 파일의 함수들이 등급과 위험 신호를 정합니�
 테스트로 규칙 하나하나를 확인할 수 있습니다. 기준값(허용 오차, 사기 문구)은 설계서 7장의 임시 기본값입니다.
 """
 
+import math
 import re
 from datetime import date
 from typing import Optional
@@ -782,3 +783,154 @@ def rights_figures(row: dict) -> Optional[list[dict]]:
     if funds:
         out.append({"name": "자금 목적", "value": funds, "basis": "조달 금액 비중", "amount": ""})
     return _mark_corrected(row, out)
+
+
+# ---------------- 7차: 모의투자 대응 훈련 (설계서 §14) ----------------
+# 체결·비용·손익·비교 기준·습관 판정을 모두 여기서 계산합니다. AI는 이 결과를 설명만 합니다 (원칙 1).
+SIM_CASH = 10_000_000  # 가상 자금 (원)
+SIM_UNIT = 10_000  # 주문 금액 단위 (1만 원)
+SIM_DECISION_DAYS = (-1, 5, 10)  # 주문을 내는 시점: D-1·D+5·D+10 종가까지 본 뒤
+# 체결일: 첫 주문은 D0를 건너뛰고 D+1 시가 (공시 시각을 몰라 §11-3과 같은 가정), 나머지는 다음 거래일 시가
+SIM_FILL_DAYS = (1, 6, 11)
+SIM_BUY_COST = 0.00015  # 매수 수수료 0.015%
+SIM_SELL_COST = 0.00015 + 0.002  # 매도 수수료 0.015% + 거래세 0.2% (단순화한 임시값)
+SIM_REFERENCE_PCT = 50  # 시작 때 사지 않았을 때 비교용으로 가정하는 매수 비율
+CHASE_MOVE_PCT = 3.0  # '결과 추종'으로 볼 직전 구간 움직임 크기
+OVERTRADE_TURNOVER_PCT = 150.0  # '과잉 거래'로 볼 회전율
+
+
+def sim_fill(side: str, amount: int, cash: float, shares: int, price: float, sell_all: bool = False) -> dict:
+    """주문 1건 체결. 수량은 정수 주라서 입력 금액과 체결 금액이 다를 수 있습니다 (설계서 14-4).
+
+    - 매수: 입력 금액을 '이 금액 안에서 최대한'으로 봅니다. 수수료까지 금액 안에 들어가게 수량을 내림합니다.
+      그래서 시가가 올라 출발해도 현금이 모자라지 않습니다.
+    - 매도: 입력 금액에 닿을 만큼 수량을 올림하되, 보유 수량을 넘으면 보유 수량까지만 팝니다.
+    """
+    if side == "buy":
+        budget = cash if sell_all else min(amount, cash)
+        qty = math.floor(budget / (price * (1 + SIM_BUY_COST)))
+        gross = qty * price
+        fee = gross * SIM_BUY_COST
+        return {"qty": qty, "gross": gross, "fee": fee, "cash": cash - gross - fee, "shares": shares + qty,
+                "note": "" if qty else "too_small"}
+    wanted = shares if sell_all else math.ceil(amount / price)
+    qty = min(wanted, shares)
+    gross = qty * price
+    fee = gross * SIM_SELL_COST
+    note = "too_small" if qty == 0 else ("capped" if wanted > shares and not sell_all else "")
+    return {"qty": qty, "gross": gross, "fee": fee, "cash": cash + gross - fee, "shares": shares - qty, "note": note}
+
+
+def sim_replay(orders: list[dict], opens: list[float], closes: list[float]) -> dict:
+    """주문 목록을 처음부터 다시 체결해 결과를 냅니다. opens/closes는 D+1~D+20 (index 0 = D+1).
+
+    orders: [{"stage", "side", "amount", "all"}]. 같은 입력이면 늘 같은 결과라서, 단계별 응답을 따로 저장하지 않고
+    필요할 때마다 다시 계산합니다 (되돌아가서 다시 주문하기를 막는 것은 저장된 주문 목록이 합니다).
+    """
+    cash, shares, cost_basis = float(SIM_CASH), 0, 0.0
+    fills, traded = [], 0.0
+    fill_days = {n: k for k, n in enumerate(SIM_FILL_DAYS)}  # 체결일(D+n) → 단계
+    by_stage = {o["stage"]: o for o in orders}
+    equity = []
+    for n in range(1, len(opens) + 1):
+        stage = fill_days.get(n)
+        order = by_stage.get(stage) if stage is not None else None
+        if order and order["side"] != "hold":
+            f = sim_fill(order["side"], order.get("amount") or 0, cash, shares, opens[n - 1], order.get("all", False))
+            if order["side"] == "buy":
+                cost_basis += f["gross"] + f["fee"]
+            elif shares:
+                cost_basis *= f["shares"] / shares  # 판 만큼 평균 단가 기준 원가를 줄임
+            cash, shares = f["cash"], f["shares"]
+            traded += f["gross"]
+            fills.append({"stage": stage, "day": n, "side": order["side"], "requested": order.get("amount") or 0,
+                          "all": order.get("all", False), "qty": f["qty"], "price": opens[n - 1],
+                          "gross": f["gross"], "fee": f["fee"], "note": f["note"]})
+        equity.append(cash + shares * closes[n - 1])
+    return {"cash": cash, "shares": shares, "cost_basis": cost_basis, "fills": fills, "equity": equity,
+            "traded": traded}
+
+
+def sim_portfolio(cash: float, shares: int, close: float, cost_basis: float) -> dict:
+    stock = shares * close
+    total = cash + stock
+    return {
+        "cash": round(cash), "stock_value": round(stock), "total": round(total),
+        "weight_pct": round(stock / total * 100, 1) if total else 0.0,
+        "pnl": round(total - SIM_CASH), "pnl_pct": round((total / SIM_CASH - 1) * 100, 2),
+        "position_pnl_pct": round((stock / cost_basis - 1) * 100, 1) if shares and cost_basis else None,
+    }
+
+
+def max_drawdown_pct(equity: list[float]) -> float:
+    """평가금액 기준 최대 낙폭 (시작 자금도 고점 후보로 넣음)."""
+    peak, worst = float(SIM_CASH), 0.0
+    for v in equity:
+        peak = max(peak, v)
+        worst = min(worst, (v / peak - 1) * 100)
+    return round(worst, 1)
+
+
+def _exit_rule(qty: int, cash: float, opens: list[float], closes: list[float], rule: str) -> float:
+    """처음 산 수량을 들고 있다가 규칙에 닿은 다음 날 시가에 모두 판다고 가정한 최종 평가금액."""
+    entry = opens[0]
+    peak = entry
+    for n, close in enumerate(closes, start=1):
+        peak = max(peak, close)
+        hit = (rule == "stop_loss" and round((close / entry - 1) * 100, 1) <= STOP_LOSS_PCT) or (
+            rule == "trailing" and round((close / peak - 1) * 100, 1) <= TRAIL_PCT
+        )
+        if hit and n < len(closes):  # 마지막 날 닿으면 어차피 그날 종가로 평가
+            gross = qty * opens[n]
+            return cash + gross - gross * SIM_SELL_COST
+    return cash + qty * closes[-1]
+
+
+def sim_benchmarks(first_fill: Optional[dict], opens: list[float], closes: list[float]) -> list[dict]:
+    """비교 기준 (설계서 14-5). 시작 때 사지 않았으면 '자금 50% 매수'를 가정한 참고 기준으로 계산합니다."""
+    reference = first_fill is None or first_fill["side"] != "buy" or first_fill["qty"] == 0
+    if reference:
+        first = sim_fill("buy", SIM_CASH * SIM_REFERENCE_PCT // 100, float(SIM_CASH), 0, opens[0])
+    else:
+        first = {"qty": first_fill["qty"], "cash": SIM_CASH - first_fill["gross"] - first_fill["fee"]}
+    qty, cash = first["qty"], first["cash"]
+    suffix = f" (참고: 시작 때 자금 {SIM_REFERENCE_PCT}% 매수 가정)" if reference else ""
+    rows = [
+        ("keep", "처음 체결 비중 그대로", cash + qty * closes[-1]),
+        ("none", "미투자 (현금만)", float(SIM_CASH)),
+        ("stop_loss", f"손실 제한 {STOP_LOSS_PCT:.0f}% 규칙", _exit_rule(qty, cash, opens, closes, "stop_loss")),
+        ("trailing", f"고점 대비 {TRAIL_PCT:.0f}% 규칙", _exit_rule(qty, cash, opens, closes, "trailing")),
+    ]
+    return [
+        {"code": code, "name": name + (suffix if code != "none" else ""), "final_total": round(v),
+         "return_pct": round((v / SIM_CASH - 1) * 100, 2)}
+        for code, name, v in rows
+    ]
+
+
+def sim_habits(orders: list[dict], closes_by_decision: list[float], positions: list[Optional[float]], turnover_pct: float) -> list[dict]:
+    """결정 습관 표시 (설계서 14-6).
+
+    closes_by_decision: 각 결정 시점의 종가 (D-1, D+5, D+10)
+    positions: 각 결정 시점의 보유분 평가손익 % (보유 없으면 None)
+    """
+    by_stage = {o["stage"]: o["side"] for o in orders}
+    habits = []
+    chase = []
+    for s in (1, 2):
+        move = (closes_by_decision[s] / closes_by_decision[s - 1] - 1) * 100
+        side = by_stage.get(s)
+        if (move >= CHASE_MOVE_PCT and side == "buy") or (move <= -CHASE_MOVE_PCT and side == "sell"):
+            chase.append(f"D+{SIM_DECISION_DAYS[s]} 직전 {move:+.1f}% 뒤 {'매수' if side == 'buy' else '매도'}")
+    if chase:
+        habits.append({"code": "chase", "label": "결과 추종: " + ", ".join(chase) + ". 이미 움직인 방향을 따라간 주문이었습니다."})
+    neglect = [
+        f"D+{SIM_DECISION_DAYS[s]} 평가손실 {positions[s]:+.1f}%에서 {'추가 매수' if by_stage.get(s) == 'buy' else '그대로 유지'}"
+        for s in (1, 2)
+        if positions[s] is not None and positions[s] <= STOP_LOSS_PCT and by_stage.get(s) in ("buy", "hold")
+    ]
+    if neglect:
+        habits.append({"code": "neglect", "label": "손실 방치: " + ", ".join(neglect) + ". 손실 제한 기준을 정해 두면 도움이 됩니다."})
+    if all(by_stage.get(s) in ("buy", "sell") for s in range(len(SIM_DECISION_DAYS))) and turnover_pct > OVERTRADE_TURNOVER_PCT:
+        habits.append({"code": "overtrade", "label": f"과잉 거래: 세 번 모두 주문했고 회전율이 {turnover_pct:.0f}%였습니다. 거래 비용도 함께 늘어납니다."})
+    return habits

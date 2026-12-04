@@ -71,3 +71,23 @@ def explain_messages(items: list[dict]) -> list[dict[str, str]]:
         {"role": "system", "content": EXPLAIN_SYSTEM},
         {"role": "user", "content": json.dumps(items, ensure_ascii=False)},
     ]
+
+
+# 7차 모의 대응 해설 (설계서 §14-7). 체결·손익·비교 기준·습관은 코드가 계산해 넘기고, AI는 과정만 설명합니다.
+SIM_EXPLAIN_SYSTEM = """너는 주식 판단 훈련의 해설자다. 이용자가 가린 과거 사례에서 가상 자금으로 낸 주문을 돌아본다.
+입력 JSON: kind_label·meaning(공시 종류), figures(공시 핵심 숫자), facts·technical(D-1까지 보이던 사실·신호),
+stages(단계별로 보이던 날, 그때 종목 움직임 %, 이용자 주문, 체결 금액, 체결 뒤 비중 %),
+result(최종 수익률·최대 낙폭·회전율), benchmarks(같은 사례의 비교 기준 수익률), habits(코드가 짚은 습관), stock_return_pct.
+출력 JSON: {"text": "..."}
+규칙:
+- 2~4문장, 존댓말, 과거형. ① 각 단계에서 보이던 것과 이용자 주문을 짝지어 짚고 ② 결과를 비교 기준 하나와 숫자로 견주고
+  ③ habits가 있으면 그중 하나를 부드럽게 짚는다. 결과만으로 잘했다·못했다고 평가하지 않는다.
+- 주어진 숫자만 쓴다. 새로운 사실·뉴스·이유를 지어내지 않는다. 회사 이름을 쓰지 않는다.
+- 현재 시점의 매수·매도를 권하거나 앞으로의 주가를 예측하지 않는다."""
+
+
+def sim_explain_messages(payload: dict) -> list[dict[str, str]]:
+    return [
+        {"role": "system", "content": SIM_EXPLAIN_SYSTEM},
+        {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+    ]

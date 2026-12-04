@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import apiClient from '../../api/client';
 import CandleChart from './CandleChart';
+import FigureTable from './FigureTable';
 
 // 판단 훈련 화면 (설계서 §11). 정답·사실은 서버(코드)가 정한 값을 그대로 보여 주고, 화면에서 판정하지 않습니다.
 // 답하기 전에는 서버가 종목명·날짜·이후 시세를 보내지 않으므로, 이 화면에도 그 정보가 없습니다.
@@ -21,27 +22,6 @@ const TONE = {
   neutral: { name: '중립', className: 'bg-slate-100 text-slate-600' },
 };
 const TECH_NOTE = '기술적 지표는 과거 가격을 정리한 숫자이며 미래 움직임을 보장하지 않습니다.';
-
-// 공시 핵심 숫자 표 (설계서 §13). 문제 화면에는 비율·방향만, 답한 뒤에는 금액 칸이 더해집니다.
-function FigureTable({ figures, withAmount, testId }) {
-  if (!figures?.length) return null;
-  return (
-    <table className="mt-2 w-full text-left text-sm">
-      <tbody className="text-slate-700">
-        {figures.map((f) => (
-          <tr key={f.name} data-testid={testId} className="border-t border-slate-200 align-top">
-            <td className="whitespace-nowrap py-1 pr-3 font-medium">{f.name}</td>
-            <td className="py-1 pr-3">
-              {f.value}
-              {f.basis && <span className="ml-1 text-xs text-slate-400">({f.basis})</span>}
-            </td>
-            {withAmount && <td className="py-1 text-xs text-slate-500">{f.amount}</td>}
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
 
 const pct = (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}%`;
 

@@ -12,7 +12,7 @@ from typing import Optional
 
 from app.ai_modules.base import ServiceContext
 
-from . import quiz, rules
+from . import quiz, rules, sim
 from .charting import build_chart
 from .mock import fake_explain, fake_split
 from .models import StockCheckCorp, StockCheckPrice, StockCheckResult
@@ -295,12 +295,16 @@ async def _grade_financial_claim(claim, corp, provider, financials, notices, res
 
 
 async def run(req: StockCheckRequest, ctx: ServiceContext):
-    """action 값으로 기능을 나눕니다: check(글 판정) / quiz_next·quiz_answer(판단 훈련)."""
+    """action 값으로 기능을 나눕니다: check(글 판정) / quiz_next·quiz_answer(결과 예상) / sim_start·sim_decide(모의 대응)."""
     body = req.root
     if body.action == "quiz_next":
         return await quiz.quiz_next(ctx)
     if body.action == "quiz_answer":
         return await quiz.quiz_answer(body, ctx)
+    if body.action == "sim_start":
+        return await sim.sim_start(ctx)
+    if body.action == "sim_decide":
+        return await sim.sim_decide(body, ctx)
     return await _check(body, ctx)
 
 

@@ -466,11 +466,18 @@ def test_quiz_converts_legacy_buy_hold_sell_cases(client):
     try:  # 예전 버전이 저장한 것처럼 값을 되돌려 둠
         case = db.get(StockCheckQuizCase, quiz_id)
         case.correct_choice, case.model_answer = "buy", "예전 모범답안"
+        import json as _json
+
+        question = _json.loads(case.question_json)  # 문제의 선택지도 예전 값으로 저장돼 있었음
+        question["choices"] = [{"value": v, "label": label} for v, label in (("buy", "매수"), ("hold", "현금 관망"), ("sell", "매도"))]
+        case.question_json = _json.dumps(question, ensure_ascii=False)
         db.commit()
     finally:
         db.close()
     again = _quiz(client, headers, action="quiz_next")["question"]
     assert again["quiz_id"] == quiz_id and [c["label"] for c in again["choices"]] == ["상승", "보합", "하락"]
+    # 모의 대응(7차)도 예전 선택지로 저장된 사례를 읽을 수 있어야 함 (실제 DB에서 502가 났던 경우)
+    assert _sim(client, headers, action="sim_start")["stage"] == 0
     result = _quiz(client, headers, action="quiz_answer", quiz_id=quiz_id, choice="up")
     assert result["correct_choice"] == "up" and result["is_correct"] is True
     assert result["model_answer"] != "예전 모범답안"  # 예전 관점의 설명은 새로 씀
@@ -694,3 +701,171 @@ def test_figures_parse_rate_without_percent_and_corrected_reports():
     assert rules.parse_earnings(text)["metrics"]["매출액"]["year_ago"] == 118_991e6
     rights = rules.rights_figures({"nstk_ostk_cnt": "100", "bfic_tisstk_ostk": "1,000", "_corrected": True})
     assert rights[0]["basis"].endswith("정정 공시 반영 값")
+
+
+# ---------------- 모의 대응 훈련 (7차, 설계서 §14) ----------------
+# 가짜 사례 A 가온테크: D+1 시가 1,000 → D+5 종가 1,062.5 → D+6 시가 1,062.5 → D+10 종가 1,125 → D+20 종가 1,250
+def _sim(client, headers, **body) -> dict:
+    return _quiz(client, headers, **body)
+
+
+def _decide(client, headers, sim_id, stage, side, amount=None, all_=False):
+    body = {"action": "sim_decide", "sim_id": sim_id, "stage": stage, "side": side, "all": all_}
+    if amount is not None:
+        body["amount"] = amount
+    return client.post(RUN_URL, headers=headers, json=body)
+
+
+def test_sim_progress_hides_future_quantity_and_price(client):
+    headers = _headers(client)
+    raw = client.post(RUN_URL, headers=headers, json={"action": "sim_start"}).text
+    for secret in ("가온테크", "900101", "2023-03", '"qty"', '"price"', "final_total"):
+        assert secret not in raw
+    import json as _json
+
+    start = _json.loads(raw)["result"]
+    assert start["stage"] == 0 and start["day_label"] == "D-1" and start["can_sell"] is False
+    assert start["portfolio"]["cash"] == 10_000_000 and start["portfolio"]["weight_pct"] == 0
+    assert start["chart"]["series"]["day"]["candles"][-1]["label"] == "D-1"
+
+    # 처음에는 보유분이 없어 매도할 수 없음
+    assert _decide(client, headers, start["sim_id"], 0, "sell", 1_000_000).status_code == 422
+    r = _decide(client, headers, start["sim_id"], 0, "buy", 5_000_000)
+    assert r.status_code == 200, r.text
+    for secret in ('"qty"', '"price"', "가온테크", "1062.5"):
+        assert secret not in r.text
+    step = r.json()["result"]
+    assert step["stage"] == 1 and step["day_label"] == "D+5" and step["can_sell"] is True
+    candles = step["chart"]["series"]["day"]["candles"]
+    assert candles[-1]["label"] == "D+5" and candles[-1]["close"] == 106.25  # 지수만, D+6 이후는 없음
+    assert step["fills"] == [
+        {"stage": 0, "day": "D+1", "side": "buy", "requested": 5_000_000, "all": False, "filled_amount": 4_999_000, "note": ""}
+    ]
+    p = step["portfolio"]
+    assert (p["cash"], p["stock_value"], p["weight_pct"]) == (5_000_250, 5_311_438, 51.5)
+    assert {m["type"] for m in step["chart"]["series"]["day"]["markers"]} == {"sim_buy"}
+
+
+def test_sim_full_play_reveals_result_benchmarks_and_keeps_orders(client):
+    headers = _headers(client)
+    sim_id = _sim(client, headers, action="sim_start")["sim_id"]
+    assert _decide(client, headers, sim_id, 0, "buy", 5_000_000).status_code == 200
+    assert _decide(client, headers, sim_id, 1, "sell", 2_000_000).status_code == 200
+    end = _decide(client, headers, sim_id, 2, "hold").json()["result"]
+    assert end["stage"] == 3 and end["chart"] is None
+    final = end["final"]
+    assert final["result"] == {"final_total": 10_891_636, "return_pct": 8.92, "max_drawdown_pct": 0.0, "turnover_pct": 70.0}
+    assert [(f["day"], f["side"], f["qty"], f["price"]) for f in final["fills"]] == [("D+1", "buy", 4999, 1000.0), ("D+6", "sell", 1883, 1062.5)]
+    assert {b["code"]: b["return_pct"] for b in final["benchmarks"]} == {
+        "keep": 12.49, "none": 0.0, "stop_loss": 12.49, "trailing": 12.49
+    }
+    assert final["habits"] == []
+    assert final["stock_return_pct"] == 25.0
+    assert final["reveal"]["stock"]["name"] == "가온테크"
+    assert final["explanation"].startswith("[Mock 모의 대응 해설] 주문 2번")
+    markers = {m["type"] for m in final["chart"]["series"]["day"]["markers"]}
+    assert markers == {"event", "sim_buy", "sim_sell"}
+
+    # 지난 단계 주문을 다시 보내도 바뀌지 않음 (되돌아가 다시 주문하기 방지)
+    again = _decide(client, headers, sim_id, 0, "buy", 10_000_000).json()["result"]
+    assert again["final"]["result"]["final_total"] == 10_891_636
+
+
+def test_sim_rejects_bad_orders_and_other_users(client):
+    headers = _headers(client)
+    sim_id = _sim(client, headers, action="sim_start")["sim_id"]
+    assert _decide(client, headers, sim_id, 0, "buy", 15_000).status_code == 422  # 1만 원 단위 아님
+    assert _decide(client, headers, sim_id, 0, "buy").status_code == 422  # 금액 없음
+    assert _decide(client, headers, sim_id, 0, "buy", 20_000_000).status_code == 422  # 현금 초과
+    assert _decide(client, headers, sim_id, 0, "short", 10_000).status_code == 422
+    assert _decide(client, headers, "0" * 32, 0, "hold").status_code == 404
+
+    other = {"username": "sim_other", "name": "다른 사람", "email": "sim_other@example.com", "password": "Password!123"}
+    client.post("/api/auth/register", json=other)
+    token = client.post("/api/auth/login", json={"username": "sim_other", "password": "Password!123"}).json()["access_token"]
+    assert _decide(client, {"Authorization": f"Bearer {token}"}, sim_id, 0, "hold").status_code == 404
+
+
+def test_sim_buy_all_then_oversell_is_capped(client):
+    headers = _headers(client)
+    sim_id = _sim(client, headers, action="sim_start")["sim_id"]
+    step = _decide(client, headers, sim_id, 0, "buy", all_=True).json()["result"]
+    assert step["portfolio"]["weight_pct"] > 99
+    # D+5 평가액 10,622,875원 → 1만 원 단위 올림 10,630,000원까지 입력 가능. D+6 시가가 같아 보유분을 넘으면 전량 처리
+    assert _decide(client, headers, sim_id, 1, "sell", 10_640_000).status_code == 422
+    step = _decide(client, headers, sim_id, 1, "sell", 10_630_000).json()["result"]
+    assert step["fills"][-1]["note"] == "보유분까지만 팔아 전량 매도로 처리됐습니다."
+    assert step["can_sell"] is False and step["portfolio"]["stock_value"] == 0
+
+
+def test_sim_and_quiz_never_repeat_a_seen_case(client):
+    headers = _headers(client)
+    sim_id = _sim(client, headers, action="sim_start")["sim_id"]
+    quiz_id = _quiz(client, headers, action="quiz_next")["question"]["quiz_id"]
+    _quiz(client, headers, action="quiz_answer", quiz_id=quiz_id, choice="up")
+    second = _sim(client, headers, action="sim_start")["sim_id"]
+    from app.ai_modules.stock_check.models import StockCheckSimPlay
+
+    db = SessionLocal()
+    try:
+        cases = [db.get(StockCheckSimPlay, sim_id).case_id, quiz_id, db.get(StockCheckSimPlay, second).case_id]
+        names = [db.get(StockCheckQuizCase, c).corp_name for c in cases]
+    finally:
+        db.close()
+    assert names == ["가온테크", "누리소재", "다솜푸드"]
+
+
+def test_sim_explanation_falls_back_and_old_cases_get_prices(client, monkeypatch):
+    import json as _json
+
+    from app.ai_modules.stock_check import sim
+    from app.ai_modules.stock_check.models import StockCheckSimPlay
+
+    headers = _headers(client)
+    quiz_id = _quiz(client, headers, action="quiz_next")["question"]["quiz_id"]
+    db = SessionLocal()
+    try:  # 7차 전에 만든 사례처럼 시세를 지움
+        case = db.get(StockCheckQuizCase, quiz_id)
+        data = _json.loads(case.reveal_json)
+        del data["prices"]
+        case.reveal_json = _json.dumps(data, ensure_ascii=False)
+        db.commit()
+    finally:
+        db.close()
+
+    def broken(_messages):
+        raise RuntimeError("AI 실패 (테스트)")
+
+    monkeypatch.setattr(sim, "fake_sim_explanation", broken)
+    sim_id = _sim(client, headers, action="sim_start")["sim_id"]
+    for stage in range(3):
+        result = _decide(client, headers, sim_id, stage, "hold").json()["result"]
+    final = result["final"]
+    assert final["explanation"].startswith("가상 자금 1,000만 원으로 최종 수익률 +0.00%")
+    # 사지 않았으면 '자금 50% 매수'를 가정한 참고 기준을 보여 줌
+    assert "참고: 시작 때 자금 50% 매수 가정" in final["benchmarks"][0]["name"]
+    db = SessionLocal()
+    try:
+        assert "prices" in _json.loads(db.get(StockCheckQuizCase, quiz_id).reveal_json)  # 한 번 받아 저장함
+        assert db.get(StockCheckSimPlay, sim_id).explanation == ""  # 실패한 해설은 저장하지 않음
+    finally:
+        db.close()
+
+
+def test_sim_rules():
+    # 매수: 수수료까지 금액 안에 들어가게 내림. 1주 값보다 작으면 체결 없음
+    f = rules.sim_fill("buy", 1_000_000, 10_000_000, 0, 3000)
+    assert f["qty"] == 333 and f["cash"] + f["gross"] + f["fee"] == 10_000_000
+    assert rules.sim_fill("buy", 10_000, 10_000_000, 0, 20_000)["note"] == "too_small"
+    # 매도: 올림, 보유 수량을 넘으면 보유분까지만
+    assert rules.sim_fill("sell", 10_000, 0, 10, 3000)["qty"] == 4
+    capped = rules.sim_fill("sell", 100_000, 0, 10, 3000)
+    assert (capped["qty"], capped["note"]) == (10, "capped")
+    assert rules.max_drawdown_pct([10_500_000, 9_450_000, 11_000_000]) == -10.0
+
+    hold_loss = [{"stage": 0, "side": "buy"}, {"stage": 1, "side": "hold"}, {"stage": 2, "side": "buy"}]
+    habits = rules.sim_habits(hold_loss, [100, 95, 90], [None, -5.0, -10.0], 60)
+    assert [h["code"] for h in habits] == ["neglect"]
+    chase = [{"stage": 0, "side": "buy"}, {"stage": 1, "side": "buy"}, {"stage": 2, "side": "sell"}]
+    habits = rules.sim_habits(chase, [100, 106, 100], [None, 6.0, 0.0], 200)
+    assert [h["code"] for h in habits] == ["chase", "overtrade"]

@@ -9,7 +9,7 @@
 
 from typing import Literal, Optional, Union
 
-from pydantic import BaseModel, Field, RootModel
+from pydantic import BaseModel, Field, RootModel, model_validator
 
 ClaimKind = Literal["실적", "공시", "주가", "전망", "기타"]
 Grade = Literal["일치", "맥락 누락", "불일치", "확인 불가", "판단 제외"]
@@ -44,7 +44,32 @@ class QuizAnswerRequest(BaseModel):
     choice: Choice
 
 
-class StockCheckRequest(RootModel[Union[CheckRequest, QuizNextRequest, QuizAnswerRequest]]):
+SimSide = Literal["buy", "sell", "hold"]  # 매수 / 매도 / 그대로 유지 (7차 모의 대응, 설계서 §14)
+
+
+class SimStartRequest(BaseModel):
+    action: Literal["sim_start"]
+
+
+class SimDecideRequest(BaseModel):
+    action: Literal["sim_decide"]
+    sim_id: str = Field(min_length=8, max_length=64)
+    stage: int = Field(ge=0, le=2)
+    side: SimSide
+    # 1만 원 단위 (multiple_of). 현금·평가액을 넘는지는 그때 상태를 알아야 해서 sim.py가 검사합니다.
+    amount: Optional[int] = Field(default=None, gt=0, multiple_of=10_000)
+    all: bool = False  # 매수는 현금 전부, 매도는 보유 전량
+
+    @model_validator(mode="after")
+    def _need_amount(self):
+        if self.side != "hold" and not self.all and self.amount is None:
+            raise ValueError("매수·매도에는 금액(amount)이나 전부(all)가 필요합니다.")
+        return self
+
+
+class StockCheckRequest(
+    RootModel[Union[CheckRequest, QuizNextRequest, QuizAnswerRequest, SimStartRequest, SimDecideRequest]]
+):
     """포털은 서비스마다 요청 모델을 하나만 받으므로, action 값에 따라 세 형식 중 하나로 검사합니다 (설계서 3장).
     어느 형식에도 맞지 않으면 라우터가 422로 돌려보냅니다. 핸들러에서는 req.root로 실제 요청을 꺼냅니다."""
 
@@ -117,6 +142,7 @@ MarkerType = Literal[
     "surge_start", "market_warning", "funding", "received",  # 실전 체크
     "event", "entry", "high", "low", "exit",  # 훈련 정답 공개 (공시일, 판단 실행, 최고, 최저, 20거래일 뒤)
     "ma20_cross", "stop_loss", "trailing",  # 기술적 대응 지점 (5차: 20일선, 손실 제한선, 고점 대비 하락)
+    "sim_buy", "sim_sell",  # 모의 대응 체결 지점 (7차)
 ]
 
 
@@ -248,3 +274,87 @@ class ModelAnswer(BaseModel):
 
     text: str
     technical: str
+
+
+# ---------- 5. 모의 대응 훈련 (7차, 설계서 §14) ----------
+class SimPortfolio(BaseModel):
+    """자금 현황. 금액과 비율만 담습니다 (주식 수·가격은 진행 중에 보내지 않음: 1주 가격으로 종목을 짐작할 수 있어서)."""
+
+    cash: int
+    stock_value: int
+    total: int
+    weight_pct: float  # 주식 평가액 ÷ 총자산
+    pnl: int  # 시작 자금 대비 손익 (원)
+    pnl_pct: float
+    position_pnl_pct: Optional[float] = None  # 보유분의 평가손익 % (보유 없으면 null)
+
+
+class SimFill(BaseModel):
+    """진행 중 체결 결과: 입력 금액과 실제 체결 금액만."""
+
+    stage: int
+    day: str  # 체결일 글자, 예: "D+6"
+    side: Literal["buy", "sell"]
+    requested: int  # 입력 금액 (전부 주문이면 0)
+    all: bool = False
+    filled_amount: int  # 실제 체결 금액 (수수료 제외)
+    note: str = ""  # 안내 문구 (예: "보유분까지만 팔아 전량 매도로 처리됨")
+
+
+class SimFillDetail(SimFill):
+    """종료 후 공개하는 체결 내역: 수량·체결가·비용 포함."""
+
+    qty: int
+    price: float
+    fee: int
+
+
+class SimResultMetrics(BaseModel):
+    final_total: int
+    return_pct: float
+    max_drawdown_pct: float
+    turnover_pct: float
+
+
+class SimBenchmark(BaseModel):
+    code: str
+    name: str
+    final_total: int
+    return_pct: float
+
+
+class SimHabit(BaseModel):
+    code: str
+    label: str
+
+
+class SimFinal(BaseModel):
+    result: SimResultMetrics
+    fills: list[SimFillDetail]
+    benchmarks: list[SimBenchmark]
+    habits: list[SimHabit]
+    explanation: str
+    stock_return_pct: float  # 종목 자체의 D+1 시가 → D+20 종가 (참고)
+    reveal: QuizReveal
+    chart: Chart  # 실제 날짜·가격 D-60 ~ D+20, 내 체결 지점 표시
+
+
+class SimResponse(BaseModel):
+    sim_id: Optional[str] = None
+    stage: int = 0  # 지금까지 낸 주문 수. 0~2는 진행 중, 3이면 종료 (final 채움)
+    day_label: str = ""  # 지금 보고 있는 마지막 날, 예: "D+5"
+    company: str = "A사"
+    disclosure: Optional[QuizDisclosure] = None
+    chart: Optional[Chart] = None  # 진행 중: 지수 차트 (공개된 날까지)
+    portfolio: Optional[SimPortfolio] = None
+    fills: list[SimFill] = []
+    can_sell: bool = False
+    message: Optional[str] = None
+    final: Optional[SimFinal] = None
+    disclaimer: str = ""
+
+
+class SimExplanation(BaseModel):
+    """AI 출력: 모의 대응 해설. 필수 필드 (기본값 없음)."""
+
+    text: str

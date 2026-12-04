@@ -4,6 +4,7 @@
 """
 
 from datetime import date, datetime, timezone
+from typing import Optional
 
 from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
@@ -92,3 +93,24 @@ class StockCheckQuizAnswer(Base):
     choice: Mapped[str] = mapped_column(String(8))
     is_correct: Mapped[bool] = mapped_column(default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class StockCheckSimPlay(Base):
+    """모의 대응 훈련 한 판 (7차, 설계서 §14-9). 사례는 판단 훈련 사례(quiz_case)를 그대로 씁니다.
+
+    단계별 응답은 저장하지 않고, 저장된 주문 목록(orders_json)으로 매번 다시 계산합니다.
+    같은 주문이면 늘 같은 체결이 나오므로 저장 공간을 아끼고, 앞 단계로 돌아가 주문을 바꾸는 것은 막힙니다.
+    """
+
+    __tablename__ = "app_stock_check_sim_play"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)  # 추측할 수 없는 임의 값
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    case_id: Mapped[str] = mapped_column(String(32), ForeignKey("app_stock_check_quiz_case.id", ondelete="CASCADE"))
+    stage: Mapped[int] = mapped_column(Integer, default=0)  # 낸 주문 수 (3이면 종료)
+    orders_json: Mapped[str] = mapped_column(Text, default="[]")  # [{"stage", "side", "amount", "all"}]
+    explanation: Mapped[str] = mapped_column(Text, default="")  # 종료 후 AI 해설 (성공했을 때만 저장)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

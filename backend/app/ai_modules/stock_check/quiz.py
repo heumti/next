@@ -21,7 +21,7 @@ from app.ai_modules.base import ServiceContext
 from . import rules
 from .charting import Mask, build_chart
 from .mock import fake_model_answer
-from .models import StockCheckCorp, StockCheckQuizAnswer, StockCheckQuizCase
+from .models import StockCheckCorp, StockCheckQuizAnswer, StockCheckQuizCase, StockCheckSimPlay
 from .prompt import model_answer_messages
 from .providers import DisclosureHit, Price, get_provider
 from .schema import (
@@ -68,32 +68,45 @@ def _day(yyyymmdd: str) -> date:
 
 
 # ---------------- quiz_next ----------------
-async def quiz_next(ctx: ServiceContext) -> QuizNextResponse:
+async def pick_case(ctx: ServiceContext) -> Optional[StockCheckQuizCase]:
+    """이 사람이 아직 보지 않은 사례 하나. 결과 예상(답한 것)과 모의 대응(시작한 것) 어느 쪽에서든 본 사례는 빼는데,
+    결과를 이미 알고 있어서입니다 (설계서 14-9). 저장된 사례가 없으면 새로 만듭니다."""
     answered = ctx.db.query(StockCheckQuizAnswer.case_id).filter(StockCheckQuizAnswer.user_id == ctx.user.id)
+    played = ctx.db.query(StockCheckSimPlay.case_id).filter(StockCheckSimPlay.user_id == ctx.user.id)
     stored = (
         ctx.db.query(StockCheckQuizCase)
-        .filter(StockCheckQuizCase.id.not_in(answered), StockCheckQuizCase.question_json.not_like(f"%{RETIRED}%"))
+        .filter(
+            StockCheckQuizCase.id.not_in(answered),
+            StockCheckQuizCase.id.not_in(played),
+            StockCheckQuizCase.question_json.not_like(f"%{RETIRED}%"),
+        )
         .order_by(StockCheckQuizCase.created_at)
         .limit(LEGACY_SCAN)
         .all()
     )
-    case = None
     for candidate in stored:
         if "figures" in json.loads(candidate.question_json)["disclosure"] or await _fill_figures(ctx, candidate):
-            case = candidate
-            break
-    if case is None:
-        case = await _create_case(ctx)
+            return candidate
+    return await _create_case(ctx)
+
+
+async def quiz_next(ctx: ServiceContext) -> QuizNextResponse:
+    case = await pick_case(ctx)
     if case is None:
         return QuizNextResponse(
             question=None,
             message="지금은 새 문제를 만들지 못했습니다. 잠시 뒤 다시 시도해 주세요.",
             disclaimer=QUIZ_DISCLAIMER,
         )
-    question = QuizQuestion.model_validate_json(case.question_json)
-    # 질문 문구·선택지는 저장된 값 대신 지금 값을 씁니다 (예전 '매수·관망·매도' 사례도 새 질문으로 보이게)
-    question.question, question.choices = QUESTION, CHOICES
-    return QuizNextResponse(question=question, disclaimer=QUIZ_DISCLAIMER)
+    return QuizNextResponse(question=load_question(case), disclaimer=QUIZ_DISCLAIMER)
+
+
+def load_question(case: StockCheckQuizCase) -> QuizQuestion:
+    """저장된 가린 문제를 읽습니다. 질문 문구·선택지는 저장된 값 대신 지금 값으로 바꾼 뒤 검사합니다.
+    왜: 예전 사례는 선택지가 '매수·관망·매도'(buy/hold/sell)로 저장돼 있어, 그대로 검사하면 지금 형식(up/flat/down)과 맞지 않습니다."""
+    raw = json.loads(case.question_json)
+    raw["question"], raw["choices"] = QUESTION, [c.model_dump() for c in CHOICES]
+    return QuizQuestion.model_validate(raw)
 
 
 async def _fetch_figures(provider, source: str, corp_code: str, rcept_no: str, yyyymmdd: str, d1: Price) -> Optional[list[dict]]:
@@ -276,6 +289,7 @@ def _build_case(
         "chart": _reveal_chart(window, j0, path, return_pct, cps),
         "kind_label": kind[0],
         "meaning": kind[1],
+        "prices": _pack(window),  # 모의 대응(7차)이 단계별 체결·지수 차트를 만들 때 씀. 응답으로는 보내지 않음
     }
     return StockCheckQuizCase(
         id=case_id,
@@ -288,6 +302,32 @@ def _build_case(
         question_json=question.model_dump_json(),
         reveal_json=json.dumps(reveal, ensure_ascii=False),
     )
+
+
+def _pack(window: list[Price]) -> list[list]:
+    return [[p.day.isoformat(), p.open, p.high, p.low, p.close, p.volume] for p in window]
+
+
+async def case_window(ctx: ServiceContext, case: StockCheckQuizCase) -> Optional[tuple[list[Price], int]]:
+    """사례의 실제 시세(D-260 ~ D+20)와 D0 위치. 7차 전에 만든 사례는 시세를 저장하지 않았으므로
+    처음 한 번만 다시 받아 저장합니다 (5차 _fill_technical과 같은 방식). 실패하면 None."""
+    data = json.loads(case.reveal_json)
+    if "prices" in data:
+        window = [Price(date.fromisoformat(d), o, h, lo, c, v) for d, o, h, lo, c, v in data["prices"]]
+        return window, rules.QUIZ_BEFORE_DAYS
+    provider = get_provider(ctx.settings)
+    try:
+        prices = await provider.daily_prices(case.stock_code, case.event_date - FETCH_BEFORE, case.event_date + FETCH_AFTER)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("stock-check: 모의 대응용 시세 다시 받기 실패 (%s)", type(exc).__name__)
+        return None
+    found = _window(prices, case.event_date)
+    if found is None:
+        return None
+    data["prices"] = _pack(found[0])
+    case.reveal_json = json.dumps(data, ensure_ascii=False)
+    ctx.db.commit()
+    return found
 
 
 # ---------------- quiz_answer ----------------

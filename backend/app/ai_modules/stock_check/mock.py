@@ -8,7 +8,7 @@ import json
 import re
 
 from .providers import FAKE_CORPS
-from .schema import ClaimExplanation, Explanations, ModelAnswer, SplitClaim, SplitResult
+from .schema import ClaimExplanation, Explanations, ModelAnswer, SimExplanation, SplitClaim, SplitResult
 
 _KIND_KEYWORDS = (
     # 순서가 중요합니다: "매출 1조 전망"처럼 섞이면 미래 주장(전망)으로 먼저 분류합니다.
@@ -127,4 +127,12 @@ def fake_model_answer(messages: list[dict]) -> ModelAnswer:
     return ModelAnswer(
         text=f"[Mock 모범답안] 결과 기준 정답은 '{payload['correct_label']}'였습니다.",
         technical=f"[Mock 기술적 해설] 공시 전 신호 {len(payload['technical'])}개, 대응 지점 {len(payload['checkpoints'])}개를 근거로 설명합니다.",
+    )
+
+
+def fake_sim_explanation(messages: list[dict]) -> SimExplanation:
+    payload = json.loads(messages[-1]["content"])
+    return SimExplanation(
+        text=f"[Mock 모의 대응 해설] 주문 {sum(s['side'] != 'hold' for s in payload['stages'])}번, "
+        f"최종 수익률 {payload['result']['return_pct']:+.2f}%, 비교 기준 {len(payload['benchmarks'])}개를 근거로 설명합니다."
     )
