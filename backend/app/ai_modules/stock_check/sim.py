@@ -20,6 +20,7 @@ from typing import Optional
 from fastapi import HTTPException
 
 from app.ai_modules.base import ServiceContext
+from app.core.redact import redact
 
 from . import quiz, rules
 from .charting import Mask, build_chart
@@ -265,11 +266,19 @@ async def _explain(ctx, play, data, orders, window, j0, metrics, benchmarks, hab
         "benchmarks": [{"name": b["name"], "return_pct": b["return_pct"]} for b in benchmarks],
         "habits": [h["label"] for h in habits],
         "stock_return_pct": stock_return_pct,
+        "start_cash": rules.SIM_CASH,
     }
     try:
         result = await ctx.openai.chat_json(sim_explain_messages(payload), SimExplanation, mock=fake_sim_explanation)
     except Exception as exc:  # noqa: BLE001
-        logger.warning("stock-check: 모의 대응 해설 생성 실패 (%s)", type(exc).__name__)
+        # 원인을 알 수 있게 오류 내용도 남기되, 키가 섞일 수 있어 redact()로 가리고 앞부분만 남긴다.
+        logger.warning(
+            "stock-check: 모의 대응 해설 생성 실패 (%s): %s", type(exc).__name__, redact(str(exc))[:800]
+        )
+        return _fallback(metrics, benchmarks)
+    bad = rules.unverified_numbers(result.text, payload)  # 지어낸 숫자가 있으면 코드 문구로 (저장 안 함)
+    if bad:
+        logger.warning("stock-check: 모의 대응 해설에 입력에 없는 숫자 %s → 대체 문구 사용", bad[:5])
         return _fallback(metrics, benchmarks)
     play.explanation = result.text
     ctx.db.commit()

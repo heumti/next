@@ -17,6 +17,7 @@ from typing import Optional
 from fastapi import HTTPException
 
 from app.ai_modules.base import ServiceContext
+from app.core.redact import redact
 
 from . import rules
 from .charting import Mask, build_chart
@@ -427,7 +428,32 @@ async def _model_answer(ctx: ServiceContext, case: StockCheckQuizCase, data: dic
     AI 호출이 실패하면 코드로 만든 짧은 설명을 쓰고 저장하지 않아, 다음에 다시 시도합니다."""
     technical = data.get("technical", [])
     cps = data.get("checkpoints", [])
-    payload = {
+    payload = answer_payload(case, data)
+    try:
+        result = await ctx.openai.chat_json(model_answer_messages(payload), ModelAnswer, mock=fake_model_answer)
+    except Exception as exc:  # noqa: BLE001
+        # 원인을 알 수 있게 오류 내용도 남기되, 키가 섞일 수 있어 redact()로 가리고 앞부분만 남긴다.
+        logger.warning(
+            "stock-check: 모범답안 생성 실패 (%s): %s", type(exc).__name__, redact(str(exc))[:800]
+        )
+        return _fallback_text(case, data["path"]), _fallback_technical(case, technical, cps)
+    # AI가 입력에 없는 숫자를 쓰면(지어낸 숫자) 코드 문구로 대신하고 저장하지 않습니다 (다음에 다시 시도)
+    bad = rules.unverified_numbers(f"{result.text} {result.technical}", payload)
+    if bad:
+        logger.warning("stock-check: 모범답안에 입력에 없는 숫자 %s → 대체 문구 사용", bad[:5])
+        return _fallback_text(case, data["path"]), _fallback_technical(case, technical, cps)
+    if "technical" in data:  # 기술적 신호를 못 채운 예전 사례는 저장하지 않고 다음에 다시 씀
+        case.model_answer = json.dumps(
+            {"v": ANSWER_VERSION, "text": result.text, "technical": result.technical}, ensure_ascii=False
+        )
+    return result.text, result.technical
+
+
+def answer_payload(case: StockCheckQuizCase, data: dict) -> dict:
+    """해설 AI에 넘기는 입력. 코드가 정한 사실·정답·경로·신호·숫자만 담습니다 (숫자 점검의 기준이기도 함)."""
+    technical = data.get("technical", [])
+    cps = data.get("checkpoints", [])
+    return {
         "kind_label": data["kind_label"],
         "meaning": data["meaning"],
         "facts": [f["label"] for f in data["facts"]],
@@ -439,16 +465,6 @@ async def _model_answer(ctx: ServiceContext, case: StockCheckQuizCase, data: dic
         "technical": [{k: t[k] for k in ("name", "value", "tone", "label")} for t in technical],
         "checkpoints": [{k: c[k] for k in ("name", "day", "exit_return_pct")} for c in cps],
     }
-    try:
-        result = await ctx.openai.chat_json(model_answer_messages(payload), ModelAnswer, mock=fake_model_answer)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("stock-check: 모범답안 생성 실패 (%s)", type(exc).__name__)
-        return _fallback_text(case, data["path"]), _fallback_technical(case, technical, cps)
-    if "technical" in data:  # 기술적 신호를 못 채운 예전 사례는 저장하지 않고 다음에 다시 씀
-        case.model_answer = json.dumps(
-            {"v": ANSWER_VERSION, "text": result.text, "technical": result.technical}, ensure_ascii=False
-        )
-    return result.text, result.technical
 
 
 def _fallback_text(case: StockCheckQuizCase, path: dict) -> str:

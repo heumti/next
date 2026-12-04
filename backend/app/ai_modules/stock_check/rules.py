@@ -959,3 +959,40 @@ def sim_habits(orders: list[dict], closes_by_decision: list[float], positions: l
     if all(by_stage.get(s) in ("buy", "sell") for s in range(len(SIM_DECISION_DAYS))) and turnover_pct > OVERTRADE_TURNOVER_PCT:
         habits.append({"code": "overtrade", "label": f"과잉 거래: 세 번 모두 주문했고 회전율이 {turnover_pct:.0f}%였습니다. 거래 비용도 함께 늘어납니다."})
     return habits
+
+
+# ---------------- AI 해설 숫자 점검 (2026-12-04) ----------------
+# 프롬프트는 "주어진 숫자만 쓴다"고 시키지만, 지키는지는 코드가 확인합니다 (원칙 1: AI는 설명만, 숫자는 코드가).
+_TEXT_NUM_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(조|억|만)?")
+FREE_SMALL_INT = 20  # 20 이하 정수(D+n, 개수, 20거래일 등)는 문장에 자연스럽게 나오므로 점검하지 않음
+_DIFF_LIMIT = 1000  # 이 크기 이하 숫자(대부분 %)끼리는 차이(예: 1.06% - 0.83% = 0.23%p)도 입력에서 나온 숫자로 봄
+
+
+def _scan_numbers(text: str) -> list[tuple[float, float, str]]:
+    """(값, 허용 오차, 원문). 오차는 글에 쓴 자릿수의 반올림 폭: '8.8' → 0.05, '1,008만' → 5,000."""
+    out = []
+    for raw, unit in _TEXT_NUM_RE.findall(text):
+        digits = raw.replace(",", "")
+        decimals = len(digits.split(".")[1]) if "." in digits else 0
+        scale = _UNIT.get(unit, 1)
+        out.append((float(digits) * scale, 0.5 * 10**-decimals * scale, raw + unit))
+    return out
+
+
+def unverified_numbers(text: str, payload) -> list[str]:
+    """AI 글에 나왔지만 입력(payload)에서 찾을 수 없는 숫자 목록. 비어 있으면 통과.
+
+    부호(+/-)는 보지 않습니다 ("-3.2%"를 "3.2% 하락"으로 쓰는 것은 같은 숫자). 반올림은 글에 쓴 자릿수만큼 허용합니다.
+    """
+    import json as _json
+
+    source = [v for v, _tol, _raw in _scan_numbers(_json.dumps(payload, ensure_ascii=False))]
+    small = sorted({v for v in source if v <= _DIFF_LIMIT})
+    allowed = set(source) | {round(abs(a - b), 6) for a in small for b in small}
+    bad = []
+    for value, tol, raw in _scan_numbers(text):
+        if value.is_integer() and value <= FREE_SMALL_INT:
+            continue
+        if not any(abs(value - a) <= tol + 1e-9 for a in allowed):
+            bad.append(raw)
+    return bad

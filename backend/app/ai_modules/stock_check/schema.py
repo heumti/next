@@ -269,9 +269,10 @@ class QuizAnswerResponse(BaseModel):
     disclaimer: str = ""
 
 
+# AI 출력: 모범답안 설명(text)과 기술적 분석 해설(technical). 둘 다 필수 (기본값을 두지 않음).
+# docstring 대신 주석으로 두는 이유: docstring은 JSON 스키마의 "description"으로 들어가 AI에게 그대로 보이는데,
+# 실제로 모델이 그 스키마부터 따라 쓰고 답을 이어 붙여 JSON 검사에 실패했습니다 (2026-12-04 로그로 확인).
 class ModelAnswer(BaseModel):
-    """AI 출력: 모범답안 설명(text)과 기술적 분석 해설(technical). 둘 다 필수 (기본값을 두지 않음)."""
-
     text: str
     technical: str
 
@@ -354,7 +355,6 @@ class SimResponse(BaseModel):
     disclaimer: str = ""
 
 
+# AI 출력: 모의 대응 해설. 필수 필드 (기본값 없음). ModelAnswer와 같은 이유로 docstring을 쓰지 않습니다.
 class SimExplanation(BaseModel):
-    """AI 출력: 모의 대응 해설. 필수 필드 (기본값 없음)."""
-
     text: str

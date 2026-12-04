@@ -886,3 +886,79 @@ def test_quiz_refills_old_format_rights_figures():
     assert quiz._needs_figures({**rights, "figures_v": quiz.FIGURES_VERSION}) is False
     assert quiz._needs_figures({"disclosure": {"kind_label": "전환사채 발행", "figures": []}}) is False
     assert quiz._needs_figures({"disclosure": {"kind_label": "전환사채 발행"}}) is True  # 6차 전 사례
+
+
+def _login(client, username: str) -> dict:
+    user = {"username": username, "name": username, "email": f"{username}@example.com", "password": "Password!123"}
+    client.post("/api/auth/register", json=user)
+    token = client.post("/api/auth/login", json={"username": username, "password": "Password!123"}).json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_oldest_format_case_still_works_everywhere(client):
+    """회귀 방지: 4차(2026-12-03 오전) 형식 그대로 저장된 사례가 지금 모든 기능에서 동작해야 함.
+
+    실제 DB에서만 드러난 502(예전 선택지 값)를 계기로 만든 테스트입니다. 가짜 데이터로 새로 만든 사례는
+    늘 최신 형식이라, 형식을 바꿀 때마다 '가장 오래된 형식'을 따로 흉내 내지 않으면 같은 사고가 반복됩니다.
+    형식을 또 바꾸면 아래 '예전 형식으로 되돌리기'에 그 항목을 지우는 줄을 더하십시오.
+    """
+    import json as _json
+
+    first = _login(client, "legacy_quiz_user")
+    quiz_id = _quiz(client, first, action="quiz_next")["question"]["quiz_id"]
+    db = SessionLocal()
+    try:  # 예전 형식으로 되돌리기
+        case = db.get(StockCheckQuizCase, quiz_id)
+        question, data = _json.loads(case.question_json), _json.loads(case.reveal_json)
+        question["choices"] = [{"value": v, "label": v} for v in ("buy", "hold", "sell")]  # 4차 선택지
+        question.pop("figures_v", None)
+        question["disclosure"].pop("figures", None)  # 6차 공시 숫자 없음
+        for key in ("technical", "checkpoints", "prices"):  # 5차 기술적 신호, 7차 시세 없음
+            data.pop(key, None)
+        data["reveal"].pop("figures", None)
+        case.question_json = _json.dumps(question, ensure_ascii=False)
+        case.reveal_json = _json.dumps(data, ensure_ascii=False)
+        case.correct_choice, case.model_answer = "buy", "예전 글자 모범답안"
+        db.commit()
+    finally:
+        db.close()
+
+    # 다른 사람의 모의 대응: 숫자·시세를 채우며 끝까지 진행
+    second = _login(client, "legacy_sim_user")
+    sim_id = _sim(client, second, action="sim_start")["sim_id"]
+    for stage in range(3):
+        result = _decide(client, second, sim_id, stage, "hold").json()["result"]
+    assert result["final"]["reveal"]["stock"]["name"] == "가온테크"
+
+    # 처음 사람의 결과 예상: 예전 선택지·정답·해설이 지금 형식으로 바뀌어 보임
+    q = _quiz(client, first, action="quiz_next")["question"]
+    assert q["quiz_id"] == quiz_id and [c["value"] for c in q["choices"]] == ["up", "flat", "down"]
+    assert q["disclosure"]["figures"]
+    answer = _quiz(client, first, action="quiz_answer", quiz_id=quiz_id, choice="up")
+    assert answer["correct_choice"] == "up" and answer["technical"] and answer["checkpoints"]
+    assert answer["model_answer"] != "예전 글자 모범답안"
+
+
+def test_unverified_numbers_rules():
+    payload = {"result": {"return_pct": 0.83}, "benchmarks": [{"return_pct": 1.06}], "facts": ["직전 60거래일 +8.8%"],
+               "final_total": 10_082_724}
+    # 입력에 있는 숫자, 두 % 숫자의 차이(0.23%p), 반올림한 금액(1,008만), 20 이하 정수는 통과
+    assert rules.unverified_numbers("60거래일 +8.8%, 0.83%로 1.06%보다 0.23%포인트 낮았고 D+5에 1,008만 원", payload) == []
+    # 입력에 없는 숫자(지어낸 수익률·연도)는 걸림
+    assert rules.unverified_numbers("이후 25.3% 올랐고 2021년이었습니다", payload) == ["25.3", "2021"]
+
+
+def test_model_answer_with_invented_number_falls_back(client, monkeypatch):
+    from app.ai_modules.stock_check import quiz
+    from app.ai_modules.stock_check.schema import ModelAnswer
+
+    monkeypatch.setattr(quiz, "fake_model_answer", lambda _m: ModelAnswer(text="실제로는 37.5% 올랐습니다.", technical="RSI는 77이었습니다."))
+    headers = _headers(client)
+    quiz_id = _quiz(client, headers, action="quiz_next")["question"]["quiz_id"]
+    result = _quiz(client, headers, action="quiz_answer", quiz_id=quiz_id, choice="up")
+    assert "37.5" not in result["model_answer"] and "결과는 '상승'이었습니다" in result["model_answer"]
+    db = SessionLocal()
+    try:  # 지어낸 숫자가 있는 해설은 저장하지 않음 (다음에 다시 시도)
+        assert db.get(StockCheckQuizCase, quiz_id).model_answer == ""
+    finally:
+        db.close()
