@@ -708,6 +708,7 @@ backend/app/ai_modules/stock_check/
 | `backend/app/db/seed.py` | `DEFAULT_SERVICES`의 app-03 이름·설명·아이콘(`BarChart`, `rose`) + 이미 자리 표시로 만들어진 행을 바꾸는 규칙 (StoryTree의 app-01 방식과 같게) |
 | `frontend/package.json` | `"lightweight-charts": "5.3.0"` |
 | `backend/.env-example` | `DART_API_KEY=`, `DATA_GO_KR_API_KEY=`, `EXTERNAL_DATA_MOCK_MODE=false` (값 없이 이름만) |
+| `e2e/playwright.config.ts` | 테스트 백엔드 환경에 `EXTERNAL_DATA_MOCK_MODE: 'true'` 한 줄 (E2E가 DART·시세를 부르지 않게. 옮기면서 추가됨) |
 
 ### 15-7. 테스트
 - **내 브랜치(하네스)**: `run_team`을 직접 부르는 pytest를 추가한다. 422, 정상 check 1건, 내부 예외 → 내용 없는 502 + 롤백, 세션 닫힘. 기존 pytest·E2E는 그대로 통과해야 한다.
@@ -776,7 +777,15 @@ backend/app/ai_modules/stock_check/
 - 프론트 `index.jsx`: `import.meta.glob`으로 패널을 찾고, 없으면 `판단 훈련` 탭·방식 전환을 숨김
 - 코드·테스트 주석의 개발 차수와 설계서 절 번호를 지우거나 내용으로 바꿈. "원칙 1~4"는 README에 정의
 - 테스트: 한 파일 안을 `공통 도우미 / 실전 체크 / 결과 예상 / 모의 대응` 구역으로 다시 묶음. slug는 `MODULE`에서 읽고(없으면 `app-03`), `EXTERNAL_DATA_MOCK_MODE`를 파일에서도 켬. 새 테스트 4개: `run_team` 입력·사용자·결과 모양, 502 내용 가림·롤백, 훈련 파일 없음 → 404, `JsonChat` 재시도·코드 블록·`json_object`
-- 아직 확인 못 한 것: 프론트에서 패널 파일이 **실제로 없을 때**의 빌드·화면은 팀 브랜치로 PR 1 범위를 옮길 때 확인한다
+- E2E 파일: 주소용 `SLUG`와 화면 요소 이름용 `ID = 'stock-check'`를 나누고, 테스트를 `// === 실전 체크 / 결과 예상 / 모의 대응 ===` 구역 순서로 다시 배치. 경계 검사가 모킹 경로를 글자 그대로 보므로 `'**/api/ai-apps/stock-check/**'`는 그대로 두고 옮길 때 바꿈
+
+### 15-13. 팀 브랜치로 PR 1 옮기기 기록 (2026-12-04)
+- 작업 위치: `D:\PGH\next-team` (git worktree, 브랜치 `team/stock-check`, 기준 `upstream/main` 226790f). 실수로 팀 저장소에 올라가지 않게 추적 연결을 끊어 둠. 개발 폴더의 하네스(guard)는 이 폴더를 검사하지 않으므로 PR 1 범위만 손대는 것은 직접 지킴
+- 옮기기: 개인 스크립트 `.claude/scripts/export_team.py --pr 1` (Git 제외). 서비스 파일 15개, 판단 훈련 파일 5개 제외, 테스트·E2E는 구역으로 잘라 담고 slug를 `app-03`으로 바꿈. 팀 main에 서비스 폴더를 바꾼 커밋이 있으면 멈춤 (`--checked`로 확인 후 진행)
+- 공용 파일 6곳 (15-6). seed는 팀 관례대로 이름을 `AI Service 03 · 주식 정보 30초 체크`로, 자리 표시(`FileText`)였던 기존 행을 바꾸는 규칙 추가
+- 팀 E2E는 백엔드 실행에 `backend/.venv`와 실제 `.env`가 있다고 가정함. `.venv`는 개발 폴더 것을 가리키는 연결(junction)로 두고, 필수 값은 실행할 때만 가짜 테스트 값을 환경 변수로 넘김 (파일로 만들지 않음)
+- 확인 결과: 팀 백엔드 pytest 46개 통과 (팀 14 + 우리 32). 팀 환경에서 `_compat`의 대체 정의와 `ServiceSettings`가 쓰이는 것 확인. 판단 훈련 파일 없이 프론트 빌드 성공 (우리 앱은 따로 나뉜 조각 약 188KB). 팀 E2E 18개 통과 (`admin-management`만 실제 `.env`의 관리자 비밀번호가 필요해 제외). 팀 `usage-tracking`이 `app-03`을 누르는데 우리 앱이 뜬 상태로 통과
+- 아직: 실제 AI·DART로 팀 포털에서 눌러 보기 (팀 폴더에 실제 `.env`가 있어야 함, 사람이 넣음), 커밋·푸시·Draft PR
 
 ## 8. 완료 기준 (1차)
 - [x] 코어 확장(`core/openai-json`) 머지 후 전체 회귀 통과

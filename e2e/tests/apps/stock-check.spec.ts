@@ -6,8 +6,11 @@ import {
 } from '../../fixtures/auth.fixture';
 
 // stock-check 단독 스펙: npx playwright test tests/apps/stock-check.spec.ts
-// 모킹은 반드시 '**/api/ai-apps/stock-check/**' 로만 한정합니다.
+// 모킹은 반드시 '**/api/ai-apps/<서비스 주소>/**' 로만 한정합니다.
+// SLUG: 포털에 등록된 서비스 주소 (개발 포털 'stock-check', 팀 포털 'app-03')
+// ID: 화면 요소(data-testid) 앞머리. 앱 안에서 정한 값이라 포털과 상관없이 같습니다.
 const SLUG = 'stock-check';
+const ID = 'stock-check';
 const user = {
   username: 'stock_check_e2e',
   name: '주식 정보 30초 체크 E2E',
@@ -22,141 +25,58 @@ test.describe('주식 정보 30초 체크 (stock-check)', () => {
     await loginViaUI(page, { username: user.username, password: user.password });
   });
 
+  // === 실전 체크 ===
   test('글을 붙여 넣으면 주장별 등급·근거·위험 신호를 보여 준다 (백엔드 Mock 모드)', async ({ page }) => {
     await page.getByTestId(`service-icon-${SLUG}`).first().click();
     await expect(page).toHaveURL(new RegExp(`/apps/${SLUG}`));
     await expect(page.getByTestId(`app-workspace-${SLUG}`)).toBeVisible();
     // 원칙 2: 매수·매도 비추천 안내가 입력 화면에 항상 보여야 함
-    await expect(page.getByTestId(`${SLUG}-disclaimer`)).toContainText('매수·매도를 추천하지 않습니다');
+    await expect(page.getByTestId(`${ID}-disclaimer`)).toContainText('매수·매도를 추천하지 않습니다');
 
     // 가상의 회사 한빛전자: 2025 매출 5,000억(일치), 영업이익 400억(1000억 주장은 불일치)
     await page
-      .getByTestId(`${SLUG}-input`)
+      .getByTestId(`${ID}-input`)
       .fill('한빛전자 2025년 매출 5,000억 달성. 한빛전자 영업이익 1000억 돌파. 목표가 10만원 간다. 지금 안 사면 늦습니다');
-    await page.getByTestId(`${SLUG}-submit`).click();
+    await page.getByTestId(`${ID}-submit`).click();
 
-    await expect(page.getByTestId(`${SLUG}-result`)).toBeVisible();
-    await expect(page.getByTestId(`${SLUG}-stock`)).toHaveText('한빛전자 (900001)');
-    await expect(page.getByTestId(`${SLUG}-grade`)).toHaveText(['일치', '불일치', '판단 제외', '확인 불가']);
-    await expect(page.getByTestId(`${SLUG}-evidence-link`).first()).toHaveAttribute(
+    await expect(page.getByTestId(`${ID}-result`)).toBeVisible();
+    await expect(page.getByTestId(`${ID}-stock`)).toHaveText('한빛전자 (900001)');
+    await expect(page.getByTestId(`${ID}-grade`)).toHaveText(['일치', '불일치', '판단 제외', '확인 불가']);
+    await expect(page.getByTestId(`${ID}-evidence-link`).first()).toHaveAttribute(
       'href',
       /^https:\/\/dart\.fss\.or\.kr\//
     );
-    await expect(page.getByTestId(`${SLUG}-signal`)).toContainText(['과장·사기성 문구', '급등', '시장경보', '전환사채·유상증자']);
+    await expect(page.getByTestId(`${ID}-signal`)).toContainText(['과장·사기성 문구', '급등', '시장경보', '전환사채·유상증자']);
 
     // 캔들 차트: 캔버스가 그려지고, 표시 지점(급등 시작·시장경보·글 받은 날)이 글로도 보임
-    await expect(page.getByTestId(`${SLUG}-chart`).locator('canvas').first()).toBeVisible();
-    const markers = page.getByTestId(`${SLUG}-chart-marker`);
+    await expect(page.getByTestId(`${ID}-chart`).locator('canvas').first()).toBeVisible();
+    const markers = page.getByTestId(`${ID}-chart-marker`);
     await expect(markers).toHaveCount(5);
     await expect(markers).toContainText(['유상증자결정', '급등 시작', '전환사채권발행결정', '투자주의', '글 받은 날']);
 
     // 주봉으로 바꾸면 같은 차트가 주 단위로 다시 그려짐 (표시 지점도 주봉에 붙음)
-    await page.getByTestId(`${SLUG}-chart-unit-week`).click();
-    await expect(page.getByTestId(`${SLUG}-chart`).locator('canvas').first()).toBeVisible();
+    await page.getByTestId(`${ID}-chart-unit-week`).click();
+    await expect(page.getByTestId(`${ID}-chart`).locator('canvas').first()).toBeVisible();
     await expect(markers).toHaveCount(5);
   });
 
   test('주가 주장을 실제 종가 등락률과 대조한다', async ({ page }) => {
     await page.getByTestId(`service-icon-${SLUG}`).first().click();
     // 한빛전자 마지막 5거래일 실제 등락률은 -4.0%
-    await page.getByTestId(`${SLUG}-input`).fill('한빛전자 최근 5일 4% 하락. 한빛전자 5일 만에 35% 급등');
-    await page.getByTestId(`${SLUG}-submit`).click();
-    await expect(page.getByTestId(`${SLUG}-grade`)).toHaveText(['일치', '불일치']);
-    await expect(page.getByTestId(`${SLUG}-claim`).nth(1)).toContainText('실제 -4.0%');
+    await page.getByTestId(`${ID}-input`).fill('한빛전자 최근 5일 4% 하락. 한빛전자 5일 만에 35% 급등');
+    await page.getByTestId(`${ID}-submit`).click();
+    await expect(page.getByTestId(`${ID}-grade`)).toHaveText(['일치', '불일치']);
+    await expect(page.getByTestId(`${ID}-claim`).nth(1)).toContainText('실제 -4.0%');
   });
 
   test('분기 실적 전환과 오래된 공시를 구분한다', async ({ page }) => {
     await page.getByTestId(`service-icon-${SLUG}`).first().click();
     // 한빛전자 2026 3분기 영업이익: 전년 동기 -30억 → 120억 (흑자전환), 회사합병결정은 200일 전 공시
-    await page.getByTestId(`${SLUG}-input`).fill('한빛전자 2026년 3분기 영업이익 흑자전환. 한빛전자 합병 공시 나왔다');
-    await page.getByTestId(`${SLUG}-submit`).click();
-    await expect(page.getByTestId(`${SLUG}-grade`)).toHaveText(['일치', '맥락 누락']);
-    await expect(page.getByTestId(`${SLUG}-claim`).nth(0)).toContainText('3분기보고서');
-    await expect(page.getByTestId(`${SLUG}-claim`).nth(1)).toContainText('200일 전 공시');
-  });
-
-  test('판단 훈련: 가린 문제에 답하면 정답과 실제 회사가 공개된다', async ({ page }) => {
-    await page.getByTestId(`service-icon-${SLUG}`).first().click();
-    await page.getByTestId(`${SLUG}-tab-quiz`).click();
-    await page.getByTestId(`${SLUG}-quiz-next`).click();
-
-    // 답하기 전: 가린 회사(A사)와 공시만, 실제 회사명은 없음
-    await expect(page.getByTestId(`${SLUG}-quiz-disclosure`)).toContainText('A사');
-    await expect(page.getByTestId(`${SLUG}-quiz-chart`).locator('canvas').first()).toBeVisible();
-    await expect(page.getByText(/가온테크|누리소재|다솜푸드/)).toHaveCount(0);
-    // 공시 핵심 숫자: 문제 화면에는 비율만, 금액은 답한 뒤에
-    await expect(page.getByTestId(`${SLUG}-quiz-figure`)).toHaveCount(2);
-    await expect(page.getByTestId(`${SLUG}-quiz-disclosure`)).toContainText('최근 매출액 대비 35.0%');
-    await expect(page.getByText('350억')).toHaveCount(0);
-
-    // 푸는 중에는 다음 문제 버튼이 없고, 답한 뒤 해설 맨 아래에 나타남
-    await expect(page.getByTestId(`${SLUG}-quiz-next`)).toHaveCount(0);
-    await page.getByTestId(`${SLUG}-quiz-choice-flat`).click();
-    await expect(page.getByTestId(`${SLUG}-quiz-verdict`)).toHaveText(/정답|오답/);
-    await expect(page.getByTestId(`${SLUG}-quiz-reveal`)).toContainText(/가온테크|누리소재|다솜푸드/);
-    await expect(page.getByTestId(`${SLUG}-quiz-model-answer`)).toContainText('모범답안');
-    await expect(page.getByTestId(`${SLUG}-quiz-fact`).first()).toBeVisible();
-    await expect(page.getByTestId(`${SLUG}-quiz-reveal-figure`).first()).toContainText('계약금액 350억 원');
-    // 기술적 해설 (5차): 신호 목록, 대응 지점 3개, 해설 상자
-    await expect(page.getByTestId(`${SLUG}-quiz-tech`).first()).toBeVisible();
-    await expect(page.getByTestId(`${SLUG}-quiz-checkpoint`)).toHaveCount(3);
-    await expect(page.getByTestId(`${SLUG}-quiz-technical-answer`)).toContainText('기술적 해설');
-    await expect(page.getByTestId(`${SLUG}-quiz-reveal-chart-marker`)).toHaveCount(5);
-    // 결과 차트가 해설 글(모범답안)보다 먼저(위에) 보여야 함
-    const chartBox = await page.getByTestId(`${SLUG}-quiz-reveal-chart`).boundingBox();
-    const answerBox = await page.getByTestId(`${SLUG}-quiz-model-answer`).boundingBox();
-    expect(chartBox!.y).toBeLessThan(answerBox!.y);
-    // 답한 뒤에는 선택을 바꿀 수 없음
-    await expect(page.getByTestId(`${SLUG}-quiz-choice-up`)).toBeDisabled();
-
-    const next = page.getByTestId(`${SLUG}-quiz-result`).getByTestId(`${SLUG}-quiz-next`);
-    await expect(next).toHaveText('다음 문제');
-    await next.click();
-    await expect(page.getByTestId(`${SLUG}-quiz-result`)).toHaveCount(0);
-    await expect(page.getByTestId(`${SLUG}-quiz-choice-up`)).toBeEnabled();
-  });
-
-  test('모의 대응: 금액으로 주문하고, 진행 중에는 수량·가격 없이 진행하다 끝나면 결과를 공개한다', async ({ page }) => {
-    await page.getByTestId(`service-icon-${SLUG}`).first().click();
-    await page.getByTestId(`${SLUG}-tab-quiz`).click();
-    await page.getByTestId(`${SLUG}-mode-sim`).click();
-    await page.getByTestId(`${SLUG}-sim-start`).click();
-    await expect(page.getByTestId(`${SLUG}-sim-weight`)).toHaveText('0.0%');
-    // 처음에는 보유분이 없어 매도 버튼이 꺼져 있음
-    await expect(page.getByTestId(`${SLUG}-sim-side-sell`)).toBeDisabled();
-
-    await page.getByTestId(`${SLUG}-sim-side-buy`).click();
-    await page.getByTestId(`${SLUG}-sim-amount`).fill('5000000');
-    await expect(page.getByTestId(`${SLUG}-sim-amount`)).toHaveValue('5,000,000');
-    await expect(page.getByTestId(`${SLUG}-sim-preview`)).toContainText('50%');
-    const [first] = await Promise.all([
-      page.waitForResponse((r) => r.url().includes(`/api/ai-apps/${SLUG}/run`) && r.request().method() === 'POST'),
-      page.getByTestId(`${SLUG}-sim-submit`).click(),
-    ]);
-    // 진행 중 응답에는 주식 수·체결가·회사명이 없어야 함 (가림, 설계서 14-1)
-    const body = await first.text();
-    for (const secret of ['"qty"', '"price"', '가온테크', '900101']) expect(body).not.toContain(secret);
-    await expect(page.getByTestId(`${SLUG}-sim-fill`)).toContainText('체결 4,999,000원');
-    await expect(page.getByTestId(`${SLUG}-sim-weight`)).toHaveText('51.5%');
-
-    await page.getByTestId(`${SLUG}-sim-side-sell`).click();
-    await page.getByTestId(`${SLUG}-sim-quick-50`).click();
-    await page.getByTestId(`${SLUG}-sim-submit`).click();
-    await expect(page.getByTestId(`${SLUG}-sim-fill`)).toHaveCount(2);
-
-    await page.getByTestId(`${SLUG}-sim-side-hold`).click();
-    await page.getByTestId(`${SLUG}-sim-submit`).click();
-    await expect(page.getByTestId(`${SLUG}-sim-final`)).toBeVisible();
-    await expect(page.getByTestId(`${SLUG}-sim-reveal`)).toContainText('가온테크');
-    await expect(page.getByTestId(`${SLUG}-sim-fill-detail`)).toHaveCount(2);
-    await expect(page.getByTestId(`${SLUG}-sim-fill-detail`).first()).toContainText('4,999주');
-    await expect(page.getByTestId(`${SLUG}-sim-benchmark`)).toHaveCount(4);
-    await expect(page.getByTestId(`${SLUG}-sim-explanation`)).toContainText('모의 대응 해설');
-    // 결과 예상 탭으로 바꿔도 같은 사례(가온테크)는 다시 나오지 않음: 결과를 이미 알기 때문
-    await page.getByTestId(`${SLUG}-mode-quiz`).click();
-    await page.getByTestId(`${SLUG}-quiz-next`).click();
-    await page.getByTestId(`${SLUG}-quiz-choice-flat`).click();
-    await expect(page.getByTestId(`${SLUG}-quiz-reveal`)).toContainText('누리소재');
+    await page.getByTestId(`${ID}-input`).fill('한빛전자 2026년 3분기 영업이익 흑자전환. 한빛전자 합병 공시 나왔다');
+    await page.getByTestId(`${ID}-submit`).click();
+    await expect(page.getByTestId(`${ID}-grade`)).toHaveText(['일치', '맥락 누락']);
+    await expect(page.getByTestId(`${ID}-claim`).nth(0)).toContainText('3분기보고서');
+    await expect(page.getByTestId(`${ID}-claim`).nth(1)).toContainText('200일 전 공시');
   });
 
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {
@@ -168,9 +88,95 @@ test.describe('주식 정보 30초 체크 (stock-check)', () => {
       })
     );
     await page.getByTestId(`service-icon-${SLUG}`).first().click();
-    await page.getByTestId(`${SLUG}-input`).fill('오류 주입');
-    await page.getByTestId(`${SLUG}-submit`).click();
+    await page.getByTestId(`${ID}-input`).fill('오류 주입');
+    await page.getByTestId(`${ID}-submit`).click();
     await expect(page.getByTestId('service-error-fallback')).toBeVisible();
     await expect(page.getByTestId('back-to-dashboard-btn')).toBeVisible();
+  });
+
+  // === 결과 예상 ===
+  test('판단 훈련: 가린 문제에 답하면 정답과 실제 회사가 공개된다', async ({ page }) => {
+    await page.getByTestId(`service-icon-${SLUG}`).first().click();
+    await page.getByTestId(`${ID}-tab-quiz`).click();
+    await page.getByTestId(`${ID}-quiz-next`).click();
+
+    // 답하기 전: 가린 회사(A사)와 공시만, 실제 회사명은 없음
+    await expect(page.getByTestId(`${ID}-quiz-disclosure`)).toContainText('A사');
+    await expect(page.getByTestId(`${ID}-quiz-chart`).locator('canvas').first()).toBeVisible();
+    await expect(page.getByText(/가온테크|누리소재|다솜푸드/)).toHaveCount(0);
+    // 공시 핵심 숫자: 문제 화면에는 비율만, 금액은 답한 뒤에
+    await expect(page.getByTestId(`${ID}-quiz-figure`)).toHaveCount(2);
+    await expect(page.getByTestId(`${ID}-quiz-disclosure`)).toContainText('최근 매출액 대비 35.0%');
+    await expect(page.getByText('350억')).toHaveCount(0);
+
+    // 푸는 중에는 다음 문제 버튼이 없고, 답한 뒤 해설 맨 아래에 나타남
+    await expect(page.getByTestId(`${ID}-quiz-next`)).toHaveCount(0);
+    await page.getByTestId(`${ID}-quiz-choice-flat`).click();
+    await expect(page.getByTestId(`${ID}-quiz-verdict`)).toHaveText(/정답|오답/);
+    await expect(page.getByTestId(`${ID}-quiz-reveal`)).toContainText(/가온테크|누리소재|다솜푸드/);
+    await expect(page.getByTestId(`${ID}-quiz-model-answer`)).toContainText('모범답안');
+    await expect(page.getByTestId(`${ID}-quiz-fact`).first()).toBeVisible();
+    await expect(page.getByTestId(`${ID}-quiz-reveal-figure`).first()).toContainText('계약금액 350억 원');
+    // 기술적 해설: 신호 목록, 대응 지점 3개, 해설 상자
+    await expect(page.getByTestId(`${ID}-quiz-tech`).first()).toBeVisible();
+    await expect(page.getByTestId(`${ID}-quiz-checkpoint`)).toHaveCount(3);
+    await expect(page.getByTestId(`${ID}-quiz-technical-answer`)).toContainText('기술적 해설');
+    await expect(page.getByTestId(`${ID}-quiz-reveal-chart-marker`)).toHaveCount(5);
+    // 결과 차트가 해설 글(모범답안)보다 먼저(위에) 보여야 함
+    const chartBox = await page.getByTestId(`${ID}-quiz-reveal-chart`).boundingBox();
+    const answerBox = await page.getByTestId(`${ID}-quiz-model-answer`).boundingBox();
+    expect(chartBox!.y).toBeLessThan(answerBox!.y);
+    // 답한 뒤에는 선택을 바꿀 수 없음
+    await expect(page.getByTestId(`${ID}-quiz-choice-up`)).toBeDisabled();
+
+    const next = page.getByTestId(`${ID}-quiz-result`).getByTestId(`${ID}-quiz-next`);
+    await expect(next).toHaveText('다음 문제');
+    await next.click();
+    await expect(page.getByTestId(`${ID}-quiz-result`)).toHaveCount(0);
+    await expect(page.getByTestId(`${ID}-quiz-choice-up`)).toBeEnabled();
+  });
+
+  // === 모의 대응 ===
+  test('모의 대응: 금액으로 주문하고, 진행 중에는 수량·가격 없이 진행하다 끝나면 결과를 공개한다', async ({ page }) => {
+    await page.getByTestId(`service-icon-${SLUG}`).first().click();
+    await page.getByTestId(`${ID}-tab-quiz`).click();
+    await page.getByTestId(`${ID}-mode-sim`).click();
+    await page.getByTestId(`${ID}-sim-start`).click();
+    await expect(page.getByTestId(`${ID}-sim-weight`)).toHaveText('0.0%');
+    // 처음에는 보유분이 없어 매도 버튼이 꺼져 있음
+    await expect(page.getByTestId(`${ID}-sim-side-sell`)).toBeDisabled();
+
+    await page.getByTestId(`${ID}-sim-side-buy`).click();
+    await page.getByTestId(`${ID}-sim-amount`).fill('5000000');
+    await expect(page.getByTestId(`${ID}-sim-amount`)).toHaveValue('5,000,000');
+    await expect(page.getByTestId(`${ID}-sim-preview`)).toContainText('50%');
+    const [first] = await Promise.all([
+      page.waitForResponse((r) => r.url().includes(`/api/ai-apps/${SLUG}/run`) && r.request().method() === 'POST'),
+      page.getByTestId(`${ID}-sim-submit`).click(),
+    ]);
+    // 진행 중 응답에는 주식 수·체결가·회사명이 없어야 함 (가림)
+    const body = await first.text();
+    for (const secret of ['"qty"', '"price"', '가온테크', '900101']) expect(body).not.toContain(secret);
+    await expect(page.getByTestId(`${ID}-sim-fill`)).toContainText('체결 4,999,000원');
+    await expect(page.getByTestId(`${ID}-sim-weight`)).toHaveText('51.5%');
+
+    await page.getByTestId(`${ID}-sim-side-sell`).click();
+    await page.getByTestId(`${ID}-sim-quick-50`).click();
+    await page.getByTestId(`${ID}-sim-submit`).click();
+    await expect(page.getByTestId(`${ID}-sim-fill`)).toHaveCount(2);
+
+    await page.getByTestId(`${ID}-sim-side-hold`).click();
+    await page.getByTestId(`${ID}-sim-submit`).click();
+    await expect(page.getByTestId(`${ID}-sim-final`)).toBeVisible();
+    await expect(page.getByTestId(`${ID}-sim-reveal`)).toContainText('가온테크');
+    await expect(page.getByTestId(`${ID}-sim-fill-detail`)).toHaveCount(2);
+    await expect(page.getByTestId(`${ID}-sim-fill-detail`).first()).toContainText('4,999주');
+    await expect(page.getByTestId(`${ID}-sim-benchmark`)).toHaveCount(4);
+    await expect(page.getByTestId(`${ID}-sim-explanation`)).toContainText('모의 대응 해설');
+    // 결과 예상 탭으로 바꿔도 같은 사례(가온테크)는 다시 나오지 않음: 결과를 이미 알기 때문
+    await page.getByTestId(`${ID}-mode-quiz`).click();
+    await page.getByTestId(`${ID}-quiz-next`).click();
+    await page.getByTestId(`${ID}-quiz-choice-flat`).click();
+    await expect(page.getByTestId(`${ID}-quiz-reveal`)).toContainText('누리소재');
   });
 });
