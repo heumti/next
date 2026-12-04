@@ -1,4 +1,4 @@
-// 공시 핵심 숫자 표 (설계서 §13). 문제 화면에는 비율·방향만, 답한 뒤에는 금액 칸이 더해집니다.
+// 공시 핵심 숫자 표. 문제 화면에는 비율·방향만, 답한 뒤에는 금액 칸이 더해집니다.
 export default function FigureTable({ figures, withAmount, testId }) {
   if (!figures?.length) return null;
   return (

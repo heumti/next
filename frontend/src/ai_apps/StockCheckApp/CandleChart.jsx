@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { CandlestickSeries, HistogramSeries, createChart, createSeriesMarkers } from 'lightweight-charts';
 
 // 캔들 차트. 서버가 준 시세와 표시 지점을 그대로 그립니다 (화면에서 판정하지 않음).
-// 일봉·주봉·월봉은 서버가 미리 묶어 보내고, 화면은 버튼으로 고르기만 합니다 (설계서 11-6).
+// 일봉·주봉·월봉은 서버가 미리 묶어 보내고, 화면은 버튼으로 고르기만 합니다.
 
 // 한국식 색: 오름 빨강, 내림 파랑 (미국식과 반대)
 const UP = '#ef4444';
@@ -27,11 +27,11 @@ const MARKER_STYLE = {
   high: { color: '#ef4444', shape: 'circle', position: 'aboveBar', text: '최고' },
   low: { color: '#3b82f6', shape: 'circle', position: 'belowBar', text: '최저' },
   exit: { color: '#334155', shape: 'square', position: 'aboveBar', text: 'D+20' },
-  // 기술적 대응 지점 (5차)
+  // 기술적 대응 지점
   ma20_cross: { color: '#a16207', shape: 'circle', position: 'belowBar', text: '20일선' },
   stop_loss: { color: '#1d4ed8', shape: 'square', position: 'belowBar', text: '손절' },
   trailing: { color: '#9a3412', shape: 'square', position: 'aboveBar', text: '-10%' },
-  // 모의 대응 체결 지점 (7차). 매수는 아래 빨강 화살표, 매도는 위 파랑 화살표
+  // 모의 대응 체결 지점. 매수는 아래 빨강 화살표, 매도는 위 파랑 화살표
   sim_buy: { color: '#dc2626', shape: 'arrowUp', position: 'belowBar', text: '매수' },
   sim_sell: { color: '#2563eb', shape: 'arrowDown', position: 'aboveBar', text: '매도' },
 };

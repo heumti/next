@@ -1,18 +1,20 @@
-"""요청 처리 입구(run)와 check 액션 처리 흐름 (설계서 3장 '1차 처리 흐름'). 판단 훈련은 quiz.py.
+"""요청 처리 입구(run)와 check 액션(실전 체크) 처리 흐름. 판단 훈련은 quiz.py, 모의 대응은 sim.py.
 
 글 → [AI] 주장 쪼개기 → [코드] 종목 인식 → [코드] 주장별 DART 대조·등급
    → [코드] 위험 신호 → [AI] 설명 (등급은 바꿀 수 없음) → 결과 저장·응답
 """
 
 import hashlib
+import importlib
 import logging
 import re
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
-from app.ai_modules.base import ServiceContext
+from fastapi import HTTPException
 
-from . import quiz, rules, sim
+from . import rules
+from ._compat import ServiceContext, with_json_chat
 from .charting import build_chart
 from .mock import fake_explain, fake_split
 from .models import StockCheckCorp, StockCheckPrice, StockCheckResult
@@ -34,8 +36,8 @@ from .schema import (
 CORP_CACHE_TTL = timedelta(days=7)  # 상장사 목록은 자주 안 바뀌므로 1주일마다 갱신
 RESULT_CACHE_TTL = timedelta(hours=24)  # 같은 글은 하루 동안 저장된 결과를 재사용
 PRICE_REFRESH = timedelta(hours=6)  # 같은 종목 시세는 6시간 안에 다시 받지 않음
-PRICE_HISTORY_DAYS = 400  # 달력 기준 약 13개월: 주봉 52주·월봉 12개월을 채우기 위해 (4차, 설계서 11-6)
-DISCLOSURE_DAYS = 365  # 3차: 공시는 1년 치를 봅니다. 90일 안은 '최근', 그 밖은 오래된 소식 (rules.RECENT_DISCLOSURE_DAYS)
+PRICE_HISTORY_DAYS = 400  # 달력 기준 약 13개월: 주봉 52주·월봉 12개월을 채우기 위해
+DISCLOSURE_DAYS = 365  # 공시는 1년 치를 봅니다. 90일 안은 '최근', 그 밖은 오래된 소식 (rules.RECENT_DISCLOSURE_DAYS)
 REPORT_LABEL = {"연간": "사업보고서", "1분기": "1분기보고서", "반기": "반기보고서", "3분기": "3분기보고서"}
 
 logger = logging.getLogger(__name__)
@@ -104,7 +106,7 @@ async def _load_prices(
     if not rows or max(_as_utc(r.updated_at) for r in rows) < now - PRICE_REFRESH:
         today = provider.today()
         oldest = today - timedelta(days=PRICE_HISTORY_DAYS)
-        # 처음이거나, 예전(3차까지 100일)에 받은 범위보다 더 오래된 시세가 필요하면 처음부터 다시 받습니다.
+        # 처음이거나, 예전(100일 치만 받던 때)에 받은 범위보다 더 오래된 시세가 필요하면 처음부터 다시 받습니다.
         # 이미 있는 날짜는 아래에서 건너뛰므로 중복 저장되지 않습니다.
         start = oldest if not rows or rows[0].bas_dt > oldest + timedelta(days=14) else rows[-1].bas_dt + timedelta(days=1)
         known = {r.bas_dt for r in rows}
@@ -168,7 +170,7 @@ def _grade_price_claim(claim: SplitClaim, prices: list[Price]) -> ClaimResult:
         return result("확인 불가", Evidence(source=f"{period}거래일 비교에 필요한 시세가 모자랍니다"))
     last = prices[-1]
     grade = rules.grade_price(claim.change_pct, actual, period_stated=claim.period_days is not None)
-    # 주가는 공시 문서가 아니므로 DART 링크 대신 시세 출처와 실제 값을 근거로 둡니다 (설계서 9-3).
+    # 주가는 공시 문서가 아니므로 DART 링크 대신 시세 출처와 실제 값을 근거로 둡니다.
     return result(
         grade,
         Evidence(
@@ -215,7 +217,7 @@ async def _grade_claim(
             days_ago = (provider.today() - _day(d.date)).days
             grade = rules.grade_disclosure_age(days_ago)
             source = f"DART 공시 {d.date}"
-            if grade != "일치":  # 오래된 호재를 새 소식처럼 전하는 글을 걸러 내기 위한 안내 (설계서 10-3)
+            if grade != "일치":  # 오래된 호재를 새 소식처럼 전하는 글을 걸러 내기 위한 안내
                 source += f" ({days_ago}일 전 공시입니다. 새 소식처럼 전하고 있지 않은지 확인해 보세요)"
             return result(grade, Evidence(source=source, value=d.title, url=d.url))
     return result(
@@ -225,7 +227,7 @@ async def _grade_claim(
 
 
 async def _grade_financial_claim(claim, corp, provider, financials, notices, result) -> ClaimResult:
-    """실적 주장 (3차): 기간(연간·분기·반기) 보고서를 골라 금액 / 흑자·적자 전환 / 증감률 중 하나로 판정합니다."""
+    """실적 주장: 기간(연간·분기·반기) 보고서를 골라 금액 / 흑자·적자 전환 / 증감률 중 하나로 판정합니다."""
     if claim.metric is None:
         return result("확인 불가", Evidence(source="대조할 지표(매출액·영업이익·당기순이익)를 찾지 못했습니다"))
     claimed = rules.parse_amount_krw(claim.amount_text)
@@ -296,16 +298,27 @@ async def _grade_financial_claim(claim, corp, provider, financials, notices, res
 
 async def run(req: StockCheckRequest, ctx: ServiceContext):
     """action 값으로 기능을 나눕니다: check(글 판정) / quiz_next·quiz_answer(결과 예상) / sim_start·sim_decide(모의 대응)."""
+    ctx = with_json_chat(ctx)  # AI 호출을 두 환경 공통 경로(_compat.JsonChat)로 통일
     body = req.root
-    if body.action == "quiz_next":
-        return await quiz.quiz_next(ctx)
-    if body.action == "quiz_answer":
-        return await quiz.quiz_answer(body, ctx)
-    if body.action == "sim_start":
-        return await sim.sim_start(ctx)
-    if body.action == "sim_decide":
-        return await sim.sim_decide(body, ctx)
+    if body.action in ("quiz_next", "quiz_answer"):
+        quiz = _feature("quiz")
+        return await (quiz.quiz_next(ctx) if body.action == "quiz_next" else quiz.quiz_answer(body, ctx))
+    if body.action in ("sim_start", "sim_decide"):
+        sim = _feature("sim")
+        return await (sim.sim_start(ctx) if body.action == "sim_start" else sim.sim_decide(body, ctx))
     return await _check(body, ctx)
+
+
+def _feature(name: str):
+    """판단 훈련 모듈(quiz·sim)을 쓸 때 불러옵니다.
+
+    왜 파일 맨 위에서 import하지 않나: 팀 포털에는 실전 체크 → 결과 예상 → 모의 대응 순서로 나눠 보내므로,
+    아직 보내지 않은 기능의 파일이 없어도 나머지 기능은 그대로 돌아가야 하기 때문입니다.
+    """
+    try:
+        return importlib.import_module(f"{__package__}.{name}")
+    except ImportError:
+        raise HTTPException(status_code=404, detail="아직 열리지 않은 기능입니다.") from None
 
 
 async def _check(req: CheckRequest, ctx: ServiceContext) -> StockCheckResponse:

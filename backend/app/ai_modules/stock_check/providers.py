@@ -184,7 +184,7 @@ FAKE_PRICES = {
 }
 
 
-# ---- 판단 훈련용 가짜 사례 3개 (설계서 11-9). 실전 체크의 가짜 회사와 겹치지 않게 따로 둡니다. ----
+# ---- 판단 훈련용 가짜 사례 3개. 실전 체크의 가짜 회사와 겹치지 않게 따로 둡니다. ----
 def _weekdays_around(event: date, before: int, after: int) -> list[date]:
     days, d = [], event
     while len(days) < before:
@@ -239,7 +239,7 @@ FAKE_QUIZ_HITS = [
 ]
 FAKE_PRICES.update({"900101": _A, "900102": _B, "900103": _C})
 
-# 공시 원문(글자만 뽑은 것)과 주요사항 API 응답의 가짜 값 (설계서 13-9). 실제 양식을 줄여 흉내 냅니다.
+# 공시 원문(글자만 뽑은 것)과 주요사항 API 응답의 가짜 값. 실제 양식을 줄여 흉내 냅니다.
 FAKE_DOCUMENTS = {
     "20230315000101": (
         "가온테크/단일판매ㆍ공급계약체결 단일판매ㆍ공급계약체결 1. 판매ㆍ공급계약 내용 제조장비 공급 2. 계약내역 "
@@ -403,7 +403,7 @@ class DartProvider:
 
     async def disclosure_text(self, rcept_no: str) -> Optional[str]:
         """공시 원문(document.xml, zip 안의 XML)을 받아 태그를 지운 글자만 돌려줍니다. 원문 자체는 화면에 보내지 않고
-        rules.py가 정해진 숫자만 뽑습니다 (원문에 회사명·주소 등이 있어서, 설계서 13-1)."""
+        rules.py가 정해진 숫자만 뽑습니다 (원문에 회사명·주소 등이 있어서)."""
         r = await self._get("document.xml", rcept_no=rcept_no)
         try:
             with zipfile.ZipFile(io.BytesIO(r.content)) as zf:

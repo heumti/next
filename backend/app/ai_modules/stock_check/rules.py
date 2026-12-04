@@ -1,7 +1,7 @@
 """판정 규칙 (원칙 1: 판정은 코드와 공개 자료가 한다).
 
 AI가 아니라 이 파일의 함수들이 등급과 위험 신호를 정합니다. 그래서 같은 입력이면 항상 같은 판정이 나오고,
-테스트로 규칙 하나하나를 확인할 수 있습니다. 기준값(허용 오차, 사기 문구)은 설계서 7장의 임시 기본값입니다.
+테스트로 규칙 하나하나를 확인할 수 있습니다. 기준값(허용 오차, 사기 문구)은 임시 기본값이라 운영하며 조정합니다.
 """
 
 import math
@@ -11,10 +11,10 @@ from typing import Optional
 
 from .schema import Grade, RiskSignal
 
-# "일치"로 인정할 오차: 단위를 맞춘 뒤 5% 이내 (설계서 7장, 사람이 나중에 조정)
+# "일치"로 인정할 오차: 단위를 맞춘 뒤 5% 이내 (사람이 나중에 조정)
 MATCH_TOLERANCE = 0.05
 
-# 사기·과장 문구 목록 (설계서 7장 임시안). 공백을 지운 글에서 찾으므로 띄어쓰기 차이에 강합니다.
+# 사기·과장 문구 목록. 공백을 지운 글에서 찾으므로 띄어쓰기 차이에 강합니다.
 SCAM_PHRASES = (
     "확정수익",
     "원금보장",
@@ -73,8 +73,8 @@ def grade_financial(claimed: float, actual: float, year_stated: bool) -> Grade:
     return "일치" if year_stated else "맥락 누락"
 
 
-# ---------- 분기·반기 실적 (3차) ----------
-GROWTH_TOLERANCE_PCT = 5.0  # 증감률 주장 허용 오차: 5%p (설계서 10-2 임시값)
+# ---------- 분기·반기 실적 ----------
+GROWTH_TOLERANCE_PCT = 5.0  # 증감률 주장 허용 오차: 5%p
 
 # 보고서가 확실히 나와 있는 날 = 법정 제출 기한 다음 날 (사업보고서 90일, 분기·반기 45일).
 # 기한 전에 내는 회사도 많지만, '아직 안 나온 보고서'를 찾다가 자료 없음으로 오판하지 않도록 보수적으로 잡습니다.
@@ -128,7 +128,7 @@ def grade_growth(claimed_pct: float, actual_pct: float, stated: bool) -> Grade:
     return "일치" if stated else "맥락 누락"
 
 
-# ---------- 공시 시점 · 자금 조달 (3차) ----------
+# ---------- 공시 시점 · 자금 조달 ----------
 RECENT_DISCLOSURE_DAYS = 90  # 이 안의 공시는 '최근 소식'. 90일~1년 사이는 오래된 호재일 수 있어 맥락 누락
 FUNDING_WORDS = ("전환사채권발행결정", "신주인수권부사채권발행결정", "유상증자결정")
 
@@ -149,8 +149,8 @@ def funding_titles(titles: list[str]) -> list[str]:
     return [t for t, s in squashed if any(w in s for w in FUNDING_WORDS)]
 
 
-# ---------- 주가 (2차) ----------
-PRICE_TOLERANCE_PCT = 3.0  # 주가 주장 허용 오차: 등락률 차이 3%p 이내 (설계서 9-3 임시값)
+# ---------- 주가 ----------
+PRICE_TOLERANCE_PCT = 3.0  # 주가 주장 허용 오차: 등락률 차이 3%p 이내
 DEFAULT_PERIOD_DAYS = 5  # 기간을 안 밝힌 주가 주장은 5거래일로 가정
 SURGE_WINDOW = 5  # 급등: 5거래일 동안
 SURGE_THRESHOLD_PCT = 30.0  # +30% 이상 오르면
@@ -220,7 +220,7 @@ def risk_signals(
     if warnings:
         signals.append(RiskSignal(code="market_warning", label=f"시장경보 공시: {', '.join(warnings)}"))
     if funding:
-        # 자금 조달 자체는 정상적인 경영 활동이라, 단정하지 않고 확인할 점만 알려 줍니다 (설계서 10-4).
+        # 자금 조달 자체는 정상적인 경영 활동이라, 단정하지 않고 확인할 점만 알려 줍니다.
         signals.append(
             RiskSignal(
                 code="funding",
@@ -302,7 +302,7 @@ def recognize_stock(text: str, ai_names: list[Optional[str]], corps: dict[str, s
     return None
 
 
-# ---------- 판단 훈련 (4차, 설계서 §11) ----------
+# ---------- 판단 훈련 ----------
 QUIZ_HORIZON = 20  # 결과를 보는 기간: 판단 실행(D+1 시가) 뒤 20거래일
 QUIZ_THRESHOLD_PCT = 10.0  # +10% 이상 상승, -10% 이하 하락, 그 사이 보합 (임시값)
 QUIZ_BEFORE_DAYS = 260  # 문제 차트에 필요한 공시 전 거래일 수 (주봉 52주 = 약 260거래일)
@@ -322,7 +322,7 @@ QUIZ_KINDS = (
 )
 
 
-# 6차(설계서 §13): 공시 숫자를 뽑을 수 있는 종류만 문제로 씁니다. 풍문 해명·투자주의/경고는 숫자가 없어 뺐습니다.
+# 공시 숫자를 뽑을 수 있는 종류만 문제로 씁니다. 풍문 해명·투자주의/경고는 숫자가 없어 뺐습니다.
 # 종류 이름 → 숫자를 가져오는 방법 (원문에서 뽑기 / 주요사항 API)
 KIND_SOURCE = {"공급계약 체결": "supply", "유상증자": "rights", "전환사채 발행": "cb", "잠정 실적 발표": "earnings"}
 
@@ -382,9 +382,9 @@ def quiz_facts(closes: list[float], volumes: list[float]) -> list[tuple[str, str
     return facts
 
 
-# ---------- 기술적 분석 해설 (5차, 설계서 §12) ----------
+# ---------- 기술적 분석 해설 ----------
 # 지표 계산과 신호 판정은 여기(코드)에서만 합니다. AI는 이 결과를 문장으로 풀기만 합니다 (원칙 1).
-# 기준값은 흔히 쓰는 값으로 시작하는 임시값입니다 (설계서 12-10).
+# 기준값은 흔히 쓰는 값으로 시작하는 임시값입니다.
 RSI_DAYS = 14
 RSI_HOT, RSI_COLD = 70.0, 30.0
 BB_DAYS, BB_K = 20, 2.0
@@ -547,7 +547,7 @@ def checkpoints(entry: float, closes_before: list[float], d0_close: float, close
 
 
 
-# ---------- 공시 핵심 숫자 (6차, 설계서 §13) ----------
+# ---------- 공시 핵심 숫자 ----------
 # 원문 글은 화면에 보내지 않고, 정해진 항목의 숫자만 뽑습니다 (원문에 회사명·주소·거래 상대방이 있어서).
 # 문제 화면에는 비율·방향만(value), 원 단위 금액(amount)은 답한 뒤에만 보여 줍니다 (금액이 회사 규모를 드러내 힌트가 됨).
 UNIT_WON = {"원": 1, "천원": 1_000, "백만원": 1_000_000, "억원": 100_000_000}
@@ -810,12 +810,12 @@ def rights_figures(row: dict) -> Optional[list[dict]]:
     return _mark_corrected(row, out)
 
 
-# ---------------- 7차: 모의투자 대응 훈련 (설계서 §14) ----------------
+# ---------------- 모의투자 대응 훈련 ----------------
 # 체결·비용·손익·비교 기준·습관 판정을 모두 여기서 계산합니다. AI는 이 결과를 설명만 합니다 (원칙 1).
 SIM_CASH = 10_000_000  # 가상 자금 (원)
 SIM_UNIT = 10_000  # 주문 금액 단위 (1만 원)
 SIM_DECISION_DAYS = (-1, 5, 10)  # 주문을 내는 시점: D-1·D+5·D+10 종가까지 본 뒤
-# 체결일: 첫 주문은 D0를 건너뛰고 D+1 시가 (공시 시각을 몰라 §11-3과 같은 가정), 나머지는 다음 거래일 시가
+# 체결일: 첫 주문은 D0를 건너뛰고 D+1 시가 (공시 시각을 몰라 결과 예상과 같은 가정), 나머지는 다음 거래일 시가
 SIM_FILL_DAYS = (1, 6, 11)
 SIM_BUY_COST = 0.00015  # 매수 수수료 0.015%
 SIM_SELL_COST = 0.00015 + 0.002  # 매도 수수료 0.015% + 거래세 0.2% (단순화한 임시값)
@@ -825,7 +825,7 @@ OVERTRADE_TURNOVER_PCT = 150.0  # '과잉 거래'로 볼 회전율
 
 
 def sim_fill(side: str, amount: int, cash: float, shares: int, price: float, sell_all: bool = False) -> dict:
-    """주문 1건 체결. 수량은 정수 주라서 입력 금액과 체결 금액이 다를 수 있습니다 (설계서 14-4).
+    """주문 1건 체결. 수량은 정수 주라서 입력 금액과 체결 금액이 다를 수 있습니다.
 
     - 매수: 입력 금액을 '이 금액 안에서 최대한'으로 봅니다. 수수료까지 금액 안에 들어가게 수량을 내림합니다.
       그래서 시가가 올라 출발해도 현금이 모자라지 않습니다.
@@ -912,7 +912,7 @@ def _exit_rule(qty: int, cash: float, opens: list[float], closes: list[float], r
 
 
 def sim_benchmarks(first_fill: Optional[dict], opens: list[float], closes: list[float]) -> list[dict]:
-    """비교 기준 (설계서 14-5). 시작 때 사지 않았으면 '자금 50% 매수'를 가정한 참고 기준으로 계산합니다."""
+    """비교 기준. 시작 때 사지 않았으면 '자금 50% 매수'를 가정한 참고 기준으로 계산합니다."""
     reference = first_fill is None or first_fill["side"] != "buy" or first_fill["qty"] == 0
     if reference:
         first = sim_fill("buy", SIM_CASH * SIM_REFERENCE_PCT // 100, float(SIM_CASH), 0, opens[0])
@@ -934,7 +934,7 @@ def sim_benchmarks(first_fill: Optional[dict], opens: list[float], closes: list[
 
 
 def sim_habits(orders: list[dict], closes_by_decision: list[float], positions: list[Optional[float]], turnover_pct: float) -> list[dict]:
-    """결정 습관 표시 (설계서 14-6).
+    """결정 습관 표시.
 
     closes_by_decision: 각 결정 시점의 종가 (D-1, D+5, D+10)
     positions: 각 결정 시점의 보유분 평가손익 % (보유 없으면 None)

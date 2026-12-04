@@ -29,7 +29,7 @@ _GROWTH_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%\s*(증가|성장|늘|감소|줄)")
 
 
 def _financial_fields(sentence: str, kind: str) -> tuple:
-    """실적 주장이면 (기간, 흑자/적자 전환, 증감률 %) 추출 (3차)."""
+    """실적 주장이면 (기간, 흑자/적자 전환, 증감률 %) 추출."""
     if kind != "실적":
         return None, None, None
     quarter = _QUARTER_RE.search(sentence)

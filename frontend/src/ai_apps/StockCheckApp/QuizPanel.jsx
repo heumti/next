@@ -3,7 +3,7 @@ import apiClient from '../../api/client';
 import CandleChart from './CandleChart';
 import FigureTable from './FigureTable';
 
-// 판단 훈련 화면 (설계서 §11). 정답·사실은 서버(코드)가 정한 값을 그대로 보여 주고, 화면에서 판정하지 않습니다.
+// 판단 훈련 화면. 정답·사실은 서버(코드)가 정한 값을 그대로 보여 주고, 화면에서 판정하지 않습니다.
 // 답하기 전에는 서버가 종목명·날짜·이후 시세를 보내지 않으므로, 이 화면에도 그 정보가 없습니다.
 
 const QUESTION_NOTE =

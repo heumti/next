@@ -1,8 +1,6 @@
 import { useState } from 'react';
 import apiClient from '../../api/client';
 import { ServiceBadgeIcon } from '../../components/ServiceIconCard';
-import QuizPanel from './QuizPanel';
-import SimPanel from './SimPanel';
 import ResultCard from './ResultCard';
 
 // 주식 정보 30초 체크 전용 UI. 이 폴더 밖의 다른 AI 앱, pages/, context/ 는 참조하지 않습니다.
@@ -10,20 +8,25 @@ const DISCLAIMER =
   '이 서비스는 매수·매도를 추천하지 않습니다. 공개 자료(DART)와 대조한 결과일 뿐이며, 투자 판단과 책임은 이용자에게 있습니다.';
 const MAX_LENGTH = 4000; // 서버 스키마(text 최대 4000자)와 같은 값
 
-// 판단 훈련 안의 두 방식: 결과만 예상하기(§11) / 가상 자금으로 주문해 보기(§14)
+// 판단 훈련 화면은 파일이 있을 때만 붙입니다.
+// 왜: 팀 포털에는 실전 체크 → 결과 예상 → 모의 대응 순서로 나눠 보내므로, 아직 없는 화면 파일 때문에 빌드가 깨지면 안 됩니다.
+// import.meta.glob은 Vite가 빌드할 때 실제로 있는 파일만 모아 주는 기능입니다 (eager: 따로 나눠 받지 않고 함께 묶음).
+const PANELS = import.meta.glob(['./QuizPanel.jsx', './SimPanel.jsx'], { eager: true });
+
+// 판단 훈련 안의 두 방식: 결과만 예상하기 / 가상 자금으로 주문해 보기
 const MODES = [
-  ['quiz', '결과 예상'],
-  ['sim', '모의 대응'],
-];
+  ['quiz', '결과 예상', PANELS['./QuizPanel.jsx']?.default],
+  ['sim', '모의 대응', PANELS['./SimPanel.jsx']?.default],
+].filter(([, , Panel]) => Panel);
 
 const TABS = [
   ['check', '실전 체크'],
-  ['quiz', '판단 훈련'],
+  ...(MODES.length > 0 ? [['quiz', '판단 훈련']] : []),
 ];
 
 export default function StockCheckApp({ service }) {
   const [tab, setTab] = useState('check');
-  const [mode, setMode] = useState('quiz');
+  const [mode, setMode] = useState(MODES[0]?.[0]);
   const [text, setText] = useState('');
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
@@ -127,28 +130,29 @@ export default function StockCheckApp({ service }) {
       </div>
 
       <div hidden={tab !== 'quiz'}>
-        <div className="mb-4 inline-flex rounded-lg bg-slate-100 p-1">
-          {MODES.map(([key, name]) => (
-            <button
-              key={key}
-              type="button"
-              data-testid={`stock-check-mode-${key}`}
-              onClick={() => setMode(key)}
-              className={`rounded-md px-3 py-1.5 text-sm font-medium ${
-                mode === key ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
-              }`}
-            >
-              {name}
-            </button>
-          ))}
-        </div>
-        {/* 방식을 바꿔도 진행 중인 문제가 사라지지 않게 둘 다 두고 숨기기만 합니다 */}
-        <div hidden={mode !== 'quiz'}>
-          <QuizPanel slug={service.slug} onFatal={setFatalError} />
-        </div>
-        <div hidden={mode !== 'sim'}>
-          <SimPanel slug={service.slug} onFatal={setFatalError} />
-        </div>
+        {MODES.length > 1 && (
+          <div className="mb-4 inline-flex rounded-lg bg-slate-100 p-1">
+            {MODES.map(([key, name]) => (
+              <button
+                key={key}
+                type="button"
+                data-testid={`stock-check-mode-${key}`}
+                onClick={() => setMode(key)}
+                className={`rounded-md px-3 py-1.5 text-sm font-medium ${
+                  mode === key ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+                }`}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+        )}
+        {/* 방식을 바꿔도 진행 중인 문제가 사라지지 않게 모두 두고 숨기기만 합니다 */}
+        {MODES.map(([key, , Panel]) => (
+          <div key={key} hidden={mode !== key}>
+            <Panel slug={service.slug} onFatal={setFatalError} />
+          </div>
+        ))}
       </div>
     </div>
   );

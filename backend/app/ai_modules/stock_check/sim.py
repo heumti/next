@@ -1,4 +1,4 @@
-"""모의 대응 훈련 (7차, 설계서 §14): sim_start(시작) / sim_decide(주문).
+"""모의 대응 훈련: sim_start(시작) / sim_decide(주문).
 
 흐름
 - sim_start: 이 사람이 안 본 사례 하나 → 새 판(play) 저장 → D-1까지 가린 차트와 자금 현황
@@ -7,7 +7,7 @@
 원칙
 - 체결·손익·비교 기준·습관은 rules.py(코드)가 계산하고, AI는 종료 뒤 해설만 씁니다 (원칙 1).
 - 진행 중 응답에는 그 단계까지의 지수 차트와 금액·비율만 담습니다. 주식 수·체결가는 1주 가격을 드러내
-  종목을 짐작하게 하므로 끝날 때까지 보내지 않습니다 (원칙 4, 설계서 14-1).
+  종목을 짐작하게 하므로 끝날 때까지 보내지 않습니다.
 - 단계별 응답은 저장하지 않고 주문 목록으로 매번 다시 계산합니다. 같은 주문이면 늘 같은 결과입니다.
 """
 
@@ -19,10 +19,8 @@ from typing import Optional
 
 from fastapi import HTTPException
 
-from app.ai_modules.base import ServiceContext
-from app.core.redact import redact
-
 from . import quiz, rules
+from ._compat import ServiceContext, redact
 from .charting import Mask, build_chart
 from .mock import fake_sim_explanation
 from .models import StockCheckQuizCase, StockCheckSimPlay

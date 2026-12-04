@@ -73,7 +73,7 @@ def explain_messages(items: list[dict]) -> list[dict[str, str]]:
     ]
 
 
-# 7차 모의 대응 해설 (설계서 §14-7). 체결·손익·비교 기준·습관은 코드가 계산해 넘기고, AI는 과정만 설명합니다.
+# 모의 대응 해설. 체결·손익·비교 기준·습관은 코드가 계산해 넘기고, AI는 과정만 설명합니다.
 SIM_EXPLAIN_SYSTEM = """너는 주식 판단 훈련의 해설자다. 이용자가 가린 과거 사례에서 가상 자금으로 낸 주문을 돌아본다.
 입력 JSON: kind_label·meaning(공시 종류), figures(공시 핵심 숫자), facts·technical(D-1까지 보이던 사실·신호),
 stages(단계별로 보이던 날, 그때 종목 움직임 %, 이용자 주문, 체결 금액, 체결 뒤 비중 %),

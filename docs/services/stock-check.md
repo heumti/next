@@ -630,6 +630,154 @@ AI 출력 스키마 `SplitClaim`에 `period`, `turnaround`(흑자/적자 전환 
 - 화면: `판단 훈련` 탭 안 `결과 예상 | 모의 대응` 전환, `SimPanel.jsx`. 공시 숫자 표는 두 화면이 함께 쓰도록 `FigureTable.jsx`로 분리
 - 테스트: pytest 7개(가림·전체 진행·422/404·보유 초과 매도·사례 중복 방지·AI 실패와 예전 사례·계산 규칙), E2E 1개
 
+## 15. 팀 레포 연결 (2026-12-04 합의, 내 브랜치 구현 — 팀 브랜치 옮기기 전)
+
+### 15-1. 왜 필요한가
+- 결과물은 팀 레포(`upstream`)의 `main`에 들어가 **배포된 서비스로 평가**받는다. 하네스(편집 범위 hook, `verify.py`, 경계 검사, fixture 서비스)는 팀에 보내지 않는다.
+- 팀 `main`은 하네스 코어 없이 따로 발전했다. 그래서 지금 서비스가 쓰는 것 중 팀에 **없는** 것이 있다.
+
+| 지금 서비스가 쓰는 것 | 팀 `main` |
+| :--- | :--- |
+| 입구 `run(req, ctx)`, 라우터가 `request_model`로 검사(422) | `handler(payload: dict, user_id: int)`, 검사 없음 |
+| `ServiceContext`(`app.ai_modules.base`), `ServiceModule` | 없음 |
+| `ctx.db` (라우터가 세션을 넘기고 실패 시 롤백) | 세션을 넘기지 않음. 핸들러가 직접 열어야 함 |
+| 502 응답에 예외 내용을 넣지 않음 | **502 응답에 `str(exc)`를 그대로 넣음** (모델 답·요청 주소가 화면에 보일 수 있음) |
+| `ctx.openai.chat_json` (JSON 검사·한 번 재시도·Mock) | `chat_completion`만 있음. 사용자별 제공자·모델·temperature 선택 기능이 있음 |
+| `redact()` (`app.core.redact`) | 없음 |
+| 설정 `DART_API_KEY`, `DATA_GO_KR_API_KEY`, `EXTERNAL_DATA_MOCK_MODE` | 없음 (`Settings`는 `extra="ignore"`라 `.env`에 있어도 읽지 않음) |
+| slug `stock-check` (seed가 슬롯 3 행을 전환) | slug는 `app-0N` 고정. 서비스는 그 행의 이름·아이콘을 seed에서 바꿈 (StoryTree는 `app-01`) |
+| 프론트 `lightweight-charts` | `package.json`에 없음 |
+
+### 15-2. 원칙
+1. **서비스 코드는 한 벌.** 팀용 입구와 호환 코드를 서비스 패키지 **안에** 두고, 내 브랜치(하네스)와 팀 브랜치에서 같은 폴더가 그대로 돈다.
+2. **팀 코어는 최소한만 건드린다.** 등록부 두 줄, seed의 슬롯 3 전환, `package.json` 의존성 1개, `.env-example` 키 이름 3개. 라우터·`config.py`·AI 래퍼는 고치지 않는다.
+3. **팀 라우터의 오류 노출은 서비스 안에서 막는다.** 팀 라우터는 `HTTPException`을 그대로 통과시키므로, 입구가 모든 예외를 잡아 내용 없는 502 `HTTPException`으로 바꿔 던진다.
+4. **AI 호출 경로도 한 벌.** `chat_json`을 서비스 안에서 양쪽에 다 있는 `chat_completion` 위에 다시 만든다. 하네스에서 검증한 경로가 팀에서도 그대로 쓰인다.
+
+### 15-3. 파일 구성
+```
+backend/app/ai_modules/stock_check/
+├── _compat.py     # 새: 환경 차이를 한 곳에 모음
+│                  #   - ServiceContext: app.ai_modules.base가 있으면 그것, 없으면 같은 모양의 dataclass
+│                  #   - redact(): app.core.redact가 있으면 그것, 없으면 서비스 안 복사본
+│                  #   - JsonChat: chat_completion 위의 chat_json (지시문 + 검사 + 한 번 재시도 + Mock)
+│                  #   - ServiceSettings: 팀 환경에서 .env의 DART/공공데이터/Mock 키만 읽는 설정
+├── team_entry.py  # 새: 팀 라우터용 입구 run_team(payload, user_id)
+├── __init__.py    # ServiceModule이 있을 때만 MODULE을 만듦 (팀에서는 건너뜀)
+├── handler.py, quiz.py, sim.py ...  # ServiceContext·redact import만 ._compat으로 바꿈
+└── README.md      # 새: 팀원용 한 장 설명 (15-11)
+```
+- `_compat`의 "있으면 그것, 없으면 복사본"은 import를 시도해 실패하면 대체하는 방식이다. 하네스에서는 늘 원본을 쓰므로 지금 동작이 바뀌지 않는다.
+- `_compat.py` 맨 위에 "왜 있는지"를 세 줄로 적는다. 팀 레포에서는 `app.ai_modules.base`가 없으므로 언제나 복사본 쪽이 쓰인다는 것과, 팀 래퍼·`config`로 합칠 수 있다는 것.
+
+**PR을 나눠 보낼 수 있게 하는 구조 (15-8)**
+- 파일만 빼서 나누면 `handler.py`·`schema.py`·`models.py`·`rules.py`를 PR마다 다르게 잘라야 해서 "한 벌" 원칙이 깨진다. 그래서 **파일 내용은 항상 같고, 판단 훈련 파일(`quiz.py`, `sim.py`, 프론트 패널)이 없어도 돌아가게** 만든다.
+- `handler.py`: `quiz`·`sim`을 파일 맨 위가 아니라 해당 액션 분기 안에서 import한다. 파일이 없으면(`ImportError`) `HTTPException(404, "아직 열리지 않은 기능입니다")`.
+- 프론트 `index.jsx`: `QuizPanel`·`SimPanel`을 `import.meta.glob`(Vite가 빌드 때 있는 파일만 모아 주는 기능)으로 찾는다. 파일이 없으면 `판단 훈련` 탭과 `결과 예상 | 모의 대응` 전환을 보여 주지 않는다.
+- `schema.py`·`models.py`·`rules.py`·`prompt.py`·`mock.py`는 나누지 않고 PR 1에 통째로 넣는다. 판단 훈련용 요청 형식·테이블·계산 규칙이 PR 1에서 "아직 쓰이지 않는 부분"으로 함께 들어가며, PR 설명에 그 범위를 밝힌다.
+- 경계 검사(`test_boundaries`) 기준으로도 `app.ai_modules.base`, `app.core.*`, `app.db.database`, `app.models.*`, 자기 패키지만 참조한다.
+
+### 15-4. `run_team(payload, user_id)` 흐름
+```
+팀 라우터 ─▶ run_team(payload, user_id)
+  1. StockCheckRequest.model_validate(payload) ─ 실패 → HTTPException(422, 오류 목록)
+  2. db = SessionLocal(); user = db.get(User, user_id)
+  3. ctx = ServiceContext(slug="app-03", db, user, ServiceSettings(), JsonChat(get_openai_client()))
+  4. result = await run(req, ctx)          ← 기존 서비스 코드 그대로
+  5. HTTPException → db.rollback() 후 그대로 던짐 (404·422 등)
+     그 밖의 예외 → db.rollback(), redact한 traceback은 서버 로그에만,
+                    HTTPException(502, "잠시 뒤 다시 시도해 주세요")  ← 팀 라우터의 str(exc) 노출을 막음
+  6. finally: db.close()
+  7. 결과는 jsonable_encoder로 dict로 바꿔 돌려줌 → 팀 라우터가 {"slug","status","result"}로 감쌈
+```
+- 응답 모양: 두 라우터 모두 `{"slug", "status": "ok", "result"}`로 감싸므로 프론트는 바뀌지 않는다.
+- AI 제공자: 팀 라우터가 `use_active_ai_config()` 안에서 입구를 부르므로, `get_openai_client()`가 사용자가 고른 제공자·모델을 자동으로 따른다.
+- 테이블: 팀 `registry.py`가 `team_entry`를 import → 패키지 `__init__`이 `models`를 import → 앱 시작 때 `create_all`이 `app_stock_check_*`를 만든다.
+
+### 15-5. `JsonChat.chat_json`
+- Mock 모드(`OPENAI_MOCK_MODE=true`)면 `mock` 값을 스키마로 검증해 돌려준다. 팀 래퍼는 Mock에서 `"[Mock:…] 질문"` 글을 돌려주므로, 이 처리가 반드시 래퍼 호출 **전에** 있어야 한다.
+- 실제 모드: 지금 코어 `_json_by_instruction`과 같은 방식이다. 스키마 지시문(docstring 없는 스키마, §0 참고)을 붙여 `chat_completion` 호출 → ```` ``` ```` 감싸기 제거 → 검사 → 틀리면 오류를 알려 주고 한 번만 다시 요청한다.
+- `OPENAI_JSON_STRATEGY=json_object`면 `response_format`을 함께 넘긴다. `schema` 방식(제공자의 구조화 출력)은 쓰지 않는다. 지금 실제 설정이 `prompt`이고, 한 경로만 유지하기 위해서다.
+- 팀 사용자가 고른 모델에 따라 JSON 성공률이 달라질 수 있다. 실패해도 코드 문구로 대체하는 장치(§0 숫자 점검·대체 문구)가 이미 있어 화면은 깨지지 않는다.
+
+### 15-6. 팀 코어에 넣을 최소 변경
+| 파일 | 변경 |
+| :--- | :--- |
+| `backend/app/ai_modules/registry.py` | `"app-03": run_team` 한 줄 + import |
+| `frontend/src/ai_apps/registry.js` | `'app-03': lazy(() => import('./StockCheckApp'))` |
+| `backend/app/db/seed.py` | `DEFAULT_SERVICES`의 app-03 이름·설명·아이콘(`BarChart`, `rose`) + 이미 자리 표시로 만들어진 행을 바꾸는 규칙 (StoryTree의 app-01 방식과 같게) |
+| `frontend/package.json` | `"lightweight-charts": "5.3.0"` |
+| `backend/.env-example` | `DART_API_KEY=`, `DATA_GO_KR_API_KEY=`, `EXTERNAL_DATA_MOCK_MODE=false` (값 없이 이름만) |
+
+### 15-7. 테스트
+- **내 브랜치(하네스)**: `run_team`을 직접 부르는 pytest를 추가한다. 422, 정상 check 1건, 내부 예외 → 내용 없는 502 + 롤백, 세션 닫힘. 기존 pytest·E2E는 그대로 통과해야 한다.
+- **팀 브랜치**: 서비스 pytest를 팀 `conftest`(Mock 모드, 매번 DB 초기화)에서 돌게 옮긴다. `EXTERNAL_DATA_MOCK_MODE`는 테스트 파일이 환경 변수로 넣는다. E2E는 모킹 경로를 `**/api/ai-apps/app-03/**`로 바꾼다. 팀 기존 테스트(StoryTree 포함)가 모두 통과해야 한다.
+- **실제 확인**: 팀 앱을 띄워 실전 체크·결과 예상·모의 대응을 한 번씩 누르고, 팀 기본 AI 모델로 해설이 나오는지 본다.
+- **PR을 나누기 위한 테스트 분리**: 지금은 `test_stock_check.py` 한 파일에 모두 있다. PR마다 해당 기능 테스트만 옮기려면 기능별로 구분돼 있어야 한다. 하네스 명명 규칙(`scripts/harness/naming.py`)은 서비스 브랜치에서 테스트 파일을 `test_stock_check.py`, `stock-check.spec.ts` 하나씩만 허용하므로 **파일을 나누지 않는다**. 대신 한 파일 안을 `# === 실전 체크 ===`, `# === 결과 예상 ===`, `# === 모의 대응 ===` 구역으로 정리하고, 옮기는 스크립트가 PR 범위까지의 구역만 담는다. 여러 구역이 함께 쓰는 도우미(`_login` 등)는 맨 앞 공통 구역에 둔다.
+- **판단 훈련 파일이 없는 상태 검사**: PR 1 상태(파일이 없음)에서 `quiz_next`·`sim_start`가 404로 막히고, 프론트에서 `판단 훈련` 탭이 보이지 않는지 확인하는 테스트를 둔다.
+
+### 15-8. 옮기는 방법과 순서 (PR 3개로 나눔)
+| PR | 담는 것 | 대략 크기 | 받는 쪽에서 확인할 것 |
+| :--- | :--- | :--- | :--- |
+| **1. 연결 + 실전 체크** | `_compat`, `team_entry`, `README.md`, 실전 체크 백엔드(`handler`·`providers`·`rules`·`charting`·`schema`·`models`·`prompt`·`mock`), `ResultCard`·`CandleChart`·`index.jsx`, 15-6의 최소 변경, 실전 체크 테스트 | 가장 큼 (연결 방식이 처음 등장) | 팀 코어에 붙이는 방식이 괜찮은지, seed·`package.json`·`.env-example` 변경 |
+| **2. 결과 예상** | `quiz.py`, `QuizPanel.jsx`, `FigureTable.jsx`, 결과 예상 테스트 | 중간 | 서비스 폴더 안 파일만 추가됨 |
+| **3. 모의 대응** | `sim.py`, `SimPanel.jsx`, 모의 대응 테스트·E2E | 중간 | 서비스 폴더 안 파일만 추가됨 |
+
+1. 내 브랜치: `_compat.py`, `team_entry.py`, import 교체, 판단 훈련 선택적 로딩(15-3), 하네스 언급 정리(15-11), 테스트 → `verify.py` 6단계 통과 → 커밋
+2. 팀 `main`에서 `team/stock-check`를 따고, **PR 1 범위의 파일**만 복사한 뒤 15-6의 최소 변경을 넣는다. 복사는 PR 번호를 받아 매번 같은 결과를 내는 개인 스크립트로 한다 (하네스 쪽에 두고 팀에는 보내지 않음).
+3. 팀 환경 테스트와 실제 확인 → 내 포크(`origin`)에 push → `upstream/main` 대상 Draft PR (설명은 15-11 양식)
+4. PR 1에서 받은 피드백(연결 방식, 설정 위치, 오류 처리)을 **내 브랜치에 먼저 반영**하고 검증한 뒤, PR 2·3을 같은 방법으로 보낸다. 앞 PR이 머지된 뒤 다음 PR을 연다.
+5. 합쳐지기 전 팀 `main`이 바뀌면 2~3을 다시 한다. 서비스 수정은 **항상 내 브랜치에서** 하고 옮긴다 (한 방향). 머지 뒤 원본을 어디에 둘지는 PR 1에서 팀장에게 묻는다 (15-10 ⑦).
+
+### 15-9. 남는 위험
+- 팀 라우터의 502 노출은 **우리 서비스만** 막는다. 팀 다른 서비스에는 그대로 남는다. 팀장에게 따로 알릴 거리다.
+- slug가 하네스(`stock-check`)와 팀(`app-03`)에서 다르다. 서비스 코드는 slug를 쓰지 않고, 프론트는 `service.slug`를 받아 쓰므로 영향이 없다. E2E 모킹 경로만 옮길 때 바꾼다.
+- `create_all`만 쓰므로 배포 DB에 테이블이 생긴 뒤 컬럼을 바꾸려면 팀과 마이그레이션 방법을 정해야 한다.
+- 배포 서버에 DART·공공데이터포털 키가 없으면, 실전 체크는 "조회 실패" 안내와 부분 결과로, 판단 훈련은 새 사례를 만들지 못하는 상태로 동작한다. 키는 배포 담당자가 서버에 직접 넣는다.
+
+### 15-10. PR을 받는 쪽에서 본 문제와 대응
+기준 규모(2026-12-04): 백엔드 12개 파일 약 3,500줄, 프론트 6개 파일 약 1,000줄, pytest 약 960줄, E2E 약 180줄, 새 테이블 6개. 비교로 팀 StoryTree 핸들러는 약 1,300줄이다.
+
+| # | 받는 쪽의 문제 | 대응 |
+| :--- | :--- | :--- |
+| ① | 한 번에 5,700줄 가까이라 줄 단위 검토가 어렵고 "믿고 합치기"가 된다. 판정·체결 계산처럼 도메인 지식이 필요한 코드가 많다 | PR 3개로 나눈다 (15-8). 각 PR 설명에 "꼭 봐 주셨으면 하는 곳"을 3곳 이내로 짚는다 |
+| ② | 코드에 팀이 볼 수 없는 하네스 언급이 21곳 있다 (`verify.py`, `test_boundaries`, "설계서 §14" 등) | 내 브랜치에서 주석을 팀 기준 설명으로 바꾼다. 설계 근거는 서비스 폴더 `README.md`로 모은다 (15-11) |
+| ③ | `_compat`이 팀 레포에 없는 모듈을 import하려는 코드로 보인다 | 파일 맨 위 설명 + PR 설명에 이유를 적는다 (15-3) |
+| ④ | 같은 기능이 두 벌이다: 팀 `chat_completion` 옆의 서비스 `chat_json`, 팀 `config` 옆의 `ServiceSettings`. 팀이 래퍼를 고쳐도 우리 JSON 처리에는 반영되지 않는다 | PR 설명에 "팀 래퍼·config로 합치길 원하면 그렇게 바꾸겠다"를 선택지로 남긴다. 합칠 경우 바뀌는 곳은 `_compat.py` 하나다 |
+| ⑤ | 우리 서비스만 502를 다르게 돌려줘 StoryTree와 동작이 다르다. 팀 라우터를 문제 삼는 것처럼 읽힐 수 있다 | "외부 API 키가 요청 주소에 붙는 서비스라 오류 문구를 서비스 안에서 가렸다"고 이유 위주로 쓴다. 팀 라우터 수정 제안은 PR과 따로, 말로 전한다 |
+| ⑥ | 공용 파일 변경: `seed.py`는 다른 팀원과 충돌하기 쉽고, `package.json`은 lock 파일·번들 크기가 바뀌며 모두 `npm install`을 다시 해야 한다. `.env-example`의 새 키는 발급이 필요하다 | 공용 파일 변경은 PR 1에만 몰아넣고 PR 설명 맨 위에 표로 밝힌다. `seed.py`는 app-03 항목만 건드린다 |
+| ⑦ | 유지보수 주인이 모호하다. 팀원이 팀 레포에서 직접 고치면, 다음에 옮길 때 내 쪽 복사로 그 수정을 덮어쓸 수 있다 | PR 1에서 머지 뒤 원본을 어디에 둘지 묻는다. 결정 전까지는 옮기기 전에 팀 쪽 서비스 폴더에 내가 모르는 변경이 있는지 `git log`로 확인하고, 있으면 먼저 내 브랜치로 가져온다 |
+| ⑧ | 배포 서버가 `opendart.fss.or.kr`, `apis.data.go.kr`에 접속한다. 느리거나 호출 한도에 걸리면 평가 중 기능이 멈출 수 있다 | PR 설명의 배포 체크리스트에 접속 주소, 한도, 저장 재사용 구조(시세 6시간·상장사 7일·결과 24시간)를 적는다 |
+| ⑨ | 사용자가 붙여 넣은 글과 판단 기록이 DB에 남는다. 보관 기간과 책임이 정해져 있지 않다 | `README.md`에 무엇을 저장하는지 표로 적고, 보관 정책은 팀장 결정 사항으로 PR 설명에 남긴다 |
+| ⑩ | 팀 결과물에 주식 관련 기능이 들어가는 것 자체를 팀장이 판단해야 할 수 있다 | 화면의 "매수·매도 추천 아님" 안내와 판정은 코드, AI는 설명만 한다는 원칙을 PR 1 설명 첫머리에 적는다 |
+| ⑪ | 마이그레이션 도구가 없어 테이블 6개의 컬럼을 나중에 바꾸기 어렵다 | PR 1 설명에 "컬럼 변경이 필요하면 팀과 방법을 먼저 정한다"를 남긴다 |
+
+### 15-11. 팀에 보내는 글 양식
+**서비스 폴더 `README.md`** (팀원용, 한 장)
+- 무엇을 하는 서비스인가 (실전 체크·결과 예상·모의 대응 각 한 줄)
+- 파일 지도: 어떤 파일이 무슨 일을 하나, 판정은 `rules.py`(코드)가 하고 AI는 설명만 한다는 원칙
+- 팀 코어와 붙는 곳: `team_entry.py`, `_compat.py`, 그리고 왜 따로 두었나
+- 저장하는 데이터 표 (테이블 6개, 사용자 입력이 들어가는 곳)
+- 설정 키와 Mock 설정, 외부 접속 주소
+- 하네스·내 설계서 절 번호는 쓰지 않는다
+
+**PR 설명** (매 PR)
+1. 요약 3줄: 무엇을 추가하고, 무엇을 아직 안 넣었나
+2. 공용 파일 변경 표 (PR 1만)
+3. 꼭 봐 주셨으면 하는 곳 (3곳 이내)
+4. 배포 체크리스트: 키 발급, `EXTERNAL_DATA_MOCK_MODE=false`, 첫 기동 뒤 테이블 생성 확인, 외부 접속
+5. 확인한 것: 팀 pytest·E2E 결과, 실제로 눌러 본 화면
+6. 팀장 결정이 필요한 것: ④ 두 벌 기능 합치기 여부, ⑦ 원본 위치, ⑨ 보관 정책
+
+### 15-12. 내 브랜치 구현 기록 (2026-12-04)
+- 새 파일: `_compat.py`(ServiceContext·redact 대체, `ServiceSettings`, `load_settings`, `JsonChat`, `with_json_chat`), `team_entry.py`(`run_team`, `TEAM_SLUG="app-03"`), 서비스 폴더 `README.md`
+- `handler.run`이 맨 앞에서 `with_json_chat(ctx)`로 AI 호출을 감쌈 → 개발 포털에서도 코어 `chat_json` 대신 `JsonChat` 경로를 씀. `quiz`·`sim`은 `_feature()`로 필요할 때 import (없으면 404)
+- `__init__.py`: `ServiceModule`이 없으면 `MODULE = None`
+- 프론트 `index.jsx`: `import.meta.glob`으로 패널을 찾고, 없으면 `판단 훈련` 탭·방식 전환을 숨김
+- 코드·테스트 주석의 개발 차수와 설계서 절 번호를 지우거나 내용으로 바꿈. "원칙 1~4"는 README에 정의
+- 테스트: 한 파일 안을 `공통 도우미 / 실전 체크 / 결과 예상 / 모의 대응` 구역으로 다시 묶음. slug는 `MODULE`에서 읽고(없으면 `app-03`), `EXTERNAL_DATA_MOCK_MODE`를 파일에서도 켬. 새 테스트 4개: `run_team` 입력·사용자·결과 모양, 502 내용 가림·롤백, 훈련 파일 없음 → 404, `JsonChat` 재시도·코드 블록·`json_object`
+- 아직 확인 못 한 것: 프론트에서 패널 파일이 **실제로 없을 때**의 빌드·화면은 팀 브랜치로 PR 1 범위를 옮길 때 확인한다
+
 ## 8. 완료 기준 (1차)
 - [x] 코어 확장(`core/openai-json`) 머지 후 전체 회귀 통과
 - [x] `check` 액션: 글 → 주장별 등급·근거·위험 신호 결과 카드

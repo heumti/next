@@ -9,14 +9,26 @@ OpenAI와 DART는 모두 Mock 모드(conftest가 켬)라서 가상의 회사(한
 - 푸른바이오: 재무 자료 없음, 최근 공시 없음, 시세 보합 5,000
 """
 
-import pytest
+import asyncio
+import os
+import sys
+from types import SimpleNamespace
 
-from app.ai_modules.stock_check import rules
+import pytest
+from fastapi import HTTPException
+
+from app.ai_modules.stock_check import MODULE, rules, team_entry
 from app.ai_modules.stock_check.models import StockCheckCorp, StockCheckPrice, StockCheckQuizCase, StockCheckResult
 from app.db.database import SessionLocal
 
-SLUG = "stock-check"
+# 외부 공개 자료(DART·시세)는 고정 샘플을 씁니다. 개발 포털은 conftest가 켜지만, 팀 포털 conftest에는 없어 여기서도 켬.
+os.environ.setdefault("EXTERNAL_DATA_MOCK_MODE", "true")
+# 개발 포털은 서비스 정의(MODULE)의 slug, 팀 포털은 자리 번호(app-03)로 등록됩니다.
+SLUG = MODULE.slug if MODULE is not None else team_entry.TEAM_SLUG
 RUN_URL = f"/api/ai-apps/{SLUG}/run"
+
+
+# === 공통 도우미 ===
 
 
 def _headers(client) -> dict[str, str]:
@@ -40,7 +52,39 @@ def _check(client, text: str) -> dict:
     return r.json()["result"]
 
 
-# ---------------- 규칙 단위 테스트 ----------------
+def _fail(*_args, **_kwargs):
+    raise RuntimeError("외부 API 거부 (테스트)")
+
+
+# 가짜 사례(순서 고정): A 가온테크 공급계약 → +25%(상승), B 누리소재 급등 뒤 전환사채 → -20%(하락), C 다솜푸드 잠정 실적 → +2%(보합)
+def _quiz(client, headers, **body) -> dict:
+    r = client.post(RUN_URL, headers=headers, json=body)
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+# 가짜 사례 A 가온테크: D+1 시가 1,000 → D+5 종가 1,062.5 → D+6 시가 1,062.5 → D+10 종가 1,125 → D+20 종가 1,250
+def _sim(client, headers, **body) -> dict:
+    return _quiz(client, headers, **body)
+
+
+def _decide(client, headers, sim_id, stage, side, amount=None, all_=False):
+    body = {"action": "sim_decide", "sim_id": sim_id, "stage": stage, "side": side, "all": all_}
+    if amount is not None:
+        body["amount"] = amount
+    return client.post(RUN_URL, headers=headers, json=body)
+
+
+def _login(client, username: str) -> dict:
+    user = {"username": username, "name": username, "email": f"{username}@example.com", "password": "Password!123"}
+    client.post("/api/auth/register", json=user)
+    token = client.post("/api/auth/login", json={"username": username, "password": "Password!123"}).json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+# === 실전 체크 ===
+
+
 def test_parse_amount_handles_korean_units():
     assert rules.parse_amount_krw("5,000억") == 5000 * 10**8
     assert rules.parse_amount_krw("1조 2,000억") == 1.2 * 10**12
@@ -139,7 +183,6 @@ def test_funding_titles_skip_corrections_and_buybacks():
     assert rules.funding_titles(titles) == [titles[0], titles[3], titles[4]]
 
 
-# ---------------- API 시나리오 ----------------
 def test_stock_check_is_listed_on_dashboard(client):
     dash = client.get("/api/services/dashboard", headers=_headers(client)).json()
     assert SLUG in {s["slug"] for s in dash["all_services"]}
@@ -227,10 +270,6 @@ def test_aggregate_week_and_month():
     ]
     months = aggregate(prices, "month")
     assert [(m.first_day, m.last_day, m.close) for m in months] == [(days[0], days[2], 13), (days[3], days[3], 14)]
-
-
-def _fail(*_args, **_kwargs):
-    raise RuntimeError("외부 API 거부 (테스트)")
 
 
 def test_price_fetch_failure_skips_only_price_parts(client, monkeypatch):
@@ -351,12 +390,107 @@ def test_same_input_reuses_saved_result(client):
         db.close()
 
 
-# ---------------- 판단 훈련 (4차) ----------------
-# 가짜 사례(순서 고정): A 가온테크 공급계약 → +25%(상승), B 누리소재 급등 뒤 전환사채 → -20%(하락), C 다솜푸드 잠정 실적 → +2%(보합)
-def _quiz(client, headers, **body) -> dict:
-    r = client.post(RUN_URL, headers=headers, json=body)
-    assert r.status_code == 200, r.text
-    return r.json()["result"]
+def test_stock_check_rejects_invalid_payload(client):
+    headers = _headers(client)
+    assert client.post(RUN_URL, headers=headers, json={}).status_code == 422
+    assert client.post(RUN_URL, headers=headers, json={"text": ""}).status_code == 422
+    assert client.post(RUN_URL, headers=headers, json={"action": "buy", "text": "x"}).status_code == 422
+
+
+def test_unverified_numbers_rules():
+    payload = {"result": {"return_pct": 0.83}, "benchmarks": [{"return_pct": 1.06}], "facts": ["직전 60거래일 +8.8%"],
+               "final_total": 10_082_724}
+    # 입력에 있는 숫자, 두 % 숫자의 차이(0.23%p), 반올림한 금액(1,008만), 20 이하 정수는 통과
+    assert rules.unverified_numbers("60거래일 +8.8%, 0.83%로 1.06%보다 0.23%포인트 낮았고 D+5에 1,008만 원", payload) == []
+    # 입력에 없는 숫자(지어낸 수익률·연도)는 걸림
+    assert rules.unverified_numbers("이후 25.3% 올랐고 2021년이었습니다", payload) == ["25.3", "2021"]
+
+
+# ---- 팀 포털 입구(team_entry)와 환경 차이(_compat) ----
+def _user_id(client) -> int:
+    from app.models.user import User
+
+    _headers(client)  # 테스트 사용자 가입
+    with SessionLocal() as db:
+        return db.query(User).filter(User.username == "stock_check_user").one().id
+
+
+def _run_team(payload, user_id):
+    return asyncio.run(team_entry.run_team(payload, user_id))
+
+
+def test_run_team_checks_input_user_and_returns_plain_result(client):
+    """팀 라우터는 입력 검사·세션을 해 주지 않으므로 입구가 직접 함: 422, 없는 사용자 401, 정상이면 일반 dict."""
+    user_id = _user_id(client)
+    with pytest.raises(HTTPException) as bad:
+        _run_team({"action": "buy", "text": "x"}, user_id)
+    assert bad.value.status_code == 422
+    with pytest.raises(HTTPException) as nobody:
+        _run_team({"action": "check", "text": "한빛전자 매출 5,000억"}, 999_999)
+    assert nobody.value.status_code == 401
+
+    result = _run_team({"action": "check", "text": "한빛전자 2025년 매출 5,000억 달성"}, user_id)
+    assert isinstance(result, dict)  # pydantic 객체가 아닌 일반 dict (세션을 닫은 뒤에도 안전)
+    assert result["claims"][0]["grade"] == "일치"
+
+
+def test_run_team_hides_error_detail_and_rolls_back(client, monkeypatch):
+    """내부 예외는 내용 없는 502로 바꿔 던짐: 팀 라우터가 str(exc)를 응답에 싣지 못하게. 하던 DB 변경은 롤백."""
+    user_id = _user_id(client)
+
+    async def broken_run(_req, ctx):
+        ctx.db.add(StockCheckCorp(corp_code="99999999", stock_code="999999", corp_name="롤백확인"))
+        ctx.db.flush()
+        raise RuntimeError("https://opendart.fss.or.kr/api?crtfc_key=SECRETKEY123456 실패")
+
+    monkeypatch.setattr(team_entry, "run", broken_run)
+    with pytest.raises(HTTPException) as err:
+        _run_team({"action": "check", "text": "한빛전자 매출"}, user_id)
+    assert err.value.status_code == 502
+    assert "SECRETKEY" not in err.value.detail and "crtfc_key" not in err.value.detail
+    with SessionLocal() as db:
+        assert db.get(StockCheckCorp, "99999999") is None
+
+
+def test_missing_training_files_answer_404(client, monkeypatch):
+    """판단 훈련 파일(quiz.py·sim.py)이 없어도 실전 체크는 돌고, 훈련 요청만 404 (기능을 나눠 합칠 수 있게)."""
+    monkeypatch.setitem(sys.modules, "app.ai_modules.stock_check.quiz", None)  # import하면 ImportError가 나게 함
+    monkeypatch.setitem(sys.modules, "app.ai_modules.stock_check.sim", None)
+    headers = _headers(client)
+    assert client.post(RUN_URL, headers=headers, json={"action": "quiz_next"}).status_code == 404
+    assert client.post(RUN_URL, headers=headers, json={"action": "sim_start"}).status_code == 404
+    assert client.post(RUN_URL, headers=headers, json={"action": "check", "text": "한빛전자 매출 5,000억"}).status_code == 200
+
+
+def test_json_chat_retries_once_and_reads_fenced_json():
+    """실제 모드 경로: 모델이 스키마를 따라 쓰고 답을 이어 붙이면(실제로 있었던 실패) 한 번만 다시 요청함."""
+    from app.ai_modules.stock_check._compat import JsonChat
+    from app.ai_modules.stock_check.schema import ModelAnswer
+
+    class FakeBase:
+        def __init__(self, replies):
+            self.replies, self.calls = list(replies), []
+
+        async def chat_completion(self, messages, **kwargs):
+            self.calls.append((messages, kwargs))
+            return self.replies.pop(0)
+
+    settings = SimpleNamespace(OPENAI_MOCK_MODE=False, OPENAI_JSON_STRATEGY="json_object")
+    echoed = '{"title": "ModelAnswer", "type": "object"}{"text": "a", "technical": "b"}'
+    fenced = '```json\n{"text": "설명", "technical": "해설"}\n```'
+    base = FakeBase([echoed, fenced])
+    answer = asyncio.run(JsonChat(base, settings).chat_json([{"role": "user", "content": "q"}], ModelAnswer))
+    assert (answer.text, answer.technical) == ("설명", "해설")
+    assert len(base.calls) == 2
+    assert base.calls[0][1]["response_format"] == {"type": "json_object"}
+    assert base.calls[0][1]["temperature"] == 0.0
+    assert "형식 오류" in base.calls[1][0][-1]["content"]  # 두 번째 요청에 무엇이 틀렸는지 알려 줌
+
+    with pytest.raises(RuntimeError):  # 두 번 다 틀리면 포기 (호출한 쪽이 코드 문구로 대체)
+        asyncio.run(JsonChat(FakeBase([echoed, echoed]), settings).chat_json([], ModelAnswer))
+
+
+# === 결과 예상 ===
 
 
 def test_quiz_question_hides_name_date_and_future(client):
@@ -388,7 +522,7 @@ def test_quiz_answer_reveals_result_and_keeps_first_answer(client):
     day = first["chart"]["series"]["day"]
     assert len(day["candles"]) == 81  # D-60 ~ D+20, 실제 날짜
     assert {m["type"] for m in day["markers"]} == {"event", "entry", "high", "low", "exit"}
-    # 기술적 해설 (5차): 1년 내내 보합이던 가온테크는 추세 신호가 없고, 오르기만 해 대응 지점에 닿지 않음
+    # 기술적 해설: 1년 내내 보합이던 가온테크는 추세 신호가 없고, 오르기만 해 대응 지점에 닿지 않음
     assert [(t["code"], t["value"], t["tone"]) for t in first["technical"]] == [
         ("ma_align", "혼조", "neutral"), ("rsi", "50", "neutral")
     ]
@@ -476,15 +610,15 @@ def test_quiz_converts_legacy_buy_hold_sell_cases(client):
         db.close()
     again = _quiz(client, headers, action="quiz_next")["question"]
     assert again["quiz_id"] == quiz_id and [c["label"] for c in again["choices"]] == ["상승", "보합", "하락"]
-    # 모의 대응(7차)도 예전 선택지로 저장된 사례를 읽을 수 있어야 함 (실제 DB에서 502가 났던 경우)
+    # 모의 대응도 예전 선택지로 저장된 사례를 읽을 수 있어야 함 (실제 DB에서 502가 났던 경우)
     assert _sim(client, headers, action="sim_start")["stage"] == 0
     result = _quiz(client, headers, action="quiz_answer", quiz_id=quiz_id, choice="up")
     assert result["correct_choice"] == "up" and result["is_correct"] is True
     assert result["model_answer"] != "예전 모범답안"  # 예전 관점의 설명은 새로 씀
 
 
-def test_quiz_fills_technical_for_cases_made_before_5th(client):
-    """5차 전에 만든 사례(기술적 신호 없음, 글자 모범답안)는 답할 때 시세를 다시 받아 채우고 해설도 새로 씀."""
+def test_quiz_fills_technical_for_cases_without_signals(client):
+    """기술적 신호 기능 전에 만든 사례(기술적 신호 없음, 글자 모범답안)는 답할 때 시세를 다시 받아 채우고 해설도 새로 씀."""
     import json
 
     headers = _headers(client)
@@ -526,14 +660,6 @@ def test_quiz_rules():
     assert rules.quiz_kind("주요사항보고서(전환사채권발행결정)")[0] == "전환사채 발행"
 
 
-def test_stock_check_rejects_invalid_payload(client):
-    headers = _headers(client)
-    assert client.post(RUN_URL, headers=headers, json={}).status_code == 422
-    assert client.post(RUN_URL, headers=headers, json={"text": ""}).status_code == 422
-    assert client.post(RUN_URL, headers=headers, json={"action": "buy", "text": "x"}).status_code == 422
-
-
-# ---------------- 기술적 분석 해설 (5차) ----------------
 def test_indicator_math():
     assert rules.moving_average([1, 2, 3, 4], 2) == 3.5 and rules.moving_average([1], 2) is None
     assert rules.rsi([10.0] * 20) == 50.0  # 움직임 없음
@@ -568,22 +694,27 @@ def test_checkpoints_find_exit_days():
     assert all(c["day"] is None for c in rising)
 
 
-# ---------------- 공시 핵심 숫자 (6차) ----------------
-# 실제 잠정 실적 원문의 양식 4가지를 줄인 예시 (회사마다 증감률 칸 모양이 다름, 설계서 13-8)
+# 실제 잠정 실적 원문의 양식 4가지를 줄인 예시 (회사마다 증감률 칸 모양이 다름)
 EARN_PLAIN = (
     "연결재무제표 기준 영업(잠정)실적 단위 : 백만원, % 구분 당기실적 전기실적 전기대비증감율(%) 전년동기실적 전년동기대비증감율(%) "
     "매출액 당해실적 157,268 150,005 4.84 147,364 6.72 누계실적 1 1 - 1 1 "
     "영업이익 당해실적 16,242 14,253 13.95 20,769 -21.80 누계실적 1 1 - 1 1 "
     "당기순이익 당해실적 13,279 11,405 16.43 15,000 -11.47 누계실적 1"
 )
+
+
 EARN_PERCENT_SIGN = (
     "연결 단위 : 백만원, % 매출액 당해실적 890,090 941,911 -5.5% 864,237 3.0% 누계실적 1 "
     "영업이익 당해실적 22,355 37,815 -40.9% 35,433 -36.9% 누계실적 1"
 )
+
+
 EARN_AMOUNT_AND_RATE = (
     "연결 구분(단위 : 백만원, %) 매출액 당해실적 65,982 64,451 +1,531 (+2.4%) 63,023 +2,960 (+4.7%) 누계실적 1 "
     "영업이익 당해실적 5,917 7,648 -1,731 (-22.6%) 8,899 -2,982 (-33.5%) 누계실적 1"
 )
+
+
 EARN_TURNAROUND = (
     "별도 단위 : 백만원, % 매출액 당해실적 709,786 796,328 -10.9 623,989 13.7 누계실적 1 "
     "영업이익 당해실적 -21,056 -365 -5667.4 19,195 적자전환 누계실적 1"
@@ -666,8 +797,8 @@ def test_quiz_shows_disclosure_figures_and_reveals_amounts_after_answer(client):
     assert by_name["다솜푸드"]["영업이익"] == "전년 동기 대비 -3.0% · 직전 분기 대비 -3.0%"
 
 
-def test_quiz_fills_or_retires_cases_made_before_6th(client):
-    """6차 전에 만든 사례: 숫자를 뽑을 수 있으면 채워서 내고, 숫자가 없는 종류(풍문 해명 등)면 더 내지 않음."""
+def test_quiz_fills_or_retires_cases_without_figures(client):
+    """공시 숫자 기능 전에 만든 사례: 숫자를 뽑을 수 있으면 채워서 내고, 숫자가 없는 종류(풍문 해명 등)면 더 내지 않음."""
     import json
 
     headers = _headers(client)
@@ -709,17 +840,34 @@ def test_figures_parse_rate_without_percent_and_corrected_reports():
     assert rights[0]["basis"].endswith("정정 공시 반영 값")
 
 
-# ---------------- 모의 대응 훈련 (7차, 설계서 §14) ----------------
-# 가짜 사례 A 가온테크: D+1 시가 1,000 → D+5 종가 1,062.5 → D+6 시가 1,062.5 → D+10 종가 1,125 → D+20 종가 1,250
-def _sim(client, headers, **body) -> dict:
-    return _quiz(client, headers, **body)
+def test_quiz_refills_old_format_rights_figures():
+    """표시 형식이 바뀐 유상증자 사례(figures_v 1)만 다시 계산 대상. 다른 종류는 그대로 씀 (DART 호출 절약)."""
+    from app.ai_modules.stock_check import quiz
+
+    rights = {"disclosure": {"kind_label": "유상증자", "figures": [{"name": "새로 발행하는 주식"}]}}
+    assert quiz._needs_figures(rights) is True
+    assert quiz._needs_figures({**rights, "figures_v": quiz.FIGURES_VERSION}) is False
+    assert quiz._needs_figures({"disclosure": {"kind_label": "전환사채 발행", "figures": []}}) is False
+    assert quiz._needs_figures({"disclosure": {"kind_label": "전환사채 발행"}}) is True  # 공시 숫자 기능 전 사례
 
 
-def _decide(client, headers, sim_id, stage, side, amount=None, all_=False):
-    body = {"action": "sim_decide", "sim_id": sim_id, "stage": stage, "side": side, "all": all_}
-    if amount is not None:
-        body["amount"] = amount
-    return client.post(RUN_URL, headers=headers, json=body)
+def test_model_answer_with_invented_number_falls_back(client, monkeypatch):
+    from app.ai_modules.stock_check import quiz
+    from app.ai_modules.stock_check.schema import ModelAnswer
+
+    monkeypatch.setattr(quiz, "fake_model_answer", lambda _m: ModelAnswer(text="실제로는 37.5% 올랐습니다.", technical="RSI는 77이었습니다."))
+    headers = _headers(client)
+    quiz_id = _quiz(client, headers, action="quiz_next")["question"]["quiz_id"]
+    result = _quiz(client, headers, action="quiz_answer", quiz_id=quiz_id, choice="up")
+    assert "37.5" not in result["model_answer"] and "결과는 '상승'이었습니다" in result["model_answer"]
+    db = SessionLocal()
+    try:  # 지어낸 숫자가 있는 해설은 저장하지 않음 (다음에 다시 시도)
+        assert db.get(StockCheckQuizCase, quiz_id).model_answer == ""
+    finally:
+        db.close()
+
+
+# === 모의 대응 ===
 
 
 def test_sim_progress_hides_future_quantity_and_price(client):
@@ -830,7 +978,7 @@ def test_sim_explanation_falls_back_and_old_cases_get_prices(client, monkeypatch
     headers = _headers(client)
     quiz_id = _quiz(client, headers, action="quiz_next")["question"]["quiz_id"]
     db = SessionLocal()
-    try:  # 7차 전에 만든 사례처럼 시세를 지움
+    try:  # 모의 대응 기능 전에 만든 사례처럼 시세를 지움
         case = db.get(StockCheckQuizCase, quiz_id)
         data = _json.loads(case.reveal_json)
         del data["prices"]
@@ -877,26 +1025,8 @@ def test_sim_rules():
     assert [h["code"] for h in habits] == ["chase", "overtrade"]
 
 
-def test_quiz_refills_old_format_rights_figures():
-    """표시 형식이 바뀐 유상증자 사례(figures_v 1)만 다시 계산 대상. 다른 종류는 그대로 씀 (DART 호출 절약)."""
-    from app.ai_modules.stock_check import quiz
-
-    rights = {"disclosure": {"kind_label": "유상증자", "figures": [{"name": "새로 발행하는 주식"}]}}
-    assert quiz._needs_figures(rights) is True
-    assert quiz._needs_figures({**rights, "figures_v": quiz.FIGURES_VERSION}) is False
-    assert quiz._needs_figures({"disclosure": {"kind_label": "전환사채 발행", "figures": []}}) is False
-    assert quiz._needs_figures({"disclosure": {"kind_label": "전환사채 발행"}}) is True  # 6차 전 사례
-
-
-def _login(client, username: str) -> dict:
-    user = {"username": username, "name": username, "email": f"{username}@example.com", "password": "Password!123"}
-    client.post("/api/auth/register", json=user)
-    token = client.post("/api/auth/login", json={"username": username, "password": "Password!123"}).json()["access_token"]
-    return {"Authorization": f"Bearer {token}"}
-
-
 def test_oldest_format_case_still_works_everywhere(client):
-    """회귀 방지: 4차(2026-12-03 오전) 형식 그대로 저장된 사례가 지금 모든 기능에서 동작해야 함.
+    """회귀 방지: 가장 처음(판단 훈련을 처음 만든 때) 형식 그대로 저장된 사례가 지금 모든 기능에서 동작해야 함.
 
     실제 DB에서만 드러난 502(예전 선택지 값)를 계기로 만든 테스트입니다. 가짜 데이터로 새로 만든 사례는
     늘 최신 형식이라, 형식을 바꿀 때마다 '가장 오래된 형식'을 따로 흉내 내지 않으면 같은 사고가 반복됩니다.
@@ -910,10 +1040,10 @@ def test_oldest_format_case_still_works_everywhere(client):
     try:  # 예전 형식으로 되돌리기
         case = db.get(StockCheckQuizCase, quiz_id)
         question, data = _json.loads(case.question_json), _json.loads(case.reveal_json)
-        question["choices"] = [{"value": v, "label": v} for v in ("buy", "hold", "sell")]  # 4차 선택지
+        question["choices"] = [{"value": v, "label": v} for v in ("buy", "hold", "sell")]  # 처음 선택지
         question.pop("figures_v", None)
-        question["disclosure"].pop("figures", None)  # 6차 공시 숫자 없음
-        for key in ("technical", "checkpoints", "prices"):  # 5차 기술적 신호, 7차 시세 없음
+        question["disclosure"].pop("figures", None)  # 공시 숫자 없음
+        for key in ("technical", "checkpoints", "prices"):  # 기술적 신호, 시세 없음
             data.pop(key, None)
         data["reveal"].pop("figures", None)
         case.question_json = _json.dumps(question, ensure_ascii=False)
@@ -937,28 +1067,3 @@ def test_oldest_format_case_still_works_everywhere(client):
     answer = _quiz(client, first, action="quiz_answer", quiz_id=quiz_id, choice="up")
     assert answer["correct_choice"] == "up" and answer["technical"] and answer["checkpoints"]
     assert answer["model_answer"] != "예전 글자 모범답안"
-
-
-def test_unverified_numbers_rules():
-    payload = {"result": {"return_pct": 0.83}, "benchmarks": [{"return_pct": 1.06}], "facts": ["직전 60거래일 +8.8%"],
-               "final_total": 10_082_724}
-    # 입력에 있는 숫자, 두 % 숫자의 차이(0.23%p), 반올림한 금액(1,008만), 20 이하 정수는 통과
-    assert rules.unverified_numbers("60거래일 +8.8%, 0.83%로 1.06%보다 0.23%포인트 낮았고 D+5에 1,008만 원", payload) == []
-    # 입력에 없는 숫자(지어낸 수익률·연도)는 걸림
-    assert rules.unverified_numbers("이후 25.3% 올랐고 2021년이었습니다", payload) == ["25.3", "2021"]
-
-
-def test_model_answer_with_invented_number_falls_back(client, monkeypatch):
-    from app.ai_modules.stock_check import quiz
-    from app.ai_modules.stock_check.schema import ModelAnswer
-
-    monkeypatch.setattr(quiz, "fake_model_answer", lambda _m: ModelAnswer(text="실제로는 37.5% 올랐습니다.", technical="RSI는 77이었습니다."))
-    headers = _headers(client)
-    quiz_id = _quiz(client, headers, action="quiz_next")["question"]["quiz_id"]
-    result = _quiz(client, headers, action="quiz_answer", quiz_id=quiz_id, choice="up")
-    assert "37.5" not in result["model_answer"] and "결과는 '상승'이었습니다" in result["model_answer"]
-    db = SessionLocal()
-    try:  # 지어낸 숫자가 있는 해설은 저장하지 않음 (다음에 다시 시도)
-        assert db.get(StockCheckQuizCase, quiz_id).model_answer == ""
-    finally:
-        db.close()

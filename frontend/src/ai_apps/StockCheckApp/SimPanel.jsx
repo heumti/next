@@ -3,7 +3,7 @@ import apiClient from '../../api/client';
 import CandleChart from './CandleChart';
 import FigureTable from './FigureTable';
 
-// 모의 대응 훈련 화면 (설계서 §14). 체결·손익·비교 기준은 서버(코드)가 계산한 값을 그대로 보여 줍니다.
+// 모의 대응 훈련 화면. 체결·손익·비교 기준은 서버(코드)가 계산한 값을 그대로 보여 줍니다.
 // 진행 중에는 서버가 주식 수·체결가를 보내지 않으므로, 이 화면도 금액과 비율만 다룹니다 (1주 가격으로 종목을 짐작하지 않게).
 
 const UNIT = 10_000; // 주문 금액 단위 (서버 schema의 multiple_of와 같은 값)

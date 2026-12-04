@@ -1,4 +1,4 @@
-"""입출력 형식(스키마). 설계서 docs/services/stock-check.md 3장과 1:1로 맞춥니다.
+"""입출력 형식(스키마). 요청·응답 모양은 모두 이 파일에서 정합니다.
 
 세 종류로 나뉩니다.
 1. 요청(StockCheckRequest): 라우터가 이 형식으로 먼저 검사하고, 어긋나면 422로 돌려보냅니다.
@@ -44,7 +44,7 @@ class QuizAnswerRequest(BaseModel):
     choice: Choice
 
 
-SimSide = Literal["buy", "sell", "hold"]  # 매수 / 매도 / 그대로 유지 (7차 모의 대응, 설계서 §14)
+SimSide = Literal["buy", "sell", "hold"]  # 매수 / 매도 / 그대로 유지
 
 
 class SimStartRequest(BaseModel):
@@ -70,7 +70,7 @@ class SimDecideRequest(BaseModel):
 class StockCheckRequest(
     RootModel[Union[CheckRequest, QuizNextRequest, QuizAnswerRequest, SimStartRequest, SimDecideRequest]]
 ):
-    """포털은 서비스마다 요청 모델을 하나만 받으므로, action 값에 따라 세 형식 중 하나로 검사합니다 (설계서 3장).
+    """포털은 서비스마다 요청 모델을 하나만 받으므로, action 값에 따라 세 형식 중 하나로 검사합니다.
     어느 형식에도 맞지 않으면 라우터가 422로 돌려보냅니다. 핸들러에서는 req.root로 실제 요청을 꺼냅니다."""
 
 
@@ -85,7 +85,7 @@ class SplitClaim(BaseModel):
     disclosure_keyword: Optional[str]  # 공시 주장일 때 공시 제목에 나올 핵심어 (예: "공급계약")
     change_pct: Optional[float]  # 주가 주장의 등락률 % (오름 +, 내림 -). 예: "30% 급등" → 30
     period_days: Optional[int]  # 주가 주장의 기간(거래일). 예: "5일 만에" → 5. 없으면 null
-    period: Optional[Period]  # 실적 주장의 기간 (3차). 연도만 있거나 기간이 없으면 null(=연간)
+    period: Optional[Period]  # 실적 주장의 기간. 연도만 있거나 기간이 없으면 null(=연간)
     turnaround: Optional[Turnaround]  # "흑자전환"·"적자전환" 주장이면 그 값
     growth_pct: Optional[float]  # 실적 증감률 % (예: "2배" → 100, "30% 감소" → -30)
 
@@ -141,8 +141,8 @@ class Candle(BaseModel):
 MarkerType = Literal[
     "surge_start", "market_warning", "funding", "received",  # 실전 체크
     "event", "entry", "high", "low", "exit",  # 훈련 정답 공개 (공시일, 판단 실행, 최고, 최저, 20거래일 뒤)
-    "ma20_cross", "stop_loss", "trailing",  # 기술적 대응 지점 (5차: 20일선, 손실 제한선, 고점 대비 하락)
-    "sim_buy", "sim_sell",  # 모의 대응 체결 지점 (7차)
+    "ma20_cross", "stop_loss", "trailing",  # 기술적 대응 지점 (20일선, 손실 제한선, 고점 대비 하락)
+    "sim_buy", "sim_sell",  # 모의 대응 체결 지점
 ]
 
 
@@ -158,7 +158,7 @@ class ChartSeries(BaseModel):
 
 
 class Chart(BaseModel):
-    # 봉 단위별 캔들: day(일봉) / week(주봉) / month(월봉). 주·월봉은 서버가 일봉을 묶어 만듭니다 (설계서 11-6).
+    # 봉 단위별 캔들: day(일봉) / week(주봉) / month(월봉). 주·월봉은 서버가 일봉을 묶어 만듭니다.
     series: dict[Literal["day", "week", "month"], ChartSeries]
 
 
@@ -172,9 +172,9 @@ class StockCheckResponse(BaseModel):
     cached: bool = False  # 같은 입력을 저장된 결과로 돌려줬는지 (비용 절감 확인용)
 
 
-# ---------- 4. 판단 훈련 (4차, 설계서 §11) ----------
+# ---------- 4. 판단 훈련 ----------
 class QuizFigure(BaseModel):
-    """공시 핵심 숫자 (6차, 설계서 §13). 문제 화면에는 비율·방향만 담습니다 (원 단위 금액은 회사 규모가 드러나 힌트가 됨)."""
+    """공시 핵심 숫자. 문제 화면에는 비율·방향만 담습니다 (원 단위 금액은 회사 규모가 드러나 힌트가 됨)."""
 
     name: str  # 예: "영업이익"
     value: str  # 예: "전년 동기 대비 -36.9% · 직전 분기 대비 -40.9%"
@@ -233,7 +233,7 @@ class QuizReveal(BaseModel):
 
 
 class TechSignal(BaseModel):
-    """공시 전(D-1까지) 기술적 신호. 값·판정(tone)은 코드가 정합니다 (설계서 12-2)."""
+    """공시 전(D-1까지) 기술적 신호. 값·판정(tone)은 코드가 정합니다."""
 
     code: str
     name: str  # 예: "RSI(14)"
@@ -243,7 +243,7 @@ class TechSignal(BaseModel):
 
 
 class Checkpoint(BaseModel):
-    """공시 뒤 대응 지점 (설계서 12-3). day가 없으면 20거래일 안에 닿지 않음."""
+    """공시 뒤 대응 지점. day가 없으면 20거래일 안에 닿지 않음."""
 
     code: str
     name: str
@@ -277,7 +277,7 @@ class ModelAnswer(BaseModel):
     technical: str
 
 
-# ---------- 5. 모의 대응 훈련 (7차, 설계서 §14) ----------
+# ---------- 5. 모의 대응 훈련 ----------
 class SimPortfolio(BaseModel):
     """자금 현황. 금액과 비율만 담습니다 (주식 수·가격은 진행 중에 보내지 않음: 1주 가격으로 종목을 짐작할 수 있어서)."""
 

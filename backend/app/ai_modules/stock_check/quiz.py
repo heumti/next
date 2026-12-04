@@ -1,4 +1,4 @@
-"""판단 훈련 (4차, 설계서 §11): quiz_next(문제 받기) / quiz_answer(답하고 정답 공개).
+"""판단 훈련: quiz_next(문제 받기) / quiz_answer(답하고 정답 공개).
 
 흐름
 - quiz_next: 그 사람이 아직 안 푼 저장된 사례 → 없으면 DART 공시로 새 사례를 만들어 저장 → 가린 문제만 응답
@@ -16,10 +16,8 @@ from typing import Optional
 
 from fastapi import HTTPException
 
-from app.ai_modules.base import ServiceContext
-from app.core.redact import redact
-
 from . import rules
+from ._compat import ServiceContext, redact
 from .charting import Mask, build_chart
 from .mock import fake_model_answer
 from .models import StockCheckCorp, StockCheckQuizAnswer, StockCheckQuizCase, StockCheckSimPlay
@@ -60,7 +58,7 @@ FETCH_BEFORE = timedelta(days=400)  # 공시 전 260거래일을 채우는 달�
 FETCH_AFTER = timedelta(days=45)  # 공시 뒤 20거래일 + 여유
 REVEAL_SHOW = {"day": 81, "week": 52, "month": 12}  # 공개 차트: D-60 ~ D+20 (주·월봉도 같은 기간)
 ANSWER_VERSION = 3  # 해설 저장 형식. 2: 기술적 분석 해설 추가, 3: 공시 핵심 숫자를 근거로 씀 (그 전 것은 한 번 다시 씀)
-RETIRED = '"retired": true'  # 더 이상 내지 않는 예전 사례 표시 (question_json 안, 설계서 13-7)
+RETIRED = '"retired": true'  # 더 이상 내지 않는 예전 사례 표시 (question_json 안)
 LEGACY_SCAN = 10  # 문제를 낼 때 숫자를 채워 볼 예전 사례 최대 수 (외부 호출이 너무 늘지 않게)
 # 공시 숫자 표시 형식. 2: 유상증자에 어림한 신주 수·희석률 자릿수 (2026-12-04). 예전 형식 사례는 한 번 다시 계산합니다.
 FIGURES_VERSION = 2
@@ -74,7 +72,7 @@ def _day(yyyymmdd: str) -> date:
 # ---------------- quiz_next ----------------
 async def pick_case(ctx: ServiceContext) -> Optional[StockCheckQuizCase]:
     """이 사람이 아직 보지 않은 사례 하나. 결과 예상(답한 것)과 모의 대응(시작한 것) 어느 쪽에서든 본 사례는 빼는데,
-    결과를 이미 알고 있어서입니다 (설계서 14-9). 저장된 사례가 없으면 새로 만듭니다."""
+    결과를 이미 알고 있어서입니다. 저장된 사례가 없으면 새로 만듭니다."""
     answered = ctx.db.query(StockCheckQuizAnswer.case_id).filter(StockCheckQuizAnswer.user_id == ctx.user.id)
     played = ctx.db.query(StockCheckSimPlay.case_id).filter(StockCheckSimPlay.user_id == ctx.user.id)
     stored = (
@@ -114,7 +112,7 @@ def load_question(case: StockCheckQuizCase) -> QuizQuestion:
 
 
 async def _fetch_figures(provider, source: str, corp_code: str, rcept_no: str, yyyymmdd: str, d1: Price) -> Optional[list[dict]]:
-    """공시 핵심 숫자 (설계서 13-2). 숫자를 못 뽑으면 None. 외부 조회 실패는 예외 그대로 (호출한 쪽이 처리)."""
+    """공시 핵심 숫자. 숫자를 못 뽑으면 None. 외부 조회 실패는 예외 그대로 (호출한 쪽이 처리)."""
     if source in ("supply", "earnings"):
         text = await provider.disclosure_text(rcept_no)
         if not text:
@@ -132,7 +130,7 @@ async def _fetch_figures(provider, source: str, corp_code: str, rcept_no: str, y
 
 
 def _needs_figures(question: dict) -> bool:
-    """숫자가 없거나(6차 전 사례), 표시 형식이 바뀐 종류인데 예전 형식이면 다시 채웁니다."""
+    """숫자가 없거나, 표시 형식이 바뀐 종류인데 예전 형식이면 다시 채웁니다."""
     disclosure = question["disclosure"]
     if "figures" not in disclosure:
         return True
@@ -145,7 +143,7 @@ def _public(figures: list[dict]) -> list[dict]:
 
 
 async def _fill_figures(ctx: ServiceContext, case: StockCheckQuizCase) -> bool:
-    """6차 전에 만든 사례에 공시 숫자를 채웁니다. 숫자가 없는 종류이거나 못 뽑으면 그 사례는 더 내지 않습니다(retired).
+    """공시 숫자 기능이 생기기 전에 만든 사례에 공시 숫자를 채웁니다. 숫자가 없는 종류이거나 못 뽑으면 그 사례는 더 내지 않습니다(retired).
     외부 조회가 잠깐 실패한 것은 표시하지 않고 다음에 다시 시도합니다."""
     question, data = json.loads(case.question_json), json.loads(case.reveal_json)
     source = rules.KIND_SOURCE.get(data["kind_label"])
@@ -188,7 +186,7 @@ async def _create_case(ctx: ServiceContext) -> Optional[StockCheckQuizCase]:
             return None
         for hit in hits:
             kind = rules.quiz_kind(hit.title)
-            # 제목에 회사명이 있으면 가림이 깨지므로 버립니다 (설계서 11-5)
+            # 제목에 회사명이 있으면 가림이 깨지므로 버립니다
             if hit.rcept_no in used or kind is None or hit.corp_name in hit.title:
                 continue
             tries += 1
@@ -207,7 +205,7 @@ async def _create_case(ctx: ServiceContext) -> Optional[StockCheckQuizCase]:
             except Exception as exc:  # noqa: BLE001
                 logger.warning("stock-check: 훈련 시세·공시 숫자 조회 실패 (%s)", type(exc).__name__)
                 continue
-            if not figures:  # 숫자 없는 문제는 만들지 않습니다 (설계서 13-1)
+            if not figures:  # 숫자 없는 문제는 만들지 않습니다
                 continue
             case = _build_case(hit, kind, prices, figures)
             if case is not None:
@@ -302,7 +300,7 @@ def _build_case(
         "chart": _reveal_chart(window, j0, path, return_pct, cps),
         "kind_label": kind[0],
         "meaning": kind[1],
-        "prices": _pack(window),  # 모의 대응(7차)이 단계별 체결·지수 차트를 만들 때 씀. 응답으로는 보내지 않음
+        "prices": _pack(window),  # 모의 대응이 단계별 체결·지수 차트를 만들 때 씀. 응답으로는 보내지 않음
     }
     return StockCheckQuizCase(
         id=case_id,
@@ -323,8 +321,8 @@ def _pack(window: list[Price]) -> list[list]:
 
 
 async def case_window(ctx: ServiceContext, case: StockCheckQuizCase) -> Optional[tuple[list[Price], int]]:
-    """사례의 실제 시세(D-260 ~ D+20)와 D0 위치. 7차 전에 만든 사례는 시세를 저장하지 않았으므로
-    처음 한 번만 다시 받아 저장합니다 (5차 _fill_technical과 같은 방식). 실패하면 None."""
+    """사례의 실제 시세(D-260 ~ D+20)와 D0 위치. 모의 대응 기능이 생기기 전에 만든 사례는 시세를 저장하지 않았으므로
+    처음 한 번만 다시 받아 저장합니다. 실패하면 None."""
     data = json.loads(case.reveal_json)
     if "prices" in data:
         window = [Price(date.fromisoformat(d), o, h, lo, c, v) for d, o, h, lo, c, v in data["prices"]]
@@ -369,7 +367,7 @@ async def quiz_answer(req: QuizAnswerRequest, ctx: ServiceContext) -> QuizAnswer
         answer.choice = rules.LEGACY_CHOICE.get(answer.choice, answer.choice)
 
     data = json.loads(case.reveal_json)
-    if "technical" not in data:  # 5차 전에 만든 사례: 시세를 다시 받아 기술적 신호를 채움 (설계서 12-7)
+    if "technical" not in data:  # 기술적 신호 기능이 생기기 전에 만든 사례: 시세를 다시 받아 기술적 신호를 채움
         await _fill_technical(ctx, case, data)
     stored = _stored_answer(case)
     text, technical_answer = stored if stored else await _model_answer(ctx, case, data)

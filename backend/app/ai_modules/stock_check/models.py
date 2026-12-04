@@ -1,4 +1,4 @@
-"""stock-check 전용 테이블. 이름은 하네스 규칙대로 app_stock_check_ 접두사를 씁니다.
+"""stock-check 전용 테이블. 다른 서비스 테이블과 섞이지 않게 이름에 app_stock_check_ 접두사를 씁니다.
 
 코어 테이블(users 등)은 읽기만 하고 고치지 않습니다. users.id는 외래키로 "누가 조회했는지"만 연결합니다.
 """
@@ -96,7 +96,7 @@ class StockCheckQuizAnswer(Base):
 
 
 class StockCheckSimPlay(Base):
-    """모의 대응 훈련 한 판 (7차, 설계서 §14-9). 사례는 판단 훈련 사례(quiz_case)를 그대로 씁니다.
+    """모의 대응 훈련 한 판. 사례는 판단 훈련 사례(quiz_case)를 그대로 씁니다.
 
     단계별 응답은 저장하지 않고, 저장된 주문 목록(orders_json)으로 매번 다시 계산합니다.
     같은 주문이면 늘 같은 체결이 나오므로 저장 공간을 아끼고, 앞 단계로 돌아가 주문을 바꾸는 것은 막힙니다.
