@@ -5,6 +5,7 @@ import AiModelSettingsPanel from '../components/AiModelSettingsPanel';
 import Header from '../components/Header';
 import RecommendBanner from '../components/RecommendBanner';
 import ServiceIconCard from '../components/ServiceIconCard';
+import TodayNewsSection from '../components/TodayNewsSection';
 
 export default function DashboardPage() {
   const navigate = useNavigate();
@@ -76,6 +77,8 @@ export default function DashboardPage() {
               globalTop3={dashboard.global_top3}
               onSelectService={handleSelectService}
             />
+
+            <TodayNewsSection />
 
             <hr className="border-slate-200 my-8" />
 
