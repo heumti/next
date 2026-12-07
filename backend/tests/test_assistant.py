@@ -101,6 +101,7 @@ def _login(client, username: str) -> dict[str, str]:
 
 def test_assistant_requires_auth(client):
     assert client.get("/api/assistant/greeting").status_code == 401
+    assert client.get("/api/assistant/history").status_code == 401
     assert client.post("/api/assistant/chat", json={"message": "안녕"}).status_code == 401
 
 
@@ -181,3 +182,58 @@ def test_assistant_greeting_first_login_returning_and_long_absence(client, monke
     )
     assert chat_n.status_code == 200
     assert "AI 기술 혁신" in chat_n.json()["reply"]
+
+
+def test_assistant_history_persistence_isolation_and_size_pruning(client, monkeypatch):
+    _register(client, "hist_user_a", "유저A", "hist_a@example.com")
+    _register(client, "hist_user_b", "유저B", "hist_b@example.com")
+
+    weather_calls = [0]
+    news_calls = [0]
+    monkeypatch.setattr(
+        httpx, "AsyncClient", _make_unified_http_client(weather_calls, news_calls)
+    )
+
+    # Tighten limits via env to verify both message-count and byte-size eviction
+    monkeypatch.setenv("ASSISTANT_HISTORY_MAX_MESSAGES", "4")
+    monkeypatch.setenv("ASSISTANT_HISTORY_MAX_BYTES", "700")
+
+    headers_a = _login(client, "hist_user_a")
+    headers_b = _login(client, "hist_user_b")
+
+    # Initially empty
+    h0 = client.get("/api/assistant/history", headers=headers_a)
+    assert h0.status_code == 200
+    assert h0.json()["messages"] == []
+    assert h0.json()["max_messages"] == 4
+    assert h0.json()["max_bytes"] == 700
+
+    # Greeting is persisted to user A's local DB
+    g_a = client.get("/api/assistant/greeting", headers=headers_a)
+    assert g_a.status_code == 200
+
+    # Send 3 chat turns -> 1 greeting + 6 messages = 7 total -> exceeds max_messages=4 & max_bytes=700
+    for idx in range(1, 4):
+        resp = client.post(
+            "/api/assistant/chat",
+            json={"message": f"질문 번호 {idx} - 오늘 일정 정리 부탁해", "history": []},
+            headers=headers_a,
+        )
+        assert resp.status_code == 200
+
+    hist_a = client.get("/api/assistant/history", headers=headers_a).json()
+    assert 1 <= len(hist_a["messages"]) <= 4
+    assert hist_a["total_bytes"] <= 700
+    # Oldest message (initial greeting & 질문 번호 1) must have been pruned, newest kept
+    contents = [m["content"] for m in hist_a["messages"]]
+    assert any("질문 번호 3" in c for c in contents)
+    assert not any("질문 번호 1" in c for c in contents)
+
+    # User B's history is completely isolated
+    hist_b = client.get("/api/assistant/history", headers=headers_b).json()
+    assert hist_b["messages"] == []
+
+    # DELETE clears history cleanly
+    del_res = client.delete("/api/assistant/history", headers=headers_a)
+    assert del_res.status_code == 200 and del_res.json()["cleared"] is True
+    assert client.get("/api/assistant/history", headers=headers_a).json()["messages"] == []

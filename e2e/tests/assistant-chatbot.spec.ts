@@ -94,4 +94,93 @@ test.describe('AI Secretary Chatbot on Login', () => {
     await expect(greetingEl).toContainText('5일 만에 다시 찾아주셨네요');
     await expect(greetingEl).toContainText('무엇을 도와 드릴까요?');
   });
+
+  test('preserves existing conversation without re-greeting when returning from another service, and prunes old messages over size limit', async ({
+    page,
+    request,
+  }) => {
+    const user = {
+      username: 'sec_persist_user',
+      name: '기억유저',
+      email: 'sec_persist@example.com',
+      password: 'Password!123',
+    };
+    await registerUserViaApi(request, user);
+
+    // Apply compact chat storage limits to deterministically test oldest-message eviction
+    await page.addInitScript(() => {
+      (window as any).__ASSISTANT_CHAT_LIMITS__ = {
+        maxMessages: 4,
+        maxBytes: 1800,
+      };
+    });
+
+    let greetingCalls = 0;
+    await page.route('**/api/assistant/greeting', async (route) => {
+      greetingCalls += 1;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          greeting: `안녕하세요, 기억유저님! (인사 #${greetingCalls})\n오늘 수원 날씨는 맑음입니다.\n무엇을 도와 드릴까요?`,
+          login_status: 'first_login',
+          days_since_last_login: null,
+          weather_brief: '현재 경기도 수원시 날씨는 맑음입니다.',
+          news_highlights: ['AI 혁신 소식'],
+          quick_replies: ['오늘 날씨와 옷차림 추천해줘'],
+          provider: 'openai',
+          model: 'gpt-4o-mini',
+        }),
+      });
+    });
+
+    await loginViaUI(page, { username: user.username, password: user.password });
+
+    await expect(page.getByTestId('assistant-greeting-message')).toContainText('인사 #1');
+    expect(greetingCalls).toBe(1);
+
+    // Send 1st message -> total 3 messages (greeting + user1 + reply1)
+    await page.getByTestId('assistant-chat-input').fill('첫번째 질문입니다');
+    await page.getByTestId('assistant-chat-send-btn').click();
+    await expect(page.getByTestId('assistant-chat-messages')).toContainText('첫번째 질문입니다');
+    await expect(page.getByTestId('assistant-storage-indicator')).toContainText('3/4');
+
+    // Navigate to AI Service 01 (another service) and then return to dashboard
+    await page.getByTestId('service-icon-app-01').click();
+    await expect(page).toHaveURL(/\/apps\/app-01/);
+    await page.getByTestId('back-to-dashboard-btn').click();
+    await expect(page).toHaveURL(/\/$/);
+
+    // Returning from another service MUST NOT call /api/assistant/greeting again
+    // and MUST display ONLY the existing conversation!
+    await expect(page.getByTestId('assistant-chat-messages')).toContainText('인사 #1');
+    await expect(page.getByTestId('assistant-chat-messages')).toContainText('첫번째 질문입니다');
+    await expect(page.getByTestId('assistant-chat-messages')).not.toContainText('인사 #2');
+    expect(greetingCalls).toBe(1);
+
+    // Send 2nd & 3rd messages -> exceeds maxMessages=4 -> oldest messages (인사 #1, 첫번째 질문입니다) are pruned
+    await page.getByTestId('assistant-chat-input').fill('두번째 질문입니다');
+    await page.getByTestId('assistant-chat-send-btn').click();
+    await expect(page.getByTestId('assistant-chat-messages')).toContainText('두번째 질문입니다');
+
+    await page.getByTestId('assistant-chat-input').fill('세번째 질문입니다');
+    await page.getByTestId('assistant-chat-send-btn').click();
+    await expect(page.getByTestId('assistant-chat-messages')).toContainText('세번째 질문입니다');
+
+    await expect(page.getByTestId('assistant-pruned-notice')).toBeVisible();
+    await expect(page.getByTestId('assistant-storage-indicator')).toContainText('4/4');
+    await expect(page.getByTestId('assistant-chat-messages')).not.toContainText('인사 #1');
+    await expect(page.getByTestId('assistant-chat-messages')).not.toContainText('첫번째 질문입니다');
+    await expect(page.getByTestId('assistant-chat-messages')).toContainText('세번째 질문입니다');
+
+    // Navigate away and back once more -> pruned history remains intact without re-greeting
+    await page.getByTestId('service-icon-app-01').click();
+    await expect(page).toHaveURL(/\/apps\/app-01/);
+    await page.getByTestId('back-to-dashboard-btn').click();
+    await expect(page).toHaveURL(/\/$/);
+
+    await expect(page.getByTestId('assistant-chat-messages')).toContainText('세번째 질문입니다');
+    await expect(page.getByTestId('assistant-chat-messages')).not.toContainText('인사 #1');
+    expect(greetingCalls).toBe(1);
+  });
 });

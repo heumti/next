@@ -1,16 +1,31 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import apiClient from '../api/client';
+import {
+  clearStoredToken,
+  getStoredToken,
+  markPageExit,
+  restoreOrClearSessionOnBoot,
+  setStoredToken,
+} from '../utils/authStorage';
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
+  const [initialToken] = useState(() => restoreOrClearSessionOnBoot());
   const [user, setUser] = useState(null);
-  const [token, setToken] = useState(() => localStorage.getItem('access_token'));
-  const [loading, setLoading] = useState(() => Boolean(localStorage.getItem('access_token')));
+  const [token, setToken] = useState(initialToken);
+  const [loading, setLoading] = useState(() => Boolean(initialToken));
+
+  const logout = useCallback(() => {
+    clearStoredToken();
+    setToken(null);
+    setUser(null);
+  }, []);
 
   const refreshMe = useCallback(async () => {
-    const savedToken = localStorage.getItem('access_token');
+    const savedToken = getStoredToken();
     if (!savedToken) {
+      clearStoredToken();
       setUser(null);
       setToken(null);
       setLoading(false);
@@ -22,7 +37,7 @@ export function AuthProvider({ children }) {
       setToken(savedToken);
       return res.data;
     } catch {
-      localStorage.removeItem('access_token');
+      clearStoredToken();
       setUser(null);
       setToken(null);
       return null;
@@ -39,10 +54,28 @@ export function AuthProvider({ children }) {
     }
   }, [token, refreshMe]);
 
+  // Automatically log out when leaving the page, closing the tab, or restoring from BFCache
+  useEffect(() => {
+    const onPageHide = () => {
+      markPageExit();
+    };
+    const onPageShow = (event) => {
+      if (event.persisted) {
+        logout();
+      }
+    };
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('pageshow', onPageShow);
+    };
+  }, [logout]);
+
   const login = async (username, password) => {
     const res = await apiClient.post('/api/auth/login', { username, password });
     const { access_token, user: loggedInUser } = res.data;
-    localStorage.setItem('access_token', access_token);
+    setStoredToken(access_token);
     setToken(access_token);
     setUser(loggedInUser);
     return loggedInUser;
@@ -56,12 +89,6 @@ export function AuthProvider({ children }) {
       password,
     });
     return res.data;
-  };
-
-  const logout = () => {
-    localStorage.removeItem('access_token');
-    setToken(null);
-    setUser(null);
   };
 
   return (

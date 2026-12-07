@@ -1,5 +1,6 @@
 from typing import Any, Awaitable, Callable
 
+from app.ai_modules.art_docent.handler import run_art_docent
 from app.ai_modules.stock_check.team_entry import run_team as run_stock_check
 from app.ai_modules.story_tree.handler import run_story_tree
 
@@ -8,5 +9,6 @@ ServiceHandler = Callable[[dict[str, Any], int], Awaitable[dict[str, Any]]]
 # Each independent AI service registers its async handler here:
 SERVICE_HANDLERS: dict[str, ServiceHandler] = {
     "app-01": run_story_tree,
+    "app-02": run_art_docent,
     "app-03": run_stock_check,
 }

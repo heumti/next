@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { clearStoredToken, getStoredToken } from '../utils/authStorage';
 
 export const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
@@ -11,7 +12,7 @@ const apiClient = axios.create({
 });
 
 apiClient.interceptors.request.use((config) => {
-  const token = localStorage.getItem('access_token');
+  const token = getStoredToken();
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
@@ -26,7 +27,7 @@ apiClient.interceptors.response.use(
       const isAuthAction =
         url.includes('/api/auth/login') || url.includes('/api/auth/register');
       if (!isAuthAction) {
-        localStorage.removeItem('access_token');
+        clearStoredToken();
         if (
           window.location.pathname !== '/login' &&
           window.location.pathname !== '/register'

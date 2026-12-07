@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import apiClient, { API_BASE_URL } from '../api/client';
+import { getStoredToken } from '../utils/authStorage';
 
 const HEARTBEAT_INTERVAL_MS = Number(
   import.meta.env.VITE_HEARTBEAT_INTERVAL_MS || 15000
@@ -80,7 +81,7 @@ export function useUsageTracker({ slug, initialSessionId }) {
     const sid = sessionIdRef.current;
     if (!sid || endedRef.current) return;
     endedRef.current = true;
-    const token = localStorage.getItem('access_token');
+    const token = getStoredToken() || localStorage.getItem('access_token');
     if (!token) return;
 
     fetch(`${API_BASE_URL}/api/usage/end`, {

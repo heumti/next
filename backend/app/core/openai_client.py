@@ -165,12 +165,14 @@ class OpenAIClientWrapper:
         if self._provider == "nvidia":
             self._default_model = (cfg.model if cfg and cfg.model else settings.NVIDIA_DEFAULT_MODEL)
             self._image_model = settings.NVIDIA_IMAGE_MODEL.strip() or "Qwen-Image"
+            self._vision_model = settings.NVIDIA_VISION_MODEL.strip() or "google/paligemma"
             self._base_url: Optional[str] = settings.NVIDIA_BASE_URL.strip() or "https://integrate.api.nvidia.com/v1"
             self._api_key = settings.NVIDIA_API_KEY.strip()
             self._key_configured = settings.is_key_configured(self._api_key)
         elif self._provider == "custom":
             self._default_model = (cfg.model if cfg and cfg.model else settings.CUSTOM_AI_DEFAULT_MODEL)
             self._image_model = settings.CUSTOM_AI_IMAGE_MODEL.strip() or "Qwen-Image"
+            self._vision_model = settings.CUSTOM_AI_VISION_MODEL.strip() or "qwen3-vl-32b"
             self._base_url = (
                 (cfg.custom_base_url or "").strip()
                 or settings.CUSTOM_AI_BASE_URL.strip()
@@ -182,6 +184,7 @@ class OpenAIClientWrapper:
             self._provider = "openai"
             self._default_model = (cfg.model if cfg and cfg.model else settings.OPENAI_DEFAULT_MODEL)
             self._image_model = settings.OPENAI_IMAGE_MODEL.strip() or "GPT-Image-2.6 Flare"
+            self._vision_model = settings.OPENAI_VISION_MODEL.strip() or settings.OPENAI_DEFAULT_MODEL.strip() or self._default_model
             self._base_url = settings.OPENAI_BASE_URL.strip() or None
             self._api_key = settings.OPENAI_API_KEY.strip()
             self._key_configured = settings.is_key_configured(self._api_key)
@@ -209,6 +212,101 @@ class OpenAIClientWrapper:
     @property
     def image_model(self) -> str:
         return self._image_model
+
+    @property
+    def vision_model(self) -> str:
+        return self._vision_model
+
+    async def vision_completion(
+        self,
+        *,
+        prompt: str,
+        image_data_url: str,
+        system_prompt: Optional[str] = None,
+        model: Optional[str] = None,
+        temperature: Optional[float] = None,
+        max_tokens: int = 1200,
+    ) -> dict[str, Any]:
+        """Analyze and describe an image using the provider's configured Vision model.
+
+        - openai -> OpenAI default model (e.g. gpt-4o-mini)
+        - nvidia -> google/paligemma
+        - custom -> qwen3-vl-32b
+        """
+        target_model = (model or self._vision_model).strip()
+        target_temp = self._default_temperature if temperature is None else temperature
+
+        if self._mock_mode:
+            return {
+                "text": f"[MockVision:{self._provider}:{target_model}] {prompt}",
+                "provider": self._provider,
+                "vision_model": target_model,
+                "is_mock": True,
+            }
+
+        if self._client is None:
+            raise RuntimeError(
+                f"선택한 공급자({self._provider.upper()})의 API Key가 backend/.env에 설정되어 있지 않습니다."
+            )
+
+        is_paligemma = "paligemma" in target_model.lower()
+        if is_paligemma:
+            # NVIDIA NIM google/paligemma works best with a single user turn (no separate system role)
+            combined_prompt = (
+                f"{system_prompt}\n\n{prompt}".strip() if system_prompt else prompt
+            )
+            messages: list[dict[str, Any]] = [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": combined_prompt},
+                        {"type": "image_url", "image_url": {"url": image_data_url}},
+                    ],
+                }
+            ]
+        else:
+            messages = []
+            if system_prompt:
+                messages.append({"role": "system", "content": system_prompt})
+            messages.append(
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {"type": "image_url", "image_url": {"url": image_data_url}},
+                    ],
+                }
+            )
+
+        try:
+            response = await self._client.chat.completions.create(
+                model=target_model,
+                messages=messages,
+                temperature=target_temp,
+                max_tokens=max_tokens,
+            )
+            text = (response.choices[0].message.content or "").strip()
+        except Exception:
+            if not is_paligemma:
+                raise
+            # Fallback for classic NVIDIA NIM PaliGemma inline <img> tag payload format
+            fallback_prompt = (
+                f"{prompt} <img src=\"{image_data_url}\" />"
+            )
+            response = await self._client.chat.completions.create(
+                model=target_model,
+                messages=[{"role": "user", "content": fallback_prompt}],
+                temperature=min(target_temp, 0.4),
+                max_tokens=max_tokens,
+            )
+            text = (response.choices[0].message.content or "").strip()
+
+        return {
+            "text": text,
+            "provider": self._provider,
+            "vision_model": target_model,
+            "is_mock": False,
+        }
 
     async def generate_image(
         self,

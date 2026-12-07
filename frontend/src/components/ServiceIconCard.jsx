@@ -1,5 +1,6 @@
 import {
   BarChart,
+  BookOpen,
   Bot,
   Code,
   FileText,
@@ -13,6 +14,7 @@ import {
 
 export const ICON_MAP = {
   Layers,
+  BookOpen,
   Bot,
   FileText,
   Code,
