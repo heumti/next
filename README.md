@@ -97,6 +97,9 @@ Copy-Item backend\.env-example backend\.env
 | `REC_WEIGHT_CLICK` / `REC_WEIGHT_DURATION` | 추천 점수 가중치                      | 기본값 각 `0.5`                |
 | `MAX_SESSION_DURATION_SECONDS`               | 단일 세션 최대 인정 시간(초)          | 기본값 `3600`                  |
 | `CORS_ORIGINS`                               | 허용 프론트엔드 Origin                | 기본값 `http://localhost:5173` |
+| `RSS_FEED_URL`                               | 오늘의 뉴스 RSS 피드 URL              | 기본값 Google 뉴스 한국어판      |
+| `RSS_NEWS_LIMIT`                             | 대시보드에 표시할 뉴스 제목 수        | 기본값 `5`                     |
+| `RSS_CACHE_TTL_SECONDS`                      | RSS 피드 서버 메모리 캐시 TTL(초)     | 기본값 `300`                   |
 
 ### 3.2 Frontend 환경변수 (`frontend/.env`)
 
@@ -147,6 +150,7 @@ npm run dev
 2. **회원가입 (`/register`)**: `사용자 ID`, `이름`, `E-mail`, `비밀번호`를 입력해 가입 후 로그인합니다.
 3. **메인 대시보드 (`/`)**:
    - 상단에 **나의 추천 Top 3 (개인별)**와 **전체 인기 Top 3 (전체 사용자)**가 표시됩니다(초기 이력이 3개 미만인 슬롯은 `기본 추천` 배지로 보충).
+   - **오늘의 뉴스 (RSS)**: `RSS_FEED_URL`에서 받아온 최신 뉴스 제목 5개를 표시하며, 제목 클릭 시 모달에서 상세 내용·관련 기사 목록·원문 링크를 확인할 수 있습니다.
    - 하단에 **전체 AI 서비스** 아이콘 그리드(`AI Service 01` ~ `08`)가 표시됩니다.
 4. **AI App 연결 (`/apps/:slug`)**:
    - 아이콘 클릭 시 클릭 수가 +1 기록되고 앱 화면으로 이동합니다.

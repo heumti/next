@@ -710,6 +710,12 @@ def test_story_tree_auto_3stage_dedup_and_provider_image_models(
     assert exp["image_model"] == "GPT-Image-2.6 Flare"
     assert exp["image_model"] != "gpt-4o-mini"
     assert (exp["image_url"] or "").startswith("data:image/svg+xml;base64,")
+    # Image prompt MUST be translated into pure English (no Korean Hangul characters)
+    import re as _re
+    assert exp["image_prompt"]
+    assert not _re.search(r"[가-힣]", exp["image_prompt"])
+    assert "toy box" in exp["image_prompt"].lower()
+    assert "harbor pier" in exp["image_prompt"].lower()
 
     staged = exp["staged_sentences"]
     stages_present = {s["stage"] for s in staged}
@@ -794,3 +800,59 @@ def test_story_tree_auto_3stage_dedup_and_provider_image_models(
     custom_exp = custom_regen.json()["result"]["auto_expansion"]
     assert custom_exp["image_provider"] == "custom"
     assert custom_exp["image_model"] == "Qwen-Image"
+
+
+@pytest.mark.asyncio
+async def test_generate_story_illustration_translates_korean_via_model_before_drawing(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+    from app.ai_modules.story_tree import ai_engine
+
+    call_log: list[tuple[str, str]] = []
+
+    class FakeClient:
+        async def chat_completion(self, messages, **_kwargs):
+            user_msg = messages[-1]["content"]
+            call_log.append(("translate", user_msg))
+            return (
+                "A giant colorful wooden toy box resting on a misty Busan harbor pier "
+                "under falling midnight rain, cinematic storybook illustration, rich lighting, "
+                "no text or letters in the image."
+            )
+
+        async def generate_image(self, prompt, **_kwargs):
+            call_log.append(("image", prompt))
+            return {
+                "image_url": "https://example.com/mock-generated.png",
+                "image_model": "GPT-Image-2.6 Flare",
+                "provider": "openai",
+                "image_prompt": prompt,
+                "is_fallback": False,
+                "fallback_notice": None,
+            }
+
+    monkeypatch.setattr(
+        ai_engine,
+        "get_settings",
+        lambda: SimpleNamespace(OPENAI_MOCK_MODE=False),
+    )
+    monkeypatch.setattr(ai_engine, "get_openai_client", lambda: FakeClient())
+
+    result = await ai_engine.generate_story_illustration(
+        title="영도 부두의 장난감 상자",
+        staged_sentences=[{"stage": 0, "text": "작은 상자가 있다."}],
+        location_info="부산 영도 안개 낀 부두",
+        time_info="비가 내리는 깊은 자정",
+        related_info="해당 상자는 장난감 상자이고 크기가 크다",
+    )
+
+    # 1) Model translation ran FIRST with Korean input
+    assert len(call_log) == 2
+    assert call_log[0][0] == "translate"
+    assert "장난감 상자" in call_log[0][1]
+    # 2) Image generation ran SECOND with the exact translated English prompt
+    assert call_log[1][0] == "image"
+    assert "giant colorful wooden toy box" in call_log[1][1]
+    assert result["image_prompt"] == call_log[1][1]
+    assert result["image_model"] == "GPT-Image-2.6 Flare"

@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import apiClient from '../api/client';
 import AiModelSettingsPanel from '../components/AiModelSettingsPanel';
+import AssistantChatbot from '../components/AssistantChatbot';
 import Header from '../components/Header';
 import RecommendBanner from '../components/RecommendBanner';
 import ServiceIconCard from '../components/ServiceIconCard';
+import TodayNewsSection from '../components/TodayNewsSection';
+import TodayWeatherBanner from '../components/TodayWeatherBanner';
 
 export default function DashboardPage() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const justLoggedIn = Boolean(location.state?.justLoggedIn);
   const [dashboard, setDashboard] = useState({
     personal_top3: [],
     global_top3: [],
@@ -69,6 +74,10 @@ export default function DashboardPage() {
           </div>
         ) : (
           <>
+            <TodayWeatherBanner justLoggedIn={justLoggedIn} />
+
+            <AssistantChatbot />
+
             <AiModelSettingsPanel />
 
             <RecommendBanner
@@ -76,6 +85,8 @@ export default function DashboardPage() {
               globalTop3={dashboard.global_top3}
               onSelectService={handleSelectService}
             />
+
+            <TodayNewsSection />
 
             <hr className="border-slate-200 my-8" />
 

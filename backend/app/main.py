@@ -6,7 +6,7 @@ from app.core.config import get_settings
 from app.db.database import Base, SessionLocal, engine
 from app.db.seed import seed_initial_data
 import app.models  # noqa: F401 - ensure all ORM models are registered
-from app.routers import admin, ai_apps, ai_settings, auth, services, usage
+from app.routers import admin, ai_apps, ai_settings, assistant, auth, news, services, usage, weather
 
 
 @asynccontextmanager
@@ -39,6 +39,9 @@ app.add_middleware(
 app.include_router(auth.router)
 app.include_router(admin.router)
 app.include_router(ai_settings.router)
+app.include_router(news.router)
+app.include_router(weather.router)
+app.include_router(assistant.router)
 app.include_router(services.router)
 app.include_router(usage.router)
 app.include_router(ai_apps.router)

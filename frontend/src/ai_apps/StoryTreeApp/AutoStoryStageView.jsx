@@ -247,8 +247,9 @@ export default function AutoStoryStageView({
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
           <div className="text-[11px] text-slate-500">
-            이미지 모델 자동 적용: <strong>OPENAI → GPT-Image-2.6 Flare</strong> ·{' '}
-            <strong>NVIDIA / 사용자 설정 → Qwen-Image</strong>
+            그림 생성 흐름: <strong>AI 모델 영문 번역 → 이미지 생성</strong> (
+            <strong>OPENAI → GPT-Image-2.6 Flare</strong> ·{' '}
+            <strong>NVIDIA / 사용자 설정 → Qwen-Image</strong>)
           </div>
           <button
             type="submit"
@@ -332,6 +333,18 @@ export default function AutoStoryStageView({
             ) : (
               <div className="rounded-xl border border-dashed border-slate-700 py-10 text-center text-xs text-slate-400">
                 생성된 이미지가 없습니다. [그림 다시 그리기]를 눌러 삽화를 생성할 수 있습니다.
+              </div>
+            )}
+
+            {autoExpansion.image_prompt && (
+              <div
+                data-testid="auto-story-english-prompt"
+                className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-[11px] text-slate-300 leading-relaxed"
+              >
+                <span className="font-semibold text-sky-300 mr-1.5">
+                  영문 번역 이미지 프롬프트:
+                </span>
+                <span className="font-mono">{autoExpansion.image_prompt}</span>
               </div>
             )}
 
