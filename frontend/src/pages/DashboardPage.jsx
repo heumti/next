@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import apiClient from '../api/client';
 import AiModelSettingsPanel from '../components/AiModelSettingsPanel';
+import AssistantChatbot from '../components/AssistantChatbot';
 import Header from '../components/Header';
 import RecommendBanner from '../components/RecommendBanner';
 import ServiceIconCard from '../components/ServiceIconCard';
@@ -74,6 +75,8 @@ export default function DashboardPage() {
         ) : (
           <>
             <TodayWeatherBanner justLoggedIn={justLoggedIn} />
+
+            <AssistantChatbot />
 
             <AiModelSettingsPanel />
 

@@ -12,6 +12,7 @@ from app.db.user_cache_db import (
     clear_all_user_cache_dbs,
     current_kst_now,
     get_current_hour_slot,
+    get_user_cache_lock,
     read_user_hourly_cache,
     write_user_hourly_cache,
 )
@@ -540,11 +541,36 @@ async def fetch_today_weather(
     - If IP geolocation fails or is unavailable -> automatically falls back to `수원`
       (`location_source="default_fallback"`).
     """
+    explicit_city = (city or "").strip()
+    db_cache_key = f"weather:city:{explicit_city.lower()}" if explicit_city else "weather:auto"
+    if user_id is not None:
+        async with get_user_cache_lock(user_id, db_cache_key):
+            return await _fetch_today_weather_impl(
+                explicit_city=explicit_city,
+                db_cache_key=db_cache_key,
+                client_ip=client_ip,
+                force_refresh=force_refresh,
+                user_id=user_id,
+            )
+    return await _fetch_today_weather_impl(
+        explicit_city=explicit_city,
+        db_cache_key=db_cache_key,
+        client_ip=client_ip,
+        force_refresh=force_refresh,
+        user_id=None,
+    )
+
+
+async def _fetch_today_weather_impl(
+    explicit_city: str,
+    db_cache_key: str,
+    client_ip: Optional[str],
+    force_refresh: bool,
+    user_id: Optional[int],
+) -> TodayWeatherResponse:
     settings = get_settings()
     default_city = settings.WEATHER_DEFAULT_CITY.strip() or "수원"
-    explicit_city = (city or "").strip()
     hour_slot = get_current_hour_slot()
-    db_cache_key = f"weather:city:{explicit_city.lower()}" if explicit_city else "weather:auto"
 
     stale_db_payload: Optional[dict] = None
     stale_db_slot: Optional[str] = None

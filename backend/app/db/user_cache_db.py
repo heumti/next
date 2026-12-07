@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import sqlite3
@@ -8,6 +9,17 @@ from typing import Any, Optional
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 KST = timezone(timedelta(hours=9))
+_USER_CACHE_LOCKS: dict[tuple[int, str], asyncio.Lock] = {}
+
+
+def get_user_cache_lock(user_id: int, cache_key: str) -> asyncio.Lock:
+    """Return an asyncio.Lock scoped to (user_id, cache_key) to prevent duplicate concurrent fetches."""
+    key = (int(user_id), cache_key)
+    lock = _USER_CACHE_LOCKS.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _USER_CACHE_LOCKS[key] = lock
+    return lock
 
 
 def current_kst_now() -> datetime:
@@ -47,6 +59,62 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
         )
         """
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS login_state (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            previous_login_at TEXT,
+            current_login_at TEXT NOT NULL,
+            login_count INTEGER NOT NULL DEFAULT 1
+        )
+        """
+    )
+
+
+def record_user_login_event(
+    user_id: int,
+    previous_login_at: Optional[datetime],
+    current_login_at: datetime,
+) -> None:
+    """Persist previous & current login timestamps into the user's dedicated local DB."""
+    db_path = get_user_cache_db_path(user_id)
+    prev_iso = previous_login_at.isoformat() if previous_login_at is not None else None
+    cur_iso = current_login_at.isoformat()
+    with closing(sqlite3.connect(db_path)) as conn:
+        _ensure_schema(conn)
+        row = conn.execute("SELECT login_count FROM login_state WHERE id = 1").fetchone()
+        next_count = (int(row[0]) + 1) if row is not None else (1 if prev_iso is None else 2)
+        conn.execute(
+            """
+            INSERT INTO login_state (id, previous_login_at, current_login_at, login_count)
+            VALUES (1, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                previous_login_at = excluded.previous_login_at,
+                current_login_at = excluded.current_login_at,
+                login_count = excluded.login_count
+            """,
+            (prev_iso, cur_iso, next_count),
+        )
+        conn.commit()
+
+
+def read_user_login_state(user_id: int) -> Optional[dict[str, Any]]:
+    """Read stored login recency metadata from the user's dedicated local DB."""
+    db_path = get_user_cache_db_path(user_id)
+    if not db_path.exists():
+        return None
+    with closing(sqlite3.connect(db_path)) as conn:
+        _ensure_schema(conn)
+        row = conn.execute(
+            "SELECT previous_login_at, current_login_at, login_count FROM login_state WHERE id = 1"
+        ).fetchone()
+        if row is None:
+            return None
+        return {
+            "previous_login_at": row[0],
+            "current_login_at": row[1],
+            "login_count": int(row[2]),
+        }
 
 
 def read_user_hourly_cache(
@@ -125,6 +193,7 @@ def delete_user_cache_db(user_id: int) -> None:
 
 def clear_all_user_cache_dbs() -> None:
     """Delete all per-user cache DB files inside the active USER_CACHE_DB_DIR (used by tests)."""
+    _USER_CACHE_LOCKS.clear()
     db_dir = get_user_cache_db_dir()
     for p in db_dir.glob("user_*.db*"):
         try:

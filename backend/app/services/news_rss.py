@@ -15,6 +15,7 @@ from app.db.user_cache_db import (
     clear_all_user_cache_dbs,
     current_kst_now,
     get_current_hour_slot,
+    get_user_cache_lock,
     read_user_hourly_cache,
     write_user_hourly_cache,
 )
@@ -251,8 +252,35 @@ async def fetch_today_news(
     settings = get_settings()
     feed_url = settings.RSS_FEED_URL.strip()
     limit = max(1, min(20, settings.RSS_NEWS_LIMIT))
-    hour_slot = get_current_hour_slot()
     db_cache_key = f"news:{feed_url}:{limit}"
+
+    if user_id is not None:
+        async with get_user_cache_lock(user_id, db_cache_key):
+            return await _fetch_today_news_impl(
+                feed_url=feed_url,
+                limit=limit,
+                db_cache_key=db_cache_key,
+                force_refresh=force_refresh,
+                user_id=user_id,
+            )
+    return await _fetch_today_news_impl(
+        feed_url=feed_url,
+        limit=limit,
+        db_cache_key=db_cache_key,
+        force_refresh=force_refresh,
+        user_id=None,
+    )
+
+
+async def _fetch_today_news_impl(
+    feed_url: str,
+    limit: int,
+    db_cache_key: str,
+    force_refresh: bool,
+    user_id: Optional[int],
+) -> TodayNewsResponse:
+    settings = get_settings()
+    hour_slot = get_current_hour_slot()
 
     stale_db_payload: Optional[dict] = None
     stale_db_slot: Optional[str] = None
