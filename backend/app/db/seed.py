@@ -8,9 +8,9 @@ from app.models.user import User
 DEFAULT_SERVICES = [
     {
         "slug": "app-01",
-        "name": "AI Service 01 · 스토리 트리",
-        "description": "AI 스토리 확장 및 트리 편집기 (줄거리 분리·AI 확장·분기 편집)",
-        "icon_key": "GitBranch",
+        "name": "AI Service 01 · AI 스토리북 스튜디오",
+        "description": "초안과 지역·시간·관련 정보로 3단계 자동 스토리 확장과 맞춤 삽화를 생성·저장합니다",
+        "icon_key": "BookOpen",
         "badge_color": "violet",
         "route_path": "/apps/app-01",
         "is_active": True,
@@ -18,9 +18,9 @@ DEFAULT_SERVICES = [
     },
     {
         "slug": "app-02",
-        "name": "AI Service 02",
-        "description": "추후 AI 서비스 연결 예정 (아이콘 슬롯 02)",
-        "icon_key": "Bot",
+        "name": "AI Service 02 · AI 그림·명화 해설 도슨트",
+        "description": "세계 명화 10선 갤러리 또는 직접 올린 그림을 AI 비전 모델이 상세히 해설해 드립니다",
+        "icon_key": "Image",
         "badge_color": "indigo",
         "route_path": "/apps/app-02",
         "is_active": True,
@@ -126,8 +126,20 @@ def seed_initial_data(db: Session) -> None:
         existing = db.query(AIService).filter(AIService.slug == svc_data["slug"]).first()
         if existing is None:
             db.add(AIService(**svc_data))
-        elif svc_data["slug"] == "app-01" and existing.icon_key == "Layers":
-            # Upgrade previously seeded placeholder slot 01 to AI Story Tree Builder
+        elif svc_data["slug"] == "app-01" and (
+            existing.icon_key in ("Layers", "GitBranch")
+            or existing.name in ("AI Service 01", "AI Service 01 · 스토리 트리")
+        ):
+            # Upgrade previously seeded app-01 to AI 스토리북 스튜디오
+            existing.name = svc_data["name"]
+            existing.description = svc_data["description"]
+            existing.icon_key = svc_data["icon_key"]
+            existing.badge_color = svc_data["badge_color"]
+            db.add(existing)
+        elif svc_data["slug"] == "app-02" and (
+            existing.icon_key == "Bot" or existing.name == "AI Service 02"
+        ):
+            # Upgrade previously seeded placeholder slot 02 to AI 그림·명화 해설 도슨트
             existing.name = svc_data["name"]
             existing.description = svc_data["description"]
             existing.icon_key = svc_data["icon_key"]

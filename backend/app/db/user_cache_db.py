@@ -11,6 +11,29 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 KST = timezone(timedelta(hours=9))
 _USER_CACHE_LOCKS: dict[tuple[int, str], asyncio.Lock] = {}
 
+DEFAULT_ASSISTANT_MAX_MESSAGES = 30
+DEFAULT_ASSISTANT_MAX_BYTES = 16384
+
+
+def get_assistant_history_limits(
+    max_messages: Optional[int] = None,
+    max_bytes: Optional[int] = None,
+) -> tuple[int, int]:
+    """Return (max_messages, max_bytes) limits for stored AI assistant chat history."""
+    if max_messages is None:
+        raw_msg = os.getenv("ASSISTANT_HISTORY_MAX_MESSAGES", "").strip()
+        try:
+            max_messages = int(raw_msg) if raw_msg else DEFAULT_ASSISTANT_MAX_MESSAGES
+        except ValueError:
+            max_messages = DEFAULT_ASSISTANT_MAX_MESSAGES
+    if max_bytes is None:
+        raw_bytes = os.getenv("ASSISTANT_HISTORY_MAX_BYTES", "").strip()
+        try:
+            max_bytes = int(raw_bytes) if raw_bytes else DEFAULT_ASSISTANT_MAX_BYTES
+        except ValueError:
+            max_bytes = DEFAULT_ASSISTANT_MAX_BYTES
+    return max(1, int(max_messages)), max(256, int(max_bytes))
+
 
 def get_user_cache_lock(user_id: int, cache_key: str) -> asyncio.Lock:
     """Return an asyncio.Lock scoped to (user_id, cache_key) to prevent duplicate concurrent fetches."""
@@ -66,6 +89,17 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
             previous_login_at TEXT,
             current_login_at TEXT NOT NULL,
             login_count INTEGER NOT NULL DEFAULT 1
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS assistant_chat_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            is_greeting INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
         )
         """
     )
@@ -177,6 +211,140 @@ def write_user_hourly_cache(
         )
         conn.commit()
     return db_path
+
+
+def _prune_assistant_chat_history(
+    conn: sqlite3.Connection,
+    max_messages: int,
+    max_bytes: int,
+) -> tuple[list[dict[str, Any]], int, int]:
+    """Enforce message count & UTF-8 byte-size limits by evicting oldest messages first."""
+    rows = conn.execute(
+        """
+        SELECT id, role, content, is_greeting, created_at
+        FROM assistant_chat_history
+        ORDER BY id ASC
+        """
+    ).fetchall()
+
+    items: list[dict[str, Any]] = []
+    byte_sizes: list[int] = []
+    for row in rows:
+        content_str = str(row[2] or "")
+        size = len(content_str.encode("utf-8"))
+        items.append(
+            {
+                "id": int(row[0]),
+                "role": str(row[1]),
+                "content": content_str,
+                "is_greeting": bool(row[3]),
+                "created_at": str(row[4]),
+            }
+        )
+        byte_sizes.append(size)
+
+    total_bytes = sum(byte_sizes)
+    to_delete_ids: list[int] = []
+
+    while (len(items) > max_messages or total_bytes > max_bytes) and len(items) > 1:
+        oldest = items.pop(0)
+        oldest_size = byte_sizes.pop(0)
+        to_delete_ids.append(oldest["id"])
+        total_bytes -= oldest_size
+
+    if to_delete_ids:
+        placeholders = ",".join("?" for _ in to_delete_ids)
+        conn.execute(
+            f"DELETE FROM assistant_chat_history WHERE id IN ({placeholders})",
+            to_delete_ids,
+        )
+
+    return items, len(to_delete_ids), total_bytes
+
+
+def read_assistant_chat_history(
+    user_id: int,
+    max_messages: Optional[int] = None,
+    max_bytes: Optional[int] = None,
+) -> dict[str, Any]:
+    """Read bounded AI assistant chat history from the user's dedicated local DB."""
+    lim_msgs, lim_bytes = get_assistant_history_limits(max_messages, max_bytes)
+    db_path = get_user_cache_db_path(user_id)
+    if not db_path.exists():
+        return {
+            "messages": [],
+            "pruned_count": 0,
+            "total_bytes": 0,
+            "max_messages": lim_msgs,
+            "max_bytes": lim_bytes,
+        }
+
+    with closing(sqlite3.connect(db_path)) as conn:
+        _ensure_schema(conn)
+        items, pruned, total_bytes = _prune_assistant_chat_history(
+            conn, lim_msgs, lim_bytes
+        )
+        if pruned > 0:
+            conn.commit()
+    return {
+        "messages": items,
+        "pruned_count": pruned,
+        "total_bytes": total_bytes,
+        "max_messages": lim_msgs,
+        "max_bytes": lim_bytes,
+    }
+
+
+def append_assistant_chat_messages(
+    user_id: int,
+    entries: list[dict[str, Any]],
+    max_messages: Optional[int] = None,
+    max_bytes: Optional[int] = None,
+) -> dict[str, Any]:
+    """Append assistant/user chat messages and evict oldest entries when size limits are exceeded."""
+    lim_msgs, lim_bytes = get_assistant_history_limits(max_messages, max_bytes)
+    db_path = get_user_cache_db_path(user_id)
+    now_iso = current_kst_now().isoformat()
+
+    with closing(sqlite3.connect(db_path)) as conn:
+        _ensure_schema(conn)
+        for entry in entries:
+            content = str(entry.get("content") or "").strip()
+            if not content:
+                continue
+            role = "user" if entry.get("role") == "user" else "assistant"
+            is_greeting = 1 if entry.get("is_greeting") else 0
+            created_at = str(entry.get("created_at") or now_iso)
+            conn.execute(
+                """
+                INSERT INTO assistant_chat_history (role, content, is_greeting, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (role, content, is_greeting, created_at),
+            )
+        items, pruned, total_bytes = _prune_assistant_chat_history(
+            conn, lim_msgs, lim_bytes
+        )
+        conn.commit()
+
+    return {
+        "messages": items,
+        "pruned_count": pruned,
+        "total_bytes": total_bytes,
+        "max_messages": lim_msgs,
+        "max_bytes": lim_bytes,
+    }
+
+
+def clear_assistant_chat_history(user_id: int) -> None:
+    """Clear all stored AI assistant chat messages for the specified user."""
+    db_path = get_user_cache_db_path(user_id)
+    if not db_path.exists():
+        return
+    with closing(sqlite3.connect(db_path)) as conn:
+        _ensure_schema(conn)
+        conn.execute("DELETE FROM assistant_chat_history")
+        conn.commit()
 
 
 def delete_user_cache_db(user_id: int) -> None:

@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { BookOpen, Columns2, FilePlus2, GitBranch, Layers, Trash2 } from 'lucide-react';
+import {
+  BookOpen,
+  CheckCircle2,
+  Columns2,
+  FilePlus2,
+  GitBranch,
+  Layers,
+  Trash2,
+} from 'lucide-react';
 import { ServiceBadgeIcon } from '../../components/ServiceIconCard';
 import { callStoryTree } from './api';
+import AiGenerationProgress from './AiGenerationProgress';
 import AutoStoryStageView from './AutoStoryStageView';
 import DraftInputStep from './DraftInputStep';
 import NodeEditorPanel from './NodeEditorPanel';
@@ -24,11 +33,14 @@ export default function StoryTreeApp({ service }) {
   const [commitMessage, setCommitMessage] = useState('');
   const [nodes, setNodes] = useState([]);
   const [selectedNodeId, setSelectedNodeId] = useState(null);
-  const [viewMode, setViewMode] = useState('side-by-side');
+  const [viewMode, setViewMode] = useState('auto-story');
   const [showDraftForm, setShowDraftForm] = useState(true);
+  const [draftResetKey, setDraftResetKey] = useState(0);
+  const [completedNotice, setCompletedNotice] = useState('');
   const [showExportModal, setShowExportModal] = useState(false);
   const [loadingInit, setLoadingInit] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [busyLabel, setBusyLabel] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [fatalError, setFatalError] = useState(null);
 
@@ -64,6 +76,7 @@ export default function StoryTreeApp({ service }) {
     async (projectId) => {
       setBusy(true);
       setErrorMsg('');
+      setCompletedNotice('');
       setRoundSummary(null);
       setCommitMessage('');
       try {
@@ -133,6 +146,7 @@ export default function StoryTreeApp({ service }) {
   };
 
   const handleProjectCreated = (res, initialViewMode = null) => {
+    setCompletedNotice('');
     setRoundSummary(null);
     setCommitMessage('');
     applyFullProjectState(res);
@@ -140,6 +154,28 @@ export default function StoryTreeApp({ service }) {
       setViewMode(initialViewMode);
     }
     setShowDraftForm(false);
+    refreshProjects().catch(() => {});
+  };
+
+  const handleCompleteAndReset = (completedTitle) => {
+    setActiveProject(null);
+    setBaseSentences([]);
+    setRoundItems([]);
+    setReferences([]);
+    setAutoExpansion(null);
+    setUsedSentenceCount(0);
+    setRoundSummary(null);
+    setCommitMessage('');
+    setNodes([]);
+    setSelectedNodeId(null);
+    setViewMode('auto-story');
+    setShowExportModal(false);
+    setErrorMsg('');
+    setDraftResetKey((k) => k + 1);
+    setShowDraftForm(true);
+    setCompletedNotice(
+      `'${completedTitle}' 스토리의 그림과 글이 저장되었으며, 새 스토리를 시작할 수 있도록 초기화되었습니다.`
+    );
     refreshProjects().catch(() => {});
   };
 
@@ -243,6 +279,9 @@ export default function StoryTreeApp({ service }) {
   }) => {
     if (!activeProject) return;
     setBusy(true);
+    setBusyLabel(
+      `AI가 ${target_stages}단계 스토리 자동 확장 및 삽화를 생성하는 중입니다...`
+    );
     setErrorMsg('');
     try {
       const res = await callStoryTree(slug, 'auto_expand_story', {
@@ -261,6 +300,7 @@ export default function StoryTreeApp({ service }) {
       );
     } finally {
       setBusy(false);
+      setBusyLabel('');
     }
   };
 
@@ -270,6 +310,7 @@ export default function StoryTreeApp({ service }) {
   }) => {
     if (!activeProject) return;
     setBusy(true);
+    setBusyLabel('AI가 영문 번역 후 삽화를 다시 그리는 중입니다...');
     setErrorMsg('');
     try {
       const res = await callStoryTree(slug, 'regenerate_story_image', {
@@ -284,11 +325,12 @@ export default function StoryTreeApp({ service }) {
       );
     } finally {
       setBusy(false);
+      setBusyLabel('');
     }
   };
 
   const handleApplyAutoExpansionToBase = async (expansionId) => {
-    if (!activeProject) return;
+    if (!activeProject) return false;
     setBusy(true);
     setErrorMsg('');
     try {
@@ -297,10 +339,12 @@ export default function StoryTreeApp({ service }) {
         expansion_id: expansionId || undefined,
       });
       applyProjectUpdate(res);
+      return true;
     } catch (err) {
       setErrorMsg(
         err.response?.data?.detail || '확장 결과 기본 문서 반영에 실패했습니다.'
       );
+      return false;
     } finally {
       setBusy(false);
     }
@@ -560,11 +604,14 @@ export default function StoryTreeApp({ service }) {
             />
             <div>
               <div className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2.5 py-0.5 text-[11px] font-semibold text-violet-700 mb-1">
-                <GitBranch className="w-3 h-3" aria-hidden="true" />
-                <span>AI Story Tree Builder · 독립 DB(story_tree.db)</span>
+                <BookOpen className="w-3 h-3" aria-hidden="true" />
+                <span>AI Storybook Studio · 독립 DB(story_tree.db)</span>
               </div>
-              <h1 className="text-xl font-bold text-slate-900">
-                AI 스토리 확장 및 트리 편집기
+              <h1
+                data-testid="storybook-service-title"
+                className="text-xl font-bold text-slate-900"
+              >
+                AI 스토리북 스튜디오
               </h1>
             </div>
           </div>
@@ -581,6 +628,9 @@ export default function StoryTreeApp({ service }) {
                 data-testid="story-project-select"
                 className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 max-w-[220px]"
               >
+                {!activeProject && (
+                  <option value="">저장된 스토리 선택 ({projects.length})</option>
+                )}
                 {projects.map((p) => (
                   <option key={p.project_id} value={p.project_id}>
                     {p.title} ({p.node_count}노드)
@@ -591,7 +641,11 @@ export default function StoryTreeApp({ service }) {
 
             <button
               type="button"
-              onClick={() => setShowDraftForm(true)}
+              onClick={() => {
+                setCompletedNotice('');
+                setDraftResetKey((k) => k + 1);
+                setShowDraftForm(true);
+              }}
               data-testid="story-new-project-btn"
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
             >
@@ -678,6 +732,17 @@ export default function StoryTreeApp({ service }) {
             {errorMsg}
           </div>
         )}
+
+        {completedNotice && (
+          <div
+            role="status"
+            data-testid="story-completed-banner"
+            className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800 flex items-center gap-2"
+          >
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
+            <span>{completedNotice}</span>
+          </div>
+        )}
       </div>
 
       {loadingInit ? (
@@ -686,6 +751,7 @@ export default function StoryTreeApp({ service }) {
         </div>
       ) : showDraftForm || !activeProject ? (
         <DraftInputStep
+          key={draftResetKey}
           slug={slug}
           onProjectCreated={handleProjectCreated}
           onCancel={() => setShowDraftForm(false)}
@@ -706,11 +772,21 @@ export default function StoryTreeApp({ service }) {
               project={activeProject}
               autoExpansion={autoExpansion}
               busy={busy}
+              busyLabel={busyLabel}
               onRunAutoExpand={handleRunAutoExpand}
               onRegenerateImage={handleRegenerateStoryImage}
               onApplyToBase={handleApplyAutoExpansionToBase}
+              onCompleteAndReset={handleCompleteAndReset}
             />
-          ) : viewMode === 'side-by-side' ? (
+          ) : (
+            <>
+              {busy && (
+                <AiGenerationProgress
+                  title={busyLabel || 'AI 생성 요청이 진행 중입니다...'}
+                  description="AI 모델이 요청하신 스토리 작업을 처리하고 있습니다."
+                />
+              )}
+              {viewMode === 'side-by-side' ? (
             <SideBySideEditor
               project={activeProject}
               baseSentences={baseSentences}
@@ -750,6 +826,8 @@ export default function StoryTreeApp({ service }) {
                 />
               </div>
             </div>
+          )}
+            </>
           )}
         </>
       )}

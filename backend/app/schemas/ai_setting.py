@@ -14,6 +14,7 @@ class ProviderCatalogItem(BaseModel):
     default_base_url: str
     default_model: str
     image_model: str = ""
+    vision_model: str = ""
     models: list[str]
     allows_custom_base_url: bool
 

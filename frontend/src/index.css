@@ -3,6 +3,10 @@
 @tailwind utilities;
 
 @layer base {
+  body {
+    font-size: 1.2rem;
+  }
+
   input,
   select,
   textarea {
@@ -43,4 +47,25 @@
   overflow: auto;
   max-inline-size: 100%;
   container-type: inline-size;
+}
+
+/* AI 비서 챗봇을 제외한 소형 고정 px 폰트도 일괄 1.2배 확대 */
+.text-\[10px\]:not([data-testid='assistant-chatbot'] *) {
+  font-size: 12px;
+}
+
+.text-\[11px\]:not([data-testid='assistant-chatbot'] *) {
+  font-size: 13.2px;
+}
+
+.text-\[12px\]:not([data-testid='assistant-chatbot'] *) {
+  font-size: 14.4px;
+}
+
+.text-\[13px\]:not([data-testid='assistant-chatbot'] *) {
+  font-size: 15.6px;
+}
+
+.text-\[15px\]:not([data-testid='assistant-chatbot'] *) {
+  font-size: 18px;
 }
