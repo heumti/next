@@ -24,4 +24,6 @@ class TodayNewsResponse(BaseModel):
     feed_url: str
     fetched_at: datetime
     items: list[NewsItem] = Field(default_factory=list)
+    cached: bool = False
+    hour_slot: Optional[str] = None
     error: Optional[str] = None

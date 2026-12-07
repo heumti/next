@@ -77,6 +77,10 @@ class Settings(BaseSettings):
     RSS_NEWS_LIMIT: int = 5
     RSS_CACHE_TTL_SECONDS: int = 300
 
+    # Today's Weather (Internet lookup, default city: 수원)
+    WEATHER_DEFAULT_CITY: str = "수원"
+    WEATHER_CACHE_TTL_SECONDS: int = 600
+
     @field_validator("OPENAI_API_KEY", "JWT_SECRET_KEY", "ADMIN_PASSWORD")
     @classmethod
     def validate_required_secret(cls, v: str, info) -> str:

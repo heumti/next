@@ -11,6 +11,9 @@ router = APIRouter(prefix="/api/news", tags=["News"])
 @router.get("/today", response_model=TodayNewsResponse)
 async def get_today_news(
     refresh: bool = Query(default=False),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    return await fetch_today_news(force_refresh=refresh)
+    return await fetch_today_news(
+        force_refresh=refresh,
+        user_id=current_user.id,
+    )

@@ -117,12 +117,24 @@ export default function TodayNewsSection() {
             <Newspaper className="w-4 h-4" aria-hidden="true" />
           </span>
           <div>
-            <h2
-              id="today-news-heading"
-              className="text-base font-bold text-slate-900"
-            >
-              오늘의 뉴스
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2
+                id="today-news-heading"
+                className="text-base font-bold text-slate-900"
+              >
+                오늘의 뉴스
+              </h2>
+              {!loading && !newsData.error && newsData.items.length > 0 && (
+                <span
+                  data-testid="news-cache-badge"
+                  className="rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[10px] font-medium text-slate-600"
+                >
+                  {newsData.cached
+                    ? `로컬 DB 캐시${newsData.hour_slot ? ` (${newsData.hour_slot.slice(-2)}시 기준)` : ''}`
+                    : `실시간 조회${newsData.hour_slot ? ` (${newsData.hour_slot.slice(-2)}시 기준)` : ''}`}
+                </span>
+              )}
+            </div>
             <p className="text-xs text-slate-500">
               {newsData.feed_title} · 제목을 클릭하면 상세 내용을 확인할 수 있습니다.
             </p>

@@ -17,6 +17,7 @@ const FRONTEND_URL = `http://localhost:${FRONTEND_PORT}`;
 
 const testDbPath = path.resolve(__dirname, '../backend/test_app.db');
 const testServiceDbDir = path.resolve(__dirname, '../backend/test_service_dbs');
+const testUserCacheDbDir = path.resolve(__dirname, '../backend/test_user_cache_dbs');
 
 const backendVenvPython = path.resolve(__dirname, '../backend/.venv/Scripts/python.exe');
 const rootVenvPython = path.resolve(__dirname, '../.venv/Scripts/python.exe');
@@ -36,6 +37,14 @@ for (const suffix of ['', '-journal', '-wal', '-shm']) {
 if (fs.existsSync(testServiceDbDir)) {
   try {
     fs.rmSync(testServiceDbDir, { recursive: true, force: true });
+  } catch {
+    // ignore if locked
+  }
+}
+
+if (fs.existsSync(testUserCacheDbDir)) {
+  try {
+    fs.rmSync(testUserCacheDbDir, { recursive: true, force: true });
   } catch {
     // ignore if locked
   }
@@ -69,6 +78,7 @@ export default defineConfig({
         ...process.env,
         DATABASE_URL: 'sqlite:///./test_app.db',
         SERVICE_DB_DIR: testServiceDbDir,
+        USER_CACHE_DB_DIR: testUserCacheDbDir,
         CORS_ORIGINS: FRONTEND_URL,
         OPENAI_MOCK_MODE: 'true',
       },

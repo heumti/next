@@ -138,3 +138,86 @@ def test_news_endpoint_handles_upstream_failure_gracefully(client):
         data = res.json()
         assert data["items"] == []
         assert data["error"] is not None
+
+
+def test_news_per_user_local_db_caches_across_relogins_and_refreshes_next_hour(
+    client, monkeypatch
+):
+    from datetime import datetime
+    from app.db import user_cache_db
+
+    reg_a = client.post(
+        "/api/auth/register",
+        json={
+            "username": "news_hourly_a",
+            "name": "뉴스시간A",
+            "email": "news_hourly_a@example.com",
+            "password": "Password!123",
+        },
+    )
+    assert reg_a.status_code == 201
+    uid_a = reg_a.json()["id"]
+
+    reg_b = client.post(
+        "/api/auth/register",
+        json={
+            "username": "news_hourly_b",
+            "name": "뉴스시간B",
+            "email": "news_hourly_b@example.com",
+            "password": "Password!123",
+        },
+    )
+    assert reg_b.status_code == 201
+    uid_b = reg_b.json()["id"]
+
+    def _login(username: str) -> dict[str, str]:
+        tok = client.post(
+            "/api/auth/login",
+            json={"username": username, "password": "Password!123"},
+        ).json()["access_token"]
+        return {"Authorization": f"Bearer {tok}"}
+
+    fake_now = [datetime(2026, 12, 7, 9, 10, 0, tzinfo=user_cache_db.KST)]
+    monkeypatch.setattr(user_cache_db, "current_kst_now", lambda: fake_now[0])
+
+    clear_news_cache()
+    mock_resp = MagicMock()
+    mock_resp.text = SAMPLE_RSS_XML
+    mock_resp.raise_for_status = MagicMock()
+
+    mock_client = AsyncMock()
+    mock_client.__aenter__.return_value = mock_client
+    mock_client.get.return_value = mock_resp
+
+    with patch("app.services.news_rss.httpx.AsyncClient", return_value=mock_client):
+        # User A Login #1 at 09:10 -> fetches RSS (call #1)
+        r1 = client.get("/api/news/today", headers=_login("news_hourly_a"))
+        assert r1.status_code == 200
+        assert r1.json()["cached"] is False
+        assert r1.json()["hour_slot"] == "2026-12-07 09"
+        assert mock_client.get.call_count == 1
+
+        # User A Login #2 at 09:50 -> same hour slot -> served from user_{uid_a}.db (still call #1)
+        fake_now[0] = datetime(2026, 12, 7, 9, 50, 0, tzinfo=user_cache_db.KST)
+        r2 = client.get("/api/news/today", headers=_login("news_hourly_a"))
+        assert r2.status_code == 200
+        assert r2.json()["cached"] is True
+        assert r2.json()["hour_slot"] == "2026-12-07 09"
+        assert mock_client.get.call_count == 1
+
+        # User B Login #1 at 09:50 -> independent user_{uid_b}.db (call #2)
+        rb1 = client.get("/api/news/today", headers=_login("news_hourly_b"))
+        assert rb1.status_code == 200
+        assert rb1.json()["cached"] is False
+        assert mock_client.get.call_count == 2
+
+        assert user_cache_db.get_user_cache_db_path(uid_a).exists()
+        assert user_cache_db.get_user_cache_db_path(uid_b).exists()
+
+        # Hour advances to 10:05 -> User A fetches fresh RSS (call #3)
+        fake_now[0] = datetime(2026, 12, 7, 10, 5, 0, tzinfo=user_cache_db.KST)
+        r3 = client.get("/api/news/today", headers=_login("news_hourly_a"))
+        assert r3.status_code == 200
+        assert r3.json()["cached"] is False
+        assert r3.json()["hour_slot"] == "2026-12-07 10"
+        assert mock_client.get.call_count == 3

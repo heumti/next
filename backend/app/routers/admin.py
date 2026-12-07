@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.core.security import get_current_admin, hash_password
 from app.db.database import get_db
+from app.db.user_cache_db import delete_user_cache_db
 from app.models.blocked_email import BlockedEmail
 from app.models.user import User
 from app.schemas.admin import (
@@ -122,6 +123,7 @@ def delete_user(
 
     db.delete(target)
     db.commit()
+    delete_user_cache_db(user_id)
     return {"message": "사용자가 삭제되었습니다.", "deleted_user_id": user_id}
 
 

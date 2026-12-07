@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, Sparkles } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 export default function LoginPage() {
   const { user, login } = useAuth();
   const navigate = useNavigate();
+  const loggedInRef = useRef(false);
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -14,7 +15,13 @@ export default function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
 
   if (user) {
-    return <Navigate to="/" replace />;
+    return (
+      <Navigate
+        to="/"
+        replace
+        state={loggedInRef.current ? { justLoggedIn: true } : undefined}
+      />
+    );
   }
 
   const handleSubmit = async (e) => {
@@ -22,9 +29,11 @@ export default function LoginPage() {
     setError('');
     setSubmitting(true);
     try {
+      loggedInRef.current = true;
       await login(username, password);
-      navigate('/', { replace: true });
+      navigate('/', { replace: true, state: { justLoggedIn: true } });
     } catch (err) {
+      loggedInRef.current = false;
       setError(
         err.response?.data?.detail || '로그인에 실패했습니다. 입력 정보를 확인해주세요.'
       );

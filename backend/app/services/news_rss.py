@@ -11,6 +11,13 @@ from typing import Optional
 import httpx
 
 from app.core.config import get_settings
+from app.db.user_cache_db import (
+    clear_all_user_cache_dbs,
+    current_kst_now,
+    get_current_hour_slot,
+    read_user_hourly_cache,
+    write_user_hourly_cache,
+)
 from app.schemas.news import NewsItem, RelatedNewsLink, TodayNewsResponse
 
 KST = timezone(timedelta(hours=9))
@@ -234,21 +241,45 @@ def parse_rss_xml(xml_text: str, feed_url: str, limit: int = 5) -> TodayNewsResp
 
 def clear_news_cache() -> None:
     _NEWS_CACHE.clear()
+    clear_all_user_cache_dbs()
 
 
-async def fetch_today_news(force_refresh: bool = False) -> TodayNewsResponse:
+async def fetch_today_news(
+    force_refresh: bool = False,
+    user_id: Optional[int] = None,
+) -> TodayNewsResponse:
     settings = get_settings()
     feed_url = settings.RSS_FEED_URL.strip()
     limit = max(1, min(20, settings.RSS_NEWS_LIMIT))
-    ttl = max(0, settings.RSS_CACHE_TTL_SECONDS)
-    cache_key = (feed_url, limit)
+    hour_slot = get_current_hour_slot()
+    db_cache_key = f"news:{feed_url}:{limit}"
 
-    now_mono = time.monotonic()
-    cached = _NEWS_CACHE.get(cache_key)
-    if not force_refresh and cached is not None:
-        cached_at, cached_res = cached
-        if (now_mono - cached_at) < ttl:
-            return cached_res
+    stale_db_payload: Optional[dict] = None
+    stale_db_slot: Optional[str] = None
+
+    if user_id is not None:
+        cached_payload, is_same_hour, stored_slot = read_user_hourly_cache(
+            user_id=user_id,
+            cache_key=db_cache_key,
+            current_hour_slot=hour_slot,
+        )
+        if cached_payload is not None:
+            stale_db_payload = cached_payload
+            stale_db_slot = stored_slot
+            if not force_refresh and is_same_hour:
+                restored = TodayNewsResponse(**cached_payload)
+                restored.cached = True
+                restored.hour_slot = stored_slot or hour_slot
+                return restored
+    else:
+        ttl = max(0, settings.RSS_CACHE_TTL_SECONDS)
+        cache_key = (feed_url, limit)
+        now_mono = time.monotonic()
+        cached = _NEWS_CACHE.get(cache_key)
+        if not force_refresh and cached is not None:
+            cached_at, cached_res = cached
+            if (now_mono - cached_at) < ttl:
+                return cached_res
 
     try:
         async with httpx.AsyncClient(
@@ -260,15 +291,37 @@ async def fetch_today_news(force_refresh: bool = False) -> TodayNewsResponse:
             response.raise_for_status()
 
         parsed = parse_rss_xml(response.text, feed_url=feed_url, limit=limit)
-        _NEWS_CACHE[cache_key] = (now_mono, parsed)
+        parsed.cached = False
+        parsed.hour_slot = hour_slot
+
+        if user_id is not None:
+            write_user_hourly_cache(
+                user_id=user_id,
+                cache_key=db_cache_key,
+                category="news",
+                hour_slot=hour_slot,
+                fetched_at=current_kst_now().isoformat(),
+                payload=parsed.model_dump(mode="json"),
+            )
+        else:
+            _NEWS_CACHE[(feed_url, limit)] = (time.monotonic(), parsed)
         return parsed
     except Exception as exc:
-        if cached is not None:
-            return cached[1]
+        if user_id is not None and stale_db_payload is not None:
+            restored = TodayNewsResponse(**stale_db_payload)
+            restored.cached = True
+            restored.hour_slot = stale_db_slot
+            return restored
+        if user_id is None:
+            cached = _NEWS_CACHE.get((feed_url, limit))
+            if cached is not None:
+                return cached[1]
         return TodayNewsResponse(
             feed_title="오늘의 뉴스",
             feed_url=feed_url,
             fetched_at=datetime.now(timezone.utc),
             items=[],
+            cached=False,
+            hour_slot=hour_slot,
             error=f"오늘의 뉴스 피드를 불러오지 못했습니다. ({type(exc).__name__})",
         )
