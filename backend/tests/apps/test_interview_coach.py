@@ -533,6 +533,111 @@ def test_rate_limit_returns_429_and_keeps_nothing(client, monkeypatch):
 
 
 # ---------- 3. 전용 DB · 팀 입구 ----------
+# ---------- 용어 사전 (설계서 §11) ----------
+def test_term_matching_uses_word_boundaries():
+    from app.ai_modules.interview_coach.glossary import appears
+
+    # 그냥 포함 여부로 찾으면 RAG가 storage 안에서, key가 keyboard 안에서, 턴이 패턴 안에서 잡힙니다.
+    assert not appears("RAG", "localStorage와 storage")
+    assert appears("RAG", "RAG 파이프라인을 만들 때")
+    assert not appears("key", "keyboard 입력")
+    assert appears("key", "목록에 key 경고가 뜬다")
+    assert not appears("턴", "디자인 패턴을 쓰면")
+    assert appears("턴", "상담이 50턴을 넘어가자")
+    assert appears("프롬프트", "매 질문마다 프롬프트에 붙여")
+
+
+def test_glossary_is_well_formed():
+    from app.ai_modules.interview_coach.glossary import CORE_TERMS, GLOSSARY, GLOSSARY_TERMS, appears
+
+    assert len(GLOSSARY) == len(GLOSSARY_TERMS)  # id 중복 없음
+    for qid, term_ids in CORE_TERMS.items():
+        q = bank.get(qid)
+        for tid in term_ids:
+            # 개념 용어는 원래 질문 문장에 실제로 나와야 합니다 (오타·잘못된 연결 방지)
+            assert any(appears(n, q.text) for n in GLOSSARY[tid].names), (qid, tid)
+    # 어느 질문에도 나오지 않는 용어는 보일 일이 없으니 두지 않습니다.
+    all_text = "\n".join(t for q in bank.QUESTIONS for t in (q.text, *q.scenarios))
+    unused = [t.id for t in GLOSSARY_TERMS if not any(appears(n, all_text) for n in t.names)]
+    assert not unused
+
+
+def test_visible_terms_hide_concepts_and_rubric_words_until_answered():
+    def ids(terms):
+        return [t.id for t in terms]
+
+    q = bank.get("be-n-plus-1")
+    # ORM은 배경이라 보이고, 질문이 묻는 N+1은 답하기 전에 숨깁니다. 채점 뒤에는 둘 다 보입니다.
+    assert ids(scoring.visible_terms(q, q.text, answered=False)) == ["orm"]
+    assert set(ids(scoring.visible_terms(q, q.text, answered=True))) == {"orm", "n-plus-1"}
+    # 같은 '컴포넌트'라도 fe-rerender에서는 채점 단어("컴포넌트를 감싸")와 겹쳐 숨기고, fe-state-props에서는 보입니다.
+    rerender, state_props = bank.get("fe-rerender"), bank.get("fe-state-props")
+    assert "component" not in ids(scoring.visible_terms(rerender, rerender.scenarios[1], answered=False))
+    assert "component" in ids(scoring.visible_terms(state_props, state_props.scenarios[1], answered=False))
+    # 채점 뒤에는 상황 질문에 없던 원래 질문의 용어도 함께 보입니다 (원래 질문이 이때 공개되므로).
+    tx = bank.get("be-transaction")
+    assert "transaction" in ids(scoring.visible_terms(tx, tx.scenarios[0], answered=True))
+
+
+def test_visible_term_explanations_never_leak_rubric_words():
+    # 모든 질문 × 모든 문장(원래 질문 + 시나리오)에서 답하기 전에 보이는 설명이 채점 단어를 흘리지 않는지 전수 검사.
+    # 용어 설명을 고치다 이 테스트가 깨지면, 테스트를 완화하지 말고 설명 문장을 바꿉니다.
+    leaks = []
+    for q in bank.QUESTIONS:
+        for text in (q.text, *q.scenarios):
+            for t in scoring.visible_terms(q, text, answered=False):
+                problems = scoring.term_leaks(q, t, text)
+                if problems:
+                    leaks.append((q.id, t.id, problems))
+    assert not leaks
+
+
+def test_opened_terms_are_recorded_as_help_without_changing_scores(client, monkeypatch):
+    # 원래 질문으로 묻게 고정해 어떤 문항이 나와도 결과를 예측할 수 있게 합니다.
+    # (AI 트랙 원래 질문 12개 중 답하기 전에 보이는 용어가 없는 것은 3개뿐이라, 5문항이면 둘 이상은 용어가 있음)
+    from app.ai_modules.interview_coach.glossary import CORE_TERMS
+
+    monkeypatch.setattr(bank, "pick_scenario", lambda q, seed: q.text)
+    h = _headers(client)
+    st = _post(client, h, action="start", track="ai", count=5).json()["result"]
+    sid, view, idx = st["session_id"], st["question"], 0
+    helped, scores = [], []
+    while True:
+        q = bank.get(view["id"])
+        visible = [t["id"] for t in view["terms"]]
+        # 답하기 전 목록에는 질문이 묻는 개념이 없습니다.
+        assert not set(visible) & set(CORE_TERMS.get(q.id, ()))
+        # 짝수 문항은 보이는 용어를 모두 열고, 숨긴 개념 용어·없는 id도 섞어 보냅니다(서버가 걸러야 함).
+        opened = (visible + list(CORE_TERMS.get(q.id, ())) + ["no-such-term"]) if idx % 2 == 0 else []
+        card = _post(client, h, action="answer", session_id=sid, index=idx, text=WEAK_ANSWER,
+                     opened_terms=opened).json()["result"]
+        assert card["term_help"] == (idx % 2 == 0 and bool(visible))
+        # 채점 뒤에는 개념 용어 설명도 보입니다.
+        assert set(CORE_TERMS.get(q.id, ())) <= {t["id"] for t in card["question"]["terms"]}
+        helped.append(card["term_help"])
+        scores.append(card["score"])
+        if card["followup"]:
+            _post(client, h, action="skip", session_id=sid, index=idx)
+        nxt = _post(client, h, action="next", session_id=sid).json()["result"]
+        if nxt["done"]:
+            break
+        view, idx = nxt["question"], idx + 1
+    assert any(helped)
+    # 요약에도 같은 표시가 붙고, 점수·평균은 용어를 열었는지와 상관없이 그대로입니다.
+    items = nxt["summary"]["items"]
+    assert [i["term_help"] for i in items] == helped
+    assert [i["score"] for i in items] == scores
+    # 저장된 기록은 그 문항에서 답하기 전에 보였던 용어뿐입니다 (숨긴 개념 용어·없는 id는 버림).
+    with coach_db.service_session(None) as s:
+        order = s.get(coach_db.CoachSession, sid).question_ids
+        rows = s.query(coach_db.CoachTermOpen).filter_by(session_id=sid).all()
+        saved = [(r.idx, r.term_id) for r in rows]
+    assert saved
+    for i, term_id in saved:
+        q = bank.get(order[i])
+        assert term_id in {t.id for t in scoring.visible_terms(q, q.text, answered=False)}
+
+
 def test_service_tables_live_in_separate_db(client, isolated_service_db):
     from app.db.database import engine as core_engine
 

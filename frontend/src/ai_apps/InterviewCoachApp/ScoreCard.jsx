@@ -47,6 +47,12 @@ export default function ScoreCard({ card, answerText }) {
         <span data-testid="interview-coach-grade" className={`font-semibold ${GRADE_CLS[card.grade] || ''}`}>
           {card.grade}
         </span>
+        {/* 답하기 전에 용어 설명을 열어 본 문항 표시. 점수는 바꾸지 않습니다. */}
+        {card.term_help && (
+          <span data-testid="interview-coach-term-help" className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">
+            용어 도움
+          </span>
+        )}
       </div>
 
       <ul className="space-y-2">

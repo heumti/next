@@ -11,6 +11,7 @@ from difflib import SequenceMatcher
 from typing import Any, Iterable, Optional
 
 from .bank import Question
+from .glossary import CORE_TERMS, Term, find_terms
 
 STATUS_VALUE = {"covered": 1.0, "partial": 0.5, "missing": 0.0}
 STATUS_RANK = {"missing": 0, "partial": 1, "covered": 2}
@@ -226,6 +227,47 @@ def followup_problems(question: Question, point_id: str, text: str, context: str
     if len(leaked) >= 2:
         problems.append("leak_many")
     return problems
+
+
+def term_hidden_before_answer(question: Question, term: Term) -> bool:
+    """답하기 전에 이 용어 설명을 숨겨야 하는지 (설계서 §11-4).
+
+    1. 질문이 묻는 개념(CORE_TERMS): 설명이 곧 정답의 일부입니다.
+    2. 용어가 이 질문의 채점 단어와 겹침: 예) fe-rerender의 React는 채점 단어 react.memo와 겹칩니다.
+    """
+    if term.id in CORE_TERMS.get(question.id, ()):
+        return True
+    hints = [k.lower() for p in question.points for k in p.hint_keywords]
+    return any(h in n.lower() or n.lower() in h for n in term.names for h in hints)
+
+
+def visible_terms(question: Question, shown_text: str, answered: bool) -> list[Term]:
+    """이 문항에서 보여 줄 사전 용어.
+
+    - 답하기 전: 실제로 보여 준 질문 문장에 나온 용어 중 숨길 것(위 규칙)을 뺀 목록
+    - 채점 뒤: 원래 질문 문장도 함께 공개되므로 두 문장에 나온 용어 전부 (개념 용어 포함)
+    """
+    if not answered:
+        return [t for t in find_terms(shown_text) if not term_hidden_before_answer(question, t)]
+    terms: list[Term] = []
+    for t in find_terms(shown_text) + find_terms(question.text):  # 보여 준 문장의 용어를 앞에
+        if t not in terms:
+            terms.append(t)
+    return terms
+
+
+def term_leaks(question: Question, term: Term, shown_text: str) -> list[str]:
+    """답하기 전에 보이는 용어 설명이 채점 단어를 흘리는지 (설계서 §11-5, 변형 질문 검사와 같은 규칙).
+
+    질문 문장에 이미 있던 단어는 괜찮습니다. 필수 포인트의 채점 단어가 새로 나오거나,
+    2개 이상 포인트의 채점 단어가 새로 나오면 누출로 봅니다. 문제가 있는 포인트 id 목록(없으면 빈 목록).
+    """
+    body, known = _norm(term.short), _norm(f"{question.text} {shown_text}")
+    leaked = [p for p in question.points
+              if any(k.lower() in body and k.lower() not in known for k in p.hint_keywords)]
+    if any(p.required for p in leaked) or len(leaked) >= 2:
+        return [p.id for p in leaked]
+    return []
 
 
 def order_questions(
