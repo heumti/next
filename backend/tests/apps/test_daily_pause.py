@@ -5,7 +5,8 @@ from datetime import date
 import pytest
 
 from app.ai_modules.daily_pause import handler as daily_handler
-from app.ai_modules.daily_pause import saju, work_style
+from app.ai_modules.daily_pause import message_cache, saju, work_style
+from app.ai_modules.daily_pause.prompt import ieyo
 from app.ai_modules.daily_pause import work_style_questions as wq
 from app.ai_modules.daily_pause import work_style_types as wt
 from app.ai_modules.daily_pause.fortune_seed import daily_lucky, daily_scores
@@ -29,6 +30,14 @@ def _headers(client) -> dict[str, str]:
         json={"username": user["username"], "password": user["password"]},
     ).json()["access_token"]
     return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture(autouse=True)
+def _empty_message_cache():
+    """테스트끼리 저장된 AI 글이 섞이지 않도록 매 테스트 전후로 비운다."""
+    message_cache.clear()
+    yield
+    message_cache.clear()
 
 
 @pytest.fixture
@@ -123,6 +132,66 @@ def test_zodiac_falls_back_when_ai_fails(client, fixed_today, monkeypatch):
     assert result["message_source"] == "fallback"
     assert "게자리" in result["message"]
     assert "secret" not in r.text
+
+
+# ---------- 하루 단위 문장 저장 ----------
+def _count_ai_calls(monkeypatch):
+    """실제 chat_json을 감싸 몇 번 불렸는지 센다."""
+    calls = {"n": 0}
+    original = OpenAIClientWrapper.chat_json
+
+    async def counting(self, *args, **kwargs):
+        calls["n"] += 1
+        return await original(self, *args, **kwargs)
+
+    monkeypatch.setattr(OpenAIClientWrapper, "chat_json", counting)
+    return calls
+
+
+def test_same_target_same_day_reuses_ai_message(client, fixed_today, monkeypatch):
+    calls = _count_ai_calls(monkeypatch)
+    h = _headers(client)
+    for day in (1, 10, 20):  # 모두 물고기자리
+        client.post(RUN_URL, headers=h, json={"mode": "zodiac", "birth_month": 3, "birth_day": day})
+    assert calls["n"] == 1
+    client.post(RUN_URL, headers=h, json={"mode": "zodiac", "birth_month": 4, "birth_day": 1})  # 양자리
+    assert calls["n"] == 2
+
+
+def test_saju_cache_key_includes_hour(client, fixed_today, monkeypatch):
+    calls = _count_ai_calls(monkeypatch)
+    h = _headers(client)
+    client.post(RUN_URL, headers=h, json={"mode": "saju", "birth_date": "2000-01-01"})
+    client.post(RUN_URL, headers=h, json={"mode": "saju", "birth_date": "2000-01-01", "birth_hour": 12})
+    client.post(RUN_URL, headers=h, json={"mode": "saju", "birth_date": "2000-01-01", "birth_hour": 12})
+    assert calls["n"] == 2  # 시각 없음 1번 + 午시 1번
+
+
+def test_fallback_message_is_not_cached(client, fixed_today, monkeypatch):
+    async def broken(*_args, **_kwargs):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(OpenAIClientWrapper, "chat_json", broken)
+    h = _headers(client)
+    payload = {"mode": "zodiac", "birth_month": 7, "birth_day": 1}
+    assert client.post(RUN_URL, headers=h, json=payload).json()["result"]["message_source"] == "fallback"
+    monkeypatch.undo()  # AI 복구
+    assert client.post(RUN_URL, headers=h, json=payload).json()["result"]["message_source"] == "ai"
+
+
+def test_message_cache_drops_previous_day():
+    message_cache.put("2026-12-08", "zodiac", "aries", "어제 글")
+    message_cache.put("2026-12-09", "zodiac", "leo", "오늘 글")
+    assert message_cache.get("2026-12-08", "zodiac", "aries") is None
+    assert message_cache.get("2026-12-09", "zodiac", "leo") == "오늘 글"
+
+
+@pytest.mark.parametrize(
+    ("word", "expected"),
+    [("피치", "피치예요"), ("레몬색", "레몬색이에요"), ("라벤더", "라벤더예요"), ("세이지 그린", "세이지 그린이에요")],
+)
+def test_ieyo_follows_final_consonant(word, expected):
+    assert ieyo(word) == expected
 
 
 # ---------- 사주 계산 (코드만, AI 없음) ----------

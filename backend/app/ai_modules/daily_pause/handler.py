@@ -4,7 +4,7 @@ import logging
 
 from app.ai_modules.base import ServiceContext
 
-from . import saju, work_style
+from . import message_cache, saju, work_style
 from . import work_style_questions as wq
 from . import work_style_types as wt
 from .clock import today_kst
@@ -59,13 +59,22 @@ async def run(req: DailyPauseRequest, ctx: ServiceContext):
     raise ValueError(f"지원하지 않는 mode: {body.mode}")  # 스키마가 막으므로 실제로는 오지 않는다
 
 
-async def _write_message(ctx: ServiceContext, messages, fallback_text: str) -> tuple[str, str]:
-    """AI 문장을 받아 온다. 실패해도 판정 결과는 보여 줄 수 있으므로 미리 써 둔 문장으로 바꾼다."""
+async def _write_message(
+    ctx: ServiceContext, messages, fallback_text: str, cache_key: tuple[str, str, str]
+) -> tuple[str, str]:
+    """AI 문장을 받아 온다. 실패해도 판정 결과는 보여 줄 수 있으므로 미리 써 둔 문장으로 바꾼다.
+
+    같은 날 같은 대상이면 처음 받은 AI 글을 다시 쓴다 (message_cache.py 설명 참고).
+    """
+    cached = message_cache.get(*cache_key)
+    if cached is not None:
+        return cached, "ai"
     try:
         text = await ctx.openai.chat_json(
             messages, FortuneText, mock=mock_fortune(fallback_text), temperature=0.8
         )
         if text.message.strip():
+            message_cache.put(*cache_key, text.message.strip())
             return text.message.strip(), "ai"
     except Exception as exc:  # noqa: BLE001 - 외부 API 오류 종류가 다양해 모두 부분 결과로 처리
         # 예외 메시지(str(exc))에는 키·주소가 섞일 수 있어 종류만 남긴다.
@@ -84,6 +93,7 @@ async def _zodiac(req: ZodiacRequest, ctx: ServiceContext) -> ZodiacResult:
         ctx,
         build_zodiac_messages(sign, scores, lucky),
         fallback_message(sign.name, scores, lucky),
+        (today.isoformat(), "zodiac", sign.key),
     )
     return ZodiacResult(
         date=today.isoformat(),
@@ -186,6 +196,8 @@ async def _saju(req: SajuRequest, ctx: ServiceContext) -> SajuResult:
         ctx,
         build_saju_messages(mine, hour, today_p, rel, scores, lucky),
         saju_fallback_message(mine, rel, lucky),
+        # 시주를 넣었는지에 따라 AI에게 주는 내용이 달라지므로 저장 기준에도 넣는다.
+        (today.isoformat(), "saju", f"{key}-{hour.index if hour else 'none'}"),
     )
     image, keywords = saju.STEM_PROFILE[mine.stem]
     return SajuResult(
