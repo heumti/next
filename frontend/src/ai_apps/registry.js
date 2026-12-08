@@ -6,6 +6,7 @@ import PlaceholderApp from './PlaceholderApp';
 export const APP_REGISTRY = {
   // --- SERVICE APPS ---
   'stock-check': lazy(() => import('./StockCheckApp')),
+  'daily-pause': lazy(() => import('./DailyPauseApp')),
   // --- END SERVICE APPS ---
 };
 

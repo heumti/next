@@ -1,0 +1,361 @@
+"""daily-pause 단독 테스트: pytest tests/apps/test_daily_pause.py"""
+
+from datetime import date
+
+import pytest
+
+from app.ai_modules.daily_pause import handler as daily_handler
+from app.ai_modules.daily_pause import saju, work_style
+from app.ai_modules.daily_pause import work_style_questions as wq
+from app.ai_modules.daily_pause import work_style_types as wt
+from app.ai_modules.daily_pause.fortune_seed import daily_lucky, daily_scores
+from app.ai_modules.daily_pause.zodiac import find_sign
+from app.core.openai_client import OpenAIClientWrapper
+
+SLUG = "daily-pause"
+RUN_URL = f"/api/ai-apps/{SLUG}/run"
+
+
+def _headers(client) -> dict[str, str]:
+    user = {
+        "username": "daily_pause_user",
+        "name": "오늘의 쉼표 테스터",
+        "email": "daily_pause_user@example.com",
+        "password": "Password!123",
+    }
+    client.post("/api/auth/register", json=user)
+    token = client.post(
+        "/api/auth/login",
+        json={"username": user["username"], "password": user["password"]},
+    ).json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def fixed_today(monkeypatch):
+    """'오늘'을 고정해 날짜가 바뀌어도 테스트 결과가 같게 한다."""
+    day = date(2026, 12, 8)
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: day)
+    return day
+
+
+def test_daily_pause_is_listed_on_dashboard(client):
+    dash = client.get("/api/services/dashboard", headers=_headers(client)).json()
+    assert SLUG in {s["slug"] for s in dash["all_services"]}
+
+
+# ---------- 별자리 판정 (코드만, AI 없음) ----------
+@pytest.mark.parametrize(
+    ("month", "day", "key"),
+    [
+        (3, 20, "pisces"),
+        (3, 21, "aries"),  # 경계일: 하루 차이로 별자리가 바뀐다
+        (12, 24, "sagittarius"),
+        (12, 25, "capricorn"),  # 해를 넘기는 염소자리 시작
+        (1, 1, "capricorn"),
+        (1, 19, "capricorn"),
+        (1, 20, "aquarius"),
+        (2, 29, "pisces"),  # 윤년 생일
+        (8, 23, "virgo"),
+    ],
+)
+def test_find_sign_boundaries(month, day, key):
+    assert find_sign(month, day).key == key
+
+
+def test_every_day_of_year_has_exactly_one_sign():
+    # 윤년 2000년의 366일을 모두 돌려 빈틈이 없는지 확인
+    from datetime import timedelta
+
+    d = date(2000, 1, 1)
+    seen = set()
+    while d.year == 2000:
+        seen.add(find_sign(d.month, d.day).key)
+        d += timedelta(days=1)
+    assert len(seen) == 12
+
+
+def test_daily_fortune_is_deterministic_and_changes_by_day():
+    day = date(2026, 12, 8)
+    assert daily_scores(day, "zodiac", "aries") == daily_scores(day, "zodiac", "aries")
+    assert daily_lucky(day, "zodiac", "aries") == daily_lucky(day, "zodiac", "aries")
+    # 30일 동안 점수가 한 번도 안 바뀌면 씨앗에 날짜가 안 들어간 것
+    month = {
+        tuple(daily_scores(date(2026, 12, n), "zodiac", "aries").model_dump().values())
+        for n in range(1, 31)
+    }
+    assert len(month) > 1
+
+
+# ---------- API ----------
+def test_zodiac_runs_in_mock_mode(client, fixed_today):
+    r = client.post(
+        RUN_URL, headers=_headers(client), json={"mode": "zodiac", "birth_month": 3, "birth_day": 14}
+    )
+    assert r.status_code == 200, r.text
+    result = r.json()["result"]
+    assert result["mode"] == "zodiac"
+    assert result["date"] == "2026-12-08"
+    assert result["sign"]["key"] == "pisces"
+    assert result["sign"]["period"] == "2/19~3/20"
+    assert all(1 <= v <= 5 for v in result["scores"].values())
+    assert result["message_source"] == "ai"
+    assert result["message"].startswith("(예시 문장)")
+
+
+def test_zodiac_same_sign_same_day_same_result(client, fixed_today):
+    h = _headers(client)
+    a = client.post(RUN_URL, headers=h, json={"mode": "zodiac", "birth_month": 3, "birth_day": 1}).json()
+    b = client.post(RUN_URL, headers=h, json={"mode": "zodiac", "birth_month": 3, "birth_day": 20}).json()
+    assert a["result"] == b["result"]  # 둘 다 물고기자리
+
+
+def test_zodiac_falls_back_when_ai_fails(client, fixed_today, monkeypatch):
+    async def broken(*_args, **_kwargs):
+        raise RuntimeError("secret-key-should-not-leak")
+
+    monkeypatch.setattr(OpenAIClientWrapper, "chat_json", broken)
+    r = client.post(
+        RUN_URL, headers=_headers(client), json={"mode": "zodiac", "birth_month": 7, "birth_day": 1}
+    )
+    assert r.status_code == 200, r.text
+    result = r.json()["result"]
+    assert result["message_source"] == "fallback"
+    assert "게자리" in result["message"]
+    assert "secret" not in r.text
+
+
+# ---------- 사주 계산 (코드만, AI 없음) ----------
+@pytest.mark.parametrize(
+    ("day", "hanja"),
+    [
+        (date(2000, 1, 1), "戊午"),  # 널리 알려진 기준값
+        (date(1900, 1, 1), "甲戌"),
+        (date(2000, 1, 2), "己未"),  # 하루 지나면 60갑자도 한 칸
+    ],
+)
+def test_day_pillar_known_dates(day, hanja):
+    assert saju.day_pillar(day).hanja == hanja
+
+
+def test_day_pillar_cycles_every_60_days():
+    from datetime import timedelta
+
+    d = date(1995, 5, 5)
+    assert saju.day_pillar(d) == saju.day_pillar(d + timedelta(days=60))
+    assert saju.day_pillar(d) != saju.day_pillar(d + timedelta(days=1))
+
+
+@pytest.mark.parametrize(
+    ("day_stem_index", "hour", "hanja", "time_range"),
+    [
+        (0, 0, "甲子", "23~01시"),  # 甲일 子시 → 甲子
+        (0, 23, "甲子", "23~01시"),  # 23시는 그날의 子시(야자시)
+        (2, 12, "甲午", "11~13시"),  # 丙일 午시 → 甲午 (丙·辛일은 戊子시부터)
+        (5, 1, "乙丑", "01~03시"),  # 己일 丑시 → 乙丑 (甲·己일은 甲子시부터)
+        (9, 22, "癸亥", "21~23시"),  # 癸일 亥시 → 癸亥
+    ],
+)
+def test_hour_pillar(day_stem_index, hour, hanja, time_range):
+    day = saju.Pillar(day_stem_index)  # 번호 0~9는 천간 순서와 같다
+    p = saju.hour_pillar(day, hour)
+    assert p.hanja == hanja
+    assert saju.hour_range(p.branch) == time_range
+
+
+@pytest.mark.parametrize(
+    ("mine", "today", "key"),
+    [
+        ("화", "화", "same"),
+        ("화", "목", "supported"),  # 나무가 불을 살린다
+        ("화", "토", "giving"),  # 불이 흙을 살린다
+        ("화", "금", "leading"),  # 불이 쇠를 녹인다
+        ("화", "수", "resting"),  # 물이 불을 끈다
+    ],
+)
+def test_element_relation(mine, today, key):
+    assert saju.relation(mine, today).key == key
+
+
+def test_saju_runs_in_mock_mode(client, fixed_today):
+    r = client.post(
+        RUN_URL,
+        headers=_headers(client),
+        json={"mode": "saju", "birth_date": "2000-01-01", "birth_hour": 12},
+    )
+    assert r.status_code == 200, r.text
+    result = r.json()["result"]
+    assert result["mode"] == "saju"
+    assert result["day_pillar"]["hanja"] == "戊午"
+    assert result["day_pillar"]["stem_element"] == "토(흙)"
+    assert result["hour_pillar"]["hanja"] == "戊午"  # 戊일 午시 → 戊午
+    assert result["today_pillar"]["hanja"] == saju.day_pillar(fixed_today).hanja
+    # 총운은 오행 관계가 정한다
+    expected = saju.relation("토", saju.day_pillar(fixed_today).element)
+    assert result["relation"]["key"] == expected.key
+    assert result["scores"]["overall"] == expected.overall
+    assert result["message"].startswith("(예시 문장)")
+
+
+def test_saju_without_hour_has_no_hour_pillar(client, fixed_today):
+    r = client.post(
+        RUN_URL, headers=_headers(client), json={"mode": "saju", "birth_date": "1995-05-05"}
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["result"]["hour_pillar"] is None
+
+
+# ---------- 성향테스트: 데이터 무결성 ----------
+AXIS_ORDER = [a[0] for a in wt.AXES]
+ALL_CODES = [a + b + c + d for a in "ST" for b in "PR" for c in "DC" for d in "QX"]
+
+
+def test_questions_are_balanced():
+    assert len(wq.QUESTIONS) == 40
+    assert len({q.id for q in wq.QUESTIONS}) == 40
+    for key, _n, left, _ln, right, _rn in wt.AXES:
+        qs = [q for q in wq.QUESTIONS if q.axis == key]
+        assert len(qs) == 10
+        assert sum(q.anchor for q in qs) == 1
+        assert {q.a_side for q in qs} == {left, right}  # A 문장이 한쪽 성향에만 몰리지 않음
+    # 같은 축이 연달아 나오지 않음
+    assert all(a.axis != b.axis for a, b in zip(wq.QUESTIONS, wq.QUESTIONS[1:]))
+
+
+def test_all_16_types_are_filled():
+    assert sorted(wt.TYPES) == sorted(ALL_CODES)
+    for code, t in wt.TYPES.items():
+        assert t["name"] and t["summary"] and t["rest"] and t["clash_tip"], code
+        assert len(t["strengths"]) == 3 and len(t["cautions"]) == 2, code
+        assert set(t["scenes"]) == set(wt.SCENE_LABELS), code
+        assert all(t["scenes"].values()), code
+        assert len(t["roles"]) == 4, code
+
+
+def test_peer_rules_are_symmetric():
+    for code in ALL_CODES:
+        mate, clash = wt.mate_of(code), wt.clash_of(code)
+        assert mate != code and clash != code
+        assert wt.mate_of(mate) == code  # 서로가 서로의 짝
+        assert wt.clash_of(clash) == code
+
+
+# ---------- 성향테스트: 채점 ----------
+def _answers(toward: dict[str, int]) -> list[int]:
+    """문항 ID → '왼쪽 성향(S·P·D·Q) 쪽 점수'를 받아 실제 답(A쪽이 +)으로 바꾼다. 없는 문항은 중간(0)."""
+    sides = {a[0]: a[2] for a in wt.AXES}
+    return [
+        toward.get(q.id, 0) * (1 if q.a_side == sides[q.axis] else -1) for q in wq.QUESTIONS
+    ]
+
+
+def _answers_for(code: str, strength: int = 2) -> list[int]:
+    toward = {}
+    for q in wq.QUESTIONS:
+        idx = AXIS_ORDER.index(q.axis)
+        left = wt.AXES[idx][2]
+        toward[q.id] = strength if code[idx] == left else -strength
+    return _answers(toward)
+
+
+@pytest.mark.parametrize("code", ALL_CODES)
+def test_every_type_is_reachable(code):
+    got, axes = work_style.score(_answers_for(code))
+    assert got == code
+    assert all(a.strength == "clear" and a.left_percent in (0, 100) for a in axes)
+
+
+def test_slight_strength():
+    # 몰입 축 10문항 중 7개만 '약간 S', 나머지 중간 → 합계 7 → 67.5%
+    toward = {f"F{i}": 1 for i in range(1, 8)}
+    _code, axes = work_style.score(_answers(toward))
+    focus = axes[0]
+    assert (focus.letter, focus.total, focus.left_percent, focus.strength) == ("S", 7, 67.5, "slight")
+
+
+def test_all_neutral_defaults_to_left_letters():
+    code, axes = work_style.score([0] * 40)
+    assert code == "SPDQ"
+    assert all(a.left_percent == 50 and a.strength == "balanced" for a in axes)
+
+
+def test_tie_uses_anchor_question():
+    # F1(기준)은 T 쪽, F3은 S 쪽으로 같은 세기 → 합계 0 → 기준 문항 방향 T
+    code, axes = work_style.score(_answers({"F1": -2, "F3": 2}))
+    assert axes[0].total == 0 and code[0] == "T"
+
+
+def test_tie_with_neutral_anchor_uses_first_answer_in_screen_order():
+    # 기준 문항 F1은 중간, F2(화면에서 먼저)는 T 쪽, F3은 S 쪽 → 처음 나온 F2 방향 T
+    code, axes = work_style.score(_answers({"F2": -1, "F3": 1}))
+    assert axes[0].total == 0 and code[0] == "T"
+
+
+def test_score_rejects_wrong_length():
+    with pytest.raises(ValueError):
+        work_style.score([0] * 39)
+
+
+# ---------- 성향테스트: API ----------
+def test_test_list_hides_axis_info(client):
+    r = client.post(RUN_URL, headers=_headers(client), json={"mode": "test_list"})
+    assert r.status_code == 200, r.text
+    test = r.json()["result"]["tests"][0]
+    assert test["id"] == "work-style"
+    assert "따돌리는" in test["notice"]
+    assert [s["value"] for s in test["scale"]] == [2, 1, 0, -1, -2]
+    assert len(test["questions"]) == 40
+    assert set(test["questions"][0]) == {"id", "text", "a", "b"}  # 축·성향 글자는 보내지 않음
+
+
+def test_test_submit_returns_full_result(client):
+    r = client.post(
+        RUN_URL,
+        headers=_headers(client),
+        json={"mode": "test_submit", "test_id": "work-style", "answers": _answers_for("TRCX")},
+    )
+    assert r.status_code == 200, r.text
+    result = r.json()["result"]
+    assert result["type"]["code"] == "TRCX"
+    assert result["type"]["name"] == wt.TYPES["TRCX"]["name"]
+    assert [s["key"] for s in result["type"]["scenes"]] == list(wt.SCENE_LABELS)
+    assert result["mate"]["code"] == "TPCQ"
+    assert result["clash"]["code"] == "SPDQ"
+    assert result["axes"][0]["strength_label"] == "뚜렷한 함께 주고받으며 쪽"
+    assert result["notice"]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"mode": "test_submit", "test_id": "work-style", "answers": [0] * 39},
+        {"mode": "test_submit", "test_id": "work-style", "answers": [0] * 41},
+        {"mode": "test_submit", "test_id": "work-style", "answers": [3] + [0] * 39},
+        {"mode": "test_submit", "test_id": "unknown", "answers": [0] * 40},
+        {"mode": "test_submit", "test_id": "work-style"},
+    ],
+)
+def test_test_submit_rejects_invalid_payload(client, payload):
+    r = client.post(RUN_URL, headers=_headers(client), json=payload)
+    assert r.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"mode": "saju"},
+        {"mode": "saju", "birth_date": "1899-12-31"},
+        {"mode": "saju", "birth_date": "2999-01-01"},  # 미래
+        {"mode": "saju", "birth_date": "2000-02-30"},
+        {"mode": "saju", "birth_date": "2000-01-01", "birth_hour": 24},
+        {"mode": "zodiac"},
+        {"mode": "zodiac", "birth_month": 13, "birth_day": 1},
+        {"mode": "zodiac", "birth_month": 4, "birth_day": 31},  # 없는 날짜
+        {"mode": "zodiac", "birth_month": 2, "birth_day": 30},
+        {"mode": "unknown", "birth_month": 1, "birth_day": 1},
+    ],
+)
+def test_daily_pause_rejects_invalid_payload(client, payload):
+    r = client.post(RUN_URL, headers=_headers(client), json=payload)
+    assert r.status_code == 422
