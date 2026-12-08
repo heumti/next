@@ -1,0 +1,198 @@
+import { useState } from 'react';
+import apiClient from '../../api/client';
+import { ServiceBadgeIcon } from '../../components/ServiceIconCard';
+import QuestionPanel from './QuestionPanel';
+import ReportPanel from './ReportPanel';
+import SummaryPanel from './SummaryPanel';
+
+// 기술 면접 모의 코치 전용 UI. 이 폴더 밖의 다른 AI 앱, pages/, context/ 는 참조하지 않습니다.
+// 화면 흐름: 트랙 선택(setup) → 문항 풀이(question) → 세션 요약(summary). '내 기록' 탭은 누를 때만 불러옵니다.
+const TRACKS = [
+  ['ai', 'AI 서비스 개발', 'LLM 호출 설계, 환각·비용·보안 대응'],
+  ['backend', '백엔드', 'DB·트랜잭션, HTTP, 인증, 성능'],
+  ['frontend', '프론트엔드', 'React, 브라우저 동작, 웹 보안'],
+];
+
+export default function InterviewCoachApp({ service }) {
+  const [tab, setTab] = useState('practice');
+  const [phase, setPhase] = useState('setup');
+  const [track, setTrack] = useState('ai');
+  const [count, setCount] = useState(3);
+  const [session, setSession] = useState(null); // { session_id, total, track_label }
+  const [question, setQuestion] = useState(null); // { index, question }
+  const [summary, setSummary] = useState(null);
+  const [report, setReport] = useState(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [fatalError, setFatalError] = useState(null);
+
+  if (fatalError) {
+    throw fatalError; // ServiceErrorBoundary가 이 앱 안에서만 격리 처리
+  }
+
+  // 모든 요청이 지나는 한 곳. 서버 오류(5xx)·연결 실패는 오류 화면으로 넘기고,
+  // 4xx(입력 오류, 순서 위반 등)는 이 화면에 문구로 보여 줍니다.
+  const call = async (body) => {
+    setLoading(true);
+    setError('');
+    try {
+      const res = await apiClient.post(`/api/ai-apps/${service.slug}/run`, body);
+      return res.data?.result ?? null;
+    } catch (err) {
+      const status = err.response?.status;
+      if (!status || status >= 500) {
+        setFatalError(new Error(err.response?.data?.detail || '서비스 오류'));
+        return null;
+      }
+      const detail = err.response?.data?.detail;
+      setError(typeof detail === 'string' ? detail : '입력값을 확인해 주세요.');
+      return null;
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const start = async () => {
+    const result = await call({ action: 'start', track, count });
+    if (!result) return;
+    setSession(result);
+    setQuestion({ index: result.index, question: result.question });
+    setSummary(null);
+    setPhase('question');
+  };
+
+  const goNext = async () => {
+    const result = await call({ action: 'next', session_id: session.session_id });
+    if (!result) return;
+    if (result.done) {
+      setSummary(result.summary);
+      setPhase('summary');
+    } else {
+      setQuestion({ index: result.index, question: result.question });
+    }
+  };
+
+  const openReport = async () => {
+    setTab('report');
+    const result = await call({ action: 'report' });
+    if (result) setReport(result);
+  };
+
+  const restart = () => {
+    setPhase('setup');
+    setSession(null);
+    setQuestion(null);
+    setSummary(null);
+    setTab('practice');
+  };
+
+  return (
+    <div className="rounded-2xl bg-white border border-slate-200 shadow-sm p-8">
+      <div className="flex items-start gap-4 mb-6">
+        <ServiceBadgeIcon iconKey={service.icon_key} badgeColor={service.badge_color} />
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">{service.name}</h1>
+          <p className="text-sm text-slate-500 mt-1">{service.description}</p>
+        </div>
+      </div>
+
+      <div className="mb-6 flex gap-1 border-b border-slate-200">
+        {[
+          ['practice', '연습하기', () => setTab('practice')],
+          ['report', '내 기록', openReport],
+        ].map(([key, name, onClick]) => (
+          <button
+            key={key}
+            type="button"
+            data-testid={`interview-coach-tab-${key}`}
+            onClick={onClick}
+            className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium ${
+              tab === key
+                ? 'border-emerald-600 text-emerald-700'
+                : 'border-transparent text-slate-500 hover:text-slate-700'
+            }`}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+
+      {error && (
+        <p data-testid="interview-coach-error" className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">
+          {error}
+        </p>
+      )}
+
+      {tab === 'report' && <ReportPanel report={report} loading={loading} />}
+
+      {tab === 'practice' && phase === 'setup' && (
+        <div className="space-y-5" data-testid="interview-coach-setup">
+          <div>
+            <p className="mb-2 text-sm font-semibold text-slate-700">직무 트랙</p>
+            <div className="grid gap-3 sm:grid-cols-3">
+              {TRACKS.map(([key, label, hint]) => (
+                <button
+                  key={key}
+                  type="button"
+                  data-testid={`interview-coach-track-${key}`}
+                  onClick={() => setTrack(key)}
+                  aria-pressed={track === key}
+                  className={`rounded-xl border p-4 text-left ${
+                    track === key ? 'border-emerald-500 bg-emerald-50' : 'border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  <p className="font-semibold text-slate-900">{label}</p>
+                  <p className="mt-1 text-xs text-slate-500">{hint}</p>
+                </button>
+              ))}
+            </div>
+          </div>
+          <label className="flex items-center gap-3 text-sm text-slate-700">
+            문항 수
+            <select
+              data-testid="interview-coach-count"
+              value={count}
+              onChange={(e) => setCount(Number(e.target.value))}
+              className="rounded-lg border border-slate-300 px-2 py-1"
+            >
+              {[3, 4, 5].map((n) => (
+                <option key={n} value={n}>
+                  {n}문항
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="text-xs text-slate-500">
+            답변은 질문마다 정해 둔 채점표로 평가합니다. 같은 답이면 같은 점수가 나오고, 자주 놓친 주제는 다음 연습에서 먼저 나옵니다.
+          </p>
+          <button
+            type="button"
+            data-testid="interview-coach-start"
+            onClick={start}
+            disabled={loading}
+            className="rounded-lg bg-slate-900 px-5 py-2 text-sm font-medium text-white disabled:opacity-50"
+          >
+            {loading ? '준비 중...' : '연습 시작'}
+          </button>
+        </div>
+      )}
+
+      {tab === 'practice' && phase === 'question' && session && question && (
+        <QuestionPanel
+          // 문항이 바뀌면 입력·결과 상태를 새로 시작하도록 key를 문항 번호로 둡니다.
+          key={`${session.session_id}-${question.index}`}
+          session={session}
+          index={question.index}
+          question={question.question}
+          call={call}
+          loading={loading}
+          onNext={goNext}
+        />
+      )}
+
+      {tab === 'practice' && phase === 'summary' && summary && (
+        <SummaryPanel summary={summary} trackLabel={session?.track_label} onRestart={restart} onReport={openReport} />
+      )}
+    </div>
+  );
+}

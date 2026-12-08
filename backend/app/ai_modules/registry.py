@@ -1,6 +1,7 @@
 from typing import Any, Awaitable, Callable
 
 from app.ai_modules.art_docent.handler import run_art_docent
+from app.ai_modules.interview_coach.team_entry import run_team as run_interview_coach
 from app.ai_modules.stock_check.team_entry import run_team as run_stock_check
 from app.ai_modules.story_tree.handler import run_story_tree
 
@@ -11,4 +12,5 @@ SERVICE_HANDLERS: dict[str, ServiceHandler] = {
     "app-01": run_story_tree,
     "app-02": run_art_docent,
     "app-03": run_stock_check,
+    "app-04": run_interview_coach,
 }
