@@ -720,6 +720,13 @@ SCENARIOS: dict[str, tuple[str, ...]] = {
 # 시나리오를 질문에 붙여 최종 질문 목록을 만듭니다. 채점표(points)는 그대로라 어떤 문장으로 물어도 같은 잣대로 채점합니다.
 QUESTIONS: tuple[Question, ...] = tuple(replace(q, scenarios=SCENARIOS.get(q.id, ())) for q in _BASE_QUESTIONS)
 
+def pick_scenario(question: Question, seed: int) -> str:
+    """직접 써 둔 상황 질문 중 하나를 seed로 고릅니다 (같은 세션·문항이면 항상 같은 문장). 없으면 원래 질문."""
+    if not question.scenarios:
+        return question.text
+    return question.scenarios[seed % len(question.scenarios)]
+
+
 QUESTIONS_BY_ID: dict[str, Question] = {q.id: q for q in QUESTIONS}
 
 

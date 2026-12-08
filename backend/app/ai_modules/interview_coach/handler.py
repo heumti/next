@@ -5,7 +5,9 @@
 - 세션은 만든 사람만 볼 수 있습니다. 남의 세션 id를 넣어도 '없는 세션'(404)으로 답해 존재 여부도 숨깁니다.
 """
 
+import json
 import logging
+import os
 import uuid
 from typing import Optional
 
@@ -18,12 +20,11 @@ from ._compat import ServiceContext, with_json_chat
 from .db import CoachAnswer, CoachSession, service_session, utcnow
 from .schema import (
     AnswerRequest,
-    Coaching,
+    Evaluation,
     FollowupJudgment,
     FollowupRequest,
     FollowupView,
     InterviewCoachRequest,
-    Judgments,
     ModelPoint,
     NextRequest,
     NextResult,
@@ -46,7 +47,37 @@ from .schema import (
 logger = logging.getLogger(__name__)
 
 
+RATE_LIMIT_MESSAGE = "AI 요청이 잠시 몰렸습니다. 10초쯤 뒤에 같은 버튼을 다시 눌러 주세요. 작성한 답변은 그대로 있습니다."
+
+
+def is_rate_limited(exc: BaseException) -> bool:
+    """AI 제공자가 호출 한도 때문에 거절했는지 판단합니다.
+
+    OpenAI 호환 제공자는 보통 429를 주지만, 2026-12-08 점검한 제공자는 403과 함께
+    violation_code(rate_limit_rpm, concurrent_limit)를 돌려줬습니다. 두 경우를 모두 한도 초과로 봅니다.
+    """
+    status = getattr(exc, "status_code", None)
+    if status == 429:
+        return True
+    if status == 403:
+        body = getattr(exc, "body", None)
+        text = json.dumps(body, ensure_ascii=False) if isinstance(body, (dict, list)) else str(body or "")
+        return "rate_limit" in text or "concurrent_limit" in text
+    return False
+
+
 async def run(req: InterviewCoachRequest, ctx: ServiceContext):
+    try:
+        return await _run(req, ctx)
+    except Exception as exc:
+        if is_rate_limited(exc):
+            # 502(오류 화면)로 보내면 화면이 바뀌며 입력한 답변이 사라집니다. 429는 화면이 안내 문구만 띄웁니다.
+            # 자동으로 다시 부르지 않습니다: 한도 중에 반복 호출하면 제공자가 차단 시간을 늘립니다.
+            raise HTTPException(status_code=429, detail=RATE_LIMIT_MESSAGE) from None
+        raise
+
+
+async def _run(req: InterviewCoachRequest, ctx: ServiceContext):
     ctx = with_json_chat(ctx)  # 두 환경(하네스·팀)에서 같은 chat_json 경로를 쓰게 감쌈
     body = req.root
     core_db_url = getattr(ctx.settings, "DATABASE_URL", None)
@@ -92,30 +123,48 @@ async def _ask(ctx: ServiceContext, s: CoachSession, idx: int) -> str:
     """문항에 처음 도착할 때 상황 변형 질문을 만들어 세션에 저장합니다 (설계서 §5-9).
 
     - 채점표는 그대로 두고 문장만 바꿉니다. 그래서 점수 기준은 원래 질문과 같습니다.
-    - AI 문장이 정답 단어를 흘리거나 형식이 어긋나면, 또는 AI 호출이 실패하면 원래 질문을 씁니다.
-      질문 문장 하나 때문에 연습 전체가 멈추면 안 되기 때문입니다.
+    - 기본은 직접 써 둔 시나리오(bank.SCENARIOS)입니다. AI 변형을 켜 두었을 때 AI 문장이 정답 단어를 흘리거나
+      호출이 실패하면 시나리오로 대신합니다. 질문 문장 하나 때문에 연습 전체가 멈추면 안 되기 때문입니다.
     """
     shown = _shown_text(s, idx)
     if shown:
         return shown
     q = bank.get(s.question_ids[idx])
     seed = int(s.id[:8], 16) + idx
-    text = q.text
+    text = bank.pick_scenario(q, seed)  # 기본: 직접 써 둔 시나리오 (AI 호출 없음)
+    if ai_variants_enabled():
+        text = await _ai_variant(ctx, q, seed) or text
+    texts = list(s.question_texts or [None] * len(s.question_ids))
+    texts[idx] = text
+    s.question_texts = texts  # JSON 컬럼은 새 리스트를 넣어야 변경이 저장됩니다
+    return text
+
+
+def ai_variants_enabled() -> bool:
+    """AI로 새 상황 질문을 만들지 여부. 기본은 꺼짐(직접 쓴 시나리오 사용).
+
+    2026-12-08 실제 모드 점검: AI 변형은 문항마다 호출이 1회 늘어 제공자 한도에 걸렸고,
+    가끔 개념에서 벗어난 상황(Promise 질문이 주문·결제 실패 처리로 바뀜)을 만들었습니다.
+    포털 설정 파일이 아니라 서버 환경 변수로 켭니다: INTERVIEW_COACH_AI_VARIANTS=true
+    """
+    return os.getenv("INTERVIEW_COACH_AI_VARIANTS", "").strip().lower() in ("1", "true", "yes")
+
+
+async def _ai_variant(ctx: ServiceContext, q: bank.Question, seed: int) -> Optional[str]:
+    """AI 상황 질문. 검사에 걸리거나 호출이 실패하면 None (호출한 쪽이 시나리오를 씀)."""
     try:
         made = await ctx.openai.chat_json(prompt.variant_messages(q), Variant, mock=lambda _m: mock.variant(q, seed))
         candidate = made.text.strip()
         problems = scoring.variant_problems(q, candidate)
         if problems:
-            logger.info("interview-coach 변형 질문 거부: %s %s", q.id, ",".join(problems))
-        else:
-            text = candidate
-    except Exception as exc:  # noqa: BLE001 - 변형 실패는 원래 질문으로 대신하고 진행합니다
+            # 거부가 잦으면 변형 프롬프트를 고쳐야 하므로 운영 로그에 남깁니다. AI가 만든 질문 문장이라 비밀 값이 없습니다.
+            logger.warning("interview-coach 변형 질문 거부: %s %s | %s", q.id, ",".join(problems), candidate[:120])
+            return None
+        return candidate
+    except Exception as exc:  # noqa: BLE001 - 변형 실패는 시나리오로 대신하고 진행합니다
         # 예외 내용(str(exc))에는 키 같은 비밀 값이 섞일 수 있어 종류만 남깁니다.
         logger.warning("interview-coach 변형 질문 생성 실패: %s (%s)", q.id, type(exc).__name__)
-    texts = list(s.question_texts or [None] * len(s.question_ids))
-    texts[idx] = text
-    s.question_texts = texts  # JSON 컬럼은 새 리스트를 넣어야 변경이 저장됩니다
-    return text
+        return None
 
 
 def _answers_of(db: Session, user_id: int, track: Optional[str] = None) -> list[tuple[CoachSession, CoachAnswer]]:
@@ -200,36 +249,37 @@ async def _answer(db: Session, ctx: ServiceContext, body: AnswerRequest) -> Scor
 
     q = bank.get(s.question_ids[body.index])
     asked = _shown_text(s, body.index)
-    judged = await ctx.openai.chat_json(
-        prompt.judge_messages(q, body.text, asked), Judgments, mock=lambda _m: mock.judge(q, body.text)
+    # 판정과 코칭을 한 번에 받습니다 (호출 1회). 점수·꼬리질문 대상은 아래에서 코드가 다시 정합니다.
+    ev = await ctx.openai.chat_json(
+        prompt.evaluate_messages(q, body.text, asked), Evaluation, mock=lambda _m: mock.evaluate(q, body.text)
     )
-    results = scoring.verify(q, judged.items, body.text)
+    results = scoring.verify(q, ev.items, body.text)
     value = scoring.score(results)
     level = scoring.grade(results, value)
-    extras = scoring.verify_notes(judged.extras, body.text)
-    misconceptions = scoring.verify_notes(judged.misconceptions, body.text)
+    extras = scoring.verify_notes(ev.extras, body.text)
+    misconceptions = scoring.verify_notes(ev.misconceptions, body.text)
 
-    # 꼬리질문: 코드가 후보를 좁히고(최대 2개), 그중 답변과 이어지는 하나를 AI가 고릅니다.
-    candidates = [q.point(pid) for pid in scoring.followup_candidates(results)]
-    coaching = await ctx.openai.chat_json(
-        prompt.coach_messages(q, results, candidates, body.text, asked),
-        Coaching,
-        mock=lambda _m: mock.coach(results, candidates),
-    )
-    target_id = scoring.choose_target([p.id for p in candidates], coaching.point_id.strip())
+    # 꼬리질문: 코드가 후보를 좁히고(최대 2개), AI가 고른 포인트가 그 안에 있으면 따릅니다.
+    candidates = scoring.followup_candidates(results)
+    ai_choice = ev.followup_point_id.strip()
+    target_id = scoring.choose_target(candidates, ai_choice)
     target = q.point(target_id) if target_id else None
     followup_question = ""
     if target:
         # AI가 고른 포인트를 코드가 후보 1순위로 바꿨다면 AI 질문은 다른 포인트용이라 쓰지 않습니다.
-        ai_question = coaching.followup_question.strip() if coaching.point_id.strip() == target.id else ""
-        # 질문이 비었거나 채점표 문구(정답)를 그대로 흘렸으면, 정답을 말하지 않는 기본 질문으로 대신합니다.
-        if not ai_question or target.label in ai_question:
-            ai_question = prompt.fallback_followup(target, results)
-        followup_question = ai_question
+        ai_question = ev.followup_question.strip() if ai_choice == target.id else ""
+        if ai_question:
+            # 정답을 바꿔 말해 담았는지 검사. 지원자 답변·질문에 이미 있던 단어는 괜찮습니다.
+            problems = scoring.followup_problems(q, target.id, ai_question, f"{body.text} {asked or ''} {q.text}")
+            if problems:
+                logger.warning("interview-coach 꼬리질문 대체: %s %s", q.id, ",".join(problems))
+                ai_question = ""
+        # 비었거나 정답을 흘렸으면, 정답을 말하지 않는 기본 질문(probe)으로 대신합니다.
+        followup_question = ai_question or prompt.fallback_followup(target, results)
 
     a = CoachAnswer(
         session_id=s.id, user_id=ctx.user.id, question_id=q.id, idx=body.index, answer_text=body.text,
-        judgments=results, score=value, grade=level, feedback=coaching.feedback.strip(),
+        judgments=results, score=value, grade=level, feedback=ev.feedback.strip(),
         extras=extras, misconceptions=misconceptions,
         followup_point_id=target_id, followup_question=followup_question or None,
         final_judgments=results, final_score=value, final_grade=level,

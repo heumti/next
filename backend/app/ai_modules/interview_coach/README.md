@@ -23,7 +23,7 @@
 | `_compat.py` | 실행 환경 차이를 모은 곳 (`ServiceContext`, `redact`, `JsonChat`, `ServiceSettings`) |
 | `handler.py` | 요청을 `action`별로 나눠 처리 |
 | `bank.py` | 질문 은행(트랙당 12개), 채점표, 꼬리질문용 면접관 질문, 모범 답안 요지, 상황 변형 문장 |
-| `scoring.py` | 근거 확인·점수·등급·꼬리질문 후보·출제 순서·약점 집계·변형 질문 검사 (AI를 쓰지 않음) |
+| `scoring.py` | 근거 확인·점수·등급·꼬리질문 후보·출제 순서·약점 집계·변형 질문과 꼬리질문의 정답 누출 검사 (AI를 쓰지 않음) |
 | `prompt.py` / `mock.py` | AI에게 보내는 지시문 / 테스트용 가짜 AI 답 |
 | `schema.py` / `db.py` | 요청·응답 형식 / 서비스 전용 DB |
 
@@ -39,6 +39,14 @@
 - **입구**: 팀 라우터는 `handler(payload, user_id)`로 부릅니다. `team_entry.run_team`이 입력 검사(422)를 하고 서비스 본체 `run(req, ctx)`를 부릅니다.
 - **오류**: 예기치 못한 예외는 키를 가린 로그만 남기고 내용 없는 502로 바꿉니다(팀 라우터는 예외 내용을 응답에 담기 때문).
 - **AI 제공자**: 팀 AI 래퍼를 쓰므로 사용자가 화면에서 고른 제공자·모델을 따릅니다. `OPENAI_MOCK_MODE=true`면 AI를 부르지 않고 키워드 규칙으로 결정적으로 동작합니다(테스트용).
+- **AI 호출 수**: 문항당 답변 1회(판정·꼬리질문·피드백을 한 번에) + 꼬리질문 답변 1회입니다. 상황 질문은 직접 써 둔 시나리오를 써서 호출하지 않습니다.
+- **호출 한도**: 제공자가 한도 초과(429, 또는 403 + `rate_limit`·`concurrent_limit`)를 돌려주면 429와 "잠시 뒤 다시" 안내를 돌려줍니다. 화면은 입력한 답변을 그대로 둡니다. 한도 중 반복 호출은 제공자 차단을 늘리므로 자동 재시도는 하지 않습니다.
+
+## 설정 (서버 환경 변수)
+| 키 | 뜻 | 기본값 |
+| :--- | :--- | :--- |
+| `INTERVIEW_COACH_AI_VARIANTS` | `true`면 AI가 상황 질문을 새로 만듦(문항당 호출 1회 추가, 정답 단어가 들어가면 시나리오로 대체) | 꺼짐 |
+| `INTERVIEW_COACH_DATABASE_URL` / `SERVICE_DB_DIR` | 전용 DB 위치 (위 "데이터 저장" 참고) | 포털 DB 옆 `service_dbs/` |
 
 ## 테스트
 - 백엔드: `cd backend; .\.venv\Scripts\python.exe -m pytest -q tests/apps/test_interview_coach.py`
