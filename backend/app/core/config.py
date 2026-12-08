@@ -28,10 +28,15 @@ class Settings(BaseSettings):
 
     # OpenAI configuration
     OPENAI_BASE_URL: str = ""
-    OPENAI_DEFAULT_MODEL: str = "gpt-4o-mini"
-    OPENAI_MODELS: str = "gpt-4o-mini,gpt-4o,gpt-4.1-mini,gpt-4.1"
-    OPENAI_IMAGE_MODEL: str = "GPT-Image-2.6 Flare"
+    OPENAI_DEFAULT_MODEL: str = "gpt-6-luna"
+    OPENAI_MODELS: str = "gpt-6-luna,gpt-6.1-terra"
+    OPENAI_IMAGE_MODEL: str = "gpt-image-2.5-flare"
     OPENAI_VISION_MODEL: str = ""
+    OPENAI_STORY_MODEL: str = ""
+    OPENAI_DOCENT_TEXT_MODEL: str = ""
+    OPENAI_STOCK_MODEL: str = ""
+    OPENAI_SCHEDULER_MODEL: str = ""
+    OPENAI_ASSISTANT_MODEL: str = ""
     OPENAI_MOCK_MODE: bool = False
 
     # NVIDIA NIM API configuration (optional API key read strictly from .env)
@@ -45,15 +50,17 @@ class Settings(BaseSettings):
         "qwen/qwen2.5-72b-instruct"
     )
     NVIDIA_IMAGE_MODEL: str = "Qwen-Image"
-    NVIDIA_VISION_MODEL: str = "google/paligemma"
+    NVIDIA_VISION_MODEL: str = "qwen3-v1-32b"
 
     # Custom user-configured OpenAI-compatible API (API key read strictly from .env)
     CUSTOM_AI_API_KEY: str = ""
     CUSTOM_AI_BASE_URL: str = "http://localhost:11434/v1"
     CUSTOM_AI_DEFAULT_MODEL: str = "llama3.2"
-    CUSTOM_AI_MODELS: str = "llama3.2,qwen2.5:14b,gemma2:9b"
+    CUSTOM_AI_MODELS: str = "solar-open-100b,llama3.2,qwen2.5:14b,gemma2:9b"
     CUSTOM_AI_IMAGE_MODEL: str = "Qwen-Image"
     CUSTOM_AI_VISION_MODEL: str = "qwen3-vl-32b"
+    CUSTOM_AI_STORY_MODEL: str = "solar-open-100b"
+    CUSTOM_AI_SCHEDULER_MODEL: str = "solar-open-100b"
 
     # Database
     DATABASE_URL: str = "sqlite:///./app.db"
@@ -128,7 +135,7 @@ class Settings(BaseSettings):
                 "api_key_configured": self.is_key_configured(self.OPENAI_API_KEY),
                 "default_base_url": self.OPENAI_BASE_URL.strip() or "https://api.openai.com/v1",
                 "default_model": self.OPENAI_DEFAULT_MODEL.strip(),
-                "image_model": self.OPENAI_IMAGE_MODEL.strip() or "GPT-Image-2.6 Flare",
+                "image_model": self.OPENAI_IMAGE_MODEL.strip() or "gpt-image-2.5-flare",
                 "vision_model": self.OPENAI_VISION_MODEL.strip() or self.OPENAI_DEFAULT_MODEL.strip(),
                 "models": self._parse_models(self.OPENAI_MODELS, self.OPENAI_DEFAULT_MODEL.strip()),
                 "allows_custom_base_url": False,
@@ -142,7 +149,7 @@ class Settings(BaseSettings):
                 "default_base_url": self.NVIDIA_BASE_URL.strip() or "https://integrate.api.nvidia.com/v1",
                 "default_model": self.NVIDIA_DEFAULT_MODEL.strip(),
                 "image_model": self.NVIDIA_IMAGE_MODEL.strip() or "Qwen-Image",
-                "vision_model": self.NVIDIA_VISION_MODEL.strip() or "google/paligemma",
+                "vision_model": self.NVIDIA_VISION_MODEL.strip() or "qwen3-v1-32b",
                 "models": self._parse_models(self.NVIDIA_MODELS, self.NVIDIA_DEFAULT_MODEL.strip()),
                 "allows_custom_base_url": False,
             },

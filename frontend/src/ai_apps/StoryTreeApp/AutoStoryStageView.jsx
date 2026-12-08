@@ -98,6 +98,7 @@ const STAGE_STYLES = {
 export default function AutoStoryStageView({
   project,
   autoExpansion,
+  activeAi = null,
   busy,
   busyLabel = '',
   onRunAutoExpand,
@@ -448,9 +449,25 @@ export default function AutoStoryStageView({
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
           <div className="text-[11px] text-slate-500">
-            그림 생성 흐름: <strong>AI 모델 영문 번역 → 이미지 생성</strong> (
-            <strong>OPENAI → GPT-Image-2.6 Flare</strong> ·{' '}
-            <strong>NVIDIA / 사용자 설정 → Qwen-Image</strong>)
+            {activeAi ? (
+              <>
+                현재 적용 모델 — 스토리 확장:{' '}
+                <strong>
+                  {(activeAi.provider || 'openai').toUpperCase()} · {activeAi.story_model}
+                </strong>{' '}
+                · 삽화 생성:{' '}
+                <strong>
+                  {(activeAi.image_provider || activeAi.provider || 'openai').toUpperCase()} ·{' '}
+                  {activeAi.image_model}
+                </strong>
+              </>
+            ) : (
+              <>
+                그림 생성 흐름: <strong>AI 모델 영문 번역 → 이미지 생성</strong> (
+                <strong>OPENAI → gpt-image-2.5-flare</strong> ·{' '}
+                <strong>NVIDIA / 사용자 설정 → Qwen-Image</strong>)
+              </>
+            )}
           </div>
           <button
             type="submit"
@@ -491,7 +508,7 @@ export default function AutoStoryStageView({
                   className="inline-flex items-center gap-1 rounded-full bg-indigo-500/20 border border-indigo-400/40 px-2.5 py-1 text-[11px] font-mono font-semibold text-indigo-100"
                 >
                   {(autoExpansion.image_provider || 'openai').toUpperCase()} ·{' '}
-                  {autoExpansion.image_model || 'GPT-Image-2.6 Flare'}
+                  {autoExpansion.image_model || 'gpt-image-2.5-flare'}
                 </span>
                 <span
                   data-testid="auto-story-dedup-badge"

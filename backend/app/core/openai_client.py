@@ -126,6 +126,8 @@ class ActiveAIConfig:
     model: str
     custom_base_url: Optional[str] = None
     temperature: float = 0.7
+    service_key: Optional[str] = None
+    slot_overrides: Optional[dict[str, dict[str, Optional[str]]]] = None
 
 
 _active_ai_config: ContextVar[Optional[ActiveAIConfig]] = ContextVar(
@@ -154,52 +156,139 @@ class OpenAIClientWrapper:
     use_active_ai_config().
     """
 
+    def _resolve_provider_connection(
+        self,
+        provider: str,
+        custom_base_url: Optional[str],
+    ) -> tuple[str, Optional[str], str, bool, Optional[AsyncOpenAI]]:
+        settings = get_settings()
+        prov = (provider or "openai").lower()
+        if prov == "nvidia":
+            base_url: Optional[str] = settings.NVIDIA_BASE_URL.strip() or "https://integrate.api.nvidia.com/v1"
+            api_key = settings.NVIDIA_API_KEY.strip()
+            key_configured = settings.is_key_configured(api_key)
+        elif prov == "custom":
+            base_url = (
+                (custom_base_url or "").strip()
+                or settings.CUSTOM_AI_BASE_URL.strip()
+                or "http://localhost:11434/v1"
+            )
+            api_key = settings.CUSTOM_AI_API_KEY.strip()
+            key_configured = settings.is_key_configured(api_key)
+        else:
+            prov = "openai"
+            base_url = settings.OPENAI_BASE_URL.strip() or None
+            api_key = settings.OPENAI_API_KEY.strip()
+            key_configured = settings.is_key_configured(api_key)
+
+        async_client: Optional[AsyncOpenAI] = None
+        if not self._mock_mode:
+            if prov == "nvidia" and not key_configured:
+                async_client = None
+            else:
+                effective_key = api_key if key_configured else "not-required"
+                client_kwargs: dict[str, Any] = {"api_key": effective_key}
+                if base_url:
+                    client_kwargs["base_url"] = base_url
+                async_client = AsyncOpenAI(**client_kwargs)
+
+        return prov, base_url, api_key, key_configured, async_client
+
     def __init__(self, active_config: Optional[ActiveAIConfig] = None) -> None:
         settings = get_settings()
         cfg = active_config or _active_ai_config.get()
 
         self._mock_mode = settings.OPENAI_MOCK_MODE
-        self._provider = (cfg.provider if cfg else "openai").lower()
         self._default_temperature = cfg.temperature if cfg else 0.7
+        self._service_key = cfg.service_key if cfg else None
+        slot_overrides = (cfg.slot_overrides if cfg and cfg.slot_overrides else {}) or {}
 
-        if self._provider == "nvidia":
-            self._default_model = (cfg.model if cfg and cfg.model else settings.NVIDIA_DEFAULT_MODEL)
-            self._image_model = settings.NVIDIA_IMAGE_MODEL.strip() or "Qwen-Image"
-            self._vision_model = settings.NVIDIA_VISION_MODEL.strip() or "google/paligemma"
-            self._base_url: Optional[str] = settings.NVIDIA_BASE_URL.strip() or "https://integrate.api.nvidia.com/v1"
-            self._api_key = settings.NVIDIA_API_KEY.strip()
-            self._key_configured = settings.is_key_configured(self._api_key)
-        elif self._provider == "custom":
-            self._default_model = (cfg.model if cfg and cfg.model else settings.CUSTOM_AI_DEFAULT_MODEL)
-            self._image_model = settings.CUSTOM_AI_IMAGE_MODEL.strip() or "Qwen-Image"
-            self._vision_model = settings.CUSTOM_AI_VISION_MODEL.strip() or "qwen3-vl-32b"
-            self._base_url = (
-                (cfg.custom_base_url or "").strip()
-                or settings.CUSTOM_AI_BASE_URL.strip()
-                or "http://localhost:11434/v1"
-            )
-            self._api_key = settings.CUSTOM_AI_API_KEY.strip()
-            self._key_configured = settings.is_key_configured(self._api_key)
+        global_provider = (cfg.provider if cfg else "openai").lower()
+        global_model = (cfg.model if cfg else "").strip()
+        global_custom_url = cfg.custom_base_url if cfg else None
+
+        # 1) Text slot (chat_completion)
+        text_ov = slot_overrides.get("text") or {}
+        text_prov_raw = (text_ov.get("provider") or global_provider).lower()
+        text_custom_url = text_ov.get("custom_base_url") or global_custom_url
+        (
+            self._provider,
+            self._base_url,
+            self._api_key,
+            self._key_configured,
+            self._client,
+        ) = self._resolve_provider_connection(text_prov_raw, text_custom_url)
+
+        explicit_text_model = (text_ov.get("model") or "").strip()
+        if explicit_text_model:
+            self._default_model = explicit_text_model
         else:
-            self._provider = "openai"
-            self._default_model = (cfg.model if cfg and cfg.model else settings.OPENAI_DEFAULT_MODEL)
-            self._image_model = settings.OPENAI_IMAGE_MODEL.strip() or "GPT-Image-2.6 Flare"
-            self._vision_model = settings.OPENAI_VISION_MODEL.strip() or settings.OPENAI_DEFAULT_MODEL.strip() or self._default_model
-            self._base_url = settings.OPENAI_BASE_URL.strip() or None
-            self._api_key = settings.OPENAI_API_KEY.strip()
-            self._key_configured = settings.is_key_configured(self._api_key)
+            from app.core.service_model_specs import resolve_default_slot_model
 
-        self._client: Optional[AsyncOpenAI] = None
-        if not self._mock_mode:
-            if self._provider == "nvidia" and not self._key_configured:
-                # Raise cleanly on call if NVIDIA key isn't configured in .env
-                self._client = None
-            else:
-                effective_key = self._api_key if self._key_configured else "not-required"
-                client_kwargs: dict[str, Any] = {"api_key": effective_key}
-                if self._base_url:
-                    client_kwargs["base_url"] = self._base_url
-                self._client = AsyncOpenAI(**client_kwargs)
+            same_prov_as_global = self._provider == global_provider
+            base_candidate = global_model if same_prov_as_global else None
+            self._default_model = resolve_default_slot_model(
+                service_key=self._service_key,
+                slot_key="text",
+                provider=self._provider,
+                global_model=base_candidate,
+            )
+
+        # 2) Image slot (generate_image)
+        img_ov = slot_overrides.get("image") or {}
+        img_prov_raw = (img_ov.get("provider") or global_provider).lower()
+        img_custom_url = img_ov.get("custom_base_url") or global_custom_url
+        if img_prov_raw == self._provider and img_custom_url == text_custom_url:
+            self._image_provider = self._provider
+            self._image_client = self._client
+        else:
+            (
+                self._image_provider,
+                _,
+                _,
+                _,
+                self._image_client,
+            ) = self._resolve_provider_connection(img_prov_raw, img_custom_url)
+
+        explicit_img_model = (img_ov.get("model") or "").strip()
+        if explicit_img_model:
+            self._image_model = explicit_img_model
+        elif self._image_provider == "nvidia":
+            self._image_model = settings.NVIDIA_IMAGE_MODEL.strip() or "Qwen-Image"
+        elif self._image_provider == "custom":
+            self._image_model = settings.CUSTOM_AI_IMAGE_MODEL.strip() or "Qwen-Image"
+        else:
+            self._image_model = settings.OPENAI_IMAGE_MODEL.strip() or "gpt-image-2.5-flare"
+
+        # 3) Vision slot (vision_completion)
+        vis_ov = slot_overrides.get("vision") or {}
+        vis_prov_raw = (vis_ov.get("provider") or global_provider).lower()
+        vis_custom_url = vis_ov.get("custom_base_url") or global_custom_url
+        if vis_prov_raw == self._provider and vis_custom_url == text_custom_url:
+            self._vision_provider = self._provider
+            self._vision_client = self._client
+        else:
+            (
+                self._vision_provider,
+                _,
+                _,
+                _,
+                self._vision_client,
+            ) = self._resolve_provider_connection(vis_prov_raw, vis_custom_url)
+
+        explicit_vis_model = (vis_ov.get("model") or "").strip()
+        if explicit_vis_model:
+            self._vision_model = explicit_vis_model
+        else:
+            from app.core.service_model_specs import resolve_default_slot_model
+
+            same_vis_prov = self._vision_provider == global_provider
+            self._vision_model = resolve_default_slot_model(
+                service_key=self._service_key,
+                slot_key="vision",
+                provider=self._vision_provider,
+                global_model=global_model if same_vis_prov else None,
+            )
 
     @property
     def provider(self) -> str:
@@ -210,8 +299,16 @@ class OpenAIClientWrapper:
         return self._default_model
 
     @property
+    def image_provider(self) -> str:
+        return self._image_provider
+
+    @property
     def image_model(self) -> str:
         return self._image_model
+
+    @property
+    def vision_provider(self) -> str:
+        return self._vision_provider
 
     @property
     def vision_model(self) -> str:
@@ -230,7 +327,7 @@ class OpenAIClientWrapper:
         """Analyze and describe an image using the provider's configured Vision model.
 
         - openai -> OpenAI default model (e.g. gpt-4o-mini)
-        - nvidia -> google/paligemma
+        - nvidia -> qwen3-v1-32b
         - custom -> qwen3-vl-32b
         """
         target_model = (model or self._vision_model).strip()
@@ -238,15 +335,15 @@ class OpenAIClientWrapper:
 
         if self._mock_mode:
             return {
-                "text": f"[MockVision:{self._provider}:{target_model}] {prompt}",
-                "provider": self._provider,
+                "text": f"[MockVision:{self._vision_provider}:{target_model}] {prompt}",
+                "provider": self._vision_provider,
                 "vision_model": target_model,
                 "is_mock": True,
             }
 
-        if self._client is None:
+        if self._vision_client is None:
             raise RuntimeError(
-                f"선택한 공급자({self._provider.upper()})의 API Key가 backend/.env에 설정되어 있지 않습니다."
+                f"선택한 공급자({self._vision_provider.upper()})의 API Key가 backend/.env에 설정되어 있지 않습니다."
             )
 
         is_paligemma = "paligemma" in target_model.lower()
@@ -279,7 +376,7 @@ class OpenAIClientWrapper:
             )
 
         try:
-            response = await self._client.chat.completions.create(
+            response = await self._vision_client.chat.completions.create(
                 model=target_model,
                 messages=messages,
                 temperature=target_temp,
@@ -293,7 +390,7 @@ class OpenAIClientWrapper:
             fallback_prompt = (
                 f"{prompt} <img src=\"{image_data_url}\" />"
             )
-            response = await self._client.chat.completions.create(
+            response = await self._vision_client.chat.completions.create(
                 model=target_model,
                 messages=[{"role": "user", "content": fallback_prompt}],
                 temperature=min(target_temp, 0.4),
@@ -303,7 +400,7 @@ class OpenAIClientWrapper:
 
         return {
             "text": text,
-            "provider": self._provider,
+            "provider": self._vision_provider,
             "vision_model": target_model,
             "is_mock": False,
         }
@@ -317,47 +414,48 @@ class OpenAIClientWrapper:
     ) -> dict[str, Any]:
         """Generate an illustration using the provider's configured image model.
 
-        - openai -> GPT-Image-2.6 Flare (never gpt-4o-mini)
+        - openai -> gpt-image-2.5-flare (never text LLM)
         - nvidia -> Qwen-Image
         - custom -> Qwen-Image
         """
         target_model = (model or self._image_model).strip()
+        img_prov = self._image_provider
 
         if self._mock_mode:
             return {
                 "image_url": _build_storyboard_svg_data_uri(
                     prompt=prompt,
-                    provider=self._provider,
+                    provider=img_prov,
                     image_model=target_model,
                     metadata=metadata,
                 ),
                 "image_model": target_model,
-                "provider": self._provider,
+                "provider": img_prov,
                 "image_prompt": prompt,
                 "is_fallback": False,
                 "fallback_notice": None,
             }
 
-        if self._client is None:
+        if self._image_client is None:
             return {
                 "image_url": _build_storyboard_svg_data_uri(
                     prompt=prompt,
-                    provider=self._provider,
+                    provider=img_prov,
                     image_model=target_model,
                     metadata=metadata,
                 ),
                 "image_model": target_model,
-                "provider": self._provider,
+                "provider": img_prov,
                 "image_prompt": prompt,
                 "is_fallback": True,
                 "fallback_notice": (
-                    f"선택한 공급자({self._provider.upper()})의 API Key가 설정되지 않아 "
+                    f"선택한 공급자({img_prov.upper()})의 API Key가 설정되지 않아 "
                     f"{target_model} 대신 스토리보드 삽화로 표시했습니다."
                 ),
             }
 
         try:
-            response = await self._client.images.generate(
+            response = await self._image_client.images.generate(
                 model=target_model,
                 prompt=prompt,
                 size=size,
@@ -377,7 +475,7 @@ class OpenAIClientWrapper:
             return {
                 "image_url": image_url,
                 "image_model": target_model,
-                "provider": self._provider,
+                "provider": img_prov,
                 "image_prompt": prompt,
                 "is_fallback": False,
                 "fallback_notice": None,
@@ -386,12 +484,12 @@ class OpenAIClientWrapper:
             return {
                 "image_url": _build_storyboard_svg_data_uri(
                     prompt=prompt,
-                    provider=self._provider,
+                    provider=img_prov,
                     image_model=target_model,
                     metadata=metadata,
                 ),
                 "image_model": target_model,
-                "provider": self._provider,
+                "provider": img_prov,
                 "image_prompt": prompt,
                 "is_fallback": True,
                 "fallback_notice": (

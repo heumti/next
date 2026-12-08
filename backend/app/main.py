@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
 
 from app.core.config import get_settings
 from app.db.database import Base, SessionLocal, engine
@@ -12,6 +13,18 @@ from app.routers import admin, ai_apps, ai_settings, assistant, auth, news, serv
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     Base.metadata.create_all(bind=engine)
+    if str(engine.url).startswith("sqlite"):
+        with engine.begin() as conn:
+            cols = {
+                row[1]
+                for row in conn.execute(text("PRAGMA table_info(user_ai_settings)")).fetchall()
+            }
+            if "service_models_json" not in cols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE user_ai_settings ADD COLUMN service_models_json TEXT NOT NULL DEFAULT '{}'"
+                    )
+                )
     db = SessionLocal()
     try:
         seed_initial_data(db)

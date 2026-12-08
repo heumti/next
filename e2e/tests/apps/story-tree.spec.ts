@@ -72,7 +72,7 @@ test.describe('Standalone AI Storybook Studio Spec (app-01)', () => {
     await expect(page.getByTestId('ai-generation-progress')).toHaveCount(0);
     await expect(page.getByTestId('auto-story-image')).toBeVisible();
     await expect(page.getByTestId('auto-story-image-model')).toContainText(
-      'OPENAI · GPT-Image-2.6 Flare'
+      'OPENAI · gpt-image-2.5-flare'
     );
     await expect(page.getByTestId('auto-story-dedup-badge')).toContainText(/[1-9]\d*건 제거됨/);
 
@@ -119,16 +119,13 @@ test.describe('Standalone AI Storybook Studio Spec (app-01)', () => {
     ]);
     expect(txtDl.suggestedFilename()).toMatch(/\.txt$/);
 
-    // Switch AI provider to NVIDIA API on Main Page -> regenerating image switches to Qwen-Image
-    await page.getByTestId('back-to-dashboard-btn').click();
-    await expect(page).toHaveURL(/\/$/);
+    // Switch AI provider to NVIDIA API via top Header Model 설정 -> regenerating image switches to Qwen-Image
     await page.getByTestId('ai-model-settings-toggle').click();
     await page.getByTestId('ai-provider-nvidia').click();
     await page.getByTestId('ai-settings-save-btn').click();
     await expect(page.getByTestId('ai-settings-saved-msg')).toBeVisible();
+    await page.getByTestId('ai-settings-close-btn').click();
 
-    await page.getByTestId('service-icon-app-01').click();
-    await expect(page).toHaveURL(/\/apps\/app-01/);
     await expect(page.getByTestId('auto-story-stage-view')).toBeVisible();
     await page.getByTestId('auto-regenerate-image-btn').click();
     await expect(page.getByTestId('auto-story-image-model')).toContainText(

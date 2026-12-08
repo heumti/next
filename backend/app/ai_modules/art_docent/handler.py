@@ -27,8 +27,10 @@ async def run_art_docent(payload: dict[str, Any], user_id: int) -> dict[str, Any
             "styles": [
                 {"id": k, "label": v["label"]} for k, v in STYLE_PROMPTS.items()
             ],
-            "provider": client.provider,
+            "provider": client.vision_provider,
             "vision_model": client.vision_model,
+            "text_provider": client.provider,
+            "text_model": client.default_model,
         }
 
     if action == "explain_image":

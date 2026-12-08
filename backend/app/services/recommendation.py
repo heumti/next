@@ -4,6 +4,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.db.seed import format_service_display_name
 from app.models.service import AIService
 from app.models.usage import UserServiceStat
 from app.schemas.service import (
@@ -92,7 +93,7 @@ def get_dashboard_data(db: Session, user_id: int) -> DashboardResponse:
             GlobalRecommendationItem(
                 id=svc.id,
                 slug=svc.slug,
-                name=svc.name,
+                name=format_service_display_name(svc.slug, svc.name),
                 description=svc.description,
                 icon_key=svc.icon_key,
                 badge_color=svc.badge_color,
@@ -113,7 +114,7 @@ def get_dashboard_data(db: Session, user_id: int) -> DashboardResponse:
                 GlobalRecommendationItem(
                     id=svc.id,
                     slug=svc.slug,
-                    name=svc.name,
+                    name=format_service_display_name(svc.slug, svc.name),
                     description=svc.description,
                     icon_key=svc.icon_key,
                     badge_color=svc.badge_color,
@@ -161,7 +162,7 @@ def get_dashboard_data(db: Session, user_id: int) -> DashboardResponse:
             PersonalRecommendationItem(
                 id=svc.id,
                 slug=svc.slug,
-                name=svc.name,
+                name=format_service_display_name(svc.slug, svc.name),
                 description=svc.description,
                 icon_key=svc.icon_key,
                 badge_color=svc.badge_color,
@@ -183,7 +184,7 @@ def get_dashboard_data(db: Session, user_id: int) -> DashboardResponse:
                 PersonalRecommendationItem(
                     id=svc.id,
                     slug=svc.slug,
-                    name=svc.name,
+                    name=format_service_display_name(svc.slug, svc.name),
                     description=svc.description,
                     icon_key=svc.icon_key,
                     badge_color=svc.badge_color,
@@ -196,7 +197,12 @@ def get_dashboard_data(db: Session, user_id: int) -> DashboardResponse:
             )
             used_personal_ids.add(svc.id)
 
-    all_services = [AIServiceItem.model_validate(svc) for svc in active_services]
+    all_services = [
+        AIServiceItem.model_validate(svc).model_copy(
+            update={"name": format_service_display_name(svc.slug, svc.name)}
+        )
+        for svc in active_services
+    ]
 
     return DashboardResponse(
         personal_top3=personal_top3,

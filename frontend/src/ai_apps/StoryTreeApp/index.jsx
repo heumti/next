@@ -6,6 +6,7 @@ import {
   FilePlus2,
   GitBranch,
   Layers,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { ServiceBadgeIcon } from '../../components/ServiceIconCard';
@@ -41,6 +42,7 @@ export default function StoryTreeApp({ service }) {
   const [loadingInit, setLoadingInit] = useState(true);
   const [busy, setBusy] = useState(false);
   const [busyLabel, setBusyLabel] = useState('');
+  const [activeAi, setActiveAi] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [fatalError, setFatalError] = useState(null);
 
@@ -48,10 +50,16 @@ export default function StoryTreeApp({ service }) {
     const res = await callStoryTree(slug, 'list_projects');
     const list = res.projects || [];
     setProjects(list);
+    if (res.active_ai) {
+      setActiveAi(res.active_ai);
+    }
     return list;
   }, [slug]);
 
   const applyFullProjectState = useCallback((res, preserveSelectionId = null) => {
+    if (res.active_ai) {
+      setActiveAi(res.active_ai);
+    }
     setActiveProject(res.project);
     setBaseSentences(res.base_sentences || []);
     setRoundItems(res.round_items || []);
@@ -130,6 +138,14 @@ export default function StoryTreeApp({ service }) {
       active = false;
     };
   }, [slug, refreshProjects, loadProject]);
+
+  useEffect(() => {
+    const onSettingsUpdated = () => {
+      refreshProjects().catch(() => {});
+    };
+    window.addEventListener('ai-settings-updated', onSettingsUpdated);
+    return () => window.removeEventListener('ai-settings-updated', onSettingsUpdated);
+  }, [refreshProjects]);
 
   const selectedNode = useMemo(
     () => nodes.find((n) => n.node_id === selectedNodeId) || null,
@@ -613,6 +629,21 @@ export default function StoryTreeApp({ service }) {
               >
                 AI 스토리북 스튜디오
               </h1>
+              {activeAi && (
+                <div
+                  data-testid="storybook-active-ai-badge"
+                  className="mt-1 inline-flex flex-wrap items-center gap-1.5 rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-[11px] font-mono text-slate-700"
+                >
+                  <Sparkles className="w-3 h-3 text-violet-600" aria-hidden="true" />
+                  <span>
+                    스토리: {(activeAi.provider || 'openai').toUpperCase()} ·{' '}
+                    <strong>{activeAi.story_model}</strong>
+                    {' / '}
+                    삽화: {(activeAi.image_provider || activeAi.provider || 'openai').toUpperCase()} ·{' '}
+                    <strong>{activeAi.image_model}</strong>
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -771,6 +802,7 @@ export default function StoryTreeApp({ service }) {
             <AutoStoryStageView
               project={activeProject}
               autoExpansion={autoExpansion}
+              activeAi={activeAi}
               busy={busy}
               busyLabel={busyLabel}
               onRunAutoExpand={handleRunAutoExpand}

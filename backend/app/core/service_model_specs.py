@@ -1,0 +1,277 @@
+import json
+from typing import Any, Optional
+
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.openai_client import ActiveAIConfig
+from app.models.ai_setting import UserAISetting
+
+VALID_PROVIDERS = ("openai", "nvidia", "custom")
+
+# Declarative catalog of services and their 1 or 2+ configurable AI model slots
+SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
+    {
+        "service_key": "app-01",
+        "service_name": "AI 스토리북 스튜디오",
+        "description": "스토리 확장(텍스트)과 삽화 생성(이미지) 2개의 모델을 각각 설정할 수 있습니다.",
+        "slots": [
+            {
+                "slot_key": "text",
+                "label": "스토리 확장 · 영문 번역 모델",
+                "kind": "text",
+                "description": "3단계 자동 확장, 문장 편집 및 삽화용 영문 프롬프트 번역에 사용됩니다.",
+            },
+            {
+                "slot_key": "image",
+                "label": "삽화 이미지 생성 모델",
+                "kind": "image",
+                "description": "스토리 장면에 맞는 삽화 이미지를 생성하는 데 사용됩니다.",
+            },
+        ],
+    },
+    {
+        "service_key": "app-02",
+        "service_name": "AI 그림·명화 해설 도슨트",
+        "description": "그림 비전 분석과 한국어 해설 보강 2개의 모델을 각각 설정할 수 있습니다.",
+        "slots": [
+            {
+                "slot_key": "vision",
+                "label": "그림 비전(Vision) 분석 모델",
+                "kind": "vision",
+                "description": "명화 10선 및 업로드 이미지를 직접 관찰하고 설명하는 멀티모달 모델입니다.",
+            },
+            {
+                "slot_key": "text",
+                "label": "한국어 해설 보강 모델",
+                "kind": "text",
+                "description": "비전 관찰 결과를 한국어 도슨트 해설로 보강할 때 사용됩니다.",
+            },
+        ],
+    },
+    {
+        "service_key": "app-03",
+        "service_name": "주식 정보 30초 체크",
+        "description": "주장 분리 및 검증 결과 해설에 사용할 모델을 설정합니다.",
+        "slots": [
+            {
+                "slot_key": "text",
+                "label": "주장 분리 · 해설 모델",
+                "kind": "text",
+                "description": "주식 정보 글에서 주장을 분리하고 대조 결과를 설명합니다.",
+            },
+        ],
+    },
+    {
+        "service_key": "app-04",
+        "service_name": "AI 스마트 일정 스케줄러",
+        "description": "일정 메모 분석 및 스케줄러 자동 등록에 사용할 모델을 설정합니다.",
+        "slots": [
+            {
+                "slot_key": "text",
+                "label": "일정 메모 분석 모델",
+                "kind": "text",
+                "description": "메모에서 목표 시각·진행 상태·할일을 분석하는 데 사용됩니다.",
+            },
+        ],
+    },
+    {
+        "service_key": "assistant",
+        "service_name": "AI 비서 챗봇",
+        "description": "로그인 브리핑 인사와 비서 대화에 사용할 모델을 설정합니다.",
+        "slots": [
+            {
+                "slot_key": "text",
+                "label": "비서 대화 · 브리핑 모델",
+                "kind": "text",
+                "description": "날씨·뉴스 브리핑 인사와 대화 응답을 생성합니다.",
+            },
+        ],
+    },
+]
+
+_VALID_SLOTS_BY_SERVICE: dict[str, set[str]] = {
+    spec["service_key"]: {slot["slot_key"] for slot in spec["slots"]}
+    for spec in SERVICE_MODEL_SPECS
+}
+
+
+def parse_service_models_json(raw: Optional[str]) -> dict[str, dict[str, dict[str, Optional[str]]]]:
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except Exception:
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    return sanitize_service_models(parsed)
+
+
+def sanitize_service_models(
+    raw_map: Optional[dict[str, Any]],
+) -> dict[str, dict[str, dict[str, Optional[str]]]]:
+    """Normalize and keep only valid, non-empty per-service slot overrides."""
+    if not isinstance(raw_map, dict):
+        return {}
+
+    cleaned: dict[str, dict[str, dict[str, Optional[str]]]] = {}
+    for svc_key, slots_val in raw_map.items():
+        if svc_key not in _VALID_SLOTS_BY_SERVICE or not isinstance(slots_val, dict):
+            continue
+        allowed_slots = _VALID_SLOTS_BY_SERVICE[svc_key]
+        svc_clean: dict[str, dict[str, Optional[str]]] = {}
+        for slot_key, override in slots_val.items():
+            if slot_key not in allowed_slots:
+                continue
+            if hasattr(override, "model_dump"):
+                override = override.model_dump()
+            if not isinstance(override, dict):
+                continue
+
+            prov_raw = (override.get("provider") or "").strip().lower()
+            prov = prov_raw if prov_raw in VALID_PROVIDERS else None
+            model_raw = (override.get("model") or "").strip() or None
+            url_raw = (override.get("custom_base_url") or "").strip() or None
+            if url_raw and not (url_raw.startswith("http://") or url_raw.startswith("https://")):
+                url_raw = None
+
+            if prov or model_raw or url_raw:
+                svc_clean[slot_key] = {
+                    "provider": prov,
+                    "model": model_raw[:160] if model_raw else None,
+                    "custom_base_url": url_raw[:300] if url_raw else None,
+                }
+        if svc_clean:
+            cleaned[svc_key] = svc_clean
+    return cleaned
+
+
+def _pick_first_available(candidates: list[str], available: list[str], fallback: str) -> str:
+    avail_set = set(available)
+    for cand in candidates:
+        if cand in avail_set:
+            return cand
+    return fallback
+
+
+def resolve_openai_service_default(service_key: Optional[str], slot_key: str) -> str:
+    """Pick the configured OpenAI default model for each service & slot."""
+    settings = get_settings()
+    default_model = settings.OPENAI_DEFAULT_MODEL.strip() or "gpt-6-luna"
+    available = settings._parse_models(settings.OPENAI_MODELS, default_model)
+
+    if slot_key == "image":
+        return settings.OPENAI_IMAGE_MODEL.strip() or "gpt-image-2.5-flare"
+
+    if slot_key == "vision":
+        if settings.OPENAI_VISION_MODEL.strip():
+            return settings.OPENAI_VISION_MODEL.strip()
+        return _pick_first_available(
+            [default_model, "gpt-6-luna", "gpt-6.1-terra"],
+            available,
+            default_model,
+        )
+
+    # Text slots default to OPENAI_DEFAULT_MODEL (gpt-6-luna) unless a per-service env override is set
+    per_service_env = {
+        "app-01": settings.OPENAI_STORY_MODEL,
+        "app-02": settings.OPENAI_DOCENT_TEXT_MODEL,
+        "app-03": settings.OPENAI_STOCK_MODEL,
+        "app-04": settings.OPENAI_SCHEDULER_MODEL,
+        "assistant": settings.OPENAI_ASSISTANT_MODEL,
+    }
+    override_env = (per_service_env.get(service_key or "", "") or "").strip()
+    if override_env:
+        return override_env
+
+    return _pick_first_available(
+        [default_model, "gpt-6-luna", "gpt-6.1-terra"],
+        available,
+        default_model,
+    )
+
+
+def resolve_default_slot_model(
+    service_key: Optional[str],
+    slot_key: str,
+    provider: str,
+    global_model: Optional[str] = None,
+) -> str:
+    """Compute default model for a (service_key, slot_key, provider) when no explicit slot model is set."""
+    settings = get_settings()
+    prov = (provider or "openai").lower()
+
+    if slot_key == "image":
+        if prov == "nvidia":
+            return settings.NVIDIA_IMAGE_MODEL.strip() or "Qwen-Image"
+        if prov == "custom":
+            return settings.CUSTOM_AI_IMAGE_MODEL.strip() or "Qwen-Image"
+        return resolve_openai_service_default(service_key, "image")
+
+    if slot_key == "vision":
+        if prov == "nvidia":
+            return settings.NVIDIA_VISION_MODEL.strip() or "qwen3-v1-32b"
+        if prov == "custom":
+            return settings.CUSTOM_AI_VISION_MODEL.strip() or "qwen3-vl-32b"
+        if settings.OPENAI_VISION_MODEL.strip():
+            return settings.OPENAI_VISION_MODEL.strip()
+        return (global_model or "").strip() or resolve_openai_service_default(service_key, "vision")
+
+    # Text slot
+    if prov == "custom":
+        generic_default = settings.CUSTOM_AI_DEFAULT_MODEL.strip()
+        if service_key == "app-01":
+            svc_default = settings.CUSTOM_AI_STORY_MODEL.strip() or "solar-open-100b"
+            if not global_model or global_model == generic_default:
+                return svc_default
+        elif service_key == "app-04":
+            svc_default = settings.CUSTOM_AI_SCHEDULER_MODEL.strip() or "solar-open-100b"
+            if not global_model or global_model == generic_default:
+                return svc_default
+        return (global_model or "").strip() or generic_default
+
+    if prov == "nvidia":
+        return (global_model or "").strip() or settings.NVIDIA_DEFAULT_MODEL.strip()
+
+    # OpenAI: use per-service optimal default when global model is unset or at generic OPENAI_DEFAULT_MODEL
+    generic_openai_default = settings.OPENAI_DEFAULT_MODEL.strip()
+    if not global_model or global_model.strip() == generic_openai_default:
+        return resolve_openai_service_default(service_key, "text")
+    return global_model.strip()
+
+
+def build_active_ai_config(
+    db: Session,
+    user_id: int,
+    service_key: Optional[str] = None,
+) -> ActiveAIConfig:
+    """Build ActiveAIConfig for a user + service_key including all per-service slot overrides."""
+    settings = get_settings()
+    record = (
+        db.query(UserAISetting)
+        .filter(UserAISetting.user_id == user_id)
+        .first()
+    )
+
+    if record is None:
+        return ActiveAIConfig(
+            provider="openai",
+            model=settings.OPENAI_DEFAULT_MODEL.strip(),
+            custom_base_url=None,
+            temperature=0.7,
+            service_key=service_key,
+            slot_overrides={},
+        )
+
+    all_service_models = parse_service_models_json(getattr(record, "service_models_json", "{}"))
+    slot_overrides = all_service_models.get(service_key, {}) if service_key else {}
+
+    return ActiveAIConfig(
+        provider=record.provider,
+        model=record.model,
+        custom_base_url=record.custom_base_url,
+        temperature=record.temperature,
+        service_key=service_key,
+        slot_overrides=slot_overrides,
+    )

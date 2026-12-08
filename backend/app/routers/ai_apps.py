@@ -3,10 +3,10 @@ from fastapi import APIRouter, Body, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.ai_modules.registry import SERVICE_HANDLERS
-from app.core.openai_client import ActiveAIConfig, use_active_ai_config
+from app.core.openai_client import use_active_ai_config
 from app.core.security import get_current_user
+from app.core.service_model_specs import build_active_ai_config
 from app.db.database import get_db
-from app.models.ai_setting import UserAISetting
 from app.models.service import AIService
 from app.models.user import User
 
@@ -39,21 +39,7 @@ async def run_ai_app(
             "message": "이 AI 서비스는 연결 슬롯만 준비된 상태입니다. 추후 독립 모듈이 연결됩니다.",
         }
 
-    user_ai_setting = (
-        db.query(UserAISetting)
-        .filter(UserAISetting.user_id == current_user.id)
-        .first()
-    )
-    active_cfg = (
-        ActiveAIConfig(
-            provider=user_ai_setting.provider,
-            model=user_ai_setting.model,
-            custom_base_url=user_ai_setting.custom_base_url,
-            temperature=user_ai_setting.temperature,
-        )
-        if user_ai_setting is not None
-        else None
-    )
+    active_cfg = build_active_ai_config(db, current_user.id, service_key=slug)
 
     try:
         with use_active_ai_config(active_cfg):

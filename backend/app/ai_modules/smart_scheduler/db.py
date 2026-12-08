@@ -1,0 +1,102 @@
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Optional
+
+from sqlalchemy import DateTime, Integer, String, Text, create_engine, event
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
+
+BACKEND_DIR = Path(__file__).resolve().parents[3]
+
+
+class SmartSchedulerBase(DeclarativeBase):
+    """Dedicated DeclarativeBase completely isolated from core app.db.database.Base."""
+
+
+class ScheduleMemo(SmartSchedulerBase):
+    __tablename__ = "schedule_memos"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    # Physical DB isolation: logical user_id index only (NO ForeignKey to core users table)
+    user_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    memo_text: Mapped[str] = mapped_column(Text, nullable=False)
+    # Target date & time in KST (YYYY-MM-DD, HH:MM)
+    target_date: Mapped[str] = mapped_column(String(10), index=True, nullable=False)
+    target_time: Mapped[str] = mapped_column(String(5), nullable=False)
+    # Status: 시작전 | 진행중 | 시작예정 | 완료
+    status: Mapped[str] = mapped_column(String(16), default="시작전", nullable=False)
+    todo_title: Mapped[str] = mapped_column(String(200), nullable=False)
+    todo_summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    analysis_detail: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    provider: Mapped[str] = mapped_column(String(32), default="openai", nullable=False)
+    model: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+
+_cached_url: Optional[str] = None
+_cached_engine = None
+_cached_session_factory = None
+
+
+def resolve_smart_scheduler_db_url() -> str:
+    explicit_url = os.getenv("SMART_SCHEDULER_DATABASE_URL", "").strip()
+    if explicit_url:
+        if explicit_url.startswith("sqlite:///"):
+            file_part = explicit_url.replace("sqlite:///", "", 1)
+            if file_part and file_part != ":memory:":
+                Path(file_part).parent.mkdir(parents=True, exist_ok=True)
+        return explicit_url
+
+    db_dir = Path(os.getenv("SERVICE_DB_DIR", str(BACKEND_DIR / "service_dbs")))
+    db_dir.mkdir(parents=True, exist_ok=True)
+    return f"sqlite:///{(db_dir / 'smart_scheduler.db').as_posix()}"
+
+
+def _ensure_engine():
+    global _cached_url, _cached_engine, _cached_session_factory
+    target_url = resolve_smart_scheduler_db_url()
+    if _cached_engine is not None and _cached_url == target_url:
+        return _cached_engine, _cached_session_factory
+
+    if _cached_engine is not None:
+        _cached_engine.dispose()
+
+    connect_args = {"check_same_thread": False} if target_url.startswith("sqlite") else {}
+    eng = create_engine(target_url, connect_args=connect_args)
+    if target_url.startswith("sqlite"):
+
+        @event.listens_for(eng, "connect")
+        def _set_sqlite_pragma(dbapi_connection, _connection_record):
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.close()
+
+    SmartSchedulerBase.metadata.create_all(bind=eng)
+    _cached_url = target_url
+    _cached_engine = eng
+    _cached_session_factory = sessionmaker(autocommit=False, autoflush=False, bind=eng)
+    return _cached_engine, _cached_session_factory
+
+
+def get_smart_scheduler_session() -> Session:
+    _, factory = _ensure_engine()
+    return factory()
+
+
+def reset_smart_scheduler_engine() -> None:
+    global _cached_url, _cached_engine, _cached_session_factory
+    if _cached_engine is not None:
+        _cached_engine.dispose()
+    _cached_url = None
+    _cached_engine = None
+    _cached_session_factory = None

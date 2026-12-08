@@ -26,6 +26,33 @@ test.describe('All AI Apps Routing (TC-06)', () => {
     await expect(page.getByTestId('all-services-section')).toBeVisible();
     await expect(page.getByTestId('service-icon-app-01')).toBeVisible();
 
+    // Verify compact icon image on top + title below (no description text)
+    const app01Card = page.getByTestId('service-icon-app-01');
+    const app01Img = page.getByTestId('service-card-image-app-01');
+    const app01Title = page.getByTestId('service-card-title-app-01');
+    await expect(app01Img).toBeVisible();
+    await expect(app01Title).toBeVisible();
+    const imgLoaded = await app01Img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0);
+    expect(imgLoaded).toBe(true);
+    await expect(app01Card).toHaveText('AI 스토리북 스튜디오');
+    await expect(app01Card).not.toContainText('초안과 지역');
+
+    const app01CardBox = await app01Card.boundingBox();
+    const app02CardBox = await page.getByTestId('service-icon-app-02').boundingBox();
+    const app01ImgBox = await app01Img.boundingBox();
+    const app01TitleBox = await app01Title.boundingBox();
+    expect(app01CardBox).not.toBeNull();
+    expect(app02CardBox).not.toBeNull();
+    expect(app01ImgBox).not.toBeNull();
+    expect(app01TitleBox).not.toBeNull();
+    // 1.5x image (144px on desktop) inside a card widened 1.2x (~216px) with wide horizontal gap
+    expect(app01ImgBox!.width).toBeGreaterThanOrEqual(118);
+    expect(app01ImgBox!.width).toBeLessThanOrEqual(156);
+    expect(app01CardBox!.width).toBeGreaterThanOrEqual(190);
+    expect(app01CardBox!.width).toBeLessThanOrEqual(225);
+    expect(app02CardBox!.x - (app01CardBox!.x + app01CardBox!.width)).toBeGreaterThanOrEqual(40);
+    expect(app01ImgBox!.y + app01ImgBox!.height).toBeLessThanOrEqual(app01TitleBox!.y + 4);
+
     const allIcons = page.locator('[data-testid^="service-icon-"]');
     const count = await allIcons.count();
     expect(count).toBeGreaterThanOrEqual(8);

@@ -1,15 +1,16 @@
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
-from app.core.openai_client import ActiveAIConfig, use_active_ai_config
+from app.core.openai_client import use_active_ai_config
 from app.core.security import get_current_user
+from app.core.service_model_specs import build_active_ai_config
 from app.db.database import get_db
+from app.db.seed import format_service_display_name
 from app.db.user_cache_db import (
     append_assistant_chat_messages,
     clear_assistant_chat_history,
     read_assistant_chat_history,
 )
-from app.models.ai_setting import UserAISetting
 from app.models.service import AIService
 from app.models.user import User
 from app.schemas.assistant import (
@@ -30,20 +31,8 @@ from app.services.weather import extract_client_ip, fetch_today_weather
 router = APIRouter(prefix="/api/assistant", tags=["Assistant"])
 
 
-def _load_active_ai_config(db: Session, user_id: int) -> ActiveAIConfig | None:
-    setting = (
-        db.query(UserAISetting)
-        .filter(UserAISetting.user_id == user_id)
-        .first()
-    )
-    if setting is None:
-        return None
-    return ActiveAIConfig(
-        provider=setting.provider,
-        model=setting.model,
-        custom_base_url=setting.custom_base_url,
-        temperature=setting.temperature,
-    )
+def _load_active_ai_config(db: Session, user_id: int):
+    return build_active_ai_config(db, user_id, service_key="assistant")
 
 
 @router.get("/history", response_model=AssistantHistoryResponse)
@@ -130,12 +119,12 @@ async def chat_with_assistant(
         user_id=current_user.id,
     )
     active_services = (
-        db.query(AIService.name)
+        db.query(AIService.slug, AIService.name)
         .filter(AIService.is_active.is_(True))
         .order_by(AIService.default_order.asc())
         .all()
     )
-    service_names = [row[0] for row in active_services]
+    service_names = [format_service_display_name(row[0], row[1]) for row in active_services]
 
     effective_history = list(payload.history)
     if not effective_history:

@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
+  <defs>
+    <linearGradient id="sky" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1e1b4b"/>
+      <stop offset="48%" stop-color="#4c1d95"/>
+      <stop offset="100%" stop-color="#1e1038"/>
+    </linearGradient>
+    <radialGradient id="bookGlow" cx="50%" cy="62%" r="48%">
+      <stop offset="0%" stop-color="#fde68a" stop-opacity="0.92"/>
+      <stop offset="40%" stop-color="#f59e0b" stop-opacity="0.45"/>
+      <stop offset="75%" stop-color="#8b5cf6" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#1e1b4b" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="moonGlow" cx="76%" cy="22%" r="22%">
+      <stop offset="0%" stop-color="#fef3c7" stop-opacity="0.8"/>
+      <stop offset="50%" stop-color="#fde68a" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#4c1d95" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="pageL" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fffbeb"/>
+      <stop offset="100%" stop-color="#fde68a"/>
+    </linearGradient>
+    <linearGradient id="pageR" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fef3c7"/>
+      <stop offset="100%" stop-color="#f5d0fe"/>
+    </linearGradient>
+    <linearGradient id="hill1" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#312e81"/>
+      <stop offset="100%" stop-color="#0f0a24"/>
+    </linearGradient>
+    <filter id="softGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="8" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Night Sky -->
+  <rect width="800" height="600" fill="url(#sky)"/>
+  <circle cx="608" cy="132" r="150" fill="url(#moonGlow)"/>
+  <circle cx="400" cy="370" r="340" fill="url(#bookGlow)"/>
+
+  <!-- Crescent Moon -->
+  <path d="M620 82 A54 54 0 1 0 658 170 A42 42 0 1 1 620 82 Z" fill="#fef3c7" filter="url(#softGlow)"/>
+
+  <!-- Twinkling Stars -->
+  <g fill="#fef9c3">
+    <circle cx="95" cy="78" r="2.6" opacity="0.9"/>
+    <circle cx="164" cy="128" r="1.8" opacity="0.75"/>
+    <circle cx="240" cy="64" r="3.2" opacity="0.95"/>
+    <circle cx="332" cy="105" r="2.1" opacity="0.8"/>
+    <circle cx="458" cy="72" r="2.8" opacity="0.88"/>
+    <circle cx="515" cy="142" r="1.9" opacity="0.7"/>
+    <circle cx="712" cy="96" r="2.5" opacity="0.85"/>
+    <circle cx="740" cy="210" r="2" opacity="0.7"/>
+    <circle cx="122" cy="218" r="2.2" opacity="0.75"/>
+    <circle cx="288" cy="186" r="1.7" opacity="0.8"/>
+  </g>
+
+  <!-- Distant Fairy-tale Castle & Mountains -->
+  <path d="M0 430 Q140 310 290 380 T580 345 T800 390 L800 600 L0 600 Z" fill="url(#hill1)" opacity="0.88"/>
+  <g fill="#2e1065" opacity="0.92">
+    <rect x="366" y="218" width="22" height="120" rx="2"/>
+    <polygon points="362,218 377,178 392,218"/>
+    <rect x="394" y="196" width="28" height="142" rx="2"/>
+    <polygon points="389,196 408,148 427,196"/>
+    <rect x="428" y="230" width="20" height="108" rx="2"/>
+    <polygon points="424,230 438,196 452,230"/>
+    <!-- Castle glowing windows -->
+    <rect x="404" y="220" width="8" height="14" rx="4" fill="#fde68a"/>
+    <rect x="374" y="242" width="6" height="11" rx="3" fill="#fde68a"/>
+    <rect x="435" y="252" width="6" height="10" rx="3" fill="#fde68a"/>
+  </g>
+
+  <!-- Floating Magic Sparkle Stream from Book -->
+  <path d="M400 385 C330 330, 290 250, 360 185 C420 130, 520 175, 495 255 C475 315, 435 330, 400 385"
+        fill="none" stroke="#fde68a" stroke-width="3" stroke-dasharray="6 10" opacity="0.7" filter="url(#softGlow)"/>
+
+  <!-- Floating Lanterns -->
+  <g filter="url(#softGlow)">
+    <rect x="242" y="205" width="22" height="28" rx="6" fill="#fbbf24" opacity="0.92"/>
+    <rect x="247" y="211" width="12" height="16" rx="3" fill="#fef9c3"/>
+    <rect x="526" y="182" width="20" height="26" rx="5" fill="#fb923c" opacity="0.9"/>
+    <rect x="530" y="187" width="12" height="15" rx="3" fill="#fef3c7"/>
+    <rect x="314" y="138" width="16" height="21" rx="4" fill="#fcd34d" opacity="0.88"/>
+    <rect x="478" y="256" width="15" height="20" rx="4" fill="#f472b6" opacity="0.85"/>
+  </g>
+
+  <!-- Open Illustrated Storybook -->
+  <g transform="translate(0, 14)">
+    <!-- Book Cover Base -->
+    <path d="M162 430 Q280 398 400 426 Q520 398 638 430 L618 468 Q510 442 400 462 Q290 442 182 468 Z" fill="#581c87" stroke="#c084fc" stroke-width="2"/>
+    <!-- Left Pages -->
+    <path d="M180 416 Q290 364 398 416 L398 450 Q290 404 192 448 Z" fill="url(#pageL)"/>
+    <!-- Right Pages -->
+    <path d="M620 416 Q510 364 402 416 L402 450 Q510 404 608 448 Z" fill="url(#pageR)"/>
+    <!-- Inner Book Spine Glow -->
+    <ellipse cx="400" cy="416" rx="22" ry="8" fill="#fef08a" opacity="0.95" filter="url(#softGlow)"/>
+    <!-- Subtle Page Lines -->
+    <path d="M225 408 Q305 380 375 412" fill="none" stroke="#d97706" stroke-width="2" opacity="0.35"/>
+    <path d="M235 422 Q310 395 375 426" fill="none" stroke="#d97706" stroke-width="2" opacity="0.3"/>
+    <path d="M575 408 Q495 380 425 412" fill="none" stroke="#9333ea" stroke-width="2" opacity="0.3"/>
+    <path d="M565 422 Q490 395 425 426" fill="none" stroke="#9333ea" stroke-width="2" opacity="0.25"/>
+  </g>
+
+  <!-- Sparkle Four-Point Stars -->
+  <g fill="#fef08a" filter="url(#softGlow)">
+    <path d="M350 280 L355 293 L368 298 L355 303 L350 316 L345 303 L332 298 L345 293 Z"/>
+    <path d="M465 215 L469 224 L478 228 L469 232 L465 241 L461 232 L452 228 L461 224 Z"/>
+    <path d="M286 314 L289 321 L296 324 L289 327 L286 334 L283 327 L276 324 L283 321 Z"/>
+  </g>
+
+  <!-- Bottom Scrim for Title Overlay -->
+  <rect y="400" width="800" height="200" fill="url(#hill1)" opacity="0.65"/>
+</svg>

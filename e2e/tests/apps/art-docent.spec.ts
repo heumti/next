@@ -62,35 +62,34 @@ test.describe('Standalone AI Picture & Masterpiece Docent Spec (app-02)', () => 
     ]);
     expect(txtDl.suggestedFilename()).toMatch(/\.txt$/);
 
-    // 2) Switch AI provider to NVIDIA on Dashboard -> uses google/paligemma
-    await page.getByTestId('back-to-dashboard-btn').click();
-    await expect(page).toHaveURL(/\/$/);
+    // 2) Switch AI provider to NVIDIA via top Header Model 설정 -> uses NVIDIA base (default) model
+    const backendEnv = readBackendEnv();
+    const expectedNvidiaVision =
+      backendEnv.NVIDIA_VISION_MODEL ||
+      backendEnv.NVIDIA_DEFAULT_MODEL ||
+      'meta/llama-3.1-70b-instruct';
     await page.getByTestId('ai-model-settings-toggle').click();
     await page.getByTestId('ai-provider-nvidia').click();
     await page.getByTestId('ai-settings-save-btn').click();
     await expect(page.getByTestId('ai-settings-saved-msg')).toBeVisible();
+    await page.getByTestId('ai-settings-close-btn').click();
 
-    await page.getByTestId('service-icon-app-02').click();
-    await expect(page).toHaveURL(/\/apps\/app-02/);
     await expect(page.getByTestId('art-docent-vision-model')).toContainText(
-      'NVIDIA · google/paligemma'
+      `NVIDIA · ${expectedNvidiaVision}`
     );
     await page.getByTestId('masterpiece-card-mona-lisa').click();
     await page.getByTestId('art-explain-btn').click();
     await expect(page.getByTestId('art-result-model-badge')).toContainText(
-      'NVIDIA · google/paligemma'
+      `NVIDIA · ${expectedNvidiaVision}`
     );
 
-    // 3) Switch AI provider to Custom on Dashboard -> uses qwen3-vl-32b
-    await page.getByTestId('back-to-dashboard-btn').click();
-    await expect(page).toHaveURL(/\/$/);
+    // 3) Switch AI provider to Custom via top Header Model 설정 -> uses qwen3-vl-32b
     await page.getByTestId('ai-model-settings-toggle').click();
     await page.getByTestId('ai-provider-custom').click();
     await page.getByTestId('ai-settings-save-btn').click();
     await expect(page.getByTestId('ai-settings-saved-msg')).toBeVisible();
+    await page.getByTestId('ai-settings-close-btn').click();
 
-    await page.getByTestId('service-icon-app-02').click();
-    await expect(page).toHaveURL(/\/apps\/app-02/);
     await expect(page.getByTestId('art-docent-vision-model')).toContainText(
       'CUSTOM · qwen3-vl-32b'
     );

@@ -1,5 +1,5 @@
 import { Globe, UserCheck } from 'lucide-react';
-import { ServiceBadgeIcon } from './ServiceIconCard';
+import { getServiceImageUrl } from './ServiceIconCard';
 
 export function formatDurationShort(seconds) {
   const s = Math.max(0, Number(seconds) || 0);
@@ -36,14 +36,16 @@ export default function RecommendBanner({ personalTop3, globalTop3, onSelectServ
                 onClick={() => onSelectService(item)}
                 data-testid={`personal-rec-item-${idx}`}
                 data-slug={item.slug}
-                className="flex flex-col items-start gap-2.5 p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-indigo-50/60 hover:border-indigo-300 text-left transition-colors"
+                className="group flex flex-col items-start gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-indigo-50/60 hover:border-indigo-300 text-left transition-colors"
               >
-                <div className="w-full flex items-center justify-between gap-2">
-                  <ServiceBadgeIcon
-                    iconKey={item.icon_key}
-                    badgeColor={item.badge_color}
-                    size="sm"
-                  />
+                <div className="w-full flex items-start justify-between gap-2">
+                  <div className="w-12 h-12 rounded-xl overflow-hidden bg-slate-900 ring-1 ring-slate-200/80 shrink-0">
+                    <img
+                      src={getServiceImageUrl(item.slug)}
+                      alt={item.name}
+                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                    />
+                  </div>
                   {item.is_fallback ? (
                     <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-200 text-slate-700">
                       기본 추천
@@ -84,14 +86,16 @@ export default function RecommendBanner({ personalTop3, globalTop3, onSelectServ
                 onClick={() => onSelectService(item)}
                 data-testid={`global-rec-item-${idx}`}
                 data-slug={item.slug}
-                className="flex flex-col items-start gap-2.5 p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-emerald-50/60 hover:border-emerald-300 text-left transition-colors"
+                className="group flex flex-col items-start gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-emerald-50/60 hover:border-emerald-300 text-left transition-colors"
               >
-                <div className="w-full flex items-center justify-between gap-2">
-                  <ServiceBadgeIcon
-                    iconKey={item.icon_key}
-                    badgeColor={item.badge_color}
-                    size="sm"
-                  />
+                <div className="w-full flex items-start justify-between gap-2">
+                  <div className="w-12 h-12 rounded-xl overflow-hidden bg-slate-900 ring-1 ring-slate-200/80 shrink-0">
+                    <img
+                      src={getServiceImageUrl(item.slug)}
+                      alt={item.name}
+                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                    />
+                  </div>
                   {item.is_fallback ? (
                     <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-200 text-slate-700">
                       기본 추천

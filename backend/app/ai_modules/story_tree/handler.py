@@ -15,10 +15,12 @@ from app.ai_modules.story_tree.ai_engine import (
     generate_modified_story,
     generate_story_illustration,
     normalize_sentence,
+    resolve_story_text_model,
     split_into_sentences,
     split_story_text,
     summarize_line,
 )
+from app.core.openai_client import get_openai_client
 from app.ai_modules.story_tree.db import (
     StoryAutoExpansion,
     StoryNode,
@@ -295,6 +297,16 @@ def _get_latest_auto_expansion(
     )
 
 
+def _get_active_ai_info() -> dict[str, str]:
+    client = get_openai_client()
+    return {
+        "provider": client.provider,
+        "story_model": resolve_story_text_model(client),
+        "image_provider": client.image_provider,
+        "image_model": client.image_model,
+    }
+
+
 def _build_project_response(db: Session, project: StoryProject) -> dict[str, Any]:
     nodes = _get_project_nodes(db, project.id)
     used_sentences = _get_used_sentences(db, project.id)
@@ -332,6 +344,7 @@ def _build_project_response(db: Session, project: StoryProject) -> dict[str, Any
         "auto_expansion": _serialize_auto_expansion(latest_auto),
         "used_sentence_count": len(used_sentences),
         "nodes": [_serialize_node(n) for n in nodes],
+        "active_ai": _get_active_ai_info(),
     }
 
 
@@ -530,7 +543,7 @@ async def run_story_tree(payload: dict[str, Any], user_id: int) -> dict[str, Any
             for p in projects:
                 count = db.query(StoryNode).filter(StoryNode.project_id == p.id).count()
                 items.append(_serialize_project_summary(p, count))
-            return {"projects": items}
+            return {"projects": items, "active_ai": _get_active_ai_info()}
 
         if action == "get_project":
             req = _parse_payload(ProjectIdPayload, payload)
