@@ -13,11 +13,12 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import inspect
 
-from app.ai_modules.interview_coach import bank, db as coach_db, scoring
+from app.ai_modules.interview_coach import MODULE, bank, db as coach_db, scoring
 from app.ai_modules.interview_coach.schema import PointJudgment
-from app.ai_modules.interview_coach.team_entry import run_team
+from app.ai_modules.interview_coach.team_entry import TEAM_SLUG, run_team
 
-SLUG = "interview-coach"
+# 개발 포털은 서비스 정의(MODULE)의 slug, 팀 포털은 자리 번호(app-04)로 등록됩니다. 같은 파일을 두 곳에서 씁니다.
+SLUG = MODULE.slug if MODULE is not None else TEAM_SLUG
 RUN_URL = f"/api/ai-apps/{SLUG}/run"
 
 

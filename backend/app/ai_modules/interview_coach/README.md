@@ -1,0 +1,45 @@
+# 기술 면접 모의 코치 (interview-coach)
+
+신입 개발자가 직무별 기술 면접 질문에 답하면, 채점표 기준으로 다룬 포인트와 빠진 포인트를 보여 주고 꼬리질문으로 한 번 더 끌어내는 연습 서비스입니다. 포털의 네 번째 자리(`app-04`)를 씁니다.
+
+| 기능 | 하는 일 | 요청 `action` |
+| :--- | :--- | :--- |
+| 연습 시작 | 트랙(AI 서비스 개발·백엔드·프론트엔드)과 문항 수(3~5)를 받아 세션을 만들고 첫 질문을 냄. 자주 놓친 질문을 먼저 냄 | `start` |
+| 답변 채점 | 포인트별 다룸·부분·안 다룸, 근거 문장, 점수·등급, 피드백, 꼬리질문 | `answer` |
+| 꼬리질문 | 꼬리질문 답변으로 그 포인트만 다시 채점 / 건너뛰기. 끝나면 모범 답안 요지 공개 | `followup`, `skip` |
+| 다음 문항 | 다음 질문, 마지막이면 세션 요약 | `next` |
+| 내 기록 | 트랙별 평균, 자주 빠뜨린 포인트 Top 5, 최근 추이 (AI 없이 집계) | `report` |
+
+## 바꾸면 안 되는 원칙
+1. **점수는 코드가 매긴다.** 질문·채점표(`bank.py`)는 코드에 고정하고, 점수·등급·꼬리질문 후보·출제 순서는 `scoring.py`가 정합니다. AI는 포인트별 판정과 근거 문장, 설명 문장만 만듭니다.
+2. **근거는 답변에서 다시 확인한다.** AI가 낸 인용문을 답변에서 찾지 못하면 그 포인트는 인정하지 않습니다(같은 답 = 같은 점수).
+3. **정답을 먼저 보여 주지 않는다.** 꼬리질문은 채점표 문구를 담지 않고, 모범 답안 요지는 꼬리질문을 마치거나 건너뛴 뒤에만 서버가 보냅니다.
+4. **질문 문장만 바꾼다.** 문장 암기를 줄이려고 같은 채점표로 묻는 실무 상황 질문을 만들되, 원래 질문에 없던 채점 단어가 새로 들어가면 거부하고 원래 질문을 씁니다.
+
+## 파일 지도
+| 파일 | 하는 일 |
+| :--- | :--- |
+| `team_entry.py` | **팀 포털 라우터가 부르는 입구** `run_team(payload, user_id)` |
+| `_compat.py` | 실행 환경 차이를 모은 곳 (`ServiceContext`, `redact`, `JsonChat`, `ServiceSettings`) |
+| `handler.py` | 요청을 `action`별로 나눠 처리 |
+| `bank.py` | 질문 은행(트랙당 12개), 채점표, 꼬리질문용 면접관 질문, 모범 답안 요지, 상황 변형 문장 |
+| `scoring.py` | 근거 확인·점수·등급·꼬리질문 후보·출제 순서·약점 집계·변형 질문 검사 (AI를 쓰지 않음) |
+| `prompt.py` / `mock.py` | AI에게 보내는 지시문 / 테스트용 가짜 AI 답 |
+| `schema.py` / `db.py` | 요청·응답 형식 / 서비스 전용 DB |
+
+프론트는 `frontend/src/ai_apps/InterviewCoachApp/`에 있습니다. 화면에 들어갈 때는 API를 부르지 않고 트랙 선택 화면부터 보여 줍니다.
+
+## 데이터 저장 (서비스 전용 DB)
+`restriction.md`의 Database-per-Service 규칙대로 포털 `app.db`에 테이블을 만들지 않습니다.
+- 위치 우선순위: `INTERVIEW_COACH_DATABASE_URL` → `SERVICE_DB_DIR/interview_coach.db` → 포털 DB 옆 `service_dbs/interview_coach.db`
+- 테이블: `app_interview_coach_sessions`, `app_interview_coach_answers`. 포털 `users`와 다른 파일이라 외래키 없이 `user_id`만 저장합니다.
+- 회원 삭제 시 기록 정리용 `db.purge_user_data(user_id)`가 있습니다(포털 회원 삭제 흐름에는 아직 연결하지 않음).
+
+## 포털과 붙는 곳
+- **입구**: 팀 라우터는 `handler(payload, user_id)`로 부릅니다. `team_entry.run_team`이 입력 검사(422)를 하고 서비스 본체 `run(req, ctx)`를 부릅니다.
+- **오류**: 예기치 못한 예외는 키를 가린 로그만 남기고 내용 없는 502로 바꿉니다(팀 라우터는 예외 내용을 응답에 담기 때문).
+- **AI 제공자**: 팀 AI 래퍼를 쓰므로 사용자가 화면에서 고른 제공자·모델을 따릅니다. `OPENAI_MOCK_MODE=true`면 AI를 부르지 않고 키워드 규칙으로 결정적으로 동작합니다(테스트용).
+
+## 테스트
+- 백엔드: `cd backend; .\.venv\Scripts\python.exe -m pytest -q tests/apps/test_interview_coach.py`
+- E2E: `cd e2e; npx playwright test tests/apps/interview-coach.spec.ts`
