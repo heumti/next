@@ -11,6 +11,13 @@ SIMILARITY_THRESHOLD = 0.82
 MIN_EXPANDABLE_NORM_LEN = 5
 MAX_EXPANDABLE_CHAR_LEN = 420
 
+
+def resolve_story_text_model(client) -> str:
+    """Resolve text LLM for AI Storybook Studio story expansion (custom -> solar-open-100b)."""
+    if client.provider == "custom":
+        return get_settings().CUSTOM_AI_STORY_MODEL.strip() or "solar-open-100b"
+    return client.default_model
+
 _MOCK_EXPANSION_TEMPLATES = [
     (
         "그 찰나 주위의 정적이 한층 짙어졌다.{note}"
@@ -195,6 +202,7 @@ async def split_story_text(text: str, mode: str = "auto") -> list[dict[str, str]
 
     client = get_openai_client()
     raw = await client.chat_completion(
+        model=resolve_story_text_model(client),
         messages=[
             {
                 "role": "system",
@@ -312,6 +320,7 @@ async def expand_single_sentence_guarded(
     ref_block = ref_note[:3000] if ref_note else "없음"
     note_block = item_note[:1500] if item_note else "없음"
     raw = await client.chat_completion(
+        model=resolve_story_text_model(client),
         messages=[
             {
                 "role": "system",
@@ -430,6 +439,7 @@ async def generate_expanded_story(
         f"추가 요청사항: {prompt_note or '생생한 묘사, 인물 감정, 자연스러운 대사와 다음 전개를 덧붙여 풍성하게 확장하세요.'}"
     )
     raw = await client.chat_completion(
+        model=resolve_story_text_model(client),
         messages=[
             {
                 "role": "system",
@@ -474,6 +484,7 @@ async def generate_modified_story(
     client = get_openai_client()
     context_str = "\n".join(f"- {c}" for c in lineage_context[-4:]) if lineage_context else "없음"
     raw = await client.chat_completion(
+        model=resolve_story_text_model(client),
         messages=[
             {
                 "role": "system",
@@ -535,6 +546,7 @@ async def generate_modified_and_expanded_story(
     context_str = "\n".join(f"- {c}" for c in lineage_context[-4:]) if lineage_context else "없음"
     ref_block = ref_note[:3000] if ref_note else "없음"
     raw = await client.chat_completion(
+        model=resolve_story_text_model(client),
         messages=[
             {
                 "role": "system",
@@ -738,6 +750,7 @@ async def auto_expand_story_stages(
                 if line
             ) or "- 없음"
             raw = await client.chat_completion(
+                model=resolve_story_text_model(client),
                 messages=[
                     {
                         "role": "system",
@@ -905,6 +918,7 @@ async def translate_story_to_english_image_prompt(
     client = get_openai_client()
     try:
         translated = await client.chat_completion(
+            model=resolve_story_text_model(client),
             messages=[
                 {
                     "role": "system",

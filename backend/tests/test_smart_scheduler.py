@@ -1,0 +1,234 @@
+import pytest
+
+from app.ai_modules.smart_scheduler.db import reset_smart_scheduler_engine
+
+
+@pytest.fixture(autouse=True)
+def isolated_scheduler_db(tmp_path, monkeypatch):
+    db_file = tmp_path / "test_smart_scheduler.db"
+    monkeypatch.setenv("SMART_SCHEDULER_DATABASE_URL", f"sqlite:///{db_file.as_posix()}")
+    reset_smart_scheduler_engine()
+    yield
+    reset_smart_scheduler_engine()
+
+
+def _register_and_login(client, username: str) -> dict[str, str]:
+    res = client.post(
+        "/api/auth/register",
+        json={
+            "username": username,
+            "name": f"유저_{username}",
+            "email": f"{username}@example.com",
+            "password": "Password!123",
+        },
+    )
+    assert res.status_code == 201
+    login = client.post(
+        "/api/auth/login",
+        json={"username": username, "password": "Password!123"},
+    )
+    assert login.status_code == 200
+    return {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+
+def test_smart_scheduler_analyzes_memos_and_groups_by_date(client):
+    headers_a = _register_and_login(client, "sched_user_a")
+    headers_b = _register_and_login(client, "sched_user_b")
+
+    # 1) Create 3 memos with distinct dates, times, and statuses (시작예정 / 진행중 / 시작전)
+    r1 = client.post(
+        "/api/ai-apps/app-04/run",
+        json={
+            "action": "create_from_memo",
+            "memo_text": "2026-12-15 오후 3시 마케팅 킥오프 회의 시작 예정. 발표 자료 공유.",
+        },
+        headers=headers_a,
+    )
+    assert r1.status_code == 200
+    c1 = r1.json()["result"]["created"]
+    assert c1["target_date"] == "2026-12-15"
+    assert c1["target_time"] == "15:00"
+    assert c1["status"] == "시작예정"
+    assert "마케팅" in c1["todo_title"]
+    assert c1["analysis_detail"]
+
+    r2 = client.post(
+        "/api/ai-apps/app-04/run",
+        json={
+            "action": "create_from_memo",
+            "memo_text": "2026-12-15 오후 6시 30분 분기 실적 보고서 작성 중. 최종 검수 필요.",
+        },
+        headers=headers_a,
+    )
+    assert r2.status_code == 200
+    c2 = r2.json()["result"]["created"]
+    assert c2["target_date"] == "2026-12-15"
+    assert c2["target_time"] == "18:30"
+    assert c2["status"] == "진행중"
+
+    r3 = client.post(
+        "/api/ai-apps/app-04/run",
+        json={
+            "action": "create_from_memo",
+            "memo_text": "2026-12-16 오전 10시 고객사 제안서 초안 정리.",
+        },
+        headers=headers_a,
+    )
+    assert r3.status_code == 200
+    c3 = r3.json()["result"]["created"]
+    assert c3["target_date"] == "2026-12-16"
+    assert c3["target_time"] == "10:00"
+    assert c3["status"] == "시작전"
+
+    # Verify dates_summary groups correctly by date
+    dates_summary = r3.json()["result"]["dates_summary"]
+    assert dates_summary["2026-12-15"]["total"] == 2
+    assert dates_summary["2026-12-15"]["statuses"]["시작예정"] == 1
+    assert dates_summary["2026-12-15"]["statuses"]["진행중"] == 1
+    assert dates_summary["2026-12-16"]["total"] == 1
+    assert dates_summary["2026-12-16"]["statuses"]["시작전"] == 1
+
+    # 2) Update status to 완료 and edit target_time
+    upd = client.post(
+        "/api/ai-apps/app-04/run",
+        json={
+            "action": "update_item",
+            "item_id": c3["id"],
+            "status": "완료",
+            "target_time": "11:15",
+        },
+        headers=headers_a,
+    )
+    assert upd.status_code == 200
+    updated = upd.json()["result"]["updated"]
+    assert updated["status"] == "완료"
+    assert updated["target_time"] == "11:15"
+
+    # 3) Per-user isolation: user B sees empty list and cannot modify/delete user A's memo
+    list_b = client.post(
+        "/api/ai-apps/app-04/run",
+        json={"action": "list_items"},
+        headers=headers_b,
+    )
+    assert list_b.status_code == 200
+    assert list_b.json()["result"]["items"] == []
+
+    forbid_del = client.post(
+        "/api/ai-apps/app-04/run",
+        json={"action": "delete_item", "item_id": c1["id"]},
+        headers=headers_b,
+    )
+    assert forbid_del.status_code == 404
+
+    # 4) Past target time automatically classifies as 지연중, and can transition to 미완료종료
+    r_past = client.post(
+        "/api/ai-apps/app-04/run",
+        json={
+            "action": "create_from_memo",
+            "memo_text": "2026-12-01 오후 2시 마감 서버 보안 점검 보고서 제출.",
+        },
+        headers=headers_a,
+    )
+    assert r_past.status_code == 200
+    c_past = r_past.json()["result"]["created"]
+    assert c_past["status"] == "지연중"
+    assert c_past["is_overdue"] is True
+
+    r_inc = client.post(
+        "/api/ai-apps/app-04/run",
+        json={
+            "action": "create_from_memo",
+            "memo_text": "2026-12-05 오후 4시 파트너 제안 미팅 취소로 미완료 종료.",
+        },
+        headers=headers_a,
+    )
+    assert r_inc.status_code == 200
+    c_inc = r_inc.json()["result"]["created"]
+    assert c_inc["status"] == "미완료종료"
+    assert c_inc["is_overdue"] is False
+
+    upd_inc = client.post(
+        "/api/ai-apps/app-04/run",
+        json={"action": "update_item", "item_id": c_past["id"], "status": "미완료종료"},
+        headers=headers_a,
+    )
+    assert upd_inc.status_code == 200
+    assert upd_inc.json()["result"]["updated"]["status"] == "미완료종료"
+
+    # 5) Edit memo_text -> automatically re-analyzes & updates schedule date, time, status, todo, and dates_summary
+    edit_memo = client.post(
+        "/api/ai-apps/app-04/run",
+        json={
+            "action": "update_item",
+            "item_id": c2["id"],
+            "memo_text": "2026-12-20 오후 4시 30분 최종 발표 리허설 시작 예정. 발표 순서 점검.",
+            "reanalyze": True,
+        },
+        headers=headers_a,
+    )
+    assert edit_memo.status_code == 200
+    edited = edit_memo.json()["result"]["updated"]
+    assert edited["target_date"] == "2026-12-20"
+    assert edited["target_time"] == "16:30"
+    assert edited["status"] == "시작예정"
+    assert "최종 발표 리허설" in edited["todo_title"]
+    assert "2026-12-20" in edit_memo.json()["result"]["dates_summary"]
+    assert edit_memo.json()["result"]["dates_summary"]["2026-12-15"]["total"] == 1
+
+    # 6) Delete item cleanly
+    del_res = client.post(
+        "/api/ai-apps/app-04/run",
+        json={"action": "delete_item", "item_id": c1["id"]},
+        headers=headers_a,
+    )
+    assert del_res.status_code == 200
+    assert len(del_res.json()["result"]["items"]) == 4
+
+
+def test_custom_provider_uses_solar_open_100b_for_scheduler_and_story_expansion(client):
+    from app.ai_modules.story_tree.ai_engine import resolve_story_text_model
+    from app.core.openai_client import ActiveAIConfig, OpenAIClientWrapper
+
+    headers = _register_and_login(client, "custom_solar_user")
+
+    # Switch user AI provider to custom
+    sw = client.put(
+        "/api/ai-settings/me",
+        json={
+            "provider": "custom",
+            "model": "llama3.2",
+            "custom_base_url": "http://localhost:11434/v1",
+            "temperature": 0.5,
+        },
+        headers=headers,
+    )
+    assert sw.status_code == 200
+
+    # Smart Scheduler (app-04) uses solar-open-100b under custom provider
+    list_res = client.post(
+        "/api/ai-apps/app-04/run",
+        json={"action": "list_items"},
+        headers=headers,
+    )
+    assert list_res.status_code == 200
+    assert list_res.json()["result"]["provider"] == "custom"
+    assert list_res.json()["result"]["model"] == "solar-open-100b"
+
+    create_res = client.post(
+        "/api/ai-apps/app-04/run",
+        json={
+            "action": "create_from_memo",
+            "memo_text": "2026-12-22 오후 2시 제품 릴리즈 회의 시작 예정",
+        },
+        headers=headers,
+    )
+    assert create_res.status_code == 200
+    assert create_res.json()["result"]["created"]["model"] == "solar-open-100b"
+
+    # AI Storybook Studio (app-01) story expansion resolves solar-open-100b under custom provider
+    custom_client = OpenAIClientWrapper(
+        ActiveAIConfig(provider="custom", model="llama3.2", custom_base_url="http://localhost:11434/v1")
+    )
+    openai_client = OpenAIClientWrapper(ActiveAIConfig(provider="openai", model="gpt-4o-mini"))
+    assert resolve_story_text_model(custom_client) == "solar-open-100b"
+    assert resolve_story_text_model(openai_client) == "gpt-4o-mini"

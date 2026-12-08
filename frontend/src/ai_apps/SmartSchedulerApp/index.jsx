@@ -1,0 +1,1150 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Calendar as CalendarIcon,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  FileText,
+  ListTodo,
+  Loader2,
+  Pencil,
+  Save,
+  Sparkles,
+  Trash2,
+  Wand2,
+  XCircle,
+} from 'lucide-react';
+import { ServiceBadgeIcon } from '../../components/ServiceIconCard';
+import { callSmartScheduler } from './api';
+import { STATUS_ORDER, getStatusStyle } from './statusStyles';
+
+const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+
+const SAMPLE_MEMOS = [
+  {
+    label: '시작예정 예시',
+    text: '내일 오후 3시에 마케팅팀과 신규 캠페인 킥오프 회의 시작 예정. 발표 슬라이드 사전 공유 필요.',
+  },
+  {
+    label: '진행중 예시',
+    text: '오늘 오후 6시까지 분기 실적 보고서 작성 중. 매출 차트 검수 후 팀장님께 제출해야 함.',
+  },
+  {
+    label: '지연중 예시',
+    text: '2026-12-01 오후 2시 마감 서버 보안 점검 지연 중. 로그 검토 후 즉시 보고 필요.',
+  },
+  {
+    label: '미완료 종료 예시',
+    text: '2026-12-05 오후 4시 외부 파트너 제안 미팅 일정 취소로 미완료 종료.',
+  },
+];
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+function buildMonthGrid(year, monthIndex) {
+  const firstDay = new Date(year, monthIndex, 1);
+  const startWeekday = firstDay.getDay();
+  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+
+  const cells = [];
+  for (let i = 0; i < startWeekday; i += 1) {
+    cells.push(null);
+  }
+  for (let d = 1; d <= daysInMonth; d += 1) {
+    cells.push(`${year}-${pad2(monthIndex + 1)}-${pad2(d)}`);
+  }
+  while (cells.length % 7 !== 0) {
+    cells.push(null);
+  }
+  return cells;
+}
+
+function parseYearMonth(dateStr) {
+  const parts = String(dateStr || '').split('-');
+  if (parts.length === 3) {
+    const y = Number(parts[0]);
+    const m = Number(parts[1]) - 1;
+    if (y >= 2000 && m >= 0 && m <= 11) {
+      return { year: y, month: m };
+    }
+  }
+  const now = new Date();
+  return { year: now.getFullYear(), month: now.getMonth() };
+}
+
+export default function SmartSchedulerApp({ service }) {
+  const slug = service.slug;
+
+  const [items, setItems] = useState([]);
+  const [datesSummary, setDatesSummary] = useState({});
+  const [todayKst, setTodayKst] = useState(() => new Date().toISOString().slice(0, 10));
+  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [calView, setCalView] = useState(() => parseYearMonth(new Date().toISOString().slice(0, 10)));
+  const [selectedItemId, setSelectedItemId] = useState(null);
+  const [statusFilter, setStatusFilter] = useState('전체');
+  const [providerInfo, setProviderInfo] = useState({ provider: 'openai', model: '' });
+
+  const [memoInput, setMemoInput] = useState('');
+  const [loadingInit, setLoadingInit] = useState(true);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [updating, setUpdating] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [noticeMsg, setNoticeMsg] = useState('');
+
+  // Editable schedule date/time & memo text fields in the detail panel
+  const [editDate, setEditDate] = useState('');
+  const [editTime, setEditTime] = useState('');
+  const [isEditingMemo, setIsEditingMemo] = useState(false);
+  const [editMemoText, setEditMemoText] = useState('');
+
+  const applyListResponse = useCallback((res, focusItem = null) => {
+    const nextItems = res?.items || [];
+    setItems(nextItems);
+    setDatesSummary(res?.dates_summary || {});
+    if (res?.today_kst) {
+      setTodayKst(res.today_kst);
+    }
+    if (res?.provider || res?.model) {
+      setProviderInfo({
+        provider: res.provider || 'openai',
+        model: res.model || '',
+      });
+    }
+    if (focusItem) {
+      setSelectedItemId(focusItem.id);
+      setSelectedDate(focusItem.target_date);
+      setCalView(parseYearMonth(focusItem.target_date));
+    }
+  }, []);
+
+  const loadItems = useCallback(async () => {
+    setLoadingInit(true);
+    setErrorMsg('');
+    try {
+      const res = await callSmartScheduler(slug, 'list_items');
+      applyListResponse(res);
+      const today = res?.today_kst || new Date().toISOString().slice(0, 10);
+      setSelectedDate(today);
+      setCalView(parseYearMonth(today));
+      if (res?.items?.length > 0) {
+        setSelectedItemId(res.items[0].id);
+      }
+    } catch (err) {
+      setErrorMsg(
+        err.response?.data?.detail || '일정 목록을 불러오지 못했습니다.'
+      );
+    } finally {
+      setLoadingInit(false);
+    }
+  }, [slug, applyListResponse]);
+
+  useEffect(() => {
+    loadItems();
+  }, [loadItems]);
+
+  const selectedItem = useMemo(
+    () => items.find((it) => it.id === selectedItemId) || null,
+    [items, selectedItemId]
+  );
+
+  useEffect(() => {
+    if (selectedItem) {
+      setEditDate(selectedItem.target_date);
+      setEditTime(selectedItem.target_time);
+      setEditMemoText(selectedItem.memo_text);
+      setIsEditingMemo(false);
+    } else {
+      setEditDate('');
+      setEditTime('');
+      setEditMemoText('');
+      setIsEditingMemo(false);
+    }
+  }, [selectedItem]);
+
+  const handleAnalyzeAndAdd = async (e) => {
+    e.preventDefault();
+    const trimmed = memoInput.trim();
+    if (!trimmed || analyzing) return;
+
+    setAnalyzing(true);
+    setErrorMsg('');
+    setNoticeMsg('');
+    try {
+      const res = await callSmartScheduler(slug, 'create_from_memo', {
+        memo_text: trimmed,
+      });
+      const created = res?.created;
+      applyListResponse(res, created);
+      setMemoInput('');
+      if (created) {
+        setNoticeMsg(
+          `AI가 메모를 분석해 ${created.target_date} ${created.target_time} (${created.status}) 일정으로 자동 등록했습니다.`
+        );
+      }
+    } catch (err) {
+      setErrorMsg(
+        err.response?.data?.detail || '메모 AI 분석 및 일정 등록에 실패했습니다.'
+      );
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  const handleUpdateStatus = async (itemId, nextStatus) => {
+    setUpdating(true);
+    setErrorMsg('');
+    setNoticeMsg('');
+    try {
+      const res = await callSmartScheduler(slug, 'update_item', {
+        item_id: itemId,
+        status: nextStatus,
+      });
+      applyListResponse(res, res?.updated);
+      setNoticeMsg(
+        `진행 상태가 '${getStatusStyle(nextStatus).label}'(으)로 변경되었습니다.`
+      );
+    } catch (err) {
+      setErrorMsg(err.response?.data?.detail || '상태 변경에 실패했습니다.');
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  const handleSaveMemoText = async (e) => {
+    e.preventDefault();
+    const trimmed = editMemoText.trim();
+    if (!selectedItem || !trimmed || updating) return;
+    setUpdating(true);
+    setErrorMsg('');
+    setNoticeMsg('');
+    try {
+      const res = await callSmartScheduler(slug, 'update_item', {
+        item_id: selectedItem.id,
+        memo_text: trimmed,
+        reanalyze: true,
+      });
+      const updated = res?.updated;
+      applyListResponse(res, updated);
+      setIsEditingMemo(false);
+      if (updated) {
+        setNoticeMsg(
+          `메모 변경이 저장되었으며 스케줄러 일정이 ${updated.target_date} ${updated.target_time} (${getStatusStyle(updated.status).label})로 자동 업데이트되었습니다.`
+        );
+      }
+    } catch (err) {
+      setErrorMsg(
+        err.response?.data?.detail || '메모 변경 저장 및 일정 업데이트에 실패했습니다.'
+      );
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  const handleSaveScheduleTime = async (e) => {
+    e.preventDefault();
+    if (!selectedItem || updating) return;
+    setUpdating(true);
+    setErrorMsg('');
+    setNoticeMsg('');
+    try {
+      const res = await callSmartScheduler(slug, 'update_item', {
+        item_id: selectedItem.id,
+        target_date: editDate,
+        target_time: editTime,
+      });
+      applyListResponse(res, res?.updated);
+      setNoticeMsg(`목표 시각이 ${editDate} ${editTime}(으)로 수정되었습니다.`);
+    } catch (err) {
+      setErrorMsg(err.response?.data?.detail || '목표 시각 수정에 실패했습니다.');
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  const handleDeleteItem = async (itemId) => {
+    setUpdating(true);
+    setErrorMsg('');
+    setNoticeMsg('');
+    try {
+      const res = await callSmartScheduler(slug, 'delete_item', {
+        item_id: itemId,
+      });
+      applyListResponse(res);
+      if (selectedItemId === itemId) {
+        setSelectedItemId(res?.items?.[0]?.id ?? null);
+      }
+      setNoticeMsg('선택한 일정 메모가 삭제되었습니다.');
+    } catch (err) {
+      setErrorMsg(err.response?.data?.detail || '일정 삭제에 실패했습니다.');
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  const handleSelectItem = (item) => {
+    setSelectedItemId(item.id);
+    setSelectedDate(item.target_date);
+    setCalView(parseYearMonth(item.target_date));
+  };
+
+  const monthCells = useMemo(
+    () => buildMonthGrid(calView.year, calView.month),
+    [calView.year, calView.month]
+  );
+
+  const itemsForSelectedDate = useMemo(
+    () => items.filter((it) => it.target_date === selectedDate),
+    [items, selectedDate]
+  );
+
+  const filteredMemos = useMemo(() => {
+    if (statusFilter === '전체') return items;
+    return items.filter((it) => it.status === statusFilter);
+  }, [items, statusFilter]);
+
+  const statusCounts = useMemo(() => {
+    const counts = {
+      전체: items.length,
+      시작전: 0,
+      진행중: 0,
+      시작예정: 0,
+      지연중: 0,
+      미완료종료: 0,
+      완료: 0,
+    };
+    items.forEach((it) => {
+      if (counts[it.status] !== undefined) counts[it.status] += 1;
+    });
+    return counts;
+  }, [items]);
+
+  const delayedItems = useMemo(
+    () => items.filter((it) => it.status === '지연중'),
+    [items]
+  );
+
+  const incompleteClosedItems = useMemo(
+    () => items.filter((it) => it.status === '미완료종료'),
+    [items]
+  );
+
+  const scheduledDates = useMemo(
+    () => Object.keys(datesSummary).sort(),
+    [datesSummary]
+  );
+
+  const shiftMonth = (delta) => {
+    setCalView((prev) => {
+      const d = new Date(prev.year, prev.month + delta, 1);
+      return { year: d.getFullYear(), month: d.getMonth() };
+    });
+  };
+
+  return (
+    <div className="space-y-6" data-testid="smart-scheduler-app">
+      {/* 1. 상단 헤더 & 상태별 색상 범례 */}
+      <div className="rounded-2xl bg-white border border-slate-200 shadow-sm p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <ServiceBadgeIcon
+              iconKey={service.icon_key || 'Calendar'}
+              badgeColor={service.badge_color || 'cyan'}
+            />
+            <div>
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-cyan-50 px-2.5 py-0.5 text-xs font-semibold text-cyan-800 mb-1">
+                <CalendarIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>AI Smart Scheduler · 독립 DB(smart_scheduler.db)</span>
+              </div>
+              <h1
+                data-testid="scheduler-service-title"
+                className="text-xl font-bold text-slate-900"
+              >
+                AI 스마트 일정 스케줄러
+              </h1>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {providerInfo.model && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 border border-slate-200 px-3 py-1 text-xs font-mono text-slate-700">
+                <Sparkles className="w-3.5 h-3.5 text-cyan-600" aria-hidden="true" />
+                <span>
+                  {providerInfo.provider.toUpperCase()} · {providerInfo.model}
+                </span>
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* 진행 상태 4가지 색상 범례 */}
+        <div
+          data-testid="scheduler-status-legend"
+          className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-100 text-xs"
+        >
+          <span className="font-semibold text-slate-500 mr-1">상태 색상 구분:</span>
+          {STATUS_ORDER.map((st) => {
+            const style = getStatusStyle(st);
+            return (
+              <span
+                key={st}
+                data-testid={`status-legend-${st}`}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-semibold ${style.badgeClass}`}
+              >
+                <span className={`w-2 h-2 rounded-full ${style.dotClass}`} aria-hidden="true" />
+                <span>
+                  {style.label} ({statusCounts[st]})
+                </span>
+              </span>
+            );
+          })}
+        </div>
+
+        {errorMsg && (
+          <div
+            role="alert"
+            className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs text-red-700"
+          >
+            {errorMsg}
+          </div>
+        )}
+
+        {noticeMsg && (
+          <div
+            role="status"
+            data-testid="scheduler-notice-banner"
+            className="rounded-lg border border-cyan-200 bg-cyan-50 px-3.5 py-2 text-xs font-medium text-cyan-900 flex items-center gap-2"
+          >
+            <CheckCircle2 className="w-4 h-4 text-cyan-600 shrink-0" aria-hidden="true" />
+            <span>{noticeMsg}</span>
+          </div>
+        )}
+      </div>
+
+      {/* 2. 향후 일정 메모 입력 및 LLM 자동 분석 등록 폼 */}
+      <form
+        onSubmit={handleAnalyzeAndAdd}
+        className="rounded-2xl bg-white border border-slate-200 shadow-sm p-5 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <Wand2 className="w-4 h-4 text-cyan-600" aria-hidden="true" />
+              <span>향후 일정 메모 입력 → AI 자동 분석 및 스케줄러 등록</span>
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              메모를 입력하면 LLM이 <strong>목표 시각 · 진행 사항(시작전/진행중/시작예정) · 할일</strong>을 판별해 해당 날짜와 시각에 자동 등록합니다.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs text-slate-500">빠른 예시:</span>
+          {SAMPLE_MEMOS.map((sample, idx) => (
+            <button
+              key={sample.label}
+              type="button"
+              disabled={analyzing}
+              onClick={() => setMemoInput(sample.text)}
+              data-testid={`scheduler-sample-btn-${idx}`}
+              className="rounded-full border border-cyan-200 bg-cyan-50/70 px-3 py-1 text-xs font-medium text-cyan-800 hover:bg-cyan-100 disabled:opacity-50"
+            >
+              {sample.label}
+            </button>
+          ))}
+        </div>
+
+        <textarea
+          rows={3}
+          value={memoInput}
+          onChange={(e) => setMemoInput(e.target.value)}
+          disabled={analyzing}
+          maxLength={2000}
+          placeholder="예: 내일 오후 3시에 팀 기획안 리뷰 미팅 시작 예정. 발표 자료 최종 검토 필요."
+          data-testid="scheduler-memo-input"
+          className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 leading-relaxed focus:border-cyan-500 focus:outline-none focus:ring-2 focus:ring-cyan-200"
+        />
+
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-xs text-slate-400">
+            {memoInput.length} / 2000자
+          </span>
+          <button
+            type="submit"
+            disabled={analyzing || !memoInput.trim()}
+            data-testid="scheduler-analyze-btn"
+            className="inline-flex items-center gap-2 rounded-xl bg-cyan-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-cyan-700 disabled:opacity-50 transition-colors shadow-sm"
+          >
+            {analyzing ? (
+              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Sparkles className="w-4 h-4" aria-hidden="true" />
+            )}
+            <span>
+              {analyzing ? 'AI가 메모를 분석하는 중...' : 'AI 분석 및 스케줄러 자동 등록'}
+            </span>
+          </button>
+        </div>
+      </form>
+
+      {/* 3. 지연중 · 미완료 종료 별도 현황 패널 */}
+      {!loadingInit && (
+        <section
+          data-testid="scheduler-attention-panel"
+          className="grid grid-cols-1 md:grid-cols-2 gap-4"
+        >
+          {/* 지연중인 일정 카드 */}
+          <div
+            data-testid="delayed-items-card"
+            className="rounded-2xl bg-rose-50/60 border border-rose-200 shadow-sm p-4 space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-rose-900 flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 text-rose-600" aria-hidden="true" />
+                <span>지연중인 일정 (목표 시각 경과 / 지연)</span>
+              </h2>
+              <span
+                data-testid="delayed-items-count"
+                className="rounded-full bg-rose-100 border border-rose-300 px-2.5 py-0.5 text-xs font-bold text-rose-800"
+              >
+                {delayedItems.length}건
+              </span>
+            </div>
+            {delayedItems.length === 0 ? (
+              <p className="text-xs text-rose-700/70">
+                현재 지연중인 일정이 없습니다.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
+                {delayedItems.map((item) => (
+                  <div
+                    key={item.id}
+                    data-testid={`delayed-item-${item.id}`}
+                    className={`rounded-xl border border-rose-200 bg-white p-3 flex flex-wrap items-center justify-between gap-2 ${
+                      item.id === selectedItemId ? 'ring-2 ring-rose-400' : ''
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleSelectItem(item)}
+                      className="text-left min-w-0 flex-1"
+                    >
+                      <div className="font-mono text-[11px] font-semibold text-rose-700">
+                        {item.target_date} · {item.target_time}
+                      </div>
+                      <div className="text-xs font-bold text-slate-900 truncate">
+                        {item.todo_title}
+                      </div>
+                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={updating}
+                        onClick={() => handleUpdateStatus(item.id, '완료')}
+                        data-testid={`delayed-mark-done-${item.id}`}
+                        className="rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        완료
+                      </button>
+                      <button
+                        type="button"
+                        disabled={updating}
+                        onClick={() => handleUpdateStatus(item.id, '미완료종료')}
+                        data-testid={`delayed-mark-incomplete-${item.id}`}
+                        className="rounded-md bg-purple-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-purple-700 disabled:opacity-50"
+                      >
+                        미완료 종료
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* 미완료 종료 일정 카드 */}
+          <div
+            data-testid="incomplete-closed-items-card"
+            className="rounded-2xl bg-purple-50/60 border border-purple-200 shadow-sm p-4 space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-purple-900 flex items-center gap-1.5">
+                <XCircle className="w-4 h-4 text-purple-600" aria-hidden="true" />
+                <span>미완료 상태로 종료된 일정</span>
+              </h2>
+              <span
+                data-testid="incomplete-closed-items-count"
+                className="rounded-full bg-purple-100 border border-purple-300 px-2.5 py-0.5 text-xs font-bold text-purple-800"
+              >
+                {incompleteClosedItems.length}건
+              </span>
+            </div>
+            {incompleteClosedItems.length === 0 ? (
+              <p className="text-xs text-purple-700/70">
+                미완료 상태로 종료된 일정이 없습니다.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
+                {incompleteClosedItems.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleSelectItem(item)}
+                    data-testid={`incomplete-closed-item-${item.id}`}
+                    className={`w-full text-left rounded-xl border border-purple-200 bg-white p-3 hover:border-purple-400 transition-all ${
+                      item.id === selectedItemId ? 'ring-2 ring-purple-400' : ''
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[11px] font-semibold text-purple-700">
+                        {item.target_date} · {item.target_time}
+                      </span>
+                      <span className="rounded-full bg-purple-100 border border-purple-300 px-2 py-0.5 text-[10px] font-bold text-purple-800">
+                        미완료 종료
+                      </span>
+                    </div>
+                    <div className="text-xs font-bold text-slate-900 mt-1 truncate">
+                      {item.todo_title}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* 4. 메인 작업 영역: 날짜별 캘린더 스케줄러 + 선택된 날짜 시간표 */}
+      {loadingInit ? (
+        <div className="rounded-2xl bg-white border border-slate-200 p-10 text-center text-sm text-slate-500">
+          일정 스케줄러 데이터를 불러오는 중...
+        </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* 왼쪽(7칸): 월간 캘린더 스케줄러 */}
+            <section
+              data-testid="scheduler-calendar"
+              className="lg:col-span-7 rounded-2xl bg-white border border-slate-200 shadow-sm p-5 space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <CalendarIcon className="w-4 h-4 text-cyan-600" aria-hidden="true" />
+                  <span>
+                    {calView.year}년 {calView.month + 1}월 스케줄러
+                  </span>
+                </h2>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => shiftMonth(-1)}
+                    aria-label="이전 달"
+                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-50"
+                  >
+                    <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedDate(todayKst);
+                      setCalView(parseYearMonth(todayKst));
+                    }}
+                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    오늘
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => shiftMonth(1)}
+                    aria-label="다음 달"
+                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-50"
+                  >
+                    <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+
+              {/* 요일 헤더 */}
+              <div className="grid grid-cols-7 gap-1 text-center text-xs font-semibold text-slate-500">
+                {WEEKDAYS.map((wd, idx) => (
+                  <div
+                    key={wd}
+                    className={
+                      idx === 0
+                        ? 'text-rose-500 py-1'
+                        : idx === 6
+                        ? 'text-blue-500 py-1'
+                        : 'py-1'
+                    }
+                  >
+                    {wd}
+                  </div>
+                ))}
+              </div>
+
+              {/* 날짜 그리드 */}
+              <div className="grid grid-cols-7 gap-1.5">
+                {monthCells.map((dateStr, idx) => {
+                  if (!dateStr) {
+                    return <div key={`empty-${idx}`} className="min-h-[68px]" />;
+                  }
+                  const dayNum = Number(dateStr.slice(-2));
+                  const summary = datesSummary[dateStr];
+                  const isSelected = dateStr === selectedDate;
+                  const isToday = dateStr === todayKst;
+                  const activeStatuses = summary
+                    ? STATUS_ORDER.filter((st) => (summary.statuses?.[st] || 0) > 0)
+                    : [];
+
+                  return (
+                    <button
+                      key={dateStr}
+                      type="button"
+                      onClick={() => setSelectedDate(dateStr)}
+                      data-testid={`calendar-day-${dateStr}`}
+                      className={`min-h-[68px] rounded-xl border p-2 text-left flex flex-col justify-between transition-all ${
+                        isSelected
+                          ? 'border-cyan-500 bg-cyan-50/80 ring-2 ring-cyan-200'
+                          : summary
+                          ? 'border-slate-200 bg-slate-50/70 hover:border-cyan-300'
+                          : 'border-slate-100 bg-white hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span
+                          className={`text-xs font-bold ${
+                            isToday
+                              ? 'rounded-full bg-cyan-600 text-white px-1.5 py-0.5'
+                              : 'text-slate-800'
+                          }`}
+                        >
+                          {dayNum}
+                        </span>
+                        {summary && (
+                          <span className="text-[11px] font-bold text-cyan-700">
+                            {summary.total}건
+                          </span>
+                        )}
+                      </div>
+
+                      {activeStatuses.length > 0 && (
+                        <div className="flex flex-wrap gap-1 mt-1">
+                          {activeStatuses.map((st) => (
+                            <span
+                              key={st}
+                              title={`${st} ${summary.statuses[st]}건`}
+                              className={`w-2.5 h-2.5 rounded-full ${getStatusStyle(st).dotClass}`}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* 일정이 등록된 날짜 바로가기 칩 */}
+              {scheduledDates.length > 0 && (
+                <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs font-semibold text-slate-500 mr-1">
+                    일정 있는 날짜:
+                  </span>
+                  {scheduledDates.map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => {
+                        setSelectedDate(d);
+                        setCalView(parseYearMonth(d));
+                      }}
+                      data-testid={`jump-date-${d}`}
+                      className={`rounded-full px-2.5 py-0.5 text-xs font-medium border transition-colors ${
+                        d === selectedDate
+                          ? 'bg-cyan-600 text-white border-cyan-600'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      {d} ({datesSummary[d]?.total || 0})
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* 오른쪽(5칸): 선택된 날짜의 시간순 할일 타임라인 */}
+            <section
+              data-testid="scheduler-day-agenda"
+              className="lg:col-span-5 rounded-2xl bg-white border border-slate-200 shadow-sm p-5 space-y-4"
+            >
+              <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                <div>
+                  <h2
+                    data-testid="agenda-selected-date"
+                    className="text-base font-bold text-slate-900 flex items-center gap-2"
+                  >
+                    <Clock className="w-4 h-4 text-cyan-600" aria-hidden="true" />
+                    <span>{selectedDate} 일정표</span>
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    항목을 클릭하면 AI 분석 상세 내용을 확인할 수 있습니다.
+                  </p>
+                </div>
+                <span className="rounded-full bg-cyan-50 border border-cyan-200 px-2.5 py-0.5 text-xs font-bold text-cyan-800">
+                  {itemsForSelectedDate.length}건
+                </span>
+              </div>
+
+              {itemsForSelectedDate.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-200 py-10 px-4 text-center text-xs text-slate-400">
+                  {selectedDate}에 등록된 일정이 없습니다.
+                  <br />
+                  위 입력창에 메모를 입력하거나 달력에서 일정이 있는 날짜를 선택해 주세요.
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {itemsForSelectedDate.map((item) => {
+                    const stStyle = getStatusStyle(item.status);
+                    const isActive = item.id === selectedItemId;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => handleSelectItem(item)}
+                        data-testid={`agenda-item-${item.id}`}
+                        data-status={item.status}
+                        className={`w-full text-left rounded-xl border p-3.5 transition-all ${stStyle.cardClass} ${
+                          isActive ? 'ring-2 ring-cyan-400 shadow-md' : 'hover:shadow-sm'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-1.5">
+                          <span className="inline-flex items-center gap-1 font-mono text-xs font-bold text-slate-900">
+                            <Clock className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                            <span>{item.target_time}</span>
+                          </span>
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${stStyle.badgeClass}`}
+                          >
+                            {stStyle.label}
+                          </span>
+                        </div>
+                        <div className="text-sm font-bold text-slate-900">
+                          {item.todo_title}
+                        </div>
+                        <p className="text-xs text-slate-600 mt-1 line-clamp-2">
+                          {item.todo_summary || item.memo_text}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
+
+          {/* 4. 하단: 전체 메모 목록(상태 색상 구분) + 클릭 시 AI 상세 분석 패널 */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* 왼쪽(6칸): 메모별 목록 및 상태 필터 */}
+            <section
+              data-testid="memo-list-section"
+              className="lg:col-span-6 rounded-2xl bg-white border border-slate-200 shadow-sm p-5 space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <ListTodo className="w-4 h-4 text-cyan-600" aria-hidden="true" />
+                  <span>메모별 전체 목록</span>
+                </h2>
+                <div className="flex flex-wrap gap-1.5">
+                  {['전체', ...STATUS_ORDER].map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => setStatusFilter(f)}
+                      data-testid={`memo-filter-${f}`}
+                      className={`rounded-full px-2.5 py-1 text-xs font-semibold border transition-colors ${
+                        statusFilter === f
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      {f === '전체' ? '전체' : getStatusStyle(f).label} ({statusCounts[f]})
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {filteredMemos.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-200 py-8 text-center text-xs text-slate-400">
+                  표시할 일정 메모가 없습니다.
+                </div>
+              ) : (
+                <div data-testid="memo-list" className="space-y-2.5 max-h-[500px] overflow-y-auto pr-1">
+                  {filteredMemos.map((item) => {
+                    const stStyle = getStatusStyle(item.status);
+                    const isActive = item.id === selectedItemId;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => handleSelectItem(item)}
+                        data-testid={`memo-card-${item.id}`}
+                        data-status={item.status}
+                        className={`w-full text-left rounded-xl border p-3.5 transition-all ${stStyle.cardClass} ${
+                          isActive ? 'ring-2 ring-cyan-400 shadow-md' : 'hover:shadow-sm'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                          <span className="font-mono text-xs font-semibold text-slate-700">
+                            {item.target_date} · {item.target_time}
+                          </span>
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${stStyle.badgeClass}`}
+                          >
+                            {stStyle.label}
+                          </span>
+                        </div>
+                        <div className="text-sm font-bold text-slate-900">
+                          {item.todo_title}
+                        </div>
+                        <p className="text-xs text-slate-600 mt-1 line-clamp-2">
+                          {item.memo_text}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* 오른쪽(6칸): 클릭한 메모의 AI 분석 상세 내용 패널 */}
+            <section
+              data-testid="memo-detail-panel"
+              className="lg:col-span-6 rounded-2xl bg-white border border-slate-200 shadow-sm p-5 space-y-4"
+            >
+              <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-cyan-600" aria-hidden="true" />
+                  <span>선택한 메모 · AI 분석 상세</span>
+                </h2>
+                {selectedItem && (
+                  <button
+                    type="button"
+                    disabled={updating}
+                    onClick={() => handleDeleteItem(selectedItem.id)}
+                    data-testid="detail-delete-btn"
+                    className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1 text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>삭제</span>
+                  </button>
+                )}
+              </div>
+
+              {!selectedItem ? (
+                <div className="rounded-xl border border-dashed border-slate-200 py-12 text-center text-xs text-slate-400">
+                  스케줄러 일정이나 메모 카드를 클릭하면
+                  <br />
+                  AI가 분석한 목표 시각·진행 상태·할일 상세 내용을 확인할 수 있습니다.
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {/* 핵심 할일 + 현재 상태 배지 */}
+                  <div
+                    className={`rounded-xl border p-4 ${getStatusStyle(selectedItem.status).cardClass}`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                      <span
+                        data-testid="detail-target-datetime"
+                        className="font-mono text-xs font-bold text-slate-800"
+                      >
+                        목표 시각: {selectedItem.target_date} {selectedItem.target_time}
+                      </span>
+                      <span
+                        data-testid="detail-current-status"
+                        className={`rounded-full border px-2.5 py-0.5 text-xs font-bold ${getStatusStyle(selectedItem.status).badgeClass}`}
+                      >
+                        {getStatusStyle(selectedItem.status).label}
+                      </span>
+                    </div>
+                    <h3
+                      data-testid="detail-todo-title"
+                      className="text-base font-bold text-slate-900"
+                    >
+                      {selectedItem.todo_title}
+                    </h3>
+                    {selectedItem.todo_summary && (
+                      <p className="text-xs text-slate-700 mt-1">
+                        {selectedItem.todo_summary}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* 진행 상태 변경 버튼 (시작전 / 진행중 / 시작예정 / 완료) */}
+                  <div>
+                    <div className="text-xs font-bold text-slate-700 mb-2">
+                      진행 사항 변경 (색상 자동 반영)
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {STATUS_ORDER.map((st) => {
+                        const style = getStatusStyle(st);
+                        const active = selectedItem.status === st;
+                        return (
+                          <button
+                            key={st}
+                            type="button"
+                            disabled={updating || active}
+                            onClick={() => handleUpdateStatus(selectedItem.id, st)}
+                            data-testid={`detail-status-btn-${st}`}
+                            className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                              active
+                                ? style.activeBtnClass
+                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                            }`}
+                          >
+                            {style.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 원문 메모 (수정 및 스케줄 자동 업데이트 지원) */}
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs font-bold text-slate-700">입력 원문 메모</div>
+                      {!isEditingMemo && (
+                        <button
+                          type="button"
+                          disabled={updating}
+                          onClick={() => {
+                            setEditMemoText(selectedItem.memo_text);
+                            setIsEditingMemo(true);
+                          }}
+                          data-testid="detail-edit-memo-btn"
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                        >
+                          <Pencil className="w-3 h-3" aria-hidden="true" />
+                          <span>메모 수정</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {isEditingMemo ? (
+                      <form onSubmit={handleSaveMemoText} className="space-y-2.5">
+                        <textarea
+                          rows={3}
+                          value={editMemoText}
+                          onChange={(e) => setEditMemoText(e.target.value)}
+                          disabled={updating}
+                          maxLength={2000}
+                          data-testid="detail-memo-textarea"
+                          className="w-full rounded-lg border border-cyan-400 bg-white px-3 py-2 text-sm text-slate-900 leading-relaxed focus:border-cyan-600 focus:outline-none focus:ring-2 focus:ring-cyan-200"
+                        />
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] text-slate-500">
+                            저장 완료 시 변경된 메모를 AI가 재분석해 스케줄러 날짜·시각·상태·할일을 자동 업데이트합니다.
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={updating}
+                              onClick={() => {
+                                setEditMemoText(selectedItem.memo_text);
+                                setIsEditingMemo(false);
+                              }}
+                              data-testid="detail-cancel-memo-btn"
+                              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                            >
+                              취소
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={updating || !editMemoText.trim()}
+                              data-testid="detail-save-memo-btn"
+                              className="inline-flex items-center gap-1 rounded-lg bg-cyan-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-cyan-700 disabled:opacity-50"
+                            >
+                              {updating ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                              )}
+                              <span>{updating ? '재분석 및 저장 중...' : '변경 저장 완료'}</span>
+                            </button>
+                          </div>
+                        </div>
+                      </form>
+                    ) : (
+                      <p
+                        data-testid="detail-memo-text"
+                        className="text-sm text-slate-800 whitespace-pre-line leading-relaxed"
+                      >
+                        {selectedItem.memo_text}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* AI 상세 분석 내용 */}
+                  <div className="rounded-xl border border-cyan-100 bg-cyan-50/40 p-3.5 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-cyan-900">
+                        AI 상세 분석 결과
+                      </span>
+                      {selectedItem.model && (
+                        <span className="font-mono text-[11px] text-cyan-700">
+                          {selectedItem.provider.toUpperCase()} · {selectedItem.model}
+                        </span>
+                      )}
+                    </div>
+                    <p
+                      data-testid="detail-analysis-content"
+                      className="text-xs text-slate-800 whitespace-pre-line leading-relaxed"
+                    >
+                      {selectedItem.analysis_detail}
+                    </p>
+                  </div>
+
+                  {/* 목표 날짜/시각 직접 보정 */}
+                  <form
+                    onSubmit={handleSaveScheduleTime}
+                    className="rounded-xl border border-slate-200 p-3.5 space-y-2.5"
+                  >
+                    <div className="text-xs font-bold text-slate-700">
+                      스케줄러 목표 날짜·시각 수정
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="date"
+                        value={editDate}
+                        onChange={(e) => setEditDate(e.target.value)}
+                        data-testid="detail-edit-date"
+                        className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-900"
+                      />
+                      <input
+                        type="time"
+                        value={editTime}
+                        onChange={(e) => setEditTime(e.target.value)}
+                        data-testid="detail-edit-time"
+                        className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-900"
+                      />
+                      <button
+                        type="submit"
+                        disabled={updating}
+                        data-testid="detail-save-time-btn"
+                        className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                      >
+                        <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>시각 저장</span>
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+            </section>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

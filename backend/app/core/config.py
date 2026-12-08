@@ -51,9 +51,11 @@ class Settings(BaseSettings):
     CUSTOM_AI_API_KEY: str = ""
     CUSTOM_AI_BASE_URL: str = "http://localhost:11434/v1"
     CUSTOM_AI_DEFAULT_MODEL: str = "llama3.2"
-    CUSTOM_AI_MODELS: str = "llama3.2,qwen2.5:14b,gemma2:9b"
+    CUSTOM_AI_MODELS: str = "solar-open-100b,llama3.2,qwen2.5:14b,gemma2:9b"
     CUSTOM_AI_IMAGE_MODEL: str = "Qwen-Image"
     CUSTOM_AI_VISION_MODEL: str = "qwen3-vl-32b"
+    CUSTOM_AI_STORY_MODEL: str = "solar-open-100b"
+    CUSTOM_AI_SCHEDULER_MODEL: str = "solar-open-100b"
 
     # Database
     DATABASE_URL: str = "sqlite:///./app.db"
