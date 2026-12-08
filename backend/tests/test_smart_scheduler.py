@@ -37,7 +37,7 @@ def test_smart_scheduler_analyzes_memos_and_groups_by_date(client):
 
     # 1) Create 3 memos with distinct dates, times, and statuses (시작예정 / 진행중 / 시작전)
     r1 = client.post(
-        "/api/ai-apps/app-04/run",
+        "/api/ai-apps/app-05/run",
         json={
             "action": "create_from_memo",
             "memo_text": "2026-12-15 오후 3시 마케팅 킥오프 회의 시작 예정. 발표 자료 공유.",
@@ -53,7 +53,7 @@ def test_smart_scheduler_analyzes_memos_and_groups_by_date(client):
     assert c1["analysis_detail"]
 
     r2 = client.post(
-        "/api/ai-apps/app-04/run",
+        "/api/ai-apps/app-05/run",
         json={
             "action": "create_from_memo",
             "memo_text": "2026-12-15 오후 6시 30분 분기 실적 보고서 작성 중. 최종 검수 필요.",
@@ -67,7 +67,7 @@ def test_smart_scheduler_analyzes_memos_and_groups_by_date(client):
     assert c2["status"] == "진행중"
 
     r3 = client.post(
-        "/api/ai-apps/app-04/run",
+        "/api/ai-apps/app-05/run",
         json={
             "action": "create_from_memo",
             "memo_text": "2026-12-16 오전 10시 고객사 제안서 초안 정리.",
@@ -90,7 +90,7 @@ def test_smart_scheduler_analyzes_memos_and_groups_by_date(client):
 
     # 2) Update status to 완료 and edit target_time
     upd = client.post(
-        "/api/ai-apps/app-04/run",
+        "/api/ai-apps/app-05/run",
         json={
             "action": "update_item",
             "item_id": c3["id"],
@@ -106,7 +106,7 @@ def test_smart_scheduler_analyzes_memos_and_groups_by_date(client):
 
     # 3) Per-user isolation: user B sees empty list and cannot modify/delete user A's memo
     list_b = client.post(
-        "/api/ai-apps/app-04/run",
+        "/api/ai-apps/app-05/run",
         json={"action": "list_items"},
         headers=headers_b,
     )
@@ -114,7 +114,7 @@ def test_smart_scheduler_analyzes_memos_and_groups_by_date(client):
     assert list_b.json()["result"]["items"] == []
 
     forbid_del = client.post(
-        "/api/ai-apps/app-04/run",
+        "/api/ai-apps/app-05/run",
         json={"action": "delete_item", "item_id": c1["id"]},
         headers=headers_b,
     )
@@ -122,7 +122,7 @@ def test_smart_scheduler_analyzes_memos_and_groups_by_date(client):
 
     # 4) Past target time automatically classifies as 지연중, and can transition to 미완료종료
     r_past = client.post(
-        "/api/ai-apps/app-04/run",
+        "/api/ai-apps/app-05/run",
         json={
             "action": "create_from_memo",
             "memo_text": "2026-12-01 오후 2시 마감 서버 보안 점검 보고서 제출.",
@@ -135,7 +135,7 @@ def test_smart_scheduler_analyzes_memos_and_groups_by_date(client):
     assert c_past["is_overdue"] is True
 
     r_inc = client.post(
-        "/api/ai-apps/app-04/run",
+        "/api/ai-apps/app-05/run",
         json={
             "action": "create_from_memo",
             "memo_text": "2026-12-05 오후 4시 파트너 제안 미팅 취소로 미완료 종료.",
@@ -148,7 +148,7 @@ def test_smart_scheduler_analyzes_memos_and_groups_by_date(client):
     assert c_inc["is_overdue"] is False
 
     upd_inc = client.post(
-        "/api/ai-apps/app-04/run",
+        "/api/ai-apps/app-05/run",
         json={"action": "update_item", "item_id": c_past["id"], "status": "미완료종료"},
         headers=headers_a,
     )
@@ -157,7 +157,7 @@ def test_smart_scheduler_analyzes_memos_and_groups_by_date(client):
 
     # 5) Edit memo_text -> automatically re-analyzes & updates schedule date, time, status, todo, and dates_summary
     edit_memo = client.post(
-        "/api/ai-apps/app-04/run",
+        "/api/ai-apps/app-05/run",
         json={
             "action": "update_item",
             "item_id": c2["id"],
@@ -177,7 +177,7 @@ def test_smart_scheduler_analyzes_memos_and_groups_by_date(client):
 
     # 6) Delete item cleanly
     del_res = client.post(
-        "/api/ai-apps/app-04/run",
+        "/api/ai-apps/app-05/run",
         json={"action": "delete_item", "item_id": c1["id"]},
         headers=headers_a,
     )
@@ -204,9 +204,9 @@ def test_custom_provider_uses_solar_open_100b_for_scheduler_and_story_expansion(
     )
     assert sw.status_code == 200
 
-    # Smart Scheduler (app-04) uses solar-open-100b under custom provider
+    # Smart Scheduler (app-05) uses solar-open-100b under custom provider
     list_res = client.post(
-        "/api/ai-apps/app-04/run",
+        "/api/ai-apps/app-05/run",
         json={"action": "list_items"},
         headers=headers,
     )
@@ -215,7 +215,7 @@ def test_custom_provider_uses_solar_open_100b_for_scheduler_and_story_expansion(
     assert list_res.json()["result"]["model"] == "solar-open-100b"
 
     create_res = client.post(
-        "/api/ai-apps/app-04/run",
+        "/api/ai-apps/app-05/run",
         json={
             "action": "create_from_memo",
             "memo_text": "2026-12-22 오후 2시 제품 릴리즈 회의 시작 예정",

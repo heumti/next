@@ -64,6 +64,19 @@ SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
     },
     {
         "service_key": "app-04",
+        "service_name": "기술 면접 모의 코치",
+        "description": "기술 면접 답변 채점 및 꼬리질문 생성에 사용할 모델을 설정합니다.",
+        "slots": [
+            {
+                "slot_key": "text",
+                "label": "면접 채점 · 꼬리질문 모델",
+                "kind": "text",
+                "description": "직무별 기술 면접 답변을 분석하고 빠진 포인트와 꼬리질문을 생성합니다.",
+            },
+        ],
+    },
+    {
+        "service_key": "app-05",
         "service_name": "AI 스마트 일정 스케줄러",
         "description": "일정 메모 분석 및 스케줄러 자동 등록에 사용할 모델을 설정합니다.",
         "slots": [
@@ -178,7 +191,8 @@ def resolve_openai_service_default(service_key: Optional[str], slot_key: str) ->
         "app-01": settings.OPENAI_STORY_MODEL,
         "app-02": settings.OPENAI_DOCENT_TEXT_MODEL,
         "app-03": settings.OPENAI_STOCK_MODEL,
-        "app-04": settings.OPENAI_SCHEDULER_MODEL,
+        "app-04": settings.OPENAI_INTERVIEW_MODEL,
+        "app-05": settings.OPENAI_SCHEDULER_MODEL,
         "assistant": settings.OPENAI_ASSISTANT_MODEL,
     }
     override_env = (per_service_env.get(service_key or "", "") or "").strip()
@@ -225,7 +239,7 @@ def resolve_default_slot_model(
             svc_default = settings.CUSTOM_AI_STORY_MODEL.strip() or "solar-open-100b"
             if not global_model or global_model == generic_default:
                 return svc_default
-        elif service_key == "app-04":
+        elif service_key == "app-05":
             svc_default = settings.CUSTOM_AI_SCHEDULER_MODEL.strip() or "solar-open-100b"
             if not global_model or global_model == generic_default:
                 return svc_default

@@ -121,7 +121,7 @@ def _validate_target_time(raw: str) -> str:
 
 
 async def run_smart_scheduler(payload: dict[str, Any], user_id: int) -> dict[str, Any]:
-    """Entrypoint for AI Service 04 (app-04): AI Smart Memo Scheduler."""
+    """Entrypoint for AI Service 05 (app-05): AI Smart Memo Scheduler."""
     action = str(payload.get("action") or "list_items").strip()
     client = get_openai_client()
     active_model = resolve_scheduler_model(client)

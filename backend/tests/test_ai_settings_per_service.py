@@ -34,7 +34,7 @@ def test_per_service_multi_model_overrides_work_across_services(client):
     #    - Global default: openai / gpt-4o-mini
     #    - app-01 (2 models): text -> custom / solar-open-100b, image -> nvidia / Qwen-Image
     #    - app-02 (2 models): vision -> custom / qwen3-vl-32b, text -> openai / gpt-4o
-    #    - app-04 (1 model): text -> custom / solar-open-100b
+    #    - app-05 (1 model): text -> custom / solar-open-100b
     upd = client.put(
         "/api/ai-settings/me",
         json={
@@ -50,7 +50,7 @@ def test_per_service_multi_model_overrides_work_across_services(client):
                     "vision": {"provider": "custom", "model": "qwen3-vl-32b"},
                     "text": {"provider": "openai", "model": "gpt-4o"},
                 },
-                "app-04": {
+                "app-05": {
                     "text": {"provider": "custom", "model": "solar-open-100b"},
                 },
             },
@@ -66,8 +66,8 @@ def test_per_service_multi_model_overrides_work_across_services(client):
     assert u_specs["app-01"]["image"]["effective_model"] == "Qwen-Image"
     assert u_specs["app-02"]["vision"]["effective_provider"] == "custom"
     assert u_specs["app-02"]["vision"]["effective_model"] == "qwen3-vl-32b"
-    assert u_specs["app-04"]["text"]["effective_provider"] == "custom"
-    assert u_specs["app-04"]["text"]["effective_model"] == "solar-open-100b"
+    assert u_specs["app-05"]["text"]["effective_provider"] == "custom"
+    assert u_specs["app-05"]["text"]["effective_model"] == "solar-open-100b"
 
     # 3) Verify actual service endpoints resolve those exact per-service models
     s1 = client.post("/api/ai-apps/app-01/run", json={"action": "list_projects"}, headers=headers)
@@ -88,10 +88,10 @@ def test_per_service_multi_model_overrides_work_across_services(client):
     assert r2["text_provider"] == "openai"
     assert r2["text_model"] == "gpt-4o"
 
-    s4 = client.post("/api/ai-apps/app-04/run", json={"action": "list_items"}, headers=headers)
-    assert s4.status_code == 200
-    assert s4.json()["result"]["provider"] == "custom"
-    assert s4.json()["result"]["model"] == "solar-open-100b"
+    s5 = client.post("/api/ai-apps/app-05/run", json={"action": "list_items"}, headers=headers)
+    assert s5.status_code == 200
+    assert s5.json()["result"]["provider"] == "custom"
+    assert s5.json()["result"]["model"] == "solar-open-100b"
 
 
 def test_openai_per_service_optimal_defaults(client):
@@ -119,6 +119,7 @@ def test_openai_per_service_optimal_defaults(client):
     assert specs["app-02"]["text"] == "gpt-6-luna"
     assert specs["app-03"]["text"] == "gpt-6-luna"
     assert specs["app-04"]["text"] == "gpt-6-luna"
+    assert specs["app-05"]["text"] == "gpt-6-luna"
     assert specs["assistant"]["text"] == "gpt-6-luna"
 
     # Runtime endpoints match the exact OpenAI defaults
@@ -127,9 +128,9 @@ def test_openai_per_service_optimal_defaults(client):
     assert s1.json()["result"]["active_ai"]["story_model"] == "gpt-6-luna"
     assert s1.json()["result"]["active_ai"]["image_model"] == "gpt-image-2.5-flare"
 
-    s4 = client.post("/api/ai-apps/app-04/run", json={"action": "list_items"}, headers=headers)
-    assert s4.status_code == 200
-    assert s4.json()["result"]["model"] == "gpt-6-luna"
+    s5 = client.post("/api/ai-apps/app-05/run", json={"action": "list_items"}, headers=headers)
+    assert s5.status_code == 200
+    assert s5.json()["result"]["model"] == "gpt-6-luna"
 
     # Switching OpenAI model to selectable gpt-6.1-terra applies cleanly while keeping gpt-image-2.5-flare
     upd = client.put(
@@ -146,3 +147,4 @@ def test_openai_per_service_optimal_defaults(client):
     assert upd_specs["app-01"]["image"] == "gpt-image-2.5-flare"
     assert upd_specs["app-02"]["vision"] == "gpt-6.1-terra"
     assert upd_specs["app-04"]["text"] == "gpt-6.1-terra"
+    assert upd_specs["app-05"]["text"] == "gpt-6.1-terra"

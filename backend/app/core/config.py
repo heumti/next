@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     OPENAI_STORY_MODEL: str = ""
     OPENAI_DOCENT_TEXT_MODEL: str = ""
     OPENAI_STOCK_MODEL: str = ""
+    OPENAI_INTERVIEW_MODEL: str = ""
     OPENAI_SCHEDULER_MODEL: str = ""
     OPENAI_ASSISTANT_MODEL: str = ""
     OPENAI_MOCK_MODE: bool = False

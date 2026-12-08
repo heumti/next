@@ -64,7 +64,7 @@ export const SERVICE_IMAGE_MAP = {
 };
 
 export function getServiceImageUrl(slug) {
-  return SERVICE_IMAGE_MAP[slug] || '/service-icons/app-05.svg';
+  return SERVICE_IMAGE_MAP[slug] || '/service-icons/app-06.svg';
 }
 
 export default function ServiceIconCard({ service, onClick, testId }) {

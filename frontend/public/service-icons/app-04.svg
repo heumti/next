@@ -1,21 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
   <defs>
     <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#082f49"/>
-      <stop offset="52%" stop-color="#0f172a"/>
-      <stop offset="100%" stop-color="#164e63"/>
+      <stop offset="0%" stop-color="#022c22"/>
+      <stop offset="50%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#064e3b"/>
     </linearGradient>
-    <radialGradient id="cyanGlow" cx="35%" cy="35%" r="48%">
-      <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.38"/>
+    <radialGradient id="emGlow" cx="32%" cy="38%" r="46%">
+      <stop offset="0%" stop-color="#34d399" stop-opacity="0.42"/>
       <stop offset="100%" stop-color="#0f172a" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="amberGlow" cx="72%" cy="30%" r="36%">
-      <stop offset="0%" stop-color="#818cf8" stop-opacity="0.4"/>
+    <radialGradient id="tealGlow" cx="72%" cy="62%" r="42%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.3"/>
       <stop offset="100%" stop-color="#0f172a" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="cardGlass" x1="0%" y1="0%" x2="100%" y2="100%">
+    <linearGradient id="glass" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#ffffff" stop-opacity="0.18"/>
-      <stop offset="100%" stop-color="#e0f2fe" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#a7f3d0" stop-opacity="0.06"/>
+    </linearGradient>
+    <linearGradient id="micGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#6ee7b7"/>
+      <stop offset="100%" stop-color="#059669"/>
     </linearGradient>
     <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
       <feGaussianBlur stdDeviation="7" result="b"/>
@@ -27,88 +31,78 @@
   </defs>
 
   <rect width="800" height="600" fill="url(#bg)"/>
-  <rect width="800" height="600" fill="url(#cyanGlow)"/>
-  <rect width="800" height="600" fill="url(#amberGlow)"/>
+  <rect width="800" height="600" fill="url(#emGlow)"/>
+  <rect width="800" height="600" fill="url(#tealGlow)"/>
 
-  <!-- Orbiting Time Ring -->
-  <ellipse cx="430" cy="270" rx="310" ry="118" transform="rotate(-14 430 270)" fill="none" stroke="#38bdf8" stroke-width="2" stroke-dasharray="8 12" opacity="0.38"/>
-
-  <!-- Frosted Glass Calendar Board -->
-  <g transform="translate(115, 118)">
-    <rect x="0" y="0" width="415" height="335" rx="28" fill="url(#cardGlass)" stroke="#7dd3fc" stroke-opacity="0.45" stroke-width="2.5"/>
-    <!-- Header Bar -->
-    <path d="M0 28 Q0 0 28 0 L387 0 Q415 0 415 28 L415 68 L0 68 Z" fill="#0284c7" fill-opacity="0.65"/>
-    <!-- Binder Rings -->
-    <rect x="78" y="-18" width="18" height="44" rx="9" fill="#e0f2fe"/>
-    <rect x="198" y="-18" width="18" height="44" rx="9" fill="#e0f2fe"/>
-    <rect x="318" y="-18" width="18" height="44" rx="9" fill="#e0f2fe"/>
-
-    <!-- Color-coded Schedule Cells (status colors: blue, indigo, amber, emerald, rose) -->
-    <g transform="translate(26, 92)">
-      <!-- Row 1 -->
-      <rect x="0" y="0" width="76" height="58" rx="12" fill="#0f172a" fill-opacity="0.45" stroke="#38bdf8" stroke-opacity="0.25"/>
-      <rect x="10" y="34" width="56" height="12" rx="6" fill="#38bdf8"/>
-
-      <rect x="95" y="0" width="76" height="58" rx="12" fill="#0f172a" fill-opacity="0.45" stroke="#818cf8" stroke-opacity="0.35"/>
-      <rect x="105" y="34" width="56" height="12" rx="6" fill="#818cf8"/>
-
-      <rect x="190" y="0" width="76" height="58" rx="12" fill="#0f172a" fill-opacity="0.45" stroke="#34d399" stroke-opacity="0.35"/>
-      <rect x="200" y="34" width="56" height="12" rx="6" fill="#10b981"/>
-
-      <rect x="285" y="0" width="76" height="58" rx="12" fill="#0f172a" fill-opacity="0.45" stroke="#fbbf24" stroke-opacity="0.35"/>
-      <rect x="295" y="34" width="56" height="12" rx="6" fill="#f59e0b"/>
-
-      <!-- Row 2 -->
-      <rect x="0" y="76" width="171" height="58" rx="12" fill="#06b6d4" fill-opacity="0.28" stroke="#22d3ee" stroke-width="2" filter="url(#glow)"/>
-      <circle cx="24" cy="105" r="9" fill="#22d3ee"/>
-      <rect x="44" y="96" width="106" height="10" rx="5" fill="#e0f2fe" opacity="0.9"/>
-      <rect x="44" y="112" width="70" height="8" rx="4" fill="#7dd3fc" opacity="0.7"/>
-
-      <rect x="190" y="76" width="76" height="58" rx="12" fill="#0f172a" fill-opacity="0.45" stroke="#fb7185" stroke-opacity="0.35"/>
-      <rect x="200" y="110" width="56" height="12" rx="6" fill="#fb7185"/>
-
-      <rect x="285" y="76" width="76" height="58" rx="12" fill="#0f172a" fill-opacity="0.45" stroke="#38bdf8" stroke-opacity="0.25"/>
-      <rect x="295" y="110" width="56" height="12" rx="6" fill="#38bdf8"/>
-
-      <!-- Row 3 -->
-      <rect x="0" y="152" width="76" height="58" rx="12" fill="#0f172a" fill-opacity="0.45" stroke="#34d399" stroke-opacity="0.3"/>
-      <rect x="10" y="186" width="56" height="12" rx="6" fill="#10b981"/>
-
-      <rect x="95" y="152" width="171" height="58" rx="12" fill="#6366f1" fill-opacity="0.26" stroke="#a5b4fc" stroke-opacity="0.5"/>
-      <circle cx="119" cy="181" r="9" fill="#a5b4fc"/>
-      <rect x="139" y="172" width="108" height="10" rx="5" fill="#eef2ff" opacity="0.88"/>
-      <rect x="139" y="188" width="74" height="8" rx="4" fill="#c7d2fe" opacity="0.7"/>
-
-      <rect x="285" y="152" width="76" height="58" rx="12" fill="#0f172a" fill-opacity="0.45" stroke="#fbbf24" stroke-opacity="0.3"/>
-      <rect x="295" y="186" width="56" height="12" rx="6" fill="#fbbf24"/>
-    </g>
+  <!-- Subtle Technical Circuit Grid -->
+  <g stroke="#6ee7b7" stroke-opacity="0.1" stroke-width="1.2">
+    <line x1="0" y1="120" x2="800" y2="120"/>
+    <line x1="0" y1="240" x2="800" y2="240"/>
+    <line x1="0" y1="360" x2="800" y2="360"/>
+    <line x1="0" y1="480" x2="800" y2="480"/>
+    <line x1="160" y1="0" x2="160" y2="600"/>
+    <line x1="320" y1="0" x2="320" y2="600"/>
+    <line x1="480" y1="0" x2="480" y2="600"/>
+    <line x1="640" y1="0" x2="640" y2="600"/>
   </g>
 
-  <!-- Luminous Modern Analog Clock (No Digits) -->
-  <g transform="translate(568, 224)">
-    <circle cx="0" cy="0" r="112" fill="#0f172a" fill-opacity="0.82" stroke="#38bdf8" stroke-width="6" filter="url(#glow)"/>
-    <circle cx="0" cy="0" r="96" fill="none" stroke="#e0f2fe" stroke-opacity="0.28" stroke-width="2"/>
-    <!-- 12 Clean Tick Marks -->
-    <g stroke="#bae6fd" stroke-linecap="round">
-      <line x1="0" y1="-84" x2="0" y2="-70" stroke-width="5"/>
-      <line x1="84" y1="0" x2="70" y2="0" stroke-width="5"/>
-      <line x1="0" y1="84" x2="0" y2="70" stroke-width="5"/>
-      <line x1="-84" y1="0" x2="-70" y2="0" stroke-width="5"/>
-      <line x1="42" y1="-73" x2="36" y2="-62" stroke-width="3" opacity="0.7"/>
-      <line x1="73" y1="-42" x2="62" y2="-36" stroke-width="3" opacity="0.7"/>
-      <line x1="73" y1="42" x2="62" y2="36" stroke-width="3" opacity="0.7"/>
-      <line x1="42" y1="73" x2="36" y2="62" stroke-width="3" opacity="0.7"/>
-      <line x1="-42" y1="73" x2="-36" y2="62" stroke-width="3" opacity="0.7"/>
-      <line x1="-73" y1="42" x2="-62" y2="36" stroke-width="3" opacity="0.7"/>
-      <line x1="-73" y1="-42" x2="-62" y2="-36" stroke-width="3" opacity="0.7"/>
-      <line x1="-42" y1="-73" x2="-36" y2="-62" stroke-width="3" opacity="0.7"/>
+  <!-- Left: AI Interviewer Speech Bubble with Code Brackets -->
+  <g transform="translate(88, 108)">
+    <rect x="0" y="0" width="356" height="196" rx="28" fill="url(#glass)" stroke="#6ee7b7" stroke-opacity="0.55" stroke-width="2.5"/>
+    <polygon points="62,196 108,196 74,234" fill="#10b981" fill-opacity="0.35"/>
+    <!-- Code Bracket Emblem </> -->
+    <g stroke="#6ee7b7" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" fill="none" filter="url(#glow)">
+      <polyline points="82,70 46,98 82,126"/>
+      <line x1="118" y1="62" x2="96" y2="134" stroke="#38bdf8"/>
+      <polyline points="134,70 170,98 134,126"/>
     </g>
-    <!-- Clock Hands -->
-    <line x1="0" y1="0" x2="0" y2="-56" stroke="#f8fafc" stroke-width="7" stroke-linecap="round"/>
-    <line x1="0" y1="0" x2="46" y2="24" stroke="#22d3ee" stroke-width="6" stroke-linecap="round"/>
-    <circle cx="0" cy="0" r="10" fill="#fbbf24" filter="url(#glow)"/>
+    <!-- Question Prompt Lines -->
+    <rect x="200" y="66" width="122" height="14" rx="7" fill="#ecfdf5" opacity="0.88"/>
+    <rect x="200" y="94" width="96" height="12" rx="6" fill="#a7f3d0" opacity="0.65"/>
+    <rect x="200" y="120" width="110" height="12" rx="6" fill="#6ee7b7" opacity="0.5"/>
   </g>
 
-  <!-- Sparkle Accent -->
-  <path d="M685 110 L691 126 L707 132 L691 138 L685 154 L679 138 L663 132 L679 126 Z" fill="#fef08a" filter="url(#glow)"/>
+  <!-- Right: Rubric Score Checklist Card -->
+  <g transform="translate(410, 248)">
+    <rect x="0" y="0" width="302" height="236" rx="26" fill="url(#glass)" stroke="#34d399" stroke-opacity="0.5" stroke-width="2.5"/>
+    <!-- Row 1 Checked -->
+    <circle cx="48" cy="56" r="18" fill="#10b981" filter="url(#glow)"/>
+    <path d="M40 56 L46 62 L58 49" fill="none" stroke="#ffffff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="82" y="47" width="176" height="14" rx="7" fill="#ecfdf5" opacity="0.88"/>
+
+    <!-- Row 2 Checked -->
+    <circle cx="48" cy="118" r="18" fill="#10b981" filter="url(#glow)"/>
+    <path d="M40 118 L46 124 L58 111" fill="none" stroke="#ffffff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="82" y="109" width="144" height="14" rx="7" fill="#a7f3d0" opacity="0.78"/>
+
+    <!-- Row 3 Highlighted Follow-up Point -->
+    <circle cx="48" cy="180" r="18" fill="#f59e0b" filter="url(#glow)"/>
+    <circle cx="48" cy="180" r="6" fill="#fffbeb"/>
+    <rect x="82" y="171" width="162" height="14" rx="7" fill="#fde68a" opacity="0.82"/>
+  </g>
+
+  <!-- Center-Left: Glowing Studio Microphone Emblem -->
+  <g transform="translate(244, 376)">
+    <circle cx="0" cy="0" r="90" fill="#0f172a" fill-opacity="0.78" stroke="#34d399" stroke-width="4.5" filter="url(#glow)"/>
+    <!-- Mic Capsule -->
+    <rect x="-24" y="-52" width="48" height="72" rx="24" fill="url(#micGrad)"/>
+    <!-- Mic Grille Lines -->
+    <line x1="-12" y1="-32" x2="12" y2="-32" stroke="#022c22" stroke-width="3.5" stroke-linecap="round" opacity="0.5"/>
+    <line x1="-12" y1="-18" x2="12" y2="-18" stroke="#022c22" stroke-width="3.5" stroke-linecap="round" opacity="0.5"/>
+    <line x1="-12" y1="-4" x2="12" y2="-4" stroke="#022c22" stroke-width="3.5" stroke-linecap="round" opacity="0.5"/>
+    <!-- Mic Stand Cradle -->
+    <path d="M-40 -6 A40 40 0 0 0 40 -6" fill="none" stroke="#ecfdf5" stroke-width="6" stroke-linecap="round"/>
+    <line x1="0" y1="34" x2="0" y2="56" stroke="#ecfdf5" stroke-width="6" stroke-linecap="round"/>
+    <line x1="-22" y1="56" x2="22" y2="56" stroke="#ecfdf5" stroke-width="6" stroke-linecap="round"/>
+  </g>
+
+  <!-- Soundwave Accents -->
+  <g stroke="#34d399" stroke-width="5" stroke-linecap="round" opacity="0.75" filter="url(#glow)">
+    <line x1="126" y1="358" x2="126" y2="394"/>
+    <line x1="108" y1="344" x2="108" y2="408"/>
+    <line x1="90" y1="364" x2="90" y2="388"/>
+  </g>
+
+  <!-- Sparkle -->
+  <path d="M645 120 L652 138 L670 145 L652 152 L645 170 L638 152 L620 145 L638 138 Z" fill="#fef08a" filter="url(#glow)"/>
 </svg>
