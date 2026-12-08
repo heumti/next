@@ -610,8 +610,6 @@ def test_quiz_converts_legacy_buy_hold_sell_cases(client):
         db.close()
     again = _quiz(client, headers, action="quiz_next")["question"]
     assert again["quiz_id"] == quiz_id and [c["label"] for c in again["choices"]] == ["상승", "보합", "하락"]
-    # 모의 투자 대응도 예전 선택지로 저장된 사례를 읽을 수 있어야 함 (실제 DB에서 502가 났던 경우)
-    assert _sim(client, headers, action="sim_start")["stage"] == 0
     result = _quiz(client, headers, action="quiz_answer", quiz_id=quiz_id, choice="up")
     assert result["correct_choice"] == "up" and result["is_correct"] is True
     assert result["model_answer"] != "예전 모범답안"  # 예전 관점의 설명은 새로 씀
@@ -1016,6 +1014,25 @@ def test_sim_explanation_falls_back_and_old_cases_get_prices(client, monkeypatch
         assert db.get(StockCheckSimPlay, sim_id).explanation == ""  # 실패한 해설은 저장하지 않음
     finally:
         db.close()
+
+
+def test_sim_reads_legacy_choice_cases(client):
+    """'매수·관망·매도' 선택지로 저장된 예전 사례도 모의 투자 대응에서 읽을 수 있어야 함 (실제 DB에서 502가 났던 경우)."""
+    import json as _json
+
+    headers = _headers(client)
+    quiz_id = _quiz(client, headers, action="quiz_next")["question"]["quiz_id"]
+    db = SessionLocal()
+    try:  # 예전 버전이 저장한 것처럼 값을 되돌려 둠 (결과 예상 구역의 같은 이름 테스트와 같은 방식)
+        case = db.get(StockCheckQuizCase, quiz_id)
+        case.correct_choice = "buy"
+        question = _json.loads(case.question_json)
+        question["choices"] = [{"value": v, "label": label} for v, label in (("buy", "매수"), ("hold", "현금 관망"), ("sell", "매도"))]
+        case.question_json = _json.dumps(question, ensure_ascii=False)
+        db.commit()
+    finally:
+        db.close()
+    assert _sim(client, headers, action="sim_start")["stage"] == 0
 
 
 def test_sim_rules():
