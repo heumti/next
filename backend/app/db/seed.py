@@ -94,10 +94,10 @@ DEFAULT_SERVICES = [
     },
     {
         "slug": "app-08",
-        "name": "AI Service 08",
-        "description": "추후 AI 서비스 연결 예정 (아이콘 슬롯 08)",
-        "icon_key": "BarChart",
-        "badge_color": "teal",
+        "name": "아쿠아 보물 헌터",
+        "description": "물길과 3초 임시 물길을 활용해 고속 순찰 적을 피해 모든 보물을 회수하고 AI가 다음 스테이지를 생성하는 게임",
+        "icon_key": "Sparkles",
+        "badge_color": "cyan",
         "route_path": "/apps/app-08",
         "is_active": True,
         "default_order": 8,
@@ -196,6 +196,16 @@ def seed_initial_data(db: Session) -> None:
             or existing.name in ("AI Service 05", "AI Service 05 · AI 스마트 일정 스케줄러")
         ):
             # Upgrade placeholder slot 05 to AI 스마트 일정 스케줄러
+            existing.name = svc_data["name"]
+            existing.description = svc_data["description"]
+            existing.icon_key = svc_data["icon_key"]
+            existing.badge_color = svc_data["badge_color"]
+            db.add(existing)
+        elif svc_data["slug"] == "app-08" and (
+            existing.icon_key == "BarChart"
+            or existing.name in ("AI Service 08", "AI Service 08 · 아쿠아 보물 헌터")
+        ):
+            # Upgrade placeholder slot 08 to 아쿠아 보물 헌터 (aqua-quest)
             existing.name = svc_data["name"]
             existing.description = svc_data["description"]
             existing.icon_key = svc_data["icon_key"]
