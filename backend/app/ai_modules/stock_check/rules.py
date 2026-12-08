@@ -822,6 +822,21 @@ SIM_SELL_COST = 0.00015 + 0.002  # 매도 수수료 0.015% + 거래세 0.2% (단
 SIM_REFERENCE_PCT = 50  # 시작 때 사지 않았을 때 비교용으로 가정하는 매수 비율
 CHASE_MOVE_PCT = 3.0  # '결과 추종'으로 볼 직전 구간 움직임 크기
 OVERTRADE_TURNOVER_PCT = 150.0  # '과잉 거래'로 볼 회전율
+# 진행 중에 보여 주는 '가상 1주 가격': 공시 전날(D-1) 종가를 이 값(원)으로 둔 지수 가격
+SIM_VIRTUAL_BASE = 10_000
+
+
+def sim_virtual(shares: int, close: float, base_close: float) -> dict:
+    """진행 중 화면용 가상 수량·가상 1주 가격.
+
+    왜: 실제 수량을 보여 주면 평가액 ÷ 수량으로 실제 주가가 나와 종목을 짐작할 수 있습니다(원칙 4).
+    차트와 같은 지수(D-1 종가 = 100)에 100원을 곱한 값을 1주 가격으로 두면, 보유 수량 감각은 주면서 실제 주가는 숨깁니다.
+    가상 수량 × 가상 가격 ≈ 실제 평가액이 되도록 실제 수량을 같은 비율로 바꿉니다 (소수점은 반올림이라 '약').
+    """
+    return {
+        "virtual_qty": round(shares * base_close / SIM_VIRTUAL_BASE),
+        "virtual_price": round(close / base_close * SIM_VIRTUAL_BASE),
+    }
 
 
 def sim_fill(side: str, amount: int, cash: float, shares: int, price: float, sell_all: bool = False) -> dict:
