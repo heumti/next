@@ -146,6 +146,14 @@ export default function SmartSchedulerApp({ service }) {
     loadItems();
   }, [loadItems]);
 
+  useEffect(() => {
+    const onSettingsUpdated = () => {
+      loadItems();
+    };
+    window.addEventListener('ai-settings-updated', onSettingsUpdated);
+    return () => window.removeEventListener('ai-settings-updated', onSettingsUpdated);
+  }, [loadItems]);
+
   const selectedItem = useMemo(
     () => items.find((it) => it.id === selectedItemId) || null,
     [items, selectedItemId]

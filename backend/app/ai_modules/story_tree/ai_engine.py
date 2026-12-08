@@ -12,11 +12,11 @@ MIN_EXPANDABLE_NORM_LEN = 5
 MAX_EXPANDABLE_CHAR_LEN = 420
 
 
-def resolve_story_text_model(client) -> str:
+def resolve_story_text_model(client) -> Optional[str]:
     """Resolve text LLM for AI Storybook Studio story expansion (custom -> solar-open-100b)."""
-    if client.provider == "custom":
+    if getattr(client, "provider", None) == "custom":
         return get_settings().CUSTOM_AI_STORY_MODEL.strip() or "solar-open-100b"
-    return client.default_model
+    return getattr(client, "default_model", None)
 
 _MOCK_EXPANSION_TEMPLATES = [
     (
@@ -924,7 +924,7 @@ async def translate_story_to_english_image_prompt(
                     "role": "system",
                     "content": (
                         "You are an expert Korean-to-English visual prompt translator for AI image generation models "
-                        "(GPT-Image-2.6 Flare and Qwen-Image). Translate the provided Korean story scene, location, "
+                        "(gpt-image-2.5-flare and Qwen-Image). Translate the provided Korean story scene, location, "
                         "time of day, weather, objects, characters, and optional style direction into ONE vivid, "
                         "cohesive English image-generation prompt (60 to 120 words).\n"
                         "Strict Rules:\n"
@@ -974,7 +974,7 @@ async def generate_story_illustration(
     """1) Translate Korean story context to English via the active LLM,
     2) Request illustration from the active provider's image model using the English prompt.
 
-    - OpenAI provider -> GPT-Image-2.6 Flare (never gpt-4o-mini)
+    - OpenAI provider -> gpt-image-2.5-flare (never text LLM)
     - NVIDIA / Custom provider -> Qwen-Image
     """
     story_excerpt = " ".join(s.get("text", "") for s in staged_sentences[:5]).strip()

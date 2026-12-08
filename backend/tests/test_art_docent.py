@@ -58,7 +58,7 @@ def test_art_docent_lists_10_masterpieces_and_switches_vision_models_by_provider
     assert len(r_openai["sections"]) >= 4
     assert "밤하늘 소용돌이" in r_openai["explanation"]
 
-    # 3) Switch provider to NVIDIA -> uses google/paligemma
+    # 3) Switch provider to NVIDIA -> uses qwen3-v1-32b
     sw_nv = client.put(
         "/api/ai-settings/me",
         json={
@@ -69,6 +69,11 @@ def test_art_docent_lists_10_masterpieces_and_switches_vision_models_by_provider
         headers=headers,
     )
     assert sw_nv.status_code == 200
+    nv_specs = {
+        s["service_key"]: {sl["slot_key"]: sl["effective_model"] for sl in s["slots"]}
+        for s in sw_nv.json()["service_specs"]
+    }
+    assert nv_specs["app-02"]["vision"] == "qwen3-v1-32b"
 
     exp_nv = client.post(
         "/api/ai-apps/app-02/run",
@@ -78,7 +83,7 @@ def test_art_docent_lists_10_masterpieces_and_switches_vision_models_by_provider
     assert exp_nv.status_code == 200
     r_nv = exp_nv.json()["result"]
     assert r_nv["provider"] == "nvidia"
-    assert r_nv["vision_model"] == "google/paligemma"
+    assert r_nv["vision_model"] == "qwen3-v1-32b"
     assert r_nv["artwork"]["title_ko"] == "모나리자"
 
     # 4) Switch provider to Custom -> uses qwen3-vl-32b

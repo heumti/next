@@ -39,7 +39,7 @@ export default function ArtDocentApp({ service }) {
   ]);
   const [providerInfo, setProviderInfo] = useState({
     provider: 'openai',
-    vision_model: 'gpt-4o-mini',
+    vision_model: 'gpt-6-luna',
   });
   const [selectedArtworkId, setSelectedArtworkId] = useState('');
   const [uploadedImage, setUploadedImage] = useState(null); // { dataUrl, name }
@@ -65,7 +65,7 @@ export default function ArtDocentApp({ service }) {
       }
       setProviderInfo({
         provider: res?.provider || 'openai',
-        vision_model: res?.vision_model || 'gpt-4o-mini',
+        vision_model: res?.vision_model || 'gpt-6-luna',
       });
       if (list.length > 0) {
         setSelectedArtworkId((prev) => prev || list[0].id);
@@ -81,6 +81,14 @@ export default function ArtDocentApp({ service }) {
 
   useEffect(() => {
     loadCatalog();
+  }, [loadCatalog]);
+
+  useEffect(() => {
+    const onSettingsUpdated = () => {
+      loadCatalog();
+    };
+    window.addEventListener('ai-settings-updated', onSettingsUpdated);
+    return () => window.removeEventListener('ai-settings-updated', onSettingsUpdated);
   }, [loadCatalog]);
 
   const selectedArtwork =
@@ -270,8 +278,8 @@ export default function ArtDocentApp({ service }) {
 
         <p className="mt-3 pt-3 border-t border-slate-100 text-xs text-slate-500">
           비전 모델 자동 연동: <strong>OpenAI → 기본 모델</strong> ·{' '}
-          <strong>NVIDIA → google/paligemma</strong> ·{' '}
-          <strong>사용자 설정(Custom) → qwen3-vl-32b</strong> (메인 화면 AI 모델 설정에 따라 자동 전환)
+          <strong>NVIDIA → qwen3-v1-32b</strong> ·{' '}
+          <strong>사용자 설정(Custom) → qwen3-vl-32b</strong> (상단 Model 설정에 따라 자동 전환)
         </p>
 
         {errorMsg && (

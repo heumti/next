@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user
 from app.db.database import get_db
+from app.db.seed import format_service_display_name
 from app.models.service import AIService
 from app.models.user import User
 from app.schemas.service import AIServiceItem, DashboardResponse
@@ -35,4 +36,6 @@ def get_service_by_slug(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="AI 서비스를 찾을 수 없습니다.",
         )
-    return service
+    return AIServiceItem.model_validate(service).model_copy(
+        update={"name": format_service_display_name(service.slug, service.name)}
+    )

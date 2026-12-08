@@ -225,3 +225,61 @@ def test_usage_tracking_and_recommendations(client):
     assert dash_b["personal_top3"][0]["slug"] == "app-02"
     assert dash_b["personal_top3"][0]["is_fallback"] is False
     assert dash_b["global_top3"][0]["slug"] == "app-05"
+
+
+def test_registered_services_hide_service_number_while_placeholders_keep_it(client):
+    from app.db.seed import seed_initial_data
+    from app.models.service import AIService
+
+    token, _ = _register_and_login(client, "svc_name_user", "이름체크", "svc_name@example.com")
+    headers = _auth_header(token)
+
+    dash = client.get("/api/services/dashboard", headers=headers).json()
+    by_slug = {svc["slug"]: svc["name"] for svc in dash["all_services"]}
+
+    # Registered services (app-01 .. app-04) must NOT display "AI Service NN" prefix
+    assert by_slug["app-01"] == "AI 스토리북 스튜디오"
+    assert by_slug["app-02"] == "AI 그림·명화 해설 도슨트"
+    assert by_slug["app-03"] == "주식 정보 30초 체크"
+    assert by_slug["app-04"] == "AI 스마트 일정 스케줄러"
+    for slug in ("app-01", "app-02", "app-03", "app-04"):
+        assert "AI Service" not in by_slug[slug]
+        detail = client.get(f"/api/services/{slug}", headers=headers).json()
+        assert detail["name"] == by_slug[slug]
+
+    # Unregistered placeholder slots (app-05 .. app-08) keep their numbered names
+    assert by_slug["app-05"] == "AI Service 05"
+    assert by_slug["app-06"] == "AI Service 06"
+    assert by_slug["app-07"] == "AI Service 07"
+    assert by_slug["app-08"] == "AI Service 08"
+
+    # Model settings service_specs also omit "AI Service NN" prefix for registered services
+    ai_settings = client.get("/api/ai-settings/me", headers=headers).json()
+    specs_by_key = {s["service_key"]: s["service_name"] for s in ai_settings["service_specs"]}
+    assert specs_by_key["app-01"] == "AI 스토리북 스튜디오"
+    assert specs_by_key["app-02"] == "AI 그림·명화 해설 도슨트"
+    assert specs_by_key["app-03"] == "주식 정보 30초 체크"
+    assert specs_by_key["app-04"] == "AI 스마트 일정 스케줄러"
+
+    # Simulate legacy DB rows still containing "AI Service 0X · ..." -> seed migrates them cleanly
+    db = SessionLocal()
+    try:
+        for slug, legacy in (
+            ("app-01", "AI Service 01 · AI 스토리북 스튜디오"),
+            ("app-02", "AI Service 02 · AI 그림·명화 해설 도슨트"),
+            ("app-03", "AI Service 03 · 주식 정보 30초 체크"),
+            ("app-04", "AI Service 04 · AI 스마트 일정 스케줄러"),
+        ):
+            row = db.query(AIService).filter(AIService.slug == slug).first()
+            row.name = legacy
+        db.commit()
+        seed_initial_data(db)
+    finally:
+        db.close()
+
+    dash_after = client.get("/api/services/dashboard", headers=headers).json()
+    by_slug_after = {svc["slug"]: svc["name"] for svc in dash_after["all_services"]}
+    assert by_slug_after["app-01"] == "AI 스토리북 스튜디오"
+    assert by_slug_after["app-02"] == "AI 그림·명화 해설 도슨트"
+    assert by_slug_after["app-03"] == "주식 정보 30초 체크"
+    assert by_slug_after["app-04"] == "AI 스마트 일정 스케줄러"

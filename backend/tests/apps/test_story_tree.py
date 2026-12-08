@@ -687,7 +687,7 @@ def test_story_tree_auto_3stage_dedup_and_provider_image_models(
     assert create_res.status_code == 200
     project_id = create_res.json()["result"]["project"]["project_id"]
 
-    # 1) Default OpenAI provider (text model gpt-4o-mini -> image model MUST be GPT-Image-2.6 Flare)
+    # 1) Default OpenAI provider (text model gpt-6-luna -> image model MUST be gpt-image-2.5-flare)
     auto_res = client.post(
         "/api/ai-apps/app-01/run",
         json={
@@ -707,8 +707,8 @@ def test_story_tree_auto_3stage_dedup_and_provider_image_models(
     assert exp["target_stages"] == 3
     assert exp["removed_duplicates_count"] >= 1
     assert exp["image_provider"] == "openai"
-    assert exp["image_model"] == "GPT-Image-2.6 Flare"
-    assert exp["image_model"] != "gpt-4o-mini"
+    assert exp["image_model"] == "gpt-image-2.5-flare"
+    assert exp["image_model"] != "gpt-6-luna"
     assert (exp["image_url"] or "").startswith("data:image/svg+xml;base64,")
     # Image prompt MUST be translated into pure English (no Korean Hangul characters)
     import re as _re
@@ -825,7 +825,7 @@ async def test_generate_story_illustration_translates_korean_via_model_before_dr
             call_log.append(("image", prompt))
             return {
                 "image_url": "https://example.com/mock-generated.png",
-                "image_model": "GPT-Image-2.6 Flare",
+                "image_model": "gpt-image-2.5-flare",
                 "provider": "openai",
                 "image_prompt": prompt,
                 "is_fallback": False,
@@ -855,4 +855,4 @@ async def test_generate_story_illustration_translates_korean_via_model_before_dr
     assert call_log[1][0] == "image"
     assert "giant colorful wooden toy box" in call_log[1][1]
     assert result["image_prompt"] == call_log[1][1]
-    assert result["image_model"] == "GPT-Image-2.6 Flare"
+    assert result["image_model"] == "gpt-image-2.5-flare"

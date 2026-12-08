@@ -1,14 +1,30 @@
+import re
+
 from sqlalchemy.orm import Session
 
+from app.ai_modules.registry import SERVICE_HANDLERS
 from app.core.config import get_settings
 from app.core.security import hash_password, verify_password
 from app.models.service import AIService
 from app.models.user import User
 
+_SERVICE_NUMBER_PREFIX_RE = re.compile(r"^AI\s*Service\s*\d+\s*[·:\-]\s*", re.IGNORECASE)
+
+
+def format_service_display_name(slug: str, name: str) -> str:
+    """Strip 'AI Service NN · ' prefix when an actual AI service handler is registered."""
+    cleaned = (name or "").strip()
+    if slug in SERVICE_HANDLERS:
+        stripped = _SERVICE_NUMBER_PREFIX_RE.sub("", cleaned).strip()
+        if stripped:
+            return stripped
+    return cleaned
+
+
 DEFAULT_SERVICES = [
     {
         "slug": "app-01",
-        "name": "AI Service 01 · AI 스토리북 스튜디오",
+        "name": "AI 스토리북 스튜디오",
         "description": "초안과 지역·시간·관련 정보로 3단계 자동 스토리 확장과 맞춤 삽화를 생성·저장합니다",
         "icon_key": "BookOpen",
         "badge_color": "violet",
@@ -18,7 +34,7 @@ DEFAULT_SERVICES = [
     },
     {
         "slug": "app-02",
-        "name": "AI Service 02 · AI 그림·명화 해설 도슨트",
+        "name": "AI 그림·명화 해설 도슨트",
         "description": "세계 명화 10선 갤러리 또는 직접 올린 그림을 AI 비전 모델이 상세히 해설해 드립니다",
         "icon_key": "Image",
         "badge_color": "indigo",
@@ -28,7 +44,7 @@ DEFAULT_SERVICES = [
     },
     {
         "slug": "app-03",
-        "name": "AI Service 03 · 주식 정보 30초 체크",
+        "name": "주식 정보 30초 체크",
         "description": "리딩방·커뮤니티 주식 정보를 주장별로 DART·주가와 대조하고 판단을 훈련합니다",
         "icon_key": "BarChart",
         "badge_color": "rose",
@@ -38,7 +54,7 @@ DEFAULT_SERVICES = [
     },
     {
         "slug": "app-04",
-        "name": "AI Service 04 · AI 스마트 일정 스케줄러",
+        "name": "AI 스마트 일정 스케줄러",
         "description": "일정 메모를 AI가 분석해 목표 시각·진행 상태·할일을 자동 추출하고 날짜별 스케줄러에 등록합니다",
         "icon_key": "Calendar",
         "badge_color": "cyan",
@@ -128,7 +144,11 @@ def seed_initial_data(db: Session) -> None:
             db.add(AIService(**svc_data))
         elif svc_data["slug"] == "app-01" and (
             existing.icon_key in ("Layers", "GitBranch")
-            or existing.name in ("AI Service 01", "AI Service 01 · 스토리 트리")
+            or existing.name in (
+                "AI Service 01",
+                "AI Service 01 · 스토리 트리",
+                "AI Service 01 · AI 스토리북 스튜디오",
+            )
         ):
             # Upgrade previously seeded app-01 to AI 스토리북 스튜디오
             existing.name = svc_data["name"]
@@ -137,7 +157,8 @@ def seed_initial_data(db: Session) -> None:
             existing.badge_color = svc_data["badge_color"]
             db.add(existing)
         elif svc_data["slug"] == "app-02" and (
-            existing.icon_key == "Bot" or existing.name == "AI Service 02"
+            existing.icon_key == "Bot"
+            or existing.name in ("AI Service 02", "AI Service 02 · AI 그림·명화 해설 도슨트")
         ):
             # Upgrade previously seeded placeholder slot 02 to AI 그림·명화 해설 도슨트
             existing.name = svc_data["name"]
@@ -145,7 +166,10 @@ def seed_initial_data(db: Session) -> None:
             existing.icon_key = svc_data["icon_key"]
             existing.badge_color = svc_data["badge_color"]
             db.add(existing)
-        elif svc_data["slug"] == "app-03" and existing.icon_key == "FileText":
+        elif svc_data["slug"] == "app-03" and (
+            existing.icon_key == "FileText"
+            or existing.name in ("AI Service 03", "AI Service 03 · 주식 정보 30초 체크")
+        ):
             # Upgrade previously seeded placeholder slot 03 to 주식 정보 30초 체크 (stock-check)
             existing.name = svc_data["name"]
             existing.description = svc_data["description"]
@@ -153,7 +177,8 @@ def seed_initial_data(db: Session) -> None:
             existing.badge_color = svc_data["badge_color"]
             db.add(existing)
         elif svc_data["slug"] == "app-04" and (
-            existing.icon_key == "Code" or existing.name == "AI Service 04"
+            existing.icon_key == "Code"
+            or existing.name in ("AI Service 04", "AI Service 04 · AI 스마트 일정 스케줄러")
         ):
             # Upgrade previously seeded placeholder slot 04 to AI 스마트 일정 스케줄러
             existing.name = svc_data["name"]
@@ -161,6 +186,11 @@ def seed_initial_data(db: Session) -> None:
             existing.icon_key = svc_data["icon_key"]
             existing.badge_color = svc_data["badge_color"]
             db.add(existing)
+        elif svc_data["slug"] in SERVICE_HANDLERS:
+            cleaned_name = format_service_display_name(existing.slug, existing.name)
+            if cleaned_name != existing.name:
+                existing.name = cleaned_name
+                db.add(existing)
 
     # Remove deprecated standalone story-tree slot if it existed in a prior local DB
     old_story_slot = db.query(AIService).filter(AIService.slug == "story-tree").first()

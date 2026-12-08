@@ -1,18 +1,21 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import apiClient from '../api/client';
-import AiModelSettingsPanel from '../components/AiModelSettingsPanel';
+import { useAuth } from '../context/AuthContext';
 import AssistantChatbot from '../components/AssistantChatbot';
 import Header from '../components/Header';
 import RecommendBanner from '../components/RecommendBanner';
 import ServiceIconCard from '../components/ServiceIconCard';
 import TodayNewsSection from '../components/TodayNewsSection';
 import TodayWeatherBanner from '../components/TodayWeatherBanner';
+import { markServiceVisitedForSession } from '../utils/assistantChatStorage';
 
 export default function DashboardPage() {
+  const { token } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const justLoggedIn = Boolean(location.state?.justLoggedIn);
+  const returnedFromService = Boolean(location.state?.returnedFromService);
   const [dashboard, setDashboard] = useState({
     personal_top3: [],
     global_top3: [],
@@ -40,6 +43,7 @@ export default function DashboardPage() {
   }, [fetchDashboard]);
 
   const handleSelectService = async (service) => {
+    markServiceVisitedForSession(token);
     try {
       const res = await apiClient.post('/api/usage/start', {
         service_id: service.id,
@@ -76,9 +80,7 @@ export default function DashboardPage() {
           <>
             <TodayWeatherBanner justLoggedIn={justLoggedIn} />
 
-            <AssistantChatbot />
-
-            <AiModelSettingsPanel />
+            <AssistantChatbot returnedFromService={returnedFromService} />
 
             <RecommendBanner
               personalTop3={dashboard.personal_top3}

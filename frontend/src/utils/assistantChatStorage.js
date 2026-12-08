@@ -1,7 +1,26 @@
 const SESSION_KEY_PREFIX = 'assistant_chat_session_';
+const SERVICE_VISITED_KEY = 'assistant_chat_session_service_visited';
 
 export const DEFAULT_MAX_MESSAGES = 30;
 export const DEFAULT_MAX_BYTES = 16384;
+
+export function markServiceVisitedForSession(token) {
+  if (!token) return;
+  try {
+    sessionStorage.setItem(SERVICE_VISITED_KEY, token);
+  } catch {
+    // ignore
+  }
+}
+
+export function hasVisitedServiceInSession(token) {
+  if (!token) return false;
+  try {
+    return sessionStorage.getItem(SERVICE_VISITED_KEY) === token;
+  } catch {
+    return false;
+  }
+}
 
 export function getUtf8ByteLength(text) {
   const str = String(text || '');
