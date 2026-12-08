@@ -11,9 +11,10 @@
 import re
 from typing import Optional
 
-from .bank import Point, Question
+from .bank import Point, Question, pick_scenario
 from .prompt import fallback_followup
-from .schema import Coaching, FollowupJudgment, Judgments, Note, PointJudgment, Variant
+from . import scoring
+from .schema import Coaching, Evaluation, FollowupJudgment, Judgments, Note, PointJudgment, Variant
 
 # 문장 끝 부호 뒤에 공백이 올 때만 자릅니다 ("Promise.all"처럼 단어 안의 점에서 끊지 않게).
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?。])\s+|\n+")
@@ -67,6 +68,22 @@ def coach(results: list[dict], candidates: list[Point]) -> Coaching:
     )
 
 
+def evaluate(question: Question, text: str) -> Evaluation:
+    """실제 AI처럼 판정과 코칭을 한 번에 돌려줍니다. 꼬리질문 대상은 코드 규칙의 후보 1순위입니다."""
+    judged = judge(question, text)
+    results = scoring.verify(question, judged.items, text)
+    candidates = [question.point(pid) for pid in scoring.followup_candidates(results)]
+    coaching = coach(results, candidates)
+    return Evaluation(
+        items=judged.items,
+        extras=judged.extras,
+        misconceptions=judged.misconceptions,
+        followup_point_id=coaching.point_id,
+        followup_question=coaching.followup_question,
+        feedback=coaching.feedback,
+    )
+
+
 def judge_followup(point: Point, text: str) -> FollowupJudgment:
     status, quote = judge_point(point, text)
     return FollowupJudgment(status=status, quote=quote)
@@ -74,6 +91,4 @@ def judge_followup(point: Point, text: str) -> FollowupJudgment:
 
 def variant(question: Question, seed: int) -> Variant:
     """상황 변형 질문: 직접 써 둔 시나리오 중 seed로 하나를 고릅니다 (같은 세션·문항이면 항상 같은 문장)."""
-    if not question.scenarios:
-        return Variant(text=question.text)
-    return Variant(text=question.scenarios[seed % len(question.scenarios)])
+    return Variant(text=pick_scenario(question, seed))

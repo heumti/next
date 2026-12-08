@@ -92,6 +92,17 @@ class Coaching(BaseModel):
     followup_question: str  # 대상이 없으면 빈 문자열
 
 
+class Evaluation(BaseModel):
+    """답변 판정과 코칭을 한 번의 AI 호출로 받는 형식 (호출 수를 줄이려고 합침)."""
+
+    items: list[PointJudgment]
+    extras: list[Note]
+    misconceptions: list[Note]
+    followup_point_id: str  # 꼬리질문 대상. 코드가 후보 안인지 다시 확인함. 없으면 빈 문자열
+    followup_question: str
+    feedback: str
+
+
 class FollowupJudgment(BaseModel):
     status: Status
     quote: str
