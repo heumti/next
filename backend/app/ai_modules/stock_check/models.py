@@ -96,7 +96,7 @@ class StockCheckQuizAnswer(Base):
 
 
 class StockCheckSimPlay(Base):
-    """모의 대응 훈련 한 판. 사례는 판단 훈련 사례(quiz_case)를 그대로 씁니다.
+    """모의 투자 대응 훈련 한 판. 사례는 판단 훈련 사례(quiz_case)를 그대로 씁니다.
 
     단계별 응답은 저장하지 않고, 저장된 주문 목록(orders_json)으로 매번 다시 계산합니다.
     같은 주문이면 늘 같은 체결이 나오므로 저장 공간을 아끼고, 앞 단계로 돌아가 주문을 바꾸는 것은 막힙니다.

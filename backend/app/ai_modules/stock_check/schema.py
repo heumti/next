@@ -142,7 +142,7 @@ MarkerType = Literal[
     "surge_start", "market_warning", "funding", "received",  # 실전 체크
     "event", "entry", "high", "low", "exit",  # 훈련 정답 공개 (공시일, 판단 실행, 최고, 최저, 20거래일 뒤)
     "ma20_cross", "stop_loss", "trailing",  # 기술적 대응 지점 (20일선, 손실 제한선, 고점 대비 하락)
-    "sim_buy", "sim_sell",  # 모의 대응 체결 지점
+    "sim_buy", "sim_sell",  # 모의 투자 대응 체결 지점
 ]
 
 
@@ -277,9 +277,10 @@ class ModelAnswer(BaseModel):
     technical: str
 
 
-# ---------- 5. 모의 대응 훈련 ----------
+# ---------- 5. 모의 투자 대응 훈련 ----------
 class SimPortfolio(BaseModel):
-    """자금 현황. 금액과 비율만 담습니다 (주식 수·가격은 진행 중에 보내지 않음: 1주 가격으로 종목을 짐작할 수 있어서)."""
+    """자금 현황. 실제 주식 수·가격은 진행 중에 보내지 않습니다 (1주 가격으로 종목을 짐작할 수 있어서).
+    수량 감각은 가상 1주 가격(D-1 종가 = 10,000원 지수) 기준의 가상 수량으로 줍니다 (rules.sim_virtual)."""
 
     cash: int
     stock_value: int
@@ -288,6 +289,24 @@ class SimPortfolio(BaseModel):
     pnl: int  # 시작 자금 대비 손익 (원)
     pnl_pct: float
     position_pnl_pct: Optional[float] = None  # 보유분의 평가손익 % (보유 없으면 null)
+    virtual_qty: int = 0  # 가상 보유 수량 (약)
+    virtual_price: int = 0  # 가상 1주 가격 (원)
+
+
+class SimHistoryRow(BaseModel):
+    """시점별 기록 한 줄: 그날 종가 기준 평가와 그때 낸 주문. 금액·비율·가상 수량만 담습니다."""
+
+    day: str  # "D-1", "D+5", "D+10", 끝나면 "D+20"
+    total: int  # 평가금액 (현금 + 주식)
+    pnl_pct: float  # 시작 자금 대비 수익률
+    position_pnl_pct: Optional[float] = None  # 보유분 수익률
+    weight_pct: float
+    virtual_qty: int
+    virtual_price: int
+    side: Optional[Literal["buy", "sell", "hold"]] = None  # 그 시점에 낸 주문 (아직 안 냈거나 마지막 평가일이면 null)
+    requested: int = 0
+    all: bool = False
+    filled_amount: int = 0
 
 
 class SimFill(BaseModel):
@@ -349,12 +368,13 @@ class SimResponse(BaseModel):
     chart: Optional[Chart] = None  # 진행 중: 지수 차트 (공개된 날까지)
     portfolio: Optional[SimPortfolio] = None
     fills: list[SimFill] = []
+    history: list[SimHistoryRow] = []  # 시점별 평가·주문 (진행 중에는 지금까지, 끝나면 D+20까지)
     can_sell: bool = False
     message: Optional[str] = None
     final: Optional[SimFinal] = None
     disclaimer: str = ""
 
 
-# AI 출력: 모의 대응 해설. 필수 필드 (기본값 없음). ModelAnswer와 같은 이유로 docstring을 쓰지 않습니다.
+# AI 출력: 모의 투자 대응 해설. 필수 필드 (기본값 없음). ModelAnswer와 같은 이유로 docstring을 쓰지 않습니다.
 class SimExplanation(BaseModel):
     text: str

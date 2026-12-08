@@ -1,0 +1,139 @@
+// 점수 카드: 점수·등급, 채점표 포인트별 결과, 내 답변 속 근거 문장 하이라이트
+const STATUS = {
+  covered: { mark: '✓', label: '다룸', cls: 'bg-emerald-100 text-emerald-700' },
+  partial: { mark: '△', label: '부분', cls: 'bg-amber-100 text-amber-700' },
+  missing: { mark: '✕', label: '안 다룸', cls: 'bg-slate-100 text-slate-500' },
+};
+
+const GRADE_CLS = {
+  우수: 'text-emerald-700',
+  보통: 'text-amber-700',
+  '보완 필요': 'text-rose-700',
+};
+
+// 근거 문장을 답변 안에서 찾아 <mark>로 감쌉니다. 서버는 공백 차이를 무시하고 찾으므로,
+// 여기서 글자 그대로 못 찾는 인용은 하이라이트만 생략합니다 (판정에는 영향 없음).
+function highlight(text, quotes) {
+  const ranges = [];
+  quotes.forEach((q) => {
+    const at = q ? text.indexOf(q) : -1;
+    if (at >= 0) ranges.push([at, at + q.length]);
+  });
+  ranges.sort((a, b) => a[0] - b[0]);
+  const parts = [];
+  let cursor = 0;
+  ranges.forEach(([s, e], i) => {
+    if (s < cursor) return; // 겹치는 인용은 앞의 것만
+    parts.push(text.slice(cursor, s));
+    parts.push(
+      <mark key={i} className="rounded bg-emerald-100 px-0.5">
+        {text.slice(s, e)}
+      </mark>
+    );
+    cursor = e;
+  });
+  parts.push(text.slice(cursor));
+  return parts;
+}
+
+export default function ScoreCard({ card, answerText }) {
+  return (
+    <div data-testid="interview-coach-score-card" className="space-y-4 rounded-xl border border-slate-200 p-5">
+      <div className="flex items-baseline gap-3">
+        <span data-testid="interview-coach-score" className="text-3xl font-bold text-slate-900">
+          {card.score}
+          <span className="text-base font-normal text-slate-400"> / 100</span>
+        </span>
+        <span data-testid="interview-coach-grade" className={`font-semibold ${GRADE_CLS[card.grade] || ''}`}>
+          {card.grade}
+        </span>
+        {/* 답하기 전에 용어 설명을 열어 본 문항 표시. 점수는 바꾸지 않습니다. */}
+        {card.term_help && (
+          <span data-testid="interview-coach-term-help" className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">
+            용어 도움
+          </span>
+        )}
+      </div>
+
+      <ul className="space-y-2">
+        {card.points.map((p) => {
+          const s = STATUS[p.status];
+          return (
+            <li key={p.id} data-testid={`interview-coach-point-${p.id}`} className="text-sm">
+              <div className="flex items-start gap-2">
+                <span className={`shrink-0 rounded px-1.5 py-0.5 text-xs font-medium ${s.cls}`}>
+                  {s.mark} {s.label}
+                </span>
+                <span className="text-slate-800">
+                  {p.label}
+                  {p.required && <span className="ml-1 text-xs text-rose-600">(핵심)</span>}
+                </span>
+              </div>
+              {p.quote && <p className="ml-14 mt-1 text-xs text-slate-500">근거: “{p.quote}”</p>}
+              {p.downgraded && (
+                <p className="ml-14 mt-1 text-xs text-slate-400">AI가 다뤘다고 판단했지만 답변에서 근거 문장을 찾지 못해 인정하지 않았습니다.</p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+
+      {card.misconceptions.length > 0 && (
+        <div data-testid="interview-coach-misconceptions" className="rounded-lg bg-rose-50 p-3 text-sm">
+          <p className="mb-1 font-semibold text-rose-800">다시 확인해 볼 설명</p>
+          <ul className="space-y-1 text-rose-900">
+            {card.misconceptions.map((m, i) => (
+              <li key={i}>
+                “{m.quote}” → {m.note}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {card.extras.length > 0 && (
+        <div data-testid="interview-coach-extras" className="rounded-lg bg-sky-50 p-3 text-sm">
+          <p className="mb-1 font-semibold text-sky-800">채점표 밖의 좋은 언급 (점수에는 반영하지 않음)</p>
+          <ul className="space-y-1 text-sky-900">
+            {card.extras.map((x, i) => (
+              <li key={i}>
+                “{x.quote}” → {x.note}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <p data-testid="interview-coach-feedback" className="rounded-lg bg-slate-50 p-3 text-sm text-slate-700">
+        {card.feedback}
+      </p>
+
+      {/* 모범 답안 요지는 꼬리질문을 마치거나 건너뛴 뒤에만 서버가 내려 줍니다. */}
+      {card.model_answer && (
+        <div data-testid="interview-coach-model-answer" className="rounded-lg border border-emerald-200 p-3 text-sm">
+          <p className="mb-2 font-semibold text-emerald-800">모범 답안 요지</p>
+          <ul className="space-y-2">
+            {card.model_answer.map((m) => {
+              const status = card.points.find((p) => p.id === m.id)?.status;
+              return (
+                <li key={m.id}>
+                  <p className="font-medium text-slate-800">
+                    {STATUS[status]?.mark ?? ''} {m.label}
+                  </p>
+                  <p className="text-slate-600">{m.explain}</p>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
+      <details className="text-sm">
+        <summary className="cursor-pointer text-slate-500">내 답변 보기 (근거 문장 표시)</summary>
+        <p className="mt-2 whitespace-pre-wrap text-slate-700">
+          {highlight(answerText, card.points.map((p) => p.quote))}
+        </p>
+      </details>
+    </div>
+  );
+}

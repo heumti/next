@@ -31,7 +31,7 @@ const MARKER_STYLE = {
   ma20_cross: { color: '#a16207', shape: 'circle', position: 'belowBar', text: '20일선' },
   stop_loss: { color: '#1d4ed8', shape: 'square', position: 'belowBar', text: '손절' },
   trailing: { color: '#9a3412', shape: 'square', position: 'aboveBar', text: '-10%' },
-  // 모의 대응 체결 지점. 매수는 아래 빨강 화살표, 매도는 위 파랑 화살표
+  // 모의 투자 대응 체결 지점. 매수는 아래 빨강 화살표, 매도는 위 파랑 화살표
   sim_buy: { color: '#dc2626', shape: 'arrowUp', position: 'belowBar', text: '매수' },
   sim_sell: { color: '#2563eb', shape: 'arrowDown', position: 'aboveBar', text: '매도' },
 };

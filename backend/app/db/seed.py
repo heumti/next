@@ -54,20 +54,20 @@ DEFAULT_SERVICES = [
     },
     {
         "slug": "app-04",
-        "name": "AI 스마트 일정 스케줄러",
-        "description": "일정 메모를 AI가 분석해 목표 시각·진행 상태·할일을 자동 추출하고 날짜별 스케줄러에 등록합니다",
-        "icon_key": "Calendar",
-        "badge_color": "cyan",
+        "name": "AI Service 04 · 기술 면접 모의 코치",
+        "description": "직무별 기술 면접 질문에 답하면 채점표 기준으로 빠진 포인트와 꼬리질문을 돌려줍니다",
+        "icon_key": "Bot",
+        "badge_color": "emerald",
         "route_path": "/apps/app-04",
         "is_active": True,
         "default_order": 4,
     },
     {
         "slug": "app-05",
-        "name": "AI Service 05",
-        "description": "추후 AI 서비스 연결 예정 (아이콘 슬롯 05)",
-        "icon_key": "Sparkles",
-        "badge_color": "emerald",
+        "name": "AI 스마트 일정 스케줄러",
+        "description": "일정 메모를 AI가 분석해 목표 시각·진행 상태·할일을 자동 추출하고 날짜별 스케줄러에 등록합니다",
+        "icon_key": "Calendar",
+        "badge_color": "cyan",
         "route_path": "/apps/app-05",
         "is_active": True,
         "default_order": 5,
@@ -176,6 +176,13 @@ def seed_initial_data(db: Session) -> None:
             existing.icon_key = svc_data["icon_key"]
             existing.badge_color = svc_data["badge_color"]
             db.add(existing)
+        elif svc_data["slug"] == "app-04" and existing.icon_key == "Code":
+            # Upgrade previously seeded placeholder slot 04 to 기술 면접 모의 코치 (interview-coach)
+            existing.name = svc_data["name"]
+            existing.description = svc_data["description"]
+            existing.icon_key = svc_data["icon_key"]
+            existing.badge_color = svc_data["badge_color"]
+            db.add(existing)
         elif svc_data["slug"] == "app-04" and (
             existing.icon_key == "Code"
             or existing.name in ("AI Service 04", "AI Service 04 · AI 스마트 일정 스케줄러")
@@ -186,6 +193,7 @@ def seed_initial_data(db: Session) -> None:
             existing.icon_key = svc_data["icon_key"]
             existing.badge_color = svc_data["badge_color"]
             db.add(existing)
+            
         elif svc_data["slug"] in SERVICE_HANDLERS:
             cleaned_name = format_service_display_name(existing.slug, existing.name)
             if cleaned_name != existing.name:
