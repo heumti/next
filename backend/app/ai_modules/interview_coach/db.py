@@ -77,6 +77,24 @@ class CoachAnswer(InterviewCoachBase):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
+class CoachTermOpen(InterviewCoachBase):
+    """답하기 전에 열어 본 용어 (설계서 §11-6). 문항 하나에 용어마다 한 줄.
+
+    answers 테이블에 컬럼을 더하지 않고 새 테이블로 둔 이유: 마이그레이션 도구 없이 create_all만 쓰므로,
+    이미 배포된 DB의 기존 테이블에는 새 컬럼이 생기지 않습니다. 없는 테이블은 create_all이 만들어 줍니다.
+    """
+
+    __tablename__ = "app_interview_coach_term_opens"
+    __table_args__ = (UniqueConstraint("session_id", "idx", "term_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
+    user_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    idx: Mapped[int] = mapped_column(Integer, nullable=False)
+    term_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 def resolve_db_url(core_database_url: Optional[str]) -> str:
     url = os.getenv("INTERVIEW_COACH_DATABASE_URL")
     if url:
@@ -130,6 +148,7 @@ def purge_user_data(user_id: int, core_database_url: Optional[str] = None) -> in
     지운 세션 수를 돌려줍니다.
     """
     with service_session(core_database_url) as session:
+        session.query(CoachTermOpen).filter(CoachTermOpen.user_id == user_id).delete()
         session.query(CoachAnswer).filter(CoachAnswer.user_id == user_id).delete()
         return session.query(CoachSession).filter(CoachSession.user_id == user_id).delete()
 

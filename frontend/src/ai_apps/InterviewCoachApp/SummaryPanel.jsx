@@ -22,6 +22,14 @@ export default function SummaryPanel({ summary, trackLabel, onRestart, onReport 
             <tr key={item.question_id} className="border-b border-slate-100">
               <td className="py-2 pr-2 text-slate-800">
                 {i + 1}. {item.question}
+                {item.term_help && (
+                  <span
+                    data-testid={`interview-coach-summary-term-help-${i}`}
+                    className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600"
+                  >
+                    용어 도움
+                  </span>
+                )}
               </td>
               <td className="py-2 pr-2">{item.score}</td>
               <td className="py-2">{item.grade}</td>
