@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#090d1f"/>
+      <stop offset="50%" stop-color="#17153b"/>
+      <stop offset="100%" stop-color="#2c0b1e"/>
+    </linearGradient>
+    <radialGradient id="roseGlow" cx="72%" cy="32%" r="42%">
+      <stop offset="0%" stop-color="#fb7185" stop-opacity="0.4"/>
+      <stop offset="100%" stop-color="#090d1f" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="greenGlow" cx="28%" cy="46%" r="42%">
+      <stop offset="0%" stop-color="#10b981" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#090d1f" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="trendLine" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#34d399"/>
+      <stop offset="55%" stop-color="#fbbf24"/>
+      <stop offset="100%" stop-color="#fb7185"/>
+    </linearGradient>
+    <linearGradient id="areaFill" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fb7185" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#090d1f" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="lensGlass" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.1"/>
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="7" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <rect width="800" height="600" fill="url(#bg)"/>
+  <rect width="800" height="600" fill="url(#roseGlow)"/>
+  <rect width="800" height="600" fill="url(#greenGlow)"/>
+
+  <!-- Subtle Financial Grid -->
+  <g stroke="#94a3b8" stroke-opacity="0.12" stroke-width="1">
+    <line x1="0" y1="110" x2="800" y2="110"/>
+    <line x1="0" y1="200" x2="800" y2="200"/>
+    <line x1="0" y1="290" x2="800" y2="290"/>
+    <line x1="0" y1="380" x2="800" y2="380"/>
+    <line x1="0" y1="470" x2="800" y2="470"/>
+    <line x1="120" y1="0" x2="120" y2="600"/>
+    <line x1="260" y1="0" x2="260" y2="600"/>
+    <line x1="400" y1="0" x2="400" y2="600"/>
+    <line x1="540" y1="0" x2="540" y2="600"/>
+    <line x1="680" y1="0" x2="680" y2="600"/>
+  </g>
+
+  <!-- Trend Area Fill -->
+  <path d="M55 420 L155 370 L245 390 L345 290 L445 312 L545 190 L645 215 L745 135 L745 500 L55 500 Z" fill="url(#areaFill)"/>
+
+  <!-- Candlesticks (Korean market convention: rose/red bullish, blue/emerald contrast) -->
+  <g stroke-width="3" stroke-linecap="round">
+    <!-- Candle 1 -->
+    <line x1="95" y1="345" x2="95" y2="455" stroke="#38bdf8"/>
+    <rect x="81" y="370" width="28" height="62" rx="6" fill="#0ea5e9"/>
+    <!-- Candle 2 -->
+    <line x1="168" y1="305" x2="168" y2="425" stroke="#fb7185"/>
+    <rect x="154" y="330" width="28" height="72" rx="6" fill="#f43f5e"/>
+    <!-- Candle 3 -->
+    <line x1="242" y1="322" x2="242" y2="438" stroke="#38bdf8"/>
+    <rect x="228" y="346" width="28" height="64" rx="6" fill="#0284c7"/>
+    <!-- Candle 4 -->
+    <line x1="316" y1="238" x2="316" y2="372" stroke="#fb7185"/>
+    <rect x="302" y="264" width="28" height="84" rx="6" fill="#f43f5e"/>
+    <!-- Candle 5 -->
+    <line x1="390" y1="255" x2="390" y2="368" stroke="#34d399"/>
+    <rect x="376" y="278" width="28" height="62" rx="6" fill="#10b981"/>
+    <!-- Candle 6 (Spotlight Bullish) -->
+    <line x1="464" y1="168" x2="464" y2="326" stroke="#fda4af"/>
+    <rect x="448" y="196" width="32" height="102" rx="7" fill="#fb7185" filter="url(#glow)"/>
+    <!-- Candle 7 -->
+    <line x1="538" y1="138" x2="538" y2="275" stroke="#fb7185"/>
+    <rect x="524" y="164" width="28" height="82" rx="6" fill="#e11d48"/>
+    <!-- Candle 8 -->
+    <line x1="612" y1="158" x2="612" y2="288" stroke="#38bdf8"/>
+    <rect x="598" y="188" width="28" height="68" rx="6" fill="#0ea5e9"/>
+    <!-- Candle 9 -->
+    <line x1="686" y1="95" x2="686" y2="232" stroke="#34d399"/>
+    <rect x="672" y="120" width="28" height="82" rx="6" fill="#10b981"/>
+  </g>
+
+  <!-- Glowing Moving Average Trend Curve -->
+  <path d="M60 412 Q180 370 280 342 T485 224 T735 128" fill="none" stroke="url(#trendLine)" stroke-width="5.5" stroke-linecap="round" filter="url(#glow)"/>
+
+  <!-- Fact-Check Magnifying Glass + Verification Shield -->
+  <g transform="translate(475, 228)">
+    <!-- Handle -->
+    <line x1="88" y1="88" x2="164" y2="164" stroke="#f8fafc" stroke-width="20" stroke-linecap="round" opacity="0.88"/>
+    <line x1="88" y1="88" x2="164" y2="164" stroke="#6366f1" stroke-width="10" stroke-linecap="round"/>
+    <!-- Lens Circle -->
+    <circle cx="0" cy="0" r="118" fill="url(#lensGlass)" stroke="#f8fafc" stroke-width="9" filter="url(#glow)"/>
+    <circle cx="0" cy="0" r="105" fill="none" stroke="#34d399" stroke-width="2.5" stroke-dasharray="10 8" opacity="0.75"/>
+    <!-- Checkmark Badge inside lens -->
+    <circle cx="0" cy="0" r="46" fill="#10b981" opacity="0.92" filter="url(#glow)"/>
+    <path d="M-20 2 L-5 17 L24 -15" fill="none" stroke="#ffffff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

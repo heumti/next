@@ -108,7 +108,7 @@ export default function DashboardPage() {
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-x-8 gap-y-8 justify-items-center">
                 {dashboard.all_services.map((service) => (
                   <ServiceIconCard
                     key={service.id}

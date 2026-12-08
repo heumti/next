@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4c0519"/>
+      <stop offset="55%" stop-color="#881337"/>
+      <stop offset="100%" stop-color="#1e1b4b"/>
+    </linearGradient>
+    <radialGradient id="beam" cx="50%" cy="42%" r="42%">
+      <stop offset="0%" stop-color="#fda4af" stop-opacity="0.78"/>
+      <stop offset="55%" stop-color="#f43f5e" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#1e1b4b" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="prism" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fff1f2" stop-opacity="0.85"/>
+      <stop offset="50%" stop-color="#fb7185" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#c084fc" stop-opacity="0.6"/>
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="8" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect width="800" height="600" fill="url(#bg)"/>
+  <circle cx="400" cy="252" r="260" fill="url(#beam)"/>
+  <!-- Light Rays -->
+  <polygon points="0,295 360,248 360,262 0,325" fill="#fff1f2" opacity="0.25"/>
+  <polygon points="440,238 800,155 800,215 440,255" fill="#fde68a" opacity="0.28"/>
+  <polygon points="440,255 800,235 800,295 440,270" fill="#fb7185" opacity="0.3"/>
+  <polygon points="440,270 800,315 800,375 440,285" fill="#c084fc" opacity="0.3"/>
+  <!-- Glass Prism -->
+  <polygon points="400,122 522,346 278,346" fill="url(#prism)" stroke="#ffe4e6" stroke-width="4" filter="url(#glow)"/>
+  <line x1="400" y1="122" x2="400" y2="346" stroke="#ffffff" stroke-opacity="0.45" stroke-width="2"/>
+</svg>

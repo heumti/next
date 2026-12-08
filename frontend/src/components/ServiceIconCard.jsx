@@ -52,25 +52,45 @@ export function ServiceBadgeIcon({ iconKey, badgeColor, size = 'md' }) {
   );
 }
 
+export const SERVICE_IMAGE_MAP = {
+  'app-01': '/service-icons/app-01.svg',
+  'app-02': '/artworks/02_starry_night.jpg',
+  'app-03': '/service-icons/app-03.svg',
+  'app-04': '/service-icons/app-04.svg',
+  'app-05': '/service-icons/app-05.svg',
+  'app-06': '/service-icons/app-06.svg',
+  'app-07': '/service-icons/app-07.svg',
+  'app-08': '/service-icons/app-08.svg',
+};
+
+export function getServiceImageUrl(slug) {
+  return SERVICE_IMAGE_MAP[slug] || '/service-icons/app-05.svg';
+}
+
 export default function ServiceIconCard({ service, onClick, testId }) {
+  const imageUrl = getServiceImageUrl(service.slug);
+
   return (
     <button
       type="button"
       onClick={() => onClick(service)}
       data-testid={testId || `service-icon-${service.slug}`}
-      className="group flex flex-col items-center justify-center text-center gap-3 p-5 rounded-2xl bg-white border border-slate-200 shadow-sm hover:border-indigo-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 transition-all"
+      aria-label={service.name}
+      className="group flex flex-col items-center justify-center text-center gap-2.5 w-full max-w-[196px] sm:max-w-[216px] mx-auto px-4 py-3.5 rounded-2xl bg-white border border-slate-200 shadow-sm hover:border-indigo-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 transition-all"
     >
-      <div className="transition-transform group-hover:scale-105">
-        <ServiceBadgeIcon
-          iconKey={service.icon_key}
-          badgeColor={service.badge_color}
+      <div className="w-[120px] h-[120px] sm:w-36 sm:h-36 rounded-2xl overflow-hidden bg-slate-900 ring-1 ring-slate-200/80 shadow-xs shrink-0">
+        <img
+          src={imageUrl}
+          alt={service.name}
+          data-testid={`service-card-image-${service.slug}`}
+          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
         />
       </div>
-      <div>
-        <div className="font-semibold text-slate-900 text-sm">{service.name}</div>
-        <div className="text-xs text-slate-500 mt-1 line-clamp-2">
-          {service.description}
-        </div>
+      <div
+        data-testid={`service-card-title-${service.slug}`}
+        className="font-semibold text-slate-900 text-sm leading-snug line-clamp-2"
+      >
+        {service.name}
       </div>
     </button>
   );
