@@ -89,6 +89,19 @@ SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
         ],
     },
     {
+        "service_key": "app-08",
+        "service_name": "아쿠아 보물 헌터",
+        "description": "클리어 난이도·게임오버 기록에 따라 다음 스테이지를 자동 생성하는 모델을 설정합니다.",
+        "slots": [
+            {
+                "slot_key": "text",
+                "label": "AI 스테이지 생성 모델",
+                "kind": "text",
+                "description": "직전 스테이지 결과(쉬운 클리어/보통/어려운 클리어/게임오버)에 맞춰 다음 맵을 생성합니다.",
+            },
+        ],
+    },
+    {
         "service_key": "assistant",
         "service_name": "AI 비서 챗봇",
         "description": "로그인 브리핑 인사와 비서 대화에 사용할 모델을 설정합니다.",
@@ -193,6 +206,7 @@ def resolve_openai_service_default(service_key: Optional[str], slot_key: str) ->
         "app-03": settings.OPENAI_STOCK_MODEL,
         "app-04": settings.OPENAI_INTERVIEW_MODEL,
         "app-05": settings.OPENAI_SCHEDULER_MODEL,
+        "app-08": settings.OPENAI_GAME_MODEL,
         "assistant": settings.OPENAI_ASSISTANT_MODEL,
     }
     override_env = (per_service_env.get(service_key or "", "") or "").strip()

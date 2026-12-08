@@ -1,5 +1,6 @@
 from typing import Any, Awaitable, Callable
 
+from app.ai_modules.aqua_quest.handler import run_aqua_quest
 from app.ai_modules.art_docent.handler import run_art_docent
 from app.ai_modules.smart_scheduler.handler import run_smart_scheduler
 from app.ai_modules.interview_coach.team_entry import run_team as run_interview_coach
@@ -15,4 +16,5 @@ SERVICE_HANDLERS: dict[str, ServiceHandler] = {
     "app-03": run_stock_check,
     "app-04": run_interview_coach,
     "app-05": run_smart_scheduler,
+    "app-08": run_aqua_quest,
 }
