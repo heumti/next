@@ -129,6 +129,34 @@ test.describe('기술 면접 모의 코치 (interview-coach)', () => {
     await expect(page.getByTestId(`${ID}-misconceptions`)).toContainText('항상 빠릅니다');
   });
 
+  test('질문 속 용어를 열어 보면 용어 도움으로 표시되고, 채점 뒤 이 문항의 용어가 보인다', async ({ page }) => {
+    await openApp(page);
+    await page.getByTestId(`${ID}-track-backend`).click();
+    await page.getByTestId(`${ID}-count`).selectOption('5');
+    await page.getByTestId(`${ID}-start`).click();
+    // 출제 순서가 섞이므로, 밑줄 용어가 있는 질문이 나올 때까지 넘깁니다.
+    // (백엔드 5문항이 모두 용어 없는 문장일 확률은 0.1% 미만)
+    const termButtons = page.getByTestId(`${ID}-question`).locator('button');
+    for (let i = 1; i <= 5; i += 1) {
+      await expect(page.getByTestId(`${ID}-progress`)).toContainText(`문항 ${i} / 5`);
+      if ((await termButtons.count()) > 0) {
+        await termButtons.first().click();
+        await expect(page.getByTestId(`${ID}-term-detail`)).toBeVisible();
+        await answerWeakly(page);
+        // 표시만 붙고 점수는 그대로입니다.
+        await expect(page.getByTestId(`${ID}-term-help`)).toBeVisible();
+        await expect(page.getByTestId(`${ID}-score`)).toContainText('0');
+        await expect(page.getByTestId(`${ID}-terms`)).toBeVisible();
+        return;
+      }
+      await answerWeakly(page);
+      await expect(page.getByTestId(`${ID}-term-help`)).toHaveCount(0);
+      await page.getByTestId(`${ID}-followup-skip`).click();
+      await page.getByTestId(`${ID}-next`).click();
+    }
+    throw new Error('밑줄 용어가 있는 질문이 나오지 않았습니다');
+  });
+
   test('기록이 없으면 내 기록 탭에 안내가 나온다', async ({ page }) => {
     await openApp(page);
     await page.getByTestId(`${ID}-tab-report`).click();

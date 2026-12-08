@@ -15,9 +15,9 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import bank, mock, prompt, scoring
+from . import bank, glossary, mock, prompt, scoring
 from ._compat import ServiceContext, with_json_chat
-from .db import CoachAnswer, CoachSession, service_session, utcnow
+from .db import CoachAnswer, CoachSession, CoachTermOpen, service_session, utcnow
 from .schema import (
     AnswerRequest,
     Evaluation,
@@ -39,6 +39,7 @@ from .schema import (
     StartRequest,
     StartResult,
     Summary,
+    TermView,
     TrackStat,
     Variant,
     WeakPoint,
@@ -109,8 +110,22 @@ def _load_session(db: Session, user_id: int, session_id: str) -> CoachSession:
     return s
 
 
-def _question_view(q: bank.Question, shown: Optional[str] = None) -> QuestionView:
-    return QuestionView(id=q.id, topic=q.topic, text=shown or q.text, base_text=q.text)
+def _question_view(q: bank.Question, shown: Optional[str] = None, answered: bool = False) -> QuestionView:
+    text = shown or q.text
+    terms = [
+        TermView(id=t.id, word=t.word, short=t.short, surfaces=glossary.surfaces(t, text))
+        for t in scoring.visible_terms(q, text, answered)
+    ]
+    return QuestionView(id=q.id, topic=q.topic, text=text, base_text=q.text, terms=terms)
+
+
+def _opened_terms(db: Session, session_id: str) -> dict[int, set[str]]:
+    """세션의 문항 번호별로, 답하기 전에 열어 본 용어 id."""
+    rows = db.execute(select(CoachTermOpen).where(CoachTermOpen.session_id == session_id)).scalars()
+    opened: dict[int, set[str]] = {}
+    for r in rows:
+        opened.setdefault(r.idx, set()).add(r.term_id)
+    return opened
 
 
 def _shown_text(s: CoachSession, idx: int) -> Optional[str]:
@@ -179,7 +194,9 @@ def _answers_of(db: Session, user_id: int, track: Optional[str] = None) -> list[
     return list(db.execute(stmt).all())
 
 
-def _card(s: CoachSession, a: CoachAnswer, action: str, improved: Optional[bool] = None) -> ScoreCard:
+def _card(
+    db: Session, s: CoachSession, a: CoachAnswer, action: str, improved: Optional[bool] = None
+) -> ScoreCard:
     q = bank.get(a.question_id)
     followup = None
     if a.followup_point_id:
@@ -193,7 +210,7 @@ def _card(s: CoachSession, a: CoachAnswer, action: str, improved: Optional[bool]
         session_id=s.id,
         index=a.idx,
         total=len(s.question_ids),
-        question=_question_view(q, _shown_text(s, a.idx)),
+        question=_question_view(q, _shown_text(s, a.idx), answered=True),
         score=a.final_score,
         grade=a.final_grade,
         points=[PointView(**r) for r in a.final_judgments],
@@ -205,6 +222,7 @@ def _card(s: CoachSession, a: CoachAnswer, action: str, improved: Optional[bool]
         followup_skipped=a.followup_answer == "",
         model_answer=_model_answer(q) if (followup is None or a.followup_answer is not None) else None,
         improved=improved,
+        term_help=bool(_opened_terms(db, s.id).get(a.idx)),
     )
 
 
@@ -285,7 +303,14 @@ async def _answer(db: Session, ctx: ServiceContext, body: AnswerRequest) -> Scor
         final_judgments=results, final_score=value, final_grade=level,
     )
     db.add(a)
-    return _card(s, a, "answer")
+    # 열어 본 용어 기록: 이 문항에서 답하기 전에 보여 줄 수 있었던 용어만 남깁니다.
+    # (화면을 고쳐 숨긴 용어 id를 보내도 저장되지 않음. 점수에는 쓰지 않고 '용어 도움' 표시만 합니다.)
+    allowed = {t.id for t in scoring.visible_terms(q, asked or q.text, answered=False)}
+    for term_id in dict.fromkeys(body.opened_terms):  # 순서를 지키며 중복 제거
+        if term_id in allowed:
+            db.add(CoachTermOpen(session_id=s.id, user_id=ctx.user.id, idx=body.index, term_id=term_id))
+    db.flush()
+    return _card(db, s, a, "answer")
 
 
 def _answer_row(db: Session, session_id: str, idx: int) -> Optional[CoachAnswer]:
@@ -319,7 +344,7 @@ async def _followup(db: Session, ctx: ServiceContext, body: FollowupRequest) -> 
     a.final_score = value
     a.final_grade = scoring.grade(merged, value)
     a.followup_answer = body.text
-    return _card(s, a, "followup", improved=value > a.score)
+    return _card(db, s, a, "followup", improved=value > a.score)
 
 
 # ---------- skip ----------
@@ -334,7 +359,7 @@ def _skip(db: Session, user_id: int, body: SkipRequest) -> ScoreCard:
     if a.followup_answer is not None:
         raise _conflict("이미 꼬리질문을 마쳤습니다.")
     a.followup_answer = ""  # 빈 문자열 = 건너뜀 (None = 아직 안 함)
-    return _card(s, a, "skip")
+    return _card(db, s, a, "skip")
 
 
 # ---------- next ----------
@@ -361,7 +386,11 @@ def _summary(db: Session, s: CoachSession) -> Summary:
         select(CoachAnswer).where(CoachAnswer.session_id == s.id).order_by(CoachAnswer.idx)
     ).scalars().all()
     items = [(bank.get(a.question_id), a.final_score, a.final_grade, a.final_judgments) for a in answers]
-    return Summary(**scoring.summarize(items))
+    summary = scoring.summarize(items)
+    opened = _opened_terms(db, s.id)
+    for row, a in zip(summary["items"], answers):
+        row["term_help"] = bool(opened.get(a.idx))  # 점수·평균은 그대로, 표시만 (설계서 §11-9 2번)
+    return Summary(**summary)
 
 
 # ---------- report ----------

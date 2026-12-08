@@ -17,6 +17,7 @@ SessionId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=8
 # 앞뒤 공백만 있는 답이 길이 검사를 통과하지 않도록 먼저 잘라 냅니다.
 AnswerText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=20, max_length=2000)]
 FollowupText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=1000)]
+TermId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
 
 
 # ---------- 1. 요청 ----------
@@ -31,6 +32,9 @@ class AnswerRequest(BaseModel):
     session_id: SessionId
     index: int = Field(ge=0, le=4)
     text: AnswerText
+    # 답하기 전에 열어 본 용어 id (설계서 §11-6). 서버는 그 문항에서 보여 줄 수 있었던 용어만 남겨 저장합니다.
+    # 따로 요청하지 않고 답변과 함께 받는 이유: 요청 수가 늘지 않고, 혼자 하는 연습이라 속여서 얻는 이득이 없습니다.
+    opened_terms: list[TermId] = Field(default_factory=list, max_length=20)
 
 
 class FollowupRequest(BaseModel):
@@ -113,11 +117,20 @@ class Variant(BaseModel):
 
 
 # ---------- 3. 응답 ----------
+class TermView(BaseModel):
+    id: str
+    word: str
+    short: str
+    surfaces: list[str]  # 보여 준 질문 문장에 실제로 쓰인 표기. 화면이 이 글자에 밑줄을 긋습니다 (없으면 목록에만 표시)
+
+
 class QuestionView(BaseModel):
     id: str
     topic: str
     text: str  # 실제로 묻는 문장 (상황 변형일 수 있음)
     base_text: str  # 질문 은행의 원래 문장. 채점표는 이 질문 기준입니다.
+    # 용어 사전. 답하기 전에는 정답 개념·채점 단어와 겹치는 용어를 서버가 빼고 보냅니다(화면을 고쳐도 볼 수 없음).
+    terms: list[TermView] = []
 
 
 class PointView(BaseModel):
@@ -175,6 +188,7 @@ class ScoreCard(BaseModel):
     # 모범 답안 요지: 꼬리질문이 없거나, 답했거나, 건너뛴 뒤에만 채웁니다 (먼저 보이면 꼬리질문이 의미 없음).
     model_answer: Optional[list[ModelPoint]] = None
     improved: Optional[bool] = None  # followup 응답에서만: 꼬리질문으로 점수가 올랐는지
+    term_help: bool = False  # 답하기 전에 용어 설명을 열어 봤는지. 점수에는 영향 없음 (표시만)
 
 
 class SummaryItem(BaseModel):
@@ -183,6 +197,7 @@ class SummaryItem(BaseModel):
     topic: str
     score: int
     grade: str
+    term_help: bool = False
 
 
 class Summary(BaseModel):
