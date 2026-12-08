@@ -433,9 +433,21 @@ def test_questions_are_asked_as_scenarios_and_kept_per_session(client):
     assert card2["score"] == 100
 
 
-def test_leaky_or_failed_variant_falls_back_to_original_question(client, monkeypatch):
+def test_ai_variants_are_off_by_default(client, monkeypatch):
+    # 기본값은 직접 쓴 시나리오만 씁니다. AI 변형 함수가 불리면 실패하게 해서 호출이 없음을 확인합니다.
+    from app.ai_modules.interview_coach import mock
+
+    monkeypatch.delenv("INTERVIEW_COACH_AI_VARIANTS", raising=False)
+    monkeypatch.setattr(mock, "variant", lambda *_a: pytest.fail("AI 변형 호출이 없어야 합니다"))
+    view = _post(client, _headers(client), action="start", track="ai").json()["result"]["question"]
+    assert view["text"] in bank.get(view["id"]).scenarios
+
+
+def test_leaky_or_failed_ai_variant_falls_back_to_written_scenario(client, monkeypatch):
     from app.ai_modules.interview_coach import mock
     from app.ai_modules.interview_coach.schema import Variant
+
+    monkeypatch.setenv("INTERVIEW_COACH_AI_VARIANTS", "true")
 
     def leaky(question, seed):
         # 필수 포인트의 채점 단어를 질문에 넣어 버린 AI 문장
@@ -446,7 +458,7 @@ def test_leaky_or_failed_variant_falls_back_to_original_question(client, monkeyp
     monkeypatch.setattr(mock, "variant", leaky)
     h = _headers(client)
     view = _post(client, h, action="start", track="ai").json()["result"]["question"]
-    assert view["text"] == view["base_text"] == bank.get(view["id"]).text
+    assert view["text"] in bank.get(view["id"]).scenarios  # AI 문장 대신 직접 쓴 시나리오
 
     def broken(question, seed):
         raise RuntimeError("provider down sk-should-not-leak")
@@ -455,7 +467,69 @@ def test_leaky_or_failed_variant_falls_back_to_original_question(client, monkeyp
     r = _post(client, h, action="start", track="frontend")
     assert r.status_code == 200  # 변형 실패로 연습이 멈추지 않음
     view = r.json()["result"]["question"]
-    assert view["text"] == view["base_text"]
+    assert view["text"] in bank.get(view["id"]).scenarios
+
+    monkeypatch.setattr(mock, "variant", lambda q, seed: Variant(text="회원 목록 화면이 느려졌다는 제보가 왔습니다. 어떻게 접근하시겠어요?"))
+    view = _post(client, h, action="start", track="backend").json()["result"]["question"]
+    assert view["text"].startswith("회원 목록 화면이")  # 검사를 통과한 AI 문장은 그대로 씀
+
+
+def test_followup_problems_catch_paraphrased_answers():
+    # 2026-12-08 실제 모드 점검에서 나온 꼬리질문: 채점표 문구는 없지만 정답(비용·지연·중간 내용)을 담음
+    q = bank.get("ai-context-limit")
+    answer = "모델이 한 번에 받을 수 있는 토큰 수가 정해져 있어서 너무 길면 잘립니다. 그래서 오래된 대화는 요약합니다."
+    leaky = "길게 넣을수록 좋은 걸까요? 비용이나 응답 속도, 모델이 중간 내용을 얼마나 기억하는지는 어떨까요?"
+    assert "leak_target" in scoring.followup_problems(q, "cost", leaky, answer + q.text)
+    assert scoring.followup_problems(q, "cost", q.point("cost").probe, answer + q.text) == []
+    # 지원자가 먼저 쓴 단어는 다시 써도 됨
+    said = answer + " 비용도 신경 씁니다."
+    assert "leak_target" not in scoring.followup_problems(q, "cost", "말씀하신 비용 외에 다른 문제는 없을까요?", said + q.text)
+
+
+def test_leaky_ai_followup_is_replaced_by_probe(client, monkeypatch):
+    from app.ai_modules.interview_coach import mock
+
+    real_evaluate = mock.evaluate
+
+    def leaky_eval(question, text):
+        ev = real_evaluate(question, text)
+        target = question.point(ev.followup_point_id)
+        word = next(k for k in target.hint_keywords if k.lower() not in question.text.lower())
+        return ev.model_copy(update={"followup_question": f"혹시 {word} 같은 방법은 어떨까요?"})
+
+    monkeypatch.setattr(mock, "evaluate", leaky_eval)
+    h = _headers(client)
+    st = _post(client, h, action="start", track="backend").json()["result"]
+    card = _post(client, h, action="answer", session_id=st["session_id"], index=0, text=WEAK_ANSWER).json()["result"]
+    target = bank.get(st["question"]["id"]).point(card["followup"]["point_id"])
+    assert card["followup"]["question"] == target.probe
+
+
+def test_rate_limit_returns_429_and_keeps_nothing(client, monkeypatch):
+    from app.ai_modules.interview_coach import handler as coach_handler, mock
+
+    class LimitError(Exception):  # 제공자 SDK 예외처럼 status_code·body를 가진 예외
+        def __init__(self, status_code, body):
+            super().__init__("limited")
+            self.status_code, self.body = status_code, body
+
+    real_evaluate = mock.evaluate
+    h = _headers(client)
+    st = _post(client, h, action="start", track="ai").json()["result"]
+    for err in (LimitError(429, {"error": "rate limit"}),
+                LimitError(403, {"error": "security_policy_blocked", "violation_code": "rate_limit_rpm"})):
+        def raise_limit(*_a, _err=err):
+            raise _err
+
+        monkeypatch.setattr(mock, "evaluate", raise_limit)
+        r = _post(client, h, action="answer", session_id=st["session_id"], index=0, text=WEAK_ANSWER)
+        assert r.status_code == 429 and r.json()["detail"] == coach_handler.RATE_LIMIT_MESSAGE
+    # 한도와 무관한 403(키 오류 등)은 한도로 보지 않음
+    assert not coach_handler.is_rate_limited(LimitError(403, {"error": "invalid_api_key"}))
+    # 실패한 답변은 저장되지 않아, 잠시 뒤 같은 문항에 다시 답할 수 있음
+    monkeypatch.setattr(mock, "evaluate", real_evaluate)  # undo()는 전용 DB 경로 설정까지 되돌려서 쓰지 않음
+    r = _post(client, h, action="answer", session_id=st["session_id"], index=0, text=WEAK_ANSWER)
+    assert r.status_code == 200
 
 
 # ---------- 3. 전용 DB · 팀 입구 ----------

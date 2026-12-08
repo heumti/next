@@ -206,6 +206,28 @@ def variant_problems(question: Question, text: str) -> list[str]:
     return problems
 
 
+def followup_problems(question: Question, point_id: str, text: str, context: str) -> list[str]:
+    """AI가 쓴 꼬리질문이 정답을 흘리는지 검사합니다. 문제가 없으면 빈 목록.
+
+    2026-12-08 실제 모드 점검에서 "비용이나 응답 속도, 중간 내용은 어떨까요?"처럼 채점표 문구는 피하면서
+    정답을 바꿔 말해 담은 꼬리질문이 나왔습니다. 그래서 변형 질문과 같은 방식으로 판정 단어를 봅니다.
+    context(지원자 답변 + 실제로 물은 질문 + 원래 질문)에 이미 있던 단어는 다시 써도 괜찮습니다.
+    """
+    problems = []
+    body, known = _norm(text), _norm(context)
+    leaked = []
+    for p in question.points:
+        if _norm(p.label) in body:
+            problems.append(f"label:{p.id}")
+        if any(k.lower() in body and k.lower() not in known for k in p.hint_keywords):
+            leaked.append(p)
+    if any(p.id == point_id for p in leaked):
+        problems.append("leak_target")  # 꼬리질문 대상 포인트의 정답 단어
+    if len(leaked) >= 2:
+        problems.append("leak_many")
+    return problems
+
+
 def order_questions(
     questions: list[Question], missed: dict[str, int], recent: set[str], seed: int, count: int
 ) -> list[str]:
