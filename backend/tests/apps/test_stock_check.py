@@ -522,9 +522,9 @@ def test_quiz_answer_reveals_result_and_keeps_first_answer(client):
     day = first["chart"]["series"]["day"]
     assert len(day["candles"]) == 81  # D-60 ~ D+20, 실제 날짜
     assert {m["type"] for m in day["markers"]} == {"event", "entry", "high", "low", "exit"}
-    # 기술적 해설: 1년 내내 보합이던 가온테크는 추세 신호가 없고, 오르기만 해 대응 지점에 닿지 않음
+    # 기술적 해설: 1년 동안 ±6% 안에서만 오르내린 가온테크는 추세 신호가 없고, 오르기만 해 대응 지점에 닿지 않음
     assert [(t["code"], t["value"], t["tone"]) for t in first["technical"]] == [
-        ("ma_align", "혼조", "neutral"), ("rsi", "50", "neutral")
+        ("ma_align", "혼조", "neutral"), ("rsi", "56", "neutral")
     ]
     assert [c["day"] for c in first["checkpoints"]] == [None, None, None]
     assert first["technical_answer"].startswith("[Mock 기술적 해설]")
