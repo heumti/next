@@ -38,10 +38,10 @@ DEFAULT_SERVICES = [
     },
     {
         "slug": "app-04",
-        "name": "AI Service 04",
-        "description": "추후 AI 서비스 연결 예정 (아이콘 슬롯 04)",
-        "icon_key": "Code",
-        "badge_color": "cyan",
+        "name": "AI Service 04 · 기술 면접 모의 코치",
+        "description": "직무별 기술 면접 질문에 답하면 채점표 기준으로 빠진 포인트와 꼬리질문을 돌려줍니다",
+        "icon_key": "Bot",
+        "badge_color": "emerald",
         "route_path": "/apps/app-04",
         "is_active": True,
         "default_order": 4,
@@ -147,6 +147,13 @@ def seed_initial_data(db: Session) -> None:
             db.add(existing)
         elif svc_data["slug"] == "app-03" and existing.icon_key == "FileText":
             # Upgrade previously seeded placeholder slot 03 to 주식 정보 30초 체크 (stock-check)
+            existing.name = svc_data["name"]
+            existing.description = svc_data["description"]
+            existing.icon_key = svc_data["icon_key"]
+            existing.badge_color = svc_data["badge_color"]
+            db.add(existing)
+        elif svc_data["slug"] == "app-04" and existing.icon_key == "Code":
+            # Upgrade previously seeded placeholder slot 04 to 기술 면접 모의 코치 (interview-coach)
             existing.name = svc_data["name"]
             existing.description = svc_data["description"]
             existing.icon_key = svc_data["icon_key"]
