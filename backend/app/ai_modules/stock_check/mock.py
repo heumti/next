@@ -133,6 +133,6 @@ def fake_model_answer(messages: list[dict]) -> ModelAnswer:
 def fake_sim_explanation(messages: list[dict]) -> SimExplanation:
     payload = json.loads(messages[-1]["content"])
     return SimExplanation(
-        text=f"[Mock 모의 대응 해설] 주문 {sum(s['side'] != 'hold' for s in payload['stages'])}번, "
+        text=f"[Mock 모의 투자 대응 해설] 주문 {sum(s['side'] != 'hold' for s in payload['stages'])}번, "
         f"최종 수익률 {payload['result']['return_pct']:+.2f}%, 비교 기준 {len(payload['benchmarks'])}개를 근거로 설명합니다."
     )

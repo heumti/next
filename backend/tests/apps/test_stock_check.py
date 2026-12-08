@@ -488,3 +488,378 @@ def test_json_chat_retries_once_and_reads_fenced_json():
 
     with pytest.raises(RuntimeError):  # 두 번 다 틀리면 포기 (호출한 쪽이 코드 문구로 대체)
         asyncio.run(JsonChat(FakeBase([echoed, echoed]), settings).chat_json([], ModelAnswer))
+
+
+# === 결과 예상 ===
+
+
+def test_quiz_question_hides_name_date_and_future(client):
+    headers = _headers(client)
+    raw = client.post(RUN_URL, headers=headers, json={"action": "quiz_next"}).text
+    # 답하기 전 응답에는 회사명·종목코드·실제 날짜·정답이 없어야 함 (원칙 4)
+    for secret in ("가온테크", "900101", "2023-03", "correct", "return_pct"):
+        assert secret not in raw
+    q = _quiz(client, headers, action="quiz_next")["question"]
+    assert q["company"] == "A사" and q["disclosure"]["kind_label"] == "공급계약 체결"
+    assert [c["value"] for c in q["choices"]] == ["up", "flat", "down"]
+    day = q["chart"]["series"]["day"]["candles"]
+    assert len(day) == 60 and day[-1]["label"] == "D-1" and day[0]["label"] == "D-60"
+    assert day[-1]["close"] == 100.0  # D-1 종가 = 100 지수
+    assert day[0]["time"].startswith("2000-")  # 가짜 날짜
+    assert len(q["chart"]["series"]["week"]["candles"]) == 52
+
+
+def test_quiz_answer_reveals_result_and_keeps_first_answer(client):
+    headers = _headers(client)
+    quiz_id = _quiz(client, headers, action="quiz_next")["question"]["quiz_id"]
+    first = _quiz(client, headers, action="quiz_answer", quiz_id=quiz_id, choice="up")
+    assert first["correct_choice"] == "up" and first["is_correct"] is True
+    assert first["return_pct"] == 25.0
+    assert first["path"] == {"high_pct": 25.0, "high_day": 20, "low_pct": 1.2, "low_day": 1}
+    assert first["reveal"]["stock"] == {"code": "900101", "name": "가온테크"}
+    assert first["reveal"]["event_date"] == "2023-03-15"
+    assert first["model_answer"].startswith("[Mock 모범답안]")
+    day = first["chart"]["series"]["day"]
+    assert len(day["candles"]) == 81  # D-60 ~ D+20, 실제 날짜
+    assert {m["type"] for m in day["markers"]} == {"event", "entry", "high", "low", "exit"}
+    # 기술적 해설: 1년 내내 보합이던 가온테크는 추세 신호가 없고, 오르기만 해 대응 지점에 닿지 않음
+    assert [(t["code"], t["value"], t["tone"]) for t in first["technical"]] == [
+        ("ma_align", "혼조", "neutral"), ("rsi", "50", "neutral")
+    ]
+    assert [c["day"] for c in first["checkpoints"]] == [None, None, None]
+    assert first["technical_answer"].startswith("[Mock 기술적 해설]")
+
+    # 답을 바꿔 다시 보내도 처음 답이 유지됨
+    again = _quiz(client, headers, action="quiz_answer", quiz_id=quiz_id, choice="down")
+    assert again["choice"] == "up" and again["is_correct"] is True
+
+
+def test_quiz_cases_follow_code_rules_and_run_out(client):
+    headers = _headers(client)
+    expected = [("가온테크", "up"), ("누리소재", "down"), ("다솜푸드", "flat")]
+    for name, correct in expected:
+        q = _quiz(client, headers, action="quiz_next")["question"]
+        result = _quiz(client, headers, action="quiz_answer", quiz_id=q["quiz_id"], choice="flat")
+        assert result["reveal"]["stock"]["name"] == name
+        assert result["correct_choice"] == correct
+        if name == "누리소재":  # 공시 2~3주 전 급등과 직전 거래량 급증이 '당시 보이던 사실'로 잡혀야 함
+            assert {"surge", "volume_spike", "ma20", "change_60"} <= {f["code"] for f in result["facts"]}
+    # 가짜 후보 3개를 다 풀면 새 문제를 만들 수 없음
+    done = _quiz(client, headers, action="quiz_next")
+    assert done["question"] is None and "만들지 못했습니다" in done["message"]
+
+    db = SessionLocal()
+    try:
+        from app.ai_modules.stock_check.models import StockCheckQuizCase
+
+        assert db.query(StockCheckQuizCase).count() == 3  # 사례는 저장되어 다른 사람도 다시 씀
+    finally:
+        db.close()
+
+
+def test_quiz_model_answer_falls_back_when_ai_fails(client, monkeypatch):
+    from app.ai_modules.stock_check import quiz
+
+    def broken(_messages):
+        raise RuntimeError("AI 실패 (테스트)")
+
+    monkeypatch.setattr(quiz, "fake_model_answer", broken)
+    headers = _headers(client)
+    quiz_id = _quiz(client, headers, action="quiz_next")["question"]["quiz_id"]
+    result = _quiz(client, headers, action="quiz_answer", quiz_id=quiz_id, choice="up")
+    assert "결과는 '상승'이었습니다" in result["model_answer"]  # 코드로 만든 대체 설명
+    assert result["technical_answer"].startswith("공시 전 기술적 신호는 상승 쪽 0개, 하락·경계 쪽 0개")
+    db = SessionLocal()
+    try:  # AI가 실패한 해설은 저장하지 않아 다음에 다시 시도
+        assert db.get(StockCheckQuizCase, quiz_id).model_answer == ""
+    finally:
+        db.close()
+
+
+def test_quiz_technical_signals_and_checkpoints_for_overheated_case(client):
+    """누리소재(급등 뒤 전환사채, -20%): 정배열이지만 RSI 과열·52주 고점 근처 → 실제로 하락, 대응 지점이 차트에 찍힘."""
+    headers = _headers(client)
+    for _ in range(3):
+        q = _quiz(client, headers, action="quiz_next")["question"]
+        result = _quiz(client, headers, action="quiz_answer", quiz_id=q["quiz_id"], choice="down")
+        if result["reveal"]["stock"]["name"] == "누리소재":
+            break
+    tones = {t["code"]: t["tone"] for t in result["technical"]}
+    assert tones == {"ma_align": "up", "rsi": "down", "high_52w": "down"}
+    cps = {c["code"]: (c["day"], c["exit_return_pct"]) for c in result["checkpoints"]}
+    assert cps == {"ma20_cross": (4, -4.0), "stop_loss": (7, -7.0), "trailing": (10, -10.0)}
+    types = {m["type"] for m in result["chart"]["series"]["day"]["markers"]}
+    assert {"ma20_cross", "stop_loss", "trailing"} <= types
+
+
+def test_quiz_converts_legacy_buy_hold_sell_cases(client):
+    """2026-12-03 이전 '매수·관망·매도' 값으로 저장된 사례도 새 '상승·보합·하락'으로 보여야 함."""
+    headers = _headers(client)
+    quiz_id = _quiz(client, headers, action="quiz_next")["question"]["quiz_id"]
+    db = SessionLocal()
+    try:  # 예전 버전이 저장한 것처럼 값을 되돌려 둠
+        case = db.get(StockCheckQuizCase, quiz_id)
+        case.correct_choice, case.model_answer = "buy", "예전 모범답안"
+        import json as _json
+
+        question = _json.loads(case.question_json)  # 문제의 선택지도 예전 값으로 저장돼 있었음
+        question["choices"] = [{"value": v, "label": label} for v, label in (("buy", "매수"), ("hold", "현금 관망"), ("sell", "매도"))]
+        case.question_json = _json.dumps(question, ensure_ascii=False)
+        db.commit()
+    finally:
+        db.close()
+    again = _quiz(client, headers, action="quiz_next")["question"]
+    assert again["quiz_id"] == quiz_id and [c["label"] for c in again["choices"]] == ["상승", "보합", "하락"]
+    result = _quiz(client, headers, action="quiz_answer", quiz_id=quiz_id, choice="up")
+    assert result["correct_choice"] == "up" and result["is_correct"] is True
+    assert result["model_answer"] != "예전 모범답안"  # 예전 관점의 설명은 새로 씀
+
+
+def test_quiz_fills_technical_for_cases_without_signals(client):
+    """기술적 신호 기능 전에 만든 사례(기술적 신호 없음, 글자 모범답안)는 답할 때 시세를 다시 받아 채우고 해설도 새로 씀."""
+    import json
+
+    headers = _headers(client)
+    quiz_id = _quiz(client, headers, action="quiz_next")["question"]["quiz_id"]
+    db = SessionLocal()
+    try:
+        case = db.get(StockCheckQuizCase, quiz_id)
+        data = json.loads(case.reveal_json)
+        del data["technical"], data["checkpoints"]
+        case.reveal_json, case.model_answer = json.dumps(data, ensure_ascii=False), "예전 글자 모범답안"
+        db.commit()
+    finally:
+        db.close()
+    result = _quiz(client, headers, action="quiz_answer", quiz_id=quiz_id, choice="up")
+    assert [t["code"] for t in result["technical"]] == ["ma_align", "rsi"]
+    assert len(result["checkpoints"]) == 3 and result["technical_answer"]
+    db = SessionLocal()
+    try:
+        case = db.get(StockCheckQuizCase, quiz_id)
+        assert "technical" in json.loads(case.reveal_json)  # 채운 값을 저장해 다음엔 다시 받지 않음
+        assert json.loads(case.model_answer)["v"] == 3
+    finally:
+        db.close()
+
+
+def test_quiz_rejects_unknown_id_and_bad_choice(client):
+    headers = _headers(client)
+    r = client.post(RUN_URL, headers=headers, json={"action": "quiz_answer", "quiz_id": "0" * 32, "choice": "up"})
+    assert r.status_code == 404
+    r = client.post(RUN_URL, headers=headers, json={"action": "quiz_answer", "quiz_id": "0" * 32, "choice": "all-in"})
+    assert r.status_code == 422
+
+
+def test_quiz_rules():
+    assert rules.correct_choice(10.0) == "up" and rules.correct_choice(-10.0) == "down"
+    assert rules.correct_choice(9.9) == "flat"
+    assert rules.quiz_path(100, [101, 99, 120, 90]) == (20.0, 3, -10.0, 4)
+    assert rules.quiz_kind("[기재정정]주요사항보고서(전환사채권발행결정)") is None  # 정정 공시는 문제로 안 씀
+    assert rules.quiz_kind("주요사항보고서(전환사채권발행결정)")[0] == "전환사채 발행"
+
+
+def test_indicator_math():
+    assert rules.moving_average([1, 2, 3, 4], 2) == 3.5 and rules.moving_average([1], 2) is None
+    assert rules.rsi([10.0] * 20) == 50.0  # 움직임 없음
+    assert rules.rsi([float(i) for i in range(20)]) == 100.0  # 오르기만 함
+    assert rules.rsi([float(20 - i) for i in range(20)]) == 0.0  # 내리기만 함
+    low, mid, high = rules.bollinger([10.0, 12.0] * 10)
+    assert (low, mid, high) == (9.0, 11.0, 13.0)  # 표준편차 1 → 위아래 2
+
+
+def test_technical_signals_read_trend_and_heat():
+    up = [100.0 + i for i in range(260)]  # 꾸준히 오름: 정배열, RSI 과열, 52주 고점 근처
+    sig = {s["code"]: s for s in rules.technical_signals(up, [c * 1.01 for c in up], [c * 0.99 for c in up], up)}
+    assert sig["ma_align"]["value"] == "정배열" and sig["ma_align"]["tone"] == "up"
+    assert sig["rsi"]["tone"] == "down" and sig["high_52w"]["tone"] == "down"
+    down = [400.0 - i for i in range(260)]
+    sig = {s["code"]: s for s in rules.technical_signals(down, down, down, down)}
+    assert sig["ma_align"]["value"] == "역배열" and sig["rsi"]["tone"] == "up"
+    # 긴 윗꼬리: 시가 100, 고가 110, 저가 99, 종가 101
+    flat = [100.0] * 259
+    sig = {s["code"] for s in rules.technical_signals(flat + [100.0], flat + [110.0], flat + [99.0], flat + [101.0])}
+    assert "upper_wick" in sig and "high_52w" not in sig  # 1년 내내 거의 안 움직여 위치는 따지지 않음
+
+
+def test_checkpoints_find_exit_days():
+    before = [100.0] * 30
+    after = [100.0 - 2 * n for n in range(1, 21)]  # 매일 -2%p: D+4 = -8%, D+5 = -10%
+    cps = {c["code"]: c for c in rules.checkpoints(100.0, before, 100.0, after)}
+    assert cps["ma20_cross"]["day"] == 1 and cps["ma20_cross"]["name"] == "20일선 이탈"
+    assert (cps["stop_loss"]["day"], cps["stop_loss"]["exit_return_pct"]) == (4, -8.0)
+    assert (cps["trailing"]["day"], cps["trailing"]["exit_return_pct"]) == (5, -10.0)
+    rising = rules.checkpoints(100.0, before, 100.0, [100.0 + n for n in range(1, 21)])
+    assert all(c["day"] is None for c in rising)
+
+
+# 실제 잠정 실적 원문의 양식 4가지를 줄인 예시 (회사마다 증감률 칸 모양이 다름)
+EARN_PLAIN = (
+    "연결재무제표 기준 영업(잠정)실적 단위 : 백만원, % 구분 당기실적 전기실적 전기대비증감율(%) 전년동기실적 전년동기대비증감율(%) "
+    "매출액 당해실적 157,268 150,005 4.84 147,364 6.72 누계실적 1 1 - 1 1 "
+    "영업이익 당해실적 16,242 14,253 13.95 20,769 -21.80 누계실적 1 1 - 1 1 "
+    "당기순이익 당해실적 13,279 11,405 16.43 15,000 -11.47 누계실적 1"
+)
+
+
+EARN_PERCENT_SIGN = (
+    "연결 단위 : 백만원, % 매출액 당해실적 890,090 941,911 -5.5% 864,237 3.0% 누계실적 1 "
+    "영업이익 당해실적 22,355 37,815 -40.9% 35,433 -36.9% 누계실적 1"
+)
+
+
+EARN_AMOUNT_AND_RATE = (
+    "연결 구분(단위 : 백만원, %) 매출액 당해실적 65,982 64,451 +1,531 (+2.4%) 63,023 +2,960 (+4.7%) 누계실적 1 "
+    "영업이익 당해실적 5,917 7,648 -1,731 (-22.6%) 8,899 -2,982 (-33.5%) 누계실적 1"
+)
+
+
+EARN_TURNAROUND = (
+    "별도 단위 : 백만원, % 매출액 당해실적 709,786 796,328 -10.9 623,989 13.7 누계실적 1 "
+    "영업이익 당해실적 -21,056 -365 -5667.4 19,195 적자전환 누계실적 1"
+)
+
+
+def test_parse_earnings_handles_report_formats():
+    plain = rules.parse_earnings(EARN_PLAIN)
+    assert plain["basis"] == "연결"
+    assert plain["metrics"]["매출액"] == {"now": 157_268e6, "prev": 150_005e6, "year_ago": 147_364e6}
+    assert plain["metrics"]["당기순이익"]["year_ago"] == 15_000e6
+    assert rules.parse_earnings(EARN_PERCENT_SIGN)["metrics"]["영업이익"]["year_ago"] == 35_433e6
+    assert rules.parse_earnings(EARN_AMOUNT_AND_RATE)["metrics"]["매출액"]["year_ago"] == 63_023e6
+    turn = rules.parse_earnings(EARN_TURNAROUND)
+    assert turn["basis"] == "별도" and turn["metrics"]["영업이익"]["now"] == -21_056e6
+    assert rules.parse_earnings("단위 표 없음 매출액 당해실적 1 2 3") is None
+    # 원문 증감률과 코드 계산이 1%p 넘게 다르면 칸을 잘못 읽은 것으로 보고 버림 (영업이익이 빠져 실패)
+    assert rules.parse_earnings(EARN_PERCENT_SIGN.replace("-36.9%", "-10.0%")) is None
+
+
+def test_earnings_figures_show_rates_not_amounts():
+    figs = {f["name"]: f for f in rules.earnings_figures(rules.parse_earnings(EARN_TURNAROUND))}
+    assert figs["매출액"]["value"] == "전년 동기 대비 +13.7% · 직전 분기 대비 -10.9%"
+    assert figs["영업이익"]["value"] == "전년 동기 대비 적자전환 · 직전 분기 대비 적자지속"
+    assert "억" not in figs["매출액"]["value"] and "억" in figs["매출액"]["amount"]  # 금액은 답한 뒤에만
+    assert figs["영업이익률"]["value"].startswith("-3.0%")
+
+
+def test_supply_rights_cb_figures():
+    supply = rules.parse_supply("계약금액 총액(원) 12,000,000,000 최근 매출액(원) 106,349,899,896 매출액 대비(%) 11.28 "
+                                "계약기간 시작일 2022-12-27 종료일 2023-10-31")
+    assert supply["ratio"] == 11.28 and supply["months"] == 10
+    assert [f["value"] for f in rules.supply_figures(supply)] == ["최근 매출액 대비 11.3%", "10개월"]
+    assert rules.parse_supply("계약금액 총액(원) - 최근 매출액(원) 516,698,011,486 매출액 대비(%) -") is None  # 금액 유보
+    rights = rules.rights_figures({"nstk_ostk_cnt": "5,431", "nstk_estk_cnt": "-", "bfic_tisstk_ostk": "22,726,298",
+                                   "bfic_tisstk_estk": "225,732", "ic_mthn": "제3자배정증자"})
+    # 작은 발행도 '0.0%'가 아니라 어림한 주식 수와 자릿수를 늘린 희석률로. 정확한 수는 답한 뒤(amount)에만
+    assert rights[0]["value"] == "신주 약 5,400주 · 기존 발행주식의 0.02% (소규모 발행)"
+    assert rights[0]["amount"] == "신주 5,431주 / 기존 22,952,030주"
+    assert rights[1]["value"] == "제3자배정증자"
+    big = rules.rights_figures({"nstk_ostk_cnt": "1,234,567", "bfic_tisstk_ostk": "8,000,000"})
+    assert big[0]["value"] == "신주 약 120만 주 · 기존 발행주식의 15.4%"
+    assert rules.dilution_pct(0.004) == "0.01% 미만"
+    cb = rules.cb_figures({"cvisstk_tisstk_vs": "12.25", "bd_fta": "10,000,000,000", "cv_prc": "3,288",
+                           "fdpp_op": "950,000,000", "fdpp_dtrp": "9,050,000,000", "bdis_mthn": "사모",
+                           "bd_intr_ex": "0.0", "bd_intr_sf": "2.0"}, d1_close=3000, market_cap=50_000_000_000)
+    values = {f["name"]: f["value"] for f in cb}
+    assert values == {
+        "전환 시 늘어나는 주식": "발행주식의 12.2%", "발행 규모": "시가총액의 20.0%", "전환가액": "공시 전날 종가 대비 +9.6%",
+        "자금 목적": "채무상환 90% · 운영 10%", "발행 방식·이율": "사모 · 표면 0.0% / 만기 2.0%",
+    }
+    assert rules.quiz_kind("풍문또는보도에대한해명(미확정)") is None  # 숫자가 없는 종류는 문제로 안 씀
+    assert rules.quiz_kind("영업(잠정)실적(공정공시)(자회사의 주요경영사항)") is None
+    assert rules.quiz_kind("주권매매거래정지(단일판매공급계약)") is None
+
+
+def test_quiz_shows_disclosure_figures_and_reveals_amounts_after_answer(client):
+    headers = _headers(client)
+    raw = client.post(RUN_URL, headers=headers, json={"action": "quiz_next"}).text
+    assert "350억" not in raw and "2023-03-15" not in raw  # 금액·계약 시작일은 답하기 전에 나가지 않음
+    q = _quiz(client, headers, action="quiz_next")["question"]
+    assert q["disclosure"]["figures"] == [
+        {"name": "계약 규모", "value": "최근 매출액 대비 35.0%", "basis": "확정 계약"},
+        {"name": "계약 기간", "value": "24개월", "basis": "시작일~종료일"},
+    ]
+    result = _quiz(client, headers, action="quiz_answer", quiz_id=q["quiz_id"], choice="up")
+    assert result["reveal"]["figures"][0]["amount"] == "계약금액 350억 원 / 최근 매출액 1,000억 원"
+
+    by_name = {}
+    for _ in range(2):  # 누리소재(전환사채), 다솜푸드(잠정 실적)
+        q = _quiz(client, headers, action="quiz_next")["question"]
+        r = _quiz(client, headers, action="quiz_answer", quiz_id=q["quiz_id"], choice="flat")
+        by_name[r["reveal"]["stock"]["name"]] = {f["name"]: f["value"] for f in q["disclosure"]["figures"]}
+    assert by_name["누리소재"] == {
+        "전환 시 늘어나는 주식": "발행주식의 15.0%", "발행 규모": "시가총액의 12.0%",
+        "전환가액": "공시 전날 종가 대비 -20.0%", "자금 목적": "채무상환 80% · 운영 20%",
+        "발행 방식·이율": "사모 · 표면 0.0% / 만기 3.0%",
+    }
+    assert by_name["다솜푸드"]["매출액"] == "전년 동기 대비 +2.0% · 직전 분기 대비 +2.0%"
+    assert by_name["다솜푸드"]["영업이익"] == "전년 동기 대비 -3.0% · 직전 분기 대비 -3.0%"
+
+
+def test_quiz_fills_or_retires_cases_without_figures(client):
+    """공시 숫자 기능 전에 만든 사례: 숫자를 뽑을 수 있으면 채워서 내고, 숫자가 없는 종류(풍문 해명 등)면 더 내지 않음."""
+    import json
+
+    headers = _headers(client)
+    first = _quiz(client, headers, action="quiz_next")["question"]["quiz_id"]  # 가온테크(공급계약) 생성
+    db = SessionLocal()
+    try:  # 예전 버전처럼 숫자를 지우고, 종류를 '풍문 해명'으로 바꾼 사례를 하나 더 만듦
+        case = db.get(StockCheckQuizCase, first)
+        q = json.loads(case.question_json)
+        del q["disclosure"]["figures"]
+        case.question_json = json.dumps(q, ensure_ascii=False)
+        retired = StockCheckQuizCase(
+            id="f" * 32, rcept_no="20220101000999", stock_code="900103", corp_name="다솜푸드",
+            event_date=case.event_date, correct_choice="flat", return_pct=1.0,
+            question_json=case.question_json.replace(first, "f" * 32),
+            reveal_json=case.reveal_json.replace("공급계약 체결", "풍문·보도 해명"),
+        )
+        db.add(retired)
+        db.commit()
+    finally:
+        db.close()
+    q = _quiz(client, headers, action="quiz_next")["question"]
+    assert q["quiz_id"] == first and q["disclosure"]["figures"][0]["name"] == "계약 규모"  # 원문에서 다시 채움
+    _quiz(client, headers, action="quiz_answer", quiz_id=first, choice="up")
+    nxt = _quiz(client, headers, action="quiz_next")["question"]
+    assert nxt["quiz_id"] != "f" * 32  # 풍문 해명 사례는 건너뜀
+    db = SessionLocal()
+    try:
+        assert '"retired": true' in db.get(StockCheckQuizCase, "f" * 32).question_json
+    finally:
+        db.close()
+
+
+def test_figures_parse_rate_without_percent_and_corrected_reports():
+    # '(+3.6)'처럼 괄호 안에 %가 없는 양식도 대조가 맞아야 함 (실제 공시에서 발견)
+    text = ("연결 단위 : 백만원, % 매출액 당해실적 101,394 97,881 3,513 (+3.6) 118,991 -17,597 (-14.8) 누계실적 1 "
+            "영업이익 당해실적 4,838 6,033 -1,195 (-19.8) 6,260 -1,422 (-22.7) 누계실적 1")
+    assert rules.parse_earnings(text)["metrics"]["매출액"]["year_ago"] == 118_991e6
+    rights = rules.rights_figures({"nstk_ostk_cnt": "100", "bfic_tisstk_ostk": "1,000", "_corrected": True})
+    assert rights[0]["basis"].endswith("정정 공시 반영 값")
+
+
+def test_quiz_refills_old_format_rights_figures():
+    """표시 형식이 바뀐 유상증자 사례(figures_v 1)만 다시 계산 대상. 다른 종류는 그대로 씀 (DART 호출 절약)."""
+    from app.ai_modules.stock_check import quiz
+
+    rights = {"disclosure": {"kind_label": "유상증자", "figures": [{"name": "새로 발행하는 주식"}]}}
+    assert quiz._needs_figures(rights) is True
+    assert quiz._needs_figures({**rights, "figures_v": quiz.FIGURES_VERSION}) is False
+    assert quiz._needs_figures({"disclosure": {"kind_label": "전환사채 발행", "figures": []}}) is False
+    assert quiz._needs_figures({"disclosure": {"kind_label": "전환사채 발행"}}) is True  # 공시 숫자 기능 전 사례
+
+
+def test_model_answer_with_invented_number_falls_back(client, monkeypatch):
+    from app.ai_modules.stock_check import quiz
+    from app.ai_modules.stock_check.schema import ModelAnswer
+
+    monkeypatch.setattr(quiz, "fake_model_answer", lambda _m: ModelAnswer(text="실제로는 37.5% 올랐습니다.", technical="RSI는 77이었습니다."))
+    headers = _headers(client)
+    quiz_id = _quiz(client, headers, action="quiz_next")["question"]["quiz_id"]
+    result = _quiz(client, headers, action="quiz_answer", quiz_id=quiz_id, choice="up")
+    assert "37.5" not in result["model_answer"] and "결과는 '상승'이었습니다" in result["model_answer"]
+    db = SessionLocal()
+    try:  # 지어낸 숫자가 있는 해설은 저장하지 않음 (다음에 다시 시도)
+        assert db.get(StockCheckQuizCase, quiz_id).model_answer == ""
+    finally:
+        db.close()

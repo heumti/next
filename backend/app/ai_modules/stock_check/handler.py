@@ -1,4 +1,4 @@
-"""요청 처리 입구(run)와 check 액션(실전 체크) 처리 흐름. 판단 훈련은 quiz.py, 모의 대응은 sim.py.
+"""요청 처리 입구(run)와 check 액션(실전 체크) 처리 흐름. 판단 훈련은 quiz.py, 모의 투자 대응은 sim.py.
 
 글 → [AI] 주장 쪼개기 → [코드] 종목 인식 → [코드] 주장별 DART 대조·등급
    → [코드] 위험 신호 → [AI] 설명 (등급은 바꿀 수 없음) → 결과 저장·응답
@@ -297,7 +297,7 @@ async def _grade_financial_claim(claim, corp, provider, financials, notices, res
 
 
 async def run(req: StockCheckRequest, ctx: ServiceContext):
-    """action 값으로 기능을 나눕니다: check(글 판정) / quiz_next·quiz_answer(결과 예상) / sim_start·sim_decide(모의 대응)."""
+    """action 값으로 기능을 나눕니다: check(글 판정) / quiz_next·quiz_answer(결과 예상) / sim_start·sim_decide(모의 투자 대응)."""
     ctx = with_json_chat(ctx)  # AI 호출을 두 환경 공통 경로(_compat.JsonChat)로 통일
     body = req.root
     if body.action in ("quiz_next", "quiz_answer"):
@@ -312,7 +312,7 @@ async def run(req: StockCheckRequest, ctx: ServiceContext):
 def _feature(name: str):
     """판단 훈련 모듈(quiz·sim)을 쓸 때 불러옵니다.
 
-    왜 파일 맨 위에서 import하지 않나: 팀 포털에는 실전 체크 → 결과 예상 → 모의 대응 순서로 나눠 보내므로,
+    왜 파일 맨 위에서 import하지 않나: 팀 포털에는 실전 체크 → 결과 예상 → 모의 투자 대응 순서로 나눠 보내므로,
     아직 보내지 않은 기능의 파일이 없어도 나머지 기능은 그대로 돌아가야 하기 때문입니다.
     """
     try:
