@@ -54,8 +54,14 @@ class TestSubmitRequest(BaseModel):
     )
 
 
+class TarotRequest(BaseModel):
+    mode: Literal["tarot"]
+    spread: Literal["one", "three"]  # 한 장 / 세 장(지금·조언·흐름)
+    topic: Literal["today", "work", "relation"]
+
+
 AnyRequest = Annotated[
-    Union[ZodiacRequest, SajuRequest, TestListRequest, TestSubmitRequest],
+    Union[ZodiacRequest, SajuRequest, TestListRequest, TestSubmitRequest, TarotRequest],
     Field(discriminator="mode"),
 ]
 
@@ -201,6 +207,34 @@ class TestSubmitResult(BaseModel):
     axes: list[AxisOut]
     mate: PeerOut
     clash: PeerOut
+    notice: str
+
+
+# ---------- 타로 응답 ----------
+class TarotCardOut(BaseModel):
+    position: str  # today(한 장) 또는 now / advice / flow
+    position_label: str
+    number: int
+    roman: str
+    key: str
+    name: str
+    name_en: str
+    symbol: str
+    reversed: bool
+    orientation_label: str  # "정방향" / "역방향 · 점검할 때"
+    keywords: list[str]
+    meaning: str
+
+
+class TarotResult(BaseModel):
+    mode: Literal["tarot"] = "tarot"
+    date: str
+    spread: Literal["one", "three"]
+    topic: str
+    topic_label: str
+    cards: list[TarotCardOut]
+    message: str
+    message_source: Literal["ai", "fallback"]
     notice: str
 
 

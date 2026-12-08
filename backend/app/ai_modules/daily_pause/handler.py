@@ -4,7 +4,8 @@ import logging
 
 from app.ai_modules.base import ServiceContext
 
-from . import message_cache, saju, work_style
+from . import message_cache, saju, tarot, work_style
+from . import tarot_cards as tc
 from . import work_style_questions as wq
 from . import work_style_types as wt
 from .clock import today_kst
@@ -12,9 +13,11 @@ from .fortune_seed import daily_lucky, daily_scores
 from .mock import mock_fortune
 from .prompt import (
     build_saju_messages,
+    build_tarot_messages,
     build_zodiac_messages,
     fallback_message,
     saju_fallback_message,
+    tarot_fallback_message,
 )
 from .schema import (
     AxisOut,
@@ -36,6 +39,9 @@ from .schema import (
     RelationInfo,
     SajuRequest,
     SajuResult,
+    TarotCardOut,
+    TarotRequest,
+    TarotResult,
     ZodiacRequest,
     ZodiacResult,
     ZodiacSign,
@@ -56,6 +62,8 @@ async def run(req: DailyPauseRequest, ctx: ServiceContext):
         return _test_list()
     if isinstance(body, TestSubmitRequest):
         return _test_submit(body)
+    if isinstance(body, TarotRequest):
+        return await _tarot(body, ctx)
     raise ValueError(f"지원하지 않는 mode: {body.mode}")  # 스키마가 막으므로 실제로는 오지 않는다
 
 
@@ -214,4 +222,46 @@ async def _saju(req: SajuRequest, ctx: ServiceContext) -> SajuResult:
         lucky=lucky,
         message=message,
         message_source=source,
+    )
+
+
+def _card_out(d: tarot.Drawn) -> TarotCardOut:
+    c = d.card
+    return TarotCardOut(
+        position=d.position,
+        position_label=d.position_label,
+        number=c.number,
+        roman=c.roman,
+        key=c.key,
+        name=c.name,
+        name_en=c.name_en,
+        symbol=c.symbol,
+        reversed=d.reversed,
+        orientation_label="역방향 · 점검할 때" if d.reversed else "정방향",
+        keywords=list(c.rev_keywords if d.reversed else c.up_keywords),
+        meaning=c.rev_meaning if d.reversed else c.up_meaning,
+    )
+
+
+async def _tarot(req: TarotRequest, ctx: ServiceContext) -> TarotResult:
+    today = today_kst()
+    # 사용자 번호를 씨앗에 넣어 '나만의 카드'가 되게 한다. 이 번호는 AI에게 보내지 않는다.
+    drawn = tarot.draw(today, ctx.user.id, req.topic, req.spread)
+    topic_label = tc.TOPICS[req.topic]
+
+    message, source = await _write_message(
+        ctx,
+        build_tarot_messages(topic_label, drawn),
+        tarot_fallback_message(drawn),
+        (today.isoformat(), "tarot", tarot.cache_key(req.topic, req.spread, drawn)),
+    )
+    return TarotResult(
+        date=today.isoformat(),
+        spread=req.spread,
+        topic=req.topic,
+        topic_label=topic_label,
+        cards=[_card_out(d) for d in drawn],
+        message=message,
+        message_source=source,
+        notice=tc.NOTICE,
     )

@@ -428,3 +428,123 @@ def test_test_submit_rejects_invalid_payload(client, payload):
 def test_daily_pause_rejects_invalid_payload(client, payload):
     r = client.post(RUN_URL, headers=_headers(client), json=payload)
     assert r.status_code == 422
+
+
+# ---------- 타로 (설계서 §11) ----------
+from app.ai_modules.daily_pause import tarot  # noqa: E402
+from app.ai_modules.daily_pause import tarot_cards as tc  # noqa: E402
+from app.ai_modules.daily_pause.prompt import build_tarot_messages, tarot_fallback_message  # noqa: E402
+
+_DAY = date(2026, 12, 8)
+# 카드 문구에 들어가면 안 되는 불안·단정 표현
+_BANNED = ("사고", "질병", "파산", "손실", "이별", "실패", "불운", "위험", "재앙")
+
+
+def test_tarot_cards_are_complete():
+    assert [c.number for c in tc.CARDS] == list(range(22))
+    assert len({c.key for c in tc.CARDS}) == 22
+    for c in tc.CARDS:
+        assert len(c.up_keywords) == 3 and len(c.rev_keywords) == 3
+        assert c.up_meaning and c.rev_meaning and c.advice and c.symbol
+        text = " ".join([c.name, c.up_meaning, c.rev_meaning, c.advice, *c.up_keywords, *c.rev_keywords])
+        assert not any(word in text for word in _BANNED), c.key
+
+
+def test_tarot_same_day_user_topic_same_cards():
+    a = tarot.draw(_DAY, 7, "work", "three")
+    b = tarot.draw(_DAY, 7, "work", "three")
+    assert a == b
+
+
+def test_tarot_three_cards_are_distinct_and_one_is_first():
+    for user_id in range(1, 30):
+        three = tarot.draw(_DAY, user_id, "today", "three")
+        one = tarot.draw(_DAY, user_id, "today", "one")
+        assert len({d.card.key for d in three}) == 3
+        assert [d.position for d in three] == ["now", "advice", "flow"]
+        assert (one[0].card, one[0].reversed) == (three[0].card, three[0].reversed)
+        assert one[0].position == "today"
+
+
+def test_tarot_changes_by_day_user_and_topic():
+    base = tarot.draw(_DAY, 1, "today", "three")
+    days = {tuple(d.card.key for d in tarot.draw(date(2026, 12, n), 1, "today", "three")) for n in range(1, 11)}
+    users = {tuple(d.card.key for d in tarot.draw(_DAY, u, "today", "three")) for u in range(1, 11)}
+    assert len(days) > 1 and len(users) > 1
+    assert any(tarot.draw(_DAY, 1, t, "three") != base for t in ("work", "relation"))
+
+
+def test_tarot_reversed_ratio_is_about_one_third():
+    total = reversed_count = 0
+    for user_id in range(1, 1001):
+        for card, rev in tarot.shuffled_deck(_DAY, user_id, "today")[:3]:
+            total += 1
+            reversed_count += rev
+    assert 0.25 <= reversed_count / total <= 0.40
+
+
+def test_tarot_prompt_does_not_include_user_id():
+    drawn = tarot.draw(_DAY, 987654, "relation", "three")
+    text = " ".join(m["content"] for m in build_tarot_messages("관계", drawn))
+    assert "987654" not in text
+    assert all(d.card.name in text for d in drawn)
+
+
+def test_tarot_fallback_message_uses_cards():
+    drawn = tarot.draw(_DAY, 1, "today", "three")
+    text = tarot_fallback_message(drawn)
+    assert text.startswith("오늘 당신에게 온 카드는")
+    assert drawn[1].card.advice in text
+
+
+def test_tarot_runs_in_mock_mode(client, fixed_today):
+    r = client.post(RUN_URL, headers=_headers(client), json={"mode": "tarot", "spread": "three", "topic": "work"})
+    assert r.status_code == 200, r.text
+    result = r.json()["result"]
+    assert result["mode"] == "tarot" and result["date"] == "2026-12-08"
+    assert result["topic_label"] == "일"
+    assert [c["position_label"] for c in result["cards"]] == ["지금", "조언", "흐름"]
+    for c in result["cards"]:
+        assert len(c["keywords"]) == 3 and c["meaning"]
+        assert c["orientation_label"] == ("역방향 · 점검할 때" if c["reversed"] else "정방향")
+    assert result["message_source"] == "ai"
+    assert result["message"].startswith("(예시 문장) 오늘 당신에게 온 카드는")
+    assert "재미로" in result["notice"]
+
+
+def test_tarot_same_request_same_result(client, fixed_today):
+    h = _headers(client)
+    body = {"mode": "tarot", "spread": "one", "topic": "today"}
+    assert client.post(RUN_URL, headers=h, json=body).json() == client.post(RUN_URL, headers=h, json=body).json()
+
+
+def test_tarot_falls_back_when_ai_fails(client, fixed_today, monkeypatch):
+    async def broken(*_args, **_kwargs):
+        raise RuntimeError("secret-key-should-not-leak")
+
+    monkeypatch.setattr(OpenAIClientWrapper, "chat_json", broken)
+    r = client.post(RUN_URL, headers=_headers(client), json={"mode": "tarot", "spread": "one", "topic": "today"})
+    assert r.status_code == 200, r.text
+    assert r.json()["result"]["message_source"] == "fallback"
+    assert "secret" not in r.text
+
+
+def test_tarot_same_cards_reuse_ai_message(client, fixed_today, monkeypatch):
+    calls = _count_ai_calls(monkeypatch)
+    h = _headers(client)
+    for _ in range(3):
+        client.post(RUN_URL, headers=h, json={"mode": "tarot", "spread": "three", "topic": "work"})
+    assert calls["n"] == 1
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"mode": "tarot"},
+        {"mode": "tarot", "spread": "two", "topic": "today"},
+        {"mode": "tarot", "spread": "one", "topic": "money"},
+        {"mode": "tarot", "spread": "one"},
+    ],
+)
+def test_tarot_rejects_invalid_payload(client, payload):
+    assert client.post(RUN_URL, headers=_headers(client), json=payload).status_code == 422

@@ -4,11 +4,13 @@ import { ServiceBadgeIcon } from '../../components/ServiceIconCard';
 import ZodiacTab from './ZodiacTab';
 import SajuTab from './SajuTab';
 import WorkStyleTab from './WorkStyleTab';
+import TarotTab from './TarotTab';
 
 // 오늘의 쉼표 전용 UI. 이 폴더 밖의 다른 AI 앱, pages/, context/ 는 참조하지 않습니다.
 const TABS = [
   { key: 'zodiac', label: '별자리 운세' },
   { key: 'saju', label: '사주 운세' },
+  { key: 'tarot', label: '타로' },
   { key: 'test', label: '일하는 스타일' },
 ];
 
@@ -20,7 +22,7 @@ export default function DailyPauseApp({ service }) {
     throw fatalError; // ServiceErrorBoundary가 이 앱 안에서만 격리 처리
   }
 
-  // 세 탭이 같은 주소(/run)를 mode만 바꿔 부르므로, 호출과 오류 처리를 한곳에 모았습니다.
+  // 네 탭이 같은 주소(/run)를 mode만 바꿔 부르므로, 호출과 오류 처리를 한곳에 모았습니다.
   // 4xx(입력 문제)는 { error }로 돌려 탭 안에 안내하고, 5xx·연결 실패는 던져서 오류 화면으로 넘깁니다.
   const run = useCallback(
     async (payload) => {
@@ -73,6 +75,9 @@ export default function DailyPauseApp({ service }) {
       </div>
       <div hidden={tab !== 'saju'}>
         <SajuTab run={run} />
+      </div>
+      <div hidden={tab !== 'tarot'}>
+        <TarotTab run={run} />
       </div>
       <div hidden={tab !== 'test'}>
         <WorkStyleTab run={run} active={tab === 'test'} />

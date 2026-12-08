@@ -4,6 +4,7 @@ from typing import Optional
 
 from . import saju
 from .schema import Lucky, Scores
+from .tarot import Drawn
 from .zodiac import Sign
 
 # 실제 AI 점검(2026-12-08)에서 나온 문제를 규칙으로 막는다:
@@ -97,3 +98,64 @@ _FALLBACK_BY_OVERALL = {
 def fallback_message(sign_name: str, scores: Scores, lucky: Lucky) -> str:
     base = _FALLBACK_BY_OVERALL.get(scores.overall, _FALLBACK_BY_OVERALL[3]).format(name=sign_name)
     return f"{base} 오늘의 키워드는 '{lucky.keyword}', 행운의 색은 {ieyo(lucky.color)}."
+
+
+# ---------- 타로 (설계서 §11-4) ----------
+# 운세용 SYSTEM_PROMPT와 금지 규칙은 같고, 길이·호칭·역방향 표현만 다르다.
+TAROT_SYSTEM_PROMPT = """당신은 직장인의 쉬는 시간에 읽히는 '오늘의 타로' 풀이를 쓰는 글쓴이입니다.
+- 다정하고 가벼운 말투(해요체)로 씁니다.
+- 카드가 1장이면 3~4문장(180자 안팎), 3장이면 4~5문장(260자 안팎)으로 씁니다.
+- 첫 문장은 '오늘 당신에게 온 카드는'으로 시작합니다.
+- 카드가 3장이면 지금 → 조언 → 흐름 순서로 한 문장씩 잇고, 마지막에 한 줄로 정리합니다.
+- 주어진 카드와 방향을 바꾸거나 새 카드를 만들지 않습니다. 주어진 뜻과 키워드 안에서 풀어 씁니다.
+- 역방향은 '막힘·실패'가 아니라 '속도를 늦추고 점검할 때'로 표현합니다.
+- 글쓴이 자신을 드러내는 1인칭 표현(저는, 제가, ~볼게요, ~할게요, ~추천할게요, ~바랄게요)을 쓰지 않습니다.
+- 불안을 주는 표현(사고, 질병, 금전 손실, 이별·실패 단정)을 쓰지 않습니다.
+- 투자·의료·법률 판단으로 읽힐 수 있는 조언을 하지 않습니다.
+- 결과는 {"message": "..."} 형식의 JSON으로만 답합니다."""
+
+
+def _short_name(drawn: Drawn) -> str:
+    # '죽음 — 끝과 새 시작'처럼 부제가 붙은 이름은 문장 안에서는 앞부분만 쓴다.
+    return drawn.card.name.split(" — ")[0]
+
+
+def _card_line(d: Drawn) -> str:
+    c = d.card
+    keywords = c.rev_keywords if d.reversed else c.up_keywords
+    meaning = c.rev_meaning if d.reversed else c.up_meaning
+    return (
+        f"- {d.position_label}: {c.name}({c.name_en}), {'역방향' if d.reversed else '정방향'}, "
+        f"키워드 {', '.join(keywords)}, 뜻: {meaning}"
+    )
+
+
+def build_tarot_messages(topic_label: str, drawn: list[Drawn]) -> list[dict[str, str]]:
+    # 사용자 번호(카드를 섞는 데 쓴 값)는 보내지 않는다. 문장을 쓰는 데 필요한 것은 카드뿐이다.
+    user = (
+        f"주제: {topic_label}\n"
+        f"카드 {len(drawn)}장:\n" + "\n".join(_card_line(d) for d in drawn) + "\n"
+        f"위 카드로 '{topic_label}' 주제의 오늘의 타로 풀이를 써 주세요."
+    )
+    return [{"role": "system", "content": TAROT_SYSTEM_PROMPT}, {"role": "user", "content": user}]
+
+
+def _meaning(d: Drawn) -> str:
+    return d.card.rev_meaning if d.reversed else d.card.up_meaning
+
+
+def _label(d: Drawn) -> str:
+    return _short_name(d) + (" 역방향" if d.reversed else "")
+
+
+def tarot_fallback_message(drawn: list[Drawn]) -> str:
+    """AI가 실패했을 때: 카드 뜻과 조언 문구를 자리 순서대로 잇는다."""
+    if len(drawn) == 1:
+        d = drawn[0]
+        return f"오늘 당신에게 온 카드는 {ieyo(_label(d))}. 지금은 {ieyo(_meaning(d))}. {d.card.advice}"
+    now, advice, flow = drawn
+    return (
+        f"오늘 당신에게 온 카드는 지금 {_label(now)}, 조언 {_label(advice)}, 흐름 {ieyo(_label(flow))}. "
+        f"지금은 {ieyo(_meaning(now))}. {advice.card.advice} "
+        f"앞으로의 흐름은 {ieyo(_meaning(flow))}."
+    )

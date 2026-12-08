@@ -67,6 +67,24 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await expect(page.getByTestId(`${SLUG}-test-type-code`)).toHaveText(/^[ST][PR][DC][QX]$/);
   });
 
+  test('타로: 주제·방식을 골라 세 장을 뒤집고, 다시 뽑아도 같은 카드다', async ({ page }) => {
+    await page.getByTestId(`${SLUG}-tab-tarot`).click();
+    await page.getByTestId(`${SLUG}-tarot-topic-work`).click();
+    await page.getByTestId(`${SLUG}-tarot-spread-three`).click();
+    await page.getByTestId(`${SLUG}-tarot-draw`).click();
+
+    for (let i = 0; i < 3; i++) {
+      await expect(page.getByTestId(`${SLUG}-tarot-card-${i}`)).toBeVisible();
+    }
+    await expect(page.getByTestId(`${SLUG}-tarot-card-0`)).toContainText('지금');
+    await expect(page.getByTestId(`${SLUG}-tarot-message`)).toContainText('(예시 문장) 오늘 당신에게 온 카드는');
+    const first = await page.getByTestId(`${SLUG}-tarot-message`).textContent();
+
+    // 같은 날 같은 주제로 다시 뽑으면 같은 카드·같은 풀이 (다시 뽑기로 카드를 바꿀 수 없다)
+    await page.getByTestId(`${SLUG}-tarot-draw`).click();
+    await expect(page.getByTestId(`${SLUG}-tarot-message`)).toHaveText(first ?? '');
+  });
+
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {
     await page.route('**/api/ai-apps/daily-pause/**', (route) =>
       route.fulfill({
