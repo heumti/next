@@ -1,0 +1,519 @@
+"""interview-coach 단독 테스트: pytest tests/apps/test_interview_coach.py
+
+세 부분으로 나뉩니다.
+1. 채점 규칙(scoring) 단위 테스트: DB·AI 없이 점수·등급·근거 확인을 고정합니다.
+2. API 흐름 테스트: 시작 → 답변 → 꼬리질문 → 다음 → 요약 → 리포트 (Mock 모드, 결정적)
+3. 전용 DB·팀 입구 테스트
+"""
+
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import inspect
+
+from app.ai_modules.interview_coach import bank, db as coach_db, scoring
+from app.ai_modules.interview_coach.schema import PointJudgment
+from app.ai_modules.interview_coach.team_entry import run_team
+
+SLUG = "interview-coach"
+RUN_URL = f"/api/ai-apps/{SLUG}/run"
+
+
+@pytest.fixture(autouse=True)
+def isolated_service_db(tmp_path, monkeypatch):
+    """테스트마다 서비스 전용 DB를 새 임시 파일로 바꿉니다 (포털 DB와 별개라 코어 conftest가 비워 주지 않음)."""
+    path = tmp_path / "interview_coach_test.db"
+    monkeypatch.setenv("INTERVIEW_COACH_DATABASE_URL", f"sqlite:///{path.as_posix()}")
+    coach_db.reset_engine()
+    yield path
+    coach_db.reset_engine()
+
+
+def _headers(client, name: str = "interview_coach_user") -> dict[str, str]:
+    user = {
+        "username": name,
+        "name": "기술 면접 모의 코치 테스터",
+        "email": f"{name}@example.com",
+        "password": "Password!123",
+    }
+    client.post("/api/auth/register", json=user)
+    token = client.post(
+        "/api/auth/login",
+        json={"username": user["username"], "password": user["password"]},
+    ).json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _post(client, headers, **body):
+    return client.post(RUN_URL, headers=headers, json=body)
+
+
+def _sentence(point: bank.Point) -> str:
+    # Mock 판정에서 covered가 되도록 키워드 두 개(하나뿐이면 하나)를 한 문장에 넣습니다.
+    return " ".join(point.hint_keywords[:2]) + "에 대해 설명하면 이렇습니다."
+
+
+def _answer_covering(question_id: str, point_ids: list[str]) -> str:
+    q = bank.get(question_id)
+    text = " ".join(_sentence(q.point(pid)) for pid in point_ids)
+    return text if len(text) >= 20 else text + " 이상으로 설명을 마치겠습니다."
+
+
+WEAK_ANSWER = "잘 모르겠지만 경험상 그때그때 상황에 맞게 처리하면 된다고 생각합니다."
+
+
+# ---------- 1. 채점 규칙 ----------
+def _results(question_id: str, statuses: dict[str, str]) -> list[dict]:
+    q = bank.get(question_id)
+    return [
+        {"id": p.id, "label": p.label, "weight": p.weight, "required": p.required,
+         "status": statuses.get(p.id, "missing"), "quote": "", "downgraded": False}
+        for p in q.points
+    ]
+
+
+def test_forged_quote_is_downgraded_to_missing():
+    q = bank.get("be-transaction")
+    answer = "트랜잭션은 여러 작업을 묶어서 전부 성공하거나 전부 롤백되게 하는 것입니다."
+    items = [
+        PointJudgment(point_id="atomic", status="covered", quote="전부 성공하거나 전부 롤백되게"),
+        # 답변에 없는 문장을 근거로 댄 경우 → 인정하지 않음
+        PointJudgment(point_id="acid", status="covered", quote="ACID의 일관성과 지속성도 보장합니다"),
+        PointJudgment(point_id="example", status="partial", quote="네"),  # 너무 짧은 근거
+        PointJudgment(point_id="unknown", status="covered", quote="트랜잭션은"),  # 채점표에 없는 id
+    ]
+    results = {r["id"]: r for r in scoring.verify(q, items, answer)}
+    assert results["atomic"]["status"] == "covered" and not results["atomic"]["downgraded"]
+    assert results["acid"]["status"] == "missing" and results["acid"]["downgraded"]
+    assert results["example"]["status"] == "missing" and results["example"]["downgraded"]
+    assert results["isolation"]["status"] == "missing" and not results["isolation"]["downgraded"]
+    assert len(results) == len(q.points)
+
+
+def test_quote_match_ignores_spacing_and_case():
+    assert scoring.quote_found("JSON   스키마로\n강제", "출력은 json 스키마로 강제합니다.")
+
+
+def test_quote_match_tolerates_small_paraphrase_but_not_invention():
+    answer = "트랜잭션은 여러 작업을 하나로 묶어서 전부 성공하거나 전부 취소되게 합니다."
+    # AI가 조사·어미를 살짝 바꿔 인용한 경우 → 인정
+    assert scoring.find_quote("여러 작업을 하나로 묶어 전부 성공하거나 전부 취소되게 함", answer)
+    # 답변에 없는 내용 → 불인정
+    assert scoring.find_quote("격리 수준을 조정해 동시성 문제를 막습니다", answer) is None
+
+
+def test_candidates_and_choice():
+    results = _results("be-transaction", {"atomic": "missing", "example": "partial"})
+    assert scoring.followup_candidates(results) == ["atomic", "acid"]
+    assert scoring.choose_target(["atomic", "acid"], "acid") == "acid"
+    assert scoring.choose_target(["atomic", "acid"], "isolation") == "atomic"
+    assert scoring.choose_target([], "atomic") is None
+
+
+def test_notes_without_real_quote_are_dropped():
+    from app.ai_modules.interview_coach.schema import Note
+
+    answer = "인덱스는 검색을 빠르게 합니다. 하지만 모든 컬럼에 걸면 좋습니다."
+    notes = [
+        Note(quote="모든 컬럼에 걸면 좋습니다", note="쓰기 비용이 늘어 오히려 손해입니다."),
+        Note(quote="답변에 없는 문장입니다 정말로", note="지어낸 근거"),
+        Note(quote="인덱스는 검색을 빠르게 합니다", note=""),
+    ]
+    kept = scoring.verify_notes(notes, answer)
+    assert kept == [{"quote": "모든 컬럼에 걸면 좋습니다", "note": "쓰기 비용이 늘어 오히려 손해입니다."}]
+
+
+def test_probes_never_reveal_the_answer():
+    # 꼬리질문 기본 문장(probe)에 채점표 문구나 판정 키워드가 들어가면 정답을 알려 주는 셈입니다.
+    for q in bank.QUESTIONS:
+        for p in q.points:
+            assert p.label not in p.probe, (q.id, p.id)
+            assert not [k for k in p.hint_keywords if k.lower() in p.probe.lower()], (q.id, p.id)
+            assert p.probe.endswith("?") or p.probe.endswith("요?"), (q.id, p.id)
+            assert len(p.explain) >= 20, (q.id, p.id)
+
+
+def test_score_is_weighted_average():
+    # be-transaction 가중치: atomic 3, example 2, acid 2, isolation 1 (합 8)
+    results = _results("be-transaction", {"atomic": "covered", "example": "partial"})
+    assert scoring.score(results) == round(100 * (3 + 1) / 8)
+
+
+def test_required_missing_caps_grade_at_ok():
+    # 필수(atomic)만 빼고 다 맞혀도 5/8=63점 → 보통. 다른 질문에서 80점 이상이어도 필수 누락이면 '우수' 불가.
+    results = _results("fe-browser", {"dns": "covered", "parse": "covered", "render": "covered", "http": "missing"})
+    assert scoring.grade(results, 85) == scoring.GRADE_OK
+    assert scoring.grade(_results("fe-browser", {p.id: "covered" for p in bank.get("fe-browser").points})) == "우수"
+    assert scoring.grade(_results("fe-browser", {})) == "보완 필요"
+
+
+def test_followup_target_order():
+    results = _results("be-transaction", {"atomic": "missing", "example": "partial"})
+    assert scoring.pick_followup_target(results) == "atomic"  # 필수 누락이 먼저
+    results = _results("be-transaction", {"atomic": "covered", "isolation": "covered", "acid": "partial"})
+    assert scoring.pick_followup_target(results) == "example"  # 그다음 가중치 큰 missing
+    all_covered = _results("be-transaction", {p.id: "covered" for p in bank.get("be-transaction").points})
+    assert scoring.pick_followup_target(all_covered) is None
+
+
+def test_followup_only_raises_status_and_needs_quote():
+    results = _results("be-transaction", {"atomic": "partial"})
+    text = "원자성은 전부 성공 아니면 전부 취소라는 뜻입니다."
+    assert scoring.apply_followup(results, "atomic", "missing", "", text)[0]["status"] == "partial"
+    assert scoring.apply_followup(results, "atomic", "covered", "없는 문장입니다", text)[0]["status"] == "partial"
+    assert scoring.apply_followup(results, "atomic", "covered", "전부 성공 아니면 전부 취소", text)[0]["status"] == "covered"
+
+
+def test_question_order_is_deterministic_and_prioritizes_missed():
+    qs = bank.by_track("backend")
+    a = scoring.order_questions(qs, {}, set(), seed=42, count=5)
+    assert a == scoring.order_questions(qs, {}, set(), seed=42, count=5)
+    prioritized = scoring.order_questions(qs, {"be-cache": 3}, set(), seed=42, count=3)
+    assert prioritized[0] == "be-cache"
+
+
+def test_mock_judgment_matches_covered_points_for_every_question():
+    # Mock 키워드가 다른 포인트와 겹치면 테스트 결과가 질문마다 달라집니다. 모든 질문에서 미리 막아 둡니다.
+    from app.ai_modules.interview_coach import mock
+
+    for q in bank.QUESTIONS:
+        ids = [p.id for p in q.points]
+        for k in range(len(ids) + 1):
+            text = _answer_covering(q.id, ids[:k]) if k else WEAK_ANSWER
+            got = {r["id"]: r["status"] for r in scoring.verify(q, mock.judge(q, text).items, text)}
+            assert got == {i: ("covered" if i in ids[:k] else "missing") for i in ids}, (q.id, k)
+
+
+def test_bank_is_well_formed():
+    for track in bank.TRACK_LABELS:
+        assert len(bank.by_track(track)) >= 12
+    assert set(bank.SCENARIOS) <= set(bank.QUESTIONS_BY_ID)  # 오타 난 질문 id로 시나리오가 버려지지 않게
+    for q in bank.QUESTIONS:
+        assert any(p.required for p in q.points), q.id
+        assert len({p.id for p in q.points}) == len(q.points), q.id
+        assert all(p.hint_keywords for p in q.points), q.id
+        assert len(q.scenarios) >= 2, q.id
+
+
+def test_every_written_scenario_passes_variant_check():
+    # 직접 쓴 시나리오도 AI 문장과 같은 검사를 통과해야 합니다 (정답 단어 누출 없음, 질문 형식).
+    for q in bank.QUESTIONS:
+        for text in q.scenarios:
+            assert scoring.variant_problems(q, text) == [], (q.id, text)
+
+
+def test_variant_check_rejects_leaks_and_bad_format():
+    q = bank.get("be-transaction")
+    assert scoring.variant_problems(q, q.scenarios[0]) == []
+    # 필수 포인트의 정답 단어(원래 질문에 없던 것)를 질문에 넣으면 거부
+    leak = "주문 처리 중 오류가 나면 전부 롤백되게 하려면 어떻게 하시겠어요?"
+    assert "leak_required" in scoring.variant_problems(q, leak)
+    assert "not_question" in scoring.variant_problems(q, "주문 처리 중 오류가 나는 상황을 설명합니다")
+    assert "length" in scoring.variant_problems(q, "왜요?")
+    label = next(p.label for p in q.points)
+    assert any(x.startswith("label:") for x in scoring.variant_problems(q, f"{label}에 대해 어떻게 생각하세요?"))
+
+
+# ---------- 2. API 흐름 ----------
+def test_interview_coach_is_listed_on_dashboard(client):
+    dash = client.get("/api/services/dashboard", headers=_headers(client)).json()
+    assert SLUG in {s["slug"] for s in dash["all_services"]}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"action": "start", "track": "devops"},
+        {"action": "start", "track": "ai", "count": 9},
+        {"action": "answer", "session_id": "x" * 32, "index": 0, "text": "짧음"},
+        {"action": "answer", "session_id": "x" * 32, "index": 0, "text": "   " + "공백" * 3 + "   "},
+        {"action": "unknown"},
+    ],
+)
+def test_rejects_invalid_payload(client, body):
+    assert client.post(RUN_URL, headers=_headers(client), json=body).status_code == 422
+
+
+def test_full_practice_flow(client):
+    h = _headers(client)
+    start = _post(client, h, action="start", track="ai", count=3)
+    assert start.status_code == 200, start.text
+    st = start.json()["result"]
+    sid, total = st["session_id"], st["total"]
+    assert total == 3 and st["index"] == 0 and st["track_label"] == "AI 서비스 개발"
+
+    # 문항 1: 아무 포인트도 못 다룬 답 → 낮은 점수, 필수 포인트로 꼬리질문
+    q1 = bank.get(st["question"]["id"])
+    card = _post(client, h, action="answer", session_id=sid, index=0, text=WEAK_ANSWER).json()["result"]
+    assert card["score"] == 0 and card["grade"] == "보완 필요"
+    required = next(p for p in q1.points if p.required)
+    assert card["followup"]["point_id"] == required.id
+    # 꼬리질문은 정답(채점표 문구)을 흘리지 않고, 모범 답안은 꼬리질문을 마치기 전에는 숨깁니다.
+    assert card["followup"]["question"] == required.probe
+    assert required.label not in card["followup"]["question"]
+    assert card["model_answer"] is None
+    assert {p["status"] for p in card["points"]} == {"missing"}
+
+    # 같은 문항에 다시 답하기 → 409
+    assert _post(client, h, action="answer", session_id=sid, index=0, text=WEAK_ANSWER).status_code == 409
+
+    # 꼬리질문에 제대로 답 → 그 포인트만 올라가고 improved
+    fu = _post(client, h, action="followup", session_id=sid, index=0, text=_sentence(required) + " 추가 설명입니다.")
+    fu = fu.json()["result"]
+    assert fu["improved"] is True and fu["followup_answered"] is True and fu["followup_skipped"] is False
+    assert [m["id"] for m in fu["model_answer"]] == [p.id for p in q1.points]
+    assert all(m["explain"] for m in fu["model_answer"])
+    raised = {p["id"]: p["status"] for p in fu["points"]}
+    assert raised[required.id] == "covered"
+    assert fu["score"] == round(100 * required.weight / sum(p.weight for p in q1.points))
+    # 꼬리질문은 한 번만
+    again = _post(client, h, action="followup", session_id=sid, index=0, text=_sentence(required) + " 또 설명합니다.")
+    assert again.status_code == 409
+
+    # 다음 문항
+    nxt = _post(client, h, action="next", session_id=sid).json()["result"]
+    assert nxt["done"] is False and nxt["index"] == 1
+    # 답하지 않고 다음 → 409, 순서가 아닌 문항 → 409
+    assert _post(client, h, action="next", session_id=sid).status_code == 409
+    assert _post(client, h, action="answer", session_id=sid, index=2, text=WEAK_ANSWER).status_code == 409
+
+    # 문항 2, 3: 모든 포인트를 다룬 답 → 100점 우수, 꼬리질문 없음
+    for i in (1, 2):
+        qid = nxt["question"]["id"]
+        full = _answer_covering(qid, [p.id for p in bank.get(qid).points])
+        card = _post(client, h, action="answer", session_id=sid, index=i, text=full).json()["result"]
+        assert card["score"] == 100 and card["grade"] == "우수" and card["followup"] is None
+        assert card["model_answer"]  # 꼬리질문이 없으면 바로 모범 답안 요지를 보여 줌
+        assert all(p["quote"] for p in card["points"])
+        assert _post(client, h, action="followup", session_id=sid, index=i, text="꼬리질문이 없는 문항입니다.").status_code == 409
+        nxt = _post(client, h, action="next", session_id=sid).json()["result"]
+
+    assert nxt["done"] is True
+    summary = nxt["summary"]
+    assert [item["score"] for item in summary["items"]][1:] == [100, 100]
+    assert summary["average"] == round((fu["score"] + 200) / 3)
+    assert summary["strengths"] and summary["to_improve"]
+    # 끝난 세션에 next를 다시 보내도 같은 요약
+    assert _post(client, h, action="next", session_id=sid).json()["result"]["summary"] == summary
+    # 끝난 세션에는 답할 수 없음
+    assert _post(client, h, action="answer", session_id=sid, index=2, text=WEAK_ANSWER).status_code == 409
+
+
+def test_other_users_session_is_hidden(client):
+    owner = _headers(client, "coach_owner")
+    other = _headers(client, "coach_other")
+    sid = _post(client, owner, action="start", track="backend").json()["result"]["session_id"]
+    assert _post(client, other, action="answer", session_id=sid, index=0, text=WEAK_ANSWER).status_code == 404
+    assert _post(client, other, action="next", session_id=sid).status_code == 404
+    assert _post(client, owner, action="next", session_id="0" * 32).status_code == 404
+
+
+def test_report_and_weakness_priority(client):
+    h = _headers(client)
+    st = _post(client, h, action="start", track="frontend", count=3).json()["result"]
+    sid, weak_qid = st["session_id"], st["question"]["id"]
+    _post(client, h, action="answer", session_id=sid, index=0, text=WEAK_ANSWER)
+
+    report = _post(client, h, action="report").json()["result"]
+    assert report["session_count"] == 1
+    assert report["by_track"] == [{"track": "frontend", "track_label": "프론트엔드", "count": 1, "average": 0}]
+    assert report["weak_points"][0]["question_id"] == weak_qid
+    assert len(report["weak_points"]) == min(5, len(bank.get(weak_qid).points))
+    assert report["recent"][0]["answered"] == 1
+    # 다른 트랙으로 거르면 비어 있음
+    assert _post(client, h, action="report", track="ai").json()["result"]["session_count"] == 0
+
+    # 다음 연습은 많이 놓친 질문부터
+    again = _post(client, h, action="start", track="frontend", count=3).json()["result"]
+    assert again["question"]["id"] == weak_qid
+
+
+def test_same_answer_gets_same_score(client):
+    h = _headers(client)
+    scores = []
+    for _ in range(2):
+        st = _post(client, h, action="start", track="backend", count=3).json()["result"]
+        qid = st["question"]["id"]
+        text = _answer_covering(qid, [p.id for p in bank.get(qid).points][:2])
+        card = _post(client, h, action="answer", session_id=st["session_id"], index=0, text=text).json()["result"]
+        scores.append((qid, card["score"], card["grade"]))
+    q_first, q_second = scores[0][0], scores[1][0]
+    if q_first == q_second:
+        assert scores[0][1:] == scores[1][1:]
+    for qid, score_value, _ in scores:
+        q = bank.get(qid)
+        expected = round(100 * sum(p.weight for p in q.points[:2]) / sum(p.weight for p in q.points))
+        assert score_value == expected
+
+
+def test_skip_followup_reveals_model_answer(client):
+    h = _headers(client)
+    st = _post(client, h, action="start", track="backend").json()["result"]
+    sid = st["session_id"]
+    card = _post(client, h, action="answer", session_id=sid, index=0, text=WEAK_ANSWER).json()["result"]
+    assert card["model_answer"] is None
+    skipped = _post(client, h, action="skip", session_id=sid, index=0).json()["result"]
+    assert skipped["followup_skipped"] is True and skipped["followup_answered"] is False
+    assert skipped["model_answer"] and skipped["score"] == card["score"]
+    # 건너뛴 뒤에는 꼬리질문에 답하거나 다시 건너뛸 수 없음
+    assert _post(client, h, action="skip", session_id=sid, index=0).status_code == 409
+    assert _post(client, h, action="followup", session_id=sid, index=0, text="이제 답해 보겠습니다 정말로요.").status_code == 409
+    # 답하기 전 건너뛰기 → 409
+    assert _post(client, h, action="skip", session_id=sid, index=1).status_code == 409
+
+
+def test_extras_and_misconceptions_are_shown_but_not_scored(client):
+    from app.ai_modules.interview_coach import mock
+
+    h = _headers(client)
+    st = _post(client, h, action="start", track="frontend").json()["result"]
+    base = WEAK_ANSWER
+    text = f"{base} 추가로 사용자 경험도 함께 봐야 합니다. 이 방식은 항상 빠릅니다."
+    card = _post(client, h, action="answer", session_id=st["session_id"], index=0, text=text).json()["result"]
+    assert card["extras"][0]["quote"] == "추가로 사용자 경험도 함께 봐야 합니다."
+    assert card["misconceptions"][0]["quote"] == "이 방식은 항상 빠릅니다."
+    assert card["score"] == 0  # 점수에는 영향 없음
+    assert mock.MOCK_EXTRA_MARK not in WEAK_ANSWER
+
+
+def test_ai_followup_choice_is_limited_to_candidates_and_cannot_leak(client, monkeypatch):
+    from app.ai_modules.interview_coach import mock
+    from app.ai_modules.interview_coach.schema import Coaching
+
+    calls = {}
+
+    def fake_coach(results, candidates):
+        calls["candidates"] = [p.id for p in candidates]
+        second = candidates[1]
+        # AI가 두 번째 후보를 골랐지만 질문에 채점표 문구(정답)를 그대로 넣은 경우
+        return Coaching(point_id=second.id, feedback="피드백", followup_question=f"{second.label}에 대해 말해 주세요.")
+
+    monkeypatch.setattr(mock, "coach", fake_coach)
+    h = _headers(client)
+    st = _post(client, h, action="start", track="ai").json()["result"]
+    card = _post(client, h, action="answer", session_id=st["session_id"], index=0, text=WEAK_ANSWER).json()["result"]
+    q = bank.get(st["question"]["id"])
+    chosen = q.point(calls["candidates"][1])
+    assert len(calls["candidates"]) == 2
+    assert card["followup"]["point_id"] == chosen.id  # 후보 안이면 AI 선택을 따름
+    assert card["followup"]["question"] == chosen.probe  # 정답을 흘린 질문은 기본 질문으로 대체
+
+    def outside_coach(results, candidates):
+        return Coaching(point_id="not-a-candidate", feedback="피드백", followup_question="엉뚱한 질문")
+
+    monkeypatch.setattr(mock, "coach", outside_coach)
+    st = _post(client, h, action="start", track="ai").json()["result"]
+    card = _post(client, h, action="answer", session_id=st["session_id"], index=0, text=WEAK_ANSWER).json()["result"]
+    q = bank.get(st["question"]["id"])
+    first = next(p for p in q.points if p.required)
+    assert card["followup"]["point_id"] == first.id  # 후보 밖이면 1순위로 되돌림
+    assert card["followup"]["question"] == first.probe
+
+
+def test_questions_are_asked_as_scenarios_and_kept_per_session(client):
+    h = _headers(client)
+    st = _post(client, h, action="start", track="backend", count=3).json()["result"]
+    sid, view = st["session_id"], st["question"]
+    q = bank.get(view["id"])
+    # Mock 모드: 직접 쓴 시나리오 중 하나로 묻고, 원래 질문도 함께 내려 줍니다.
+    assert view["text"] in q.scenarios and view["base_text"] == q.text
+    # 점수 카드에도 같은 문장이 실립니다 (세션에 저장된 문장을 다시 씀).
+    card = _post(client, h, action="answer", session_id=sid, index=0, text=WEAK_ANSWER).json()["result"]
+    assert card["question"]["text"] == view["text"]
+    nxt = _post(client, h, action="next", session_id=sid).json()["result"]
+    assert nxt["question"]["text"] in bank.get(nxt["question"]["id"]).scenarios
+    # 채점표는 그대로라, 상황 질문으로 물어도 같은 포인트를 다루면 같은 기준으로 채점합니다.
+    q2 = bank.get(nxt["question"]["id"])
+    full = _answer_covering(q2.id, [p.id for p in q2.points])
+    card2 = _post(client, h, action="answer", session_id=sid, index=1, text=full).json()["result"]
+    assert card2["score"] == 100
+
+
+def test_leaky_or_failed_variant_falls_back_to_original_question(client, monkeypatch):
+    from app.ai_modules.interview_coach import mock
+    from app.ai_modules.interview_coach.schema import Variant
+
+    def leaky(question, seed):
+        # 필수 포인트의 채점 단어를 질문에 넣어 버린 AI 문장
+        required = next(p for p in question.points if p.required)
+        word = next(k for k in required.hint_keywords if k.lower() not in question.text.lower())
+        return Variant(text=f"실무에서 {word}을(를) 어떻게 쓰시겠어요?")
+
+    monkeypatch.setattr(mock, "variant", leaky)
+    h = _headers(client)
+    view = _post(client, h, action="start", track="ai").json()["result"]["question"]
+    assert view["text"] == view["base_text"] == bank.get(view["id"]).text
+
+    def broken(question, seed):
+        raise RuntimeError("provider down sk-should-not-leak")
+
+    monkeypatch.setattr(mock, "variant", broken)
+    r = _post(client, h, action="start", track="frontend")
+    assert r.status_code == 200  # 변형 실패로 연습이 멈추지 않음
+    view = r.json()["result"]["question"]
+    assert view["text"] == view["base_text"]
+
+
+# ---------- 3. 전용 DB · 팀 입구 ----------
+def test_service_tables_live_in_separate_db(client, isolated_service_db):
+    from app.db.database import engine as core_engine
+
+    h = _headers(client)
+    assert _post(client, h, action="start", track="ai").status_code == 200
+    assert isolated_service_db.exists()
+    core_tables = set(inspect(core_engine).get_table_names())
+    assert not any(t.startswith("app_interview_coach_") for t in core_tables)
+
+
+def test_purge_user_data_removes_only_that_user(client):
+    a, b = _headers(client, "coach_purge_a"), _headers(client, "coach_purge_b")
+    for h in (a, b):
+        st = _post(client, h, action="start", track="ai").json()["result"]
+        _post(client, h, action="answer", session_id=st["session_id"], index=0, text=WEAK_ANSWER)
+    user_id = client.get("/api/auth/me", headers=a).json()["id"]
+    assert coach_db.purge_user_data(user_id) == 1
+    assert _post(client, a, action="report").json()["result"]["session_count"] == 0
+    assert _post(client, b, action="report").json()["result"]["session_count"] == 1
+
+
+def test_db_location_rules(monkeypatch):
+    monkeypatch.delenv("INTERVIEW_COACH_DATABASE_URL", raising=False)
+    monkeypatch.delenv("SERVICE_DB_DIR", raising=False)
+    assert coach_db.resolve_db_url("sqlite:///D:/x/app.db") == "sqlite:///D:/x/service_dbs/interview_coach.db"
+    assert coach_db.resolve_db_url("sqlite:///D:/x/test_app.db") == (
+        "sqlite:///D:/x/service_dbs/interview_coach.test_app.db"
+    )
+    monkeypatch.setenv("SERVICE_DB_DIR", "D:/svc")
+    assert coach_db.resolve_db_url("sqlite:///D:/x/app.db") == "sqlite:///D:/svc/interview_coach.db"
+    monkeypatch.setenv("INTERVIEW_COACH_DATABASE_URL", "sqlite:///D:/y/coach.db")
+    assert coach_db.resolve_db_url(None) == "sqlite:///D:/y/coach.db"
+
+
+def test_team_entry_runs_and_validates(client):
+    # 팀 라우터처럼 dict와 user_id만 넘겨도 같은 흐름이 돌아가는지 (포털 DB 세션 없이)
+    result = asyncio.run(run_team({"action": "start", "track": "ai"}, 777))
+    assert result["track"] == "ai" and result["total"] == 3
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(run_team({"action": "start", "track": "devops"}, 777))
+    assert exc.value.status_code == 422
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(run_team({"action": "next", "session_id": result["session_id"]}, 778))
+    assert exc.value.status_code == 404
+
+
+def test_service_error_is_isolated_as_502(client, monkeypatch):
+    from app.ai_modules.interview_coach import handler as coach_handler
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("secret detail sk-should-not-leak")
+
+    monkeypatch.setattr(coach_handler.scoring, "order_questions", boom)
+    r = _post(client, _headers(client), action="start", track="ai")
+    assert r.status_code == 502
+    assert "sk-should-not-leak" not in r.text
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(run_team({"action": "start", "track": "ai"}, 1))
+    assert exc.value.status_code == 502 and "sk-should" not in str(exc.value.detail)
