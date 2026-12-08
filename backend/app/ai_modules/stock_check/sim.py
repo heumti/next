@@ -1,4 +1,4 @@
-"""모의 대응 훈련: sim_start(시작) / sim_decide(주문).
+"""모의 투자 대응 훈련: sim_start(시작) / sim_decide(주문).
 
 흐름
 - sim_start: 이 사람이 안 본 사례 하나 → 새 판(play) 저장 → D-1까지 가린 차트와 자금 현황
@@ -7,7 +7,7 @@
 원칙
 - 체결·손익·비교 기준·습관은 rules.py(코드)가 계산하고, AI는 종료 뒤 해설만 씁니다 (원칙 1).
 - 진행 중 응답에는 그 단계까지의 지수 차트와 금액·비율만 담습니다. 주식 수·체결가는 1주 가격을 드러내
-  종목을 짐작하게 하므로 끝날 때까지 보내지 않습니다.
+  종목을 짐작하게 하므로 끝날 때까지 보내지 않습니다. 대신 가상 1주 가격 기준의 가상 수량을 보냅니다 (rules.sim_virtual).
 - 단계별 응답은 저장하지 않고 주문 목록으로 매번 다시 계산합니다. 같은 주문이면 늘 같은 결과입니다.
 """
 
@@ -35,6 +35,7 @@ from .schema import (
     SimFillDetail,
     SimFinal,
     SimHabit,
+    SimHistoryRow,
     SimPortfolio,
     SimResponse,
     SimResultMetrics,
@@ -76,8 +77,32 @@ def _replay_until(orders: list[dict], window: list[Price], j0: int, day: int) ->
 
 
 def _portfolio_at(orders: list[dict], window: list[Price], j0: int, day: int) -> dict:
+    """D+day 종가 기준 자금 현황 (금액·비율 + 가상 수량·가상 1주 가격)."""
     state = _replay_until(orders, window, j0, day)
-    return rules.sim_portfolio(state["cash"], state["shares"], window[j0 + day].close, state["cost_basis"])
+    close = window[j0 + day].close
+    return {
+        **rules.sim_portfolio(state["cash"], state["shares"], close, state["cost_basis"]),
+        **rules.sim_virtual(state["shares"], close, window[j0 - 1].close),  # j0 - 1 = 공시 전날(D-1)
+    }
+
+
+def _history(orders: list[dict], window: list[Price], j0: int, days: tuple[int, ...]) -> list[SimHistoryRow]:
+    """시점별 평가와 그때 낸 주문. 저장하지 않고 주문 목록으로 다시 계산합니다 (같은 주문이면 늘 같은 표)."""
+    by_stage = {o["stage"]: o for o in orders}
+    fills = {f["stage"]: f for f in _replay_until(orders, window, j0, days[-1])["fills"]}
+    rows = []
+    for s, d in enumerate(days):
+        p = _portfolio_at(orders, window, j0, d)
+        order, fill = by_stage.get(s), fills.get(s)
+        rows.append(SimHistoryRow(
+            day=_label(d), total=p["total"], pnl_pct=p["pnl_pct"], position_pnl_pct=p["position_pnl_pct"],
+            weight_pct=p["weight_pct"], virtual_qty=p["virtual_qty"], virtual_price=p["virtual_price"],
+            side=order["side"] if order else None,
+            requested=(order.get("amount") or 0) if order else 0,
+            all=bool(order and order["all"]),
+            filled_amount=round(fill["gross"]) if fill else 0,
+        ))
+    return rows
 
 
 def _fill_markers(fills: list[dict], window: list[Price], j0: int) -> list[tuple]:
@@ -118,11 +143,11 @@ async def sim_decide(req: SimDecideRequest, ctx: ServiceContext) -> SimResponse:
     play = ctx.db.get(StockCheckSimPlay, req.sim_id)
     # 남의 판도 '없음'과 같게 404로 답합니다 (판 번호가 있는지조차 알려 주지 않으려고)
     if play is None or play.user_id != ctx.user.id:
-        raise HTTPException(status_code=404, detail="해당 모의 대응을 찾을 수 없습니다.")
+        raise HTTPException(status_code=404, detail="해당 모의 투자 대응을 찾을 수 없습니다.")
     case = ctx.db.get(StockCheckQuizCase, play.case_id)
     found = await quiz.case_window(ctx, case)
     if found is None:
-        raise RuntimeError("모의 대응 시세를 불러오지 못했습니다")  # 라우터가 502로 격리
+        raise RuntimeError("모의 투자 대응 시세를 불러오지 못했습니다")  # 라우터가 502로 격리
     window, j0 = found
 
     # 이미 지난 단계의 주문을 다시 보내면 바꾸지 않고 지금 상태를 돌려줍니다 (되돌아가 다시 주문하기 방지)
@@ -168,11 +193,13 @@ async def _respond(
     if play.stage >= STAGES:
         return SimResponse(
             sim_id=play.id, stage=play.stage, day_label=_label(rules.QUIZ_HORIZON), disclosure=question.disclosure,
-            final=await _final(ctx, play, case, orders, window, j0), disclaimer=SIM_DISCLAIMER,
+            final=await _final(ctx, play, case, orders, window, j0),
+            history=_history(orders, window, j0, rules.SIM_DECISION_DAYS + (rules.QUIZ_HORIZON,)),
+            disclaimer=SIM_DISCLAIMER,
         )
     day = rules.SIM_DECISION_DAYS[play.stage]
     state = _replay_until(orders, window, j0, day)
-    portfolio = rules.sim_portfolio(state["cash"], state["shares"], window[j0 + day].close, state["cost_basis"])
+    portfolio = _portfolio_at(orders, window, j0, day)
     # 문제 차트와 같은 가림: 가격은 D-1 종가 = 100, 거래량은 D-1 이전 60일 평균 = 100, 날짜는 D-n 글자
     before = window[:j0]
     mask = Mask(
@@ -189,6 +216,7 @@ async def _respond(
         chart=chart,
         portfolio=SimPortfolio(**portfolio),
         fills=[_public_fill(f) for f in state["fills"]],
+        history=_history(orders, window, j0, rules.SIM_DECISION_DAYS[: play.stage + 1]),
         can_sell=state["shares"] > 0,
         disclaimer=SIM_DISCLAIMER,
     )
@@ -271,12 +299,12 @@ async def _explain(ctx, play, data, orders, window, j0, metrics, benchmarks, hab
     except Exception as exc:  # noqa: BLE001
         # 원인을 알 수 있게 오류 내용도 남기되, 키가 섞일 수 있어 redact()로 가리고 앞부분만 남긴다.
         logger.warning(
-            "stock-check: 모의 대응 해설 생성 실패 (%s): %s", type(exc).__name__, redact(str(exc))[:800]
+            "stock-check: 모의 투자 대응 해설 생성 실패 (%s): %s", type(exc).__name__, redact(str(exc))[:800]
         )
         return _fallback(metrics, benchmarks)
     bad = rules.unverified_numbers(result.text, payload)  # 지어낸 숫자가 있으면 코드 문구로 (저장 안 함)
     if bad:
-        logger.warning("stock-check: 모의 대응 해설에 입력에 없는 숫자 %s → 대체 문구 사용", bad[:5])
+        logger.warning("stock-check: 모의 투자 대응 해설에 입력에 없는 숫자 %s → 대체 문구 사용", bad[:5])
         return _fallback(metrics, benchmarks)
     play.explanation = result.text
     ctx.db.commit()

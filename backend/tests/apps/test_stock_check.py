@@ -610,7 +610,7 @@ def test_quiz_converts_legacy_buy_hold_sell_cases(client):
         db.close()
     again = _quiz(client, headers, action="quiz_next")["question"]
     assert again["quiz_id"] == quiz_id and [c["label"] for c in again["choices"]] == ["상승", "보합", "하락"]
-    # 모의 대응도 예전 선택지로 저장된 사례를 읽을 수 있어야 함 (실제 DB에서 502가 났던 경우)
+    # 모의 투자 대응도 예전 선택지로 저장된 사례를 읽을 수 있어야 함 (실제 DB에서 502가 났던 경우)
     assert _sim(client, headers, action="sim_start")["stage"] == 0
     result = _quiz(client, headers, action="quiz_answer", quiz_id=quiz_id, choice="up")
     assert result["correct_choice"] == "up" and result["is_correct"] is True
@@ -867,7 +867,7 @@ def test_model_answer_with_invented_number_falls_back(client, monkeypatch):
         db.close()
 
 
-# === 모의 대응 ===
+# === 모의 투자 대응 ===
 
 
 def test_sim_progress_hides_future_quantity_and_price(client):
@@ -897,7 +897,15 @@ def test_sim_progress_hides_future_quantity_and_price(client):
     ]
     p = step["portfolio"]
     assert (p["cash"], p["stock_value"], p["weight_pct"]) == (5_000_250, 5_311_438, 51.5)
+    # 실제 4,999주 대신 가상 1주 가격(D-1 종가 = 10,000원) 기준 가상 수량: 4,999 × 1,000 ÷ 10,000 ≈ 500주
+    assert (p["virtual_qty"], p["virtual_price"]) == (500, 10_625)
     assert {m["type"] for m in step["chart"]["series"]["day"]["markers"]} == {"sim_buy"}
+    # 시점별 기록: D-1(주문 전 평가 + 그때 낸 매수), D+5(아직 주문 전)
+    assert [(h["day"], h["total"], h["virtual_qty"], h["side"], h["filled_amount"]) for h in step["history"]] == [
+        ("D-1", 10_000_000, 0, "buy", 4_999_000),
+        ("D+5", 10_311_688, 500, None, 0),
+    ]
+    assert step["history"][-1]["position_pnl_pct"] == p["position_pnl_pct"]
 
 
 def test_sim_full_play_reveals_result_benchmarks_and_keeps_orders(client):
@@ -916,9 +924,13 @@ def test_sim_full_play_reveals_result_benchmarks_and_keeps_orders(client):
     assert final["habits"] == []
     assert final["stock_return_pct"] == 25.0
     assert final["reveal"]["stock"]["name"] == "가온테크"
-    assert final["explanation"].startswith("[Mock 모의 대응 해설] 주문 2번")
+    assert final["explanation"].startswith("[Mock 모의 투자 대응 해설] 주문 2번")
     markers = {m["type"] for m in final["chart"]["series"]["day"]["markers"]}
     assert markers == {"event", "sim_buy", "sim_sell"}
+    # 끝나면 시점별 기록이 D+20까지. 마지막 평가금액은 최종 결과와 같음
+    history = end["history"]
+    assert [(h["day"], h["side"]) for h in history] == [("D-1", "buy"), ("D+5", "sell"), ("D+10", "hold"), ("D+20", None)]
+    assert history[-1]["total"] == 10_891_636 and history[-1]["pnl_pct"] == 8.92
 
     # 지난 단계 주문을 다시 보내도 바뀌지 않음 (되돌아가 다시 주문하기 방지)
     again = _decide(client, headers, sim_id, 0, "buy", 10_000_000).json()["result"]
@@ -978,7 +990,7 @@ def test_sim_explanation_falls_back_and_old_cases_get_prices(client, monkeypatch
     headers = _headers(client)
     quiz_id = _quiz(client, headers, action="quiz_next")["question"]["quiz_id"]
     db = SessionLocal()
-    try:  # 모의 대응 기능 전에 만든 사례처럼 시세를 지움
+    try:  # 모의 투자 대응 기능 전에 만든 사례처럼 시세를 지움
         case = db.get(StockCheckQuizCase, quiz_id)
         data = _json.loads(case.reveal_json)
         del data["prices"]
@@ -1016,6 +1028,10 @@ def test_sim_rules():
     capped = rules.sim_fill("sell", 100_000, 0, 10, 3000)
     assert (capped["qty"], capped["note"]) == (10, "capped")
     assert rules.max_drawdown_pct([10_500_000, 9_450_000, 11_000_000]) == -10.0
+    # 가상 수량 × 가상 가격 ≈ 실제 평가액 (70주 × 75,000원 = 525만 원), 실제 주가(71,200원)는 드러나지 않음
+    v = rules.sim_virtual(70, 75_000, 71_200)
+    assert v == {"virtual_qty": 498, "virtual_price": 10_534}
+    assert abs(v["virtual_qty"] * v["virtual_price"] - 70 * 75_000) / (70 * 75_000) < 0.01
 
     hold_loss = [{"stage": 0, "side": "buy"}, {"stage": 1, "side": "hold"}, {"stage": 2, "side": "buy"}]
     habits = rules.sim_habits(hold_loss, [100, 95, 90], [None, -5.0, -10.0], 60)
@@ -1053,7 +1069,7 @@ def test_oldest_format_case_still_works_everywhere(client):
     finally:
         db.close()
 
-    # 다른 사람의 모의 대응: 숫자·시세를 채우며 끝까지 진행
+    # 다른 사람의 모의 투자 대응: 숫자·시세를 채우며 끝까지 진행
     second = _login(client, "legacy_sim_user")
     sim_id = _sim(client, second, action="sim_start")["sim_id"]
     for stage in range(3):

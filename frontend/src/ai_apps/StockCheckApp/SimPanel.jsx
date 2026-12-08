@@ -3,8 +3,9 @@ import apiClient from '../../api/client';
 import CandleChart from './CandleChart';
 import FigureTable from './FigureTable';
 
-// 모의 대응 훈련 화면. 체결·손익·비교 기준은 서버(코드)가 계산한 값을 그대로 보여 줍니다.
-// 진행 중에는 서버가 주식 수·체결가를 보내지 않으므로, 이 화면도 금액과 비율만 다룹니다 (1주 가격으로 종목을 짐작하지 않게).
+// 모의 투자 대응 훈련 화면. 체결·손익·비교 기준은 서버(코드)가 계산한 값을 그대로 보여 줍니다.
+// 진행 중에는 서버가 실제 주식 수·체결가를 보내지 않습니다 (1주 가격으로 종목을 짐작하지 않게).
+// 대신 서버가 계산한 '가상 수량'(공시 전날 종가 = 1주 10,000원으로 둔 지수 가격 기준)을 보여 줍니다.
 
 const UNIT = 10_000; // 주문 금액 단위 (서버 schema의 multiple_of와 같은 값)
 const CHART_NOTE =
@@ -16,9 +17,63 @@ const SIDES = [
   ['hold', '그대로 유지', 'border-slate-300 text-slate-700'],
 ];
 
+const VIRTUAL_NOTE = '가상 수량: 공시 전날 종가를 1주 10,000원으로 둔 지수 가격 기준입니다. 실제 수량·체결가는 끝난 뒤 공개됩니다.';
+const VIRTUAL_NOTE_DONE = '가상 수량: 공시 전날 종가를 1주 10,000원으로 둔 지수 가격 기준입니다. 실제 수량·체결가는 아래 체결 내역에 있습니다.';
+
 const won = (v) => `${Math.round(v).toLocaleString('ko-KR')}원`;
+const man = (v) => `${(v / 10_000).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}만`;
 const pct = (v, digits = 1) => `${v > 0 ? '+' : ''}${v.toFixed(digits)}%`;
+const shares = (v) => `${Math.round(v).toLocaleString('ko-KR')}주`;
 const floorUnit = (v) => Math.floor(v / UNIT) * UNIT;
+const pnlColor = (v) => (v > 0 ? 'text-rose-600' : v < 0 ? 'text-blue-600' : 'text-slate-700');
+
+// 시점별 표의 '주문' 칸 글자
+function orderText(h) {
+  if (!h.side) return '—';
+  if (h.side === 'hold') return '유지';
+  const label = h.side === 'buy' ? '매수' : '매도';
+  const asked = h.all ? (h.side === 'buy' ? '현금 전부' : '전량') : man(h.requested);
+  return `${label} ${asked} → 체결 ${man(h.filled_amount)}`;
+}
+
+// 시점별 평가금액·수익률·가상 보유 수량과 그때 낸 주문. 값은 모두 서버가 계산한 그대로입니다.
+function HistoryTable({ history, done = false }) {
+  if (!history?.length) return null;
+  return (
+    <div className="rounded-xl border border-slate-200 p-4">
+      <p className="text-xs font-semibold text-slate-500">시점별 평가 (각 날짜 종가 기준)</p>
+      <div className="mt-1 overflow-x-auto">
+        <table className="w-full text-left text-sm">
+          <thead className="text-xs text-slate-500">
+            <tr>
+              <th className="py-1 pr-2 font-medium">시점</th>
+              <th className="py-1 pr-2 font-medium">평가금액</th>
+              <th className="py-1 pr-2 font-medium">수익률</th>
+              <th className="py-1 pr-2 font-medium">보유분</th>
+              <th className="whitespace-nowrap py-1 pr-2 font-medium">수량(가상)</th>
+              <th className="py-1 font-medium">주문</th>
+            </tr>
+          </thead>
+          <tbody className="text-slate-700">
+            {history.map((h) => (
+              <tr key={h.day} data-testid="stock-check-sim-history-row" className="border-t border-slate-100">
+                <td className="py-1 pr-2">{h.day}</td>
+                <td className="whitespace-nowrap py-1 pr-2">{man(h.total)}</td>
+                <td className={`whitespace-nowrap py-1 pr-2 ${pnlColor(h.pnl_pct)}`}>{pct(h.pnl_pct, 2)}</td>
+                <td className={`whitespace-nowrap py-1 pr-2 ${pnlColor(h.position_pnl_pct ?? 0)}`}>
+                  {h.position_pnl_pct === null || h.position_pnl_pct === undefined ? '—' : pct(h.position_pnl_pct)}
+                </td>
+                <td className="whitespace-nowrap py-1 pr-2">약 {shares(h.virtual_qty)}</td>
+                <td className="py-1 text-xs">{orderText(h)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-1 text-xs text-slate-400">{done ? VIRTUAL_NOTE_DONE : VIRTUAL_NOTE}</p>
+    </div>
+  );
+}
 
 // 입력하는 동안 '체결 후 예상 비중'을 보여 줍니다. 지금 종가 기준 어림값이라 실제 체결(다음 시가)과 다를 수 있습니다.
 function expectedWeight(portfolio, side, amount, all) {
@@ -27,6 +82,13 @@ function expectedWeight(portfolio, side, amount, all) {
   if (side === 'buy') return (Math.min(stock + (all ? portfolio.cash : amount), total) / total) * 100;
   if (side === 'sell') return (Math.max(all ? 0 : stock - amount, 0) / total) * 100;
   return (stock / total) * 100;
+}
+
+// 입력 금액이 가상 수량으로 몇 주쯤인지 (지금 종가 기준 어림값)
+function expectedQty(portfolio, side, amount, all) {
+  if (!portfolio.virtual_price) return 0;
+  if (side === 'sell') return all ? portfolio.virtual_qty : Math.min(amount / portfolio.virtual_price, portfolio.virtual_qty);
+  return (all ? portfolio.cash : amount) / portfolio.virtual_price;
 }
 
 function PortfolioCard({ portfolio, dayLabel }) {
@@ -61,9 +123,12 @@ function PortfolioCard({ portfolio, dayLabel }) {
         <div className="mt-1 h-2 rounded-full bg-slate-200">
           <div className="h-2 rounded-full bg-slate-900" style={{ width: `${Math.min(portfolio.weight_pct, 100)}%` }} />
         </div>
-        {portfolio.position_pnl_pct !== null && portfolio.position_pnl_pct !== undefined && (
-          <p className="mt-1 text-xs text-slate-500">보유분 평가손익 {pct(portfolio.position_pnl_pct)}</p>
-        )}
+        <p data-testid="stock-check-sim-holding" className="mt-1 text-xs text-slate-500">
+          보유 수량(가상) 약 {shares(portfolio.virtual_qty)} · 가상 1주 {won(portfolio.virtual_price)}
+          {portfolio.position_pnl_pct !== null && portfolio.position_pnl_pct !== undefined && (
+            <> · 보유분 평가손익 {pct(portfolio.position_pnl_pct)}</>
+          )}
+        </p>
       </div>
     </div>
   );
@@ -160,7 +225,8 @@ function OrderForm({ play, loading, onSubmit }) {
             {side === 'buy' ? `가능 금액: 현금 ${won(portfolio.cash)}` : `보유 평가액: ${won(portfolio.stock_value)}`} · 1만 원 단위
           </p>
           <p data-testid="stock-check-sim-preview" className="text-sm text-slate-700">
-            체결 후 예상 비중 약 <b>{expectedWeight(portfolio, side, amount, all).toFixed(0)}%</b>
+            체결 후 예상 비중 약 <b>{expectedWeight(portfolio, side, amount, all).toFixed(0)}%</b> · 가상 수량 약{' '}
+            <b>{shares(expectedQty(portfolio, side, amount, all))}</b> {side === 'buy' ? '추가' : '매도'}
             <span className="ml-1 text-xs text-slate-400">(다음 거래일 시가에 따라 달라질 수 있습니다)</span>
           </p>
         </div>
@@ -178,7 +244,7 @@ function OrderForm({ play, loading, onSubmit }) {
   );
 }
 
-function FinalView({ final, onNext, loading }) {
+function FinalView({ final, history, onNext, loading }) {
   return (
     <section data-testid="stock-check-sim-final" className="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
       <p className="text-sm text-slate-700">
@@ -193,6 +259,7 @@ function FinalView({ final, onNext, loading }) {
         </a>
       </p>
       {final.reveal.figures?.length > 0 && <FigureTable figures={final.reveal.figures} withAmount testId="stock-check-sim-figure" />}
+      <HistoryTable history={history} done />
       {final.fills.length > 0 && (
         <div>
           <p className="text-xs font-semibold text-slate-500">체결 내역 (이제 수량·체결가를 공개합니다)</p>
@@ -311,7 +378,8 @@ export default function SimPanel({ slug, onFatal }) {
         <>
           <p className="text-sm text-slate-600">
             가상 자금 1,000만 원으로 가린 과거 사례에 주문을 넣어 봅니다. 공시 전날, D+5, D+10에 한 번씩 매수·매도·유지를 고르고,
-            D+20 종가로 결과를 봅니다. 회사 이름과 주식 수·가격은 끝난 뒤에 공개됩니다.
+            D+20 종가로 결과를 봅니다. 진행 중에는 가상 수량으로 보유량을 보여 주고, 회사 이름과 실제 주식 수·가격은 끝난 뒤에
+            공개됩니다.
           </p>
           <button
             type="button"
@@ -320,7 +388,7 @@ export default function SimPanel({ slug, onFatal }) {
             disabled={loading}
             className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
           >
-            {loading ? '불러오는 중...' : '모의 대응 시작'}
+            {loading ? '불러오는 중...' : '모의 투자 대응 시작'}
           </button>
         </>
       )}
@@ -342,14 +410,22 @@ export default function SimPanel({ slug, onFatal }) {
             </p>
           </div>
           {play.final ? (
-            <FinalView final={play.final} onNext={start} loading={loading} />
+            <FinalView final={play.final} history={play.history} onNext={start} loading={loading} />
           ) : (
             <>
               <PortfolioCard portfolio={play.portfolio} dayLabel={play.day_label} />
               <CandleChart chart={play.chart} note={CHART_NOTE} testId="stock-check-sim-chart" />
               <FillList fills={play.fills} />
-              {/* 단계가 바뀌면 입력칸을 비우려고 key로 새로 만듭니다 */}
-              <OrderForm key={play.stage} play={play} loading={loading} onSubmit={decide} />
+              {/* 주문하면서 지난 흐름을 같이 보도록 넓은 화면에서는 주문 칸 옆에 시점별 표를 둡니다 */}
+              <div className="grid gap-4 lg:grid-cols-5">
+                {/* 단계가 바뀌면 입력칸을 비우려고 key로 새로 만듭니다 */}
+                <div className="lg:col-span-2">
+                  <OrderForm key={play.stage} play={play} loading={loading} onSubmit={decide} />
+                </div>
+                <div className="lg:col-span-3">
+                  <HistoryTable history={play.history} />
+                </div>
+              </div>
             </>
           )}
         </>

@@ -71,7 +71,7 @@ def _day(yyyymmdd: str) -> date:
 
 # ---------------- quiz_next ----------------
 async def pick_case(ctx: ServiceContext) -> Optional[StockCheckQuizCase]:
-    """이 사람이 아직 보지 않은 사례 하나. 결과 예상(답한 것)과 모의 대응(시작한 것) 어느 쪽에서든 본 사례는 빼는데,
+    """이 사람이 아직 보지 않은 사례 하나. 결과 예상(답한 것)과 모의 투자 대응(시작한 것) 어느 쪽에서든 본 사례는 빼는데,
     결과를 이미 알고 있어서입니다. 저장된 사례가 없으면 새로 만듭니다."""
     answered = ctx.db.query(StockCheckQuizAnswer.case_id).filter(StockCheckQuizAnswer.user_id == ctx.user.id)
     played = ctx.db.query(StockCheckSimPlay.case_id).filter(StockCheckSimPlay.user_id == ctx.user.id)
@@ -300,7 +300,7 @@ def _build_case(
         "chart": _reveal_chart(window, j0, path, return_pct, cps),
         "kind_label": kind[0],
         "meaning": kind[1],
-        "prices": _pack(window),  # 모의 대응이 단계별 체결·지수 차트를 만들 때 씀. 응답으로는 보내지 않음
+        "prices": _pack(window),  # 모의 투자 대응이 단계별 체결·지수 차트를 만들 때 씀. 응답으로는 보내지 않음
     }
     return StockCheckQuizCase(
         id=case_id,
@@ -321,7 +321,7 @@ def _pack(window: list[Price]) -> list[list]:
 
 
 async def case_window(ctx: ServiceContext, case: StockCheckQuizCase) -> Optional[tuple[list[Price], int]]:
-    """사례의 실제 시세(D-260 ~ D+20)와 D0 위치. 모의 대응 기능이 생기기 전에 만든 사례는 시세를 저장하지 않았으므로
+    """사례의 실제 시세(D-260 ~ D+20)와 D0 위치. 모의 투자 대응 기능이 생기기 전에 만든 사례는 시세를 저장하지 않았으므로
     처음 한 번만 다시 받아 저장합니다. 실패하면 None."""
     data = json.loads(case.reveal_json)
     if "prices" in data:
@@ -331,7 +331,7 @@ async def case_window(ctx: ServiceContext, case: StockCheckQuizCase) -> Optional
     try:
         prices = await provider.daily_prices(case.stock_code, case.event_date - FETCH_BEFORE, case.event_date + FETCH_AFTER)
     except Exception as exc:  # noqa: BLE001
-        logger.warning("stock-check: 모의 대응용 시세 다시 받기 실패 (%s)", type(exc).__name__)
+        logger.warning("stock-check: 모의 투자 대응용 시세 다시 받기 실패 (%s)", type(exc).__name__)
         return None
     found = _window(prices, case.event_date)
     if found is None:

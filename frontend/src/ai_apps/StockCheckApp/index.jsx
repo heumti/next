@@ -9,14 +9,14 @@ const DISCLAIMER =
 const MAX_LENGTH = 4000; // 서버 스키마(text 최대 4000자)와 같은 값
 
 // 판단 훈련 화면은 파일이 있을 때만 붙입니다.
-// 왜: 팀 포털에는 실전 체크 → 결과 예상 → 모의 대응 순서로 나눠 보내므로, 아직 없는 화면 파일 때문에 빌드가 깨지면 안 됩니다.
+// 왜: 팀 포털에는 실전 체크 → 결과 예상 → 모의 투자 대응 순서로 나눠 보내므로, 아직 없는 화면 파일 때문에 빌드가 깨지면 안 됩니다.
 // import.meta.glob은 Vite가 빌드할 때 실제로 있는 파일만 모아 주는 기능입니다 (eager: 따로 나눠 받지 않고 함께 묶음).
 const PANELS = import.meta.glob(['./QuizPanel.jsx', './SimPanel.jsx'], { eager: true });
 
 // 판단 훈련 안의 두 방식: 결과만 예상하기 / 가상 자금으로 주문해 보기
 const MODES = [
   ['quiz', '결과 예상', PANELS['./QuizPanel.jsx']?.default],
-  ['sim', '모의 대응', PANELS['./SimPanel.jsx']?.default],
+  ['sim', '모의 투자 대응', PANELS['./SimPanel.jsx']?.default],
 ].filter(([, , Panel]) => Panel);
 
 const TABS = [
