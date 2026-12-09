@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     OPENAI_STOCK_MODEL: str = ""
     OPENAI_INTERVIEW_MODEL: str = ""
     OPENAI_SCHEDULER_MODEL: str = ""
+    OPENAI_BATTLE_MODEL: str = ""
     OPENAI_GAME_MODEL: str = ""
     OPENAI_ASSISTANT_MODEL: str = ""
     OPENAI_MOCK_MODE: bool = False

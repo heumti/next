@@ -43,6 +43,7 @@ def test_all_11_preset_stages_meet_difficulty_counts_size_speed_and_solvability(
         assert st["cols"] >= 20
         assert st["max_dry_steps"] == 10
         assert st["trail_duration_ms"] == 3000
+        assert 60 <= st["time_limit_seconds"] <= 240
         # Enemy speed must be ~1.2x player speed
         ratio = st["player_step_ms"] / st["enemy_step_ms"]
         assert abs(ratio - 1.2) < 0.01
@@ -153,5 +154,72 @@ def test_aqua_quest_init_preset_fetch_and_ai_adaptive_generation(client):
     assert is_stage_solvable(st_hard_next, max_dry=10)
     assert "어렵게 클리어" in st_hard_next["ai_note"]
 
+    # 6) AI custom stage options: enemy/obstacle count+size/prey boost + custom comment
+    gen_boost = client.post(
+        "/api/ai-apps/app-08/run",
+        json={
+            "action": "generate_next_stage",
+            "current_stage_number": 2,
+            "current_difficulty": "normal",
+            "outcome": "clear",
+            "elapsed_seconds": 35.0,
+            "max_dry_steps": 5,
+            "retries": 0,
+            "treasures_collected": 7,
+            "treasures_total": 7,
+            "enemy_count_adj": "increase",
+            "obstacle_count_adj": "increase",
+            "obstacle_size_adj": "large",
+            "prey_count_adj": "boost",
+            "custom_comment": "큰 바위 방해물과 먹이를 아주 많이 배치해 주세요",
+        },
+        headers=headers,
+    )
+    assert gen_boost.status_code == 200
+    st_boost = gen_boost.json()["result"]["stage"]
+    assert st_boost["source"] == "ai"
+    assert is_stage_solvable(st_boost, max_dry=10)
+    assert "큰 바위 방해물과 먹이를 아주 많이 배치해 주세요" in st_boost["ai_note"]
+    assert len(st_boost["treasures"]) >= 12
+    assert len(st_boost["enemies"]) >= 4
+
+    gen_light = client.post(
+        "/api/ai-apps/app-08/run",
+        json={
+            "action": "generate_next_stage",
+            "current_stage_number": 2,
+            "current_difficulty": "normal",
+            "outcome": "clear",
+            "elapsed_seconds": 35.0,
+            "max_dry_steps": 5,
+            "retries": 0,
+            "treasures_collected": 7,
+            "treasures_total": 7,
+            "enemy_count_adj": "decrease",
+            "obstacle_count_adj": "decrease",
+            "obstacle_size_adj": "small",
+            "prey_count_adj": "decrease",
+            "custom_comment": "방해물을 작고 적게 연습용으로 만들어 주세요",
+        },
+        headers=headers,
+    )
+    assert gen_light.status_code == 200
+    st_light = gen_light.json()["result"]["stage"]
+    assert is_stage_solvable(st_light, max_dry=10)
+    assert "방해물을 작고 적게 연습용으로 만들어 주세요" in st_light["ai_note"]
+    assert len(st_boost["treasures"]) > len(st_light["treasures"])
+    assert len(st_boost["enemies"]) > len(st_light["enemies"])
+
+    def _count_interior_walls(st_obj: dict) -> int:
+        g = st_obj["grid"]
+        return sum(
+            1
+            for r in range(1, len(g) - 1)
+            for c in range(1, len(g[r]) - 1)
+            if g[r][c] == "#"
+        )
+
+    assert _count_interior_walls(st_boost) > _count_interior_walls(st_light)
+
     # Run history was persisted in isolated aqua_quest.db
-    assert len(gen_hard.json()["result"]["recent_runs"]) >= 3
+    assert len(gen_light.json()["result"]["recent_runs"]) >= 5
