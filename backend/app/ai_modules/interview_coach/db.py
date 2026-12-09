@@ -95,6 +95,41 @@ class CoachTermOpen(InterviewCoachBase):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
+class CoachReview(InterviewCoachBase):
+    """코드 점검 한 번 (설계서 §13-7). 코드 원문·설명·AI 문장은 저장하지 않습니다.
+
+    왜 원문을 안 남기나: 사용자가 붙여 넣은 코드에는 회사 코드나 비밀 키가 섞일 수 있습니다.
+    통계와 하루 제한 계산에 필요한 것(언어·지적 수·시각)만 남깁니다.
+    """
+
+    __tablename__ = "app_interview_coach_reviews"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)  # uuid4 hex
+    user_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    language: Mapped[str] = mapped_column(String(16), nullable=False)
+    self_review_used: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    finding_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # AI 의견을 실제로 받았는지. 하루 제한은 이 값이 참인 점검만 셉니다 (AI 실패는 사용자 잘못이 아니라서).
+    ai_ok: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    recheck_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True, nullable=False)
+
+
+class CoachReviewFinding(InterviewCoachBase):
+    """점검 한 번에서 걸린 확정 지적 규칙 하나 (규칙 id·곳 수만). AI 의견은 틀릴 수 있어 저장하지 않습니다."""
+
+    __tablename__ = "app_interview_coach_review_findings"
+    __table_args__ = (UniqueConstraint("review_id", "rule_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    review_id: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
+    user_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    rule_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    count: Mapped[int] = mapped_column(Integer, nullable=False)  # 처음 점검 때 걸린 곳 수 (다시 확인의 비교 기준)
+    found_by_user: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 def resolve_db_url(core_database_url: Optional[str]) -> str:
     url = os.getenv("INTERVIEW_COACH_DATABASE_URL")
     if url:
@@ -148,6 +183,8 @@ def purge_user_data(user_id: int, core_database_url: Optional[str] = None) -> in
     지운 세션 수를 돌려줍니다.
     """
     with service_session(core_database_url) as session:
+        session.query(CoachReviewFinding).filter(CoachReviewFinding.user_id == user_id).delete()
+        session.query(CoachReview).filter(CoachReview.user_id == user_id).delete()
         session.query(CoachTermOpen).filter(CoachTermOpen.user_id == user_id).delete()
         session.query(CoachAnswer).filter(CoachAnswer.user_id == user_id).delete()
         return session.query(CoachSession).filter(CoachSession.user_id == user_id).delete()
