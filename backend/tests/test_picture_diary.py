@@ -285,6 +285,26 @@ def test_picture_diary_encryption_local_yyyy_mm_storage_paragraph_embeddings_and
     assert good_read.status_code == 200
     assert good_read.json()["result"]["diary"]["content"] == diary1_content
 
+    # 9) Saving again for an already-written date WITHOUT entry_id updates that date's diary instead of duplicating
+    update_same_date = client.post(
+        "/api/ai-apps/app-09/run",
+        json={
+            "action": "save_diary",
+            "entry_date": "2026-08-14",
+            "weather": "제주 · 노을 25°C",
+            "title": "제주도 협재 해변의 하루 (수정)",
+            "content": "수정된 제주도 협재 해변 일기 본문입니다.\n\n두 번째 문단도 새롭게 업데이트했습니다.",
+            "password": "my-secret-password",
+        },
+        headers=headers_a,
+    )
+    assert update_same_date.status_code == 200
+    upd_res = update_same_date.json()["result"]
+    assert upd_res["is_update"] is True
+    assert upd_res["diary"]["entry_id"] == d1["entry_id"]
+    assert upd_res["diary"]["paragraph_count"] == 2
+    assert len(upd_res["entries"]) == 2  # Still 2 entries total (updated in place, not duplicated!)
+
 
 def test_seed_5_test_diaries_for_cosine_similarity_verification(client, tmp_path: Path):
     headers = _register_and_login(client, "diary_seed_user")
@@ -364,3 +384,195 @@ def test_seed_5_test_diaries_for_cosine_similarity_verification(client, tmp_path
     assert q_busan.status_code == 200
     top_busan = q_busan.json()["result"]["similar_diaries"]
     assert top_busan[0]["title"] == "부산여행"
+
+
+def test_folder_picker_and_directory_browser(client, tmp_path: Path, monkeypatch):
+    headers = _register_and_login(client, "diary_picker_user")
+    sub_a = tmp_path / "alpha_folder"
+    sub_a.mkdir()
+
+    # 1) Browse directories
+    browse_res = client.post(
+        "/api/ai-apps/app-09/run",
+        json={"action": "browse_directories", "path": str(tmp_path)},
+        headers=headers,
+    )
+    assert browse_res.status_code == 200
+    bdata = browse_res.json()["result"]
+    assert Path(bdata["current_path"]) == tmp_path.resolve()
+    assert any(d["name"] == "alpha_folder" for d in bdata["directories"])
+    assert len(bdata["drives"]) >= 1
+
+    # 2) Create new subdirectory inside explorer
+    create_res = client.post(
+        "/api/ai-apps/app-09/run",
+        json={
+            "action": "create_directory",
+            "parent_path": str(tmp_path),
+            "folder_name": "new_diary_vault",
+        },
+        headers=headers,
+    )
+    assert create_res.status_code == 200
+    created_dir = tmp_path / "new_diary_vault"
+    assert created_dir.is_dir()
+    assert Path(create_res.json()["result"]["current_path"]) == created_dir.resolve()
+
+    # 3) Native OS file explorer dialog picks a folder -> automatically saved as storage_dir
+    import app.ai_modules.picture_diary.handler as diary_handler
+
+    monkeypatch.setattr(
+        diary_handler,
+        "open_native_folder_dialog",
+        lambda initial_dir=None, title="": (str(created_dir), None),
+    )
+    pick_ok = client.post(
+        "/api/ai-apps/app-09/run",
+        json={"action": "pick_storage_dir"},
+        headers=headers,
+    )
+    assert pick_ok.status_code == 200
+    p_res = pick_ok.json()["result"]
+    assert p_res["picked"] is True
+    assert p_res["canceled"] is False
+    assert p_res["storage_configured"] is True
+    assert Path(p_res["storage_dir"]) == created_dir.resolve()
+
+    # 4) Native OS file explorer dialog canceled -> keeps existing config cleanly
+    monkeypatch.setattr(
+        diary_handler,
+        "open_native_folder_dialog",
+        lambda initial_dir=None, title="": (None, None),
+    )
+    pick_cancel = client.post(
+        "/api/ai-apps/app-09/run",
+        json={"action": "pick_storage_dir"},
+        headers=headers,
+    )
+    assert pick_cancel.status_code == 200
+    c_res = pick_cancel.json()["result"]
+    assert c_res["picked"] is False
+    assert c_res["canceled"] is True
+    assert c_res["native_supported"] is True
+
+    # 5) Headless fallback when OS GUI dialog is unavailable
+    monkeypatch.setattr(
+        diary_handler,
+        "open_native_folder_dialog",
+        lambda initial_dir=None, title="": (None, "no display"),
+    )
+    pick_headless = client.post(
+        "/api/ai-apps/app-09/run",
+        json={"action": "pick_storage_dir"},
+        headers=headers,
+    )
+    assert pick_headless.status_code == 200
+    h_res = pick_headless.json()["result"]
+    assert h_res["picked"] is False
+    assert h_res["native_supported"] is False
+
+
+def test_per_diary_distinct_passwords_only_matching_password_visible(client, tmp_path: Path):
+    headers = _register_and_login(client, "diary_multipw_user")
+    vault_dir = tmp_path / "multipw_vault"
+
+    res_dir = client.post(
+        "/api/ai-apps/app-09/run",
+        json={"action": "set_storage_dir", "storage_dir": str(vault_dir)},
+        headers=headers,
+    )
+    assert res_dir.status_code == 200
+
+    # Save Diary A with password "pw-alpha" on 2026-10-01
+    save_a = client.post(
+        "/api/ai-apps/app-09/run",
+        json={
+            "action": "save_diary",
+            "entry_date": "2026-10-01",
+            "weather": "맑음 20°C",
+            "title": "비밀 일기 알파",
+            "content": "알파 암호로 잠근 비밀 여행 일기입니다.\n부산 바다에서 보낸 특별한 하루.",
+            "password": "pw-alpha",
+        },
+        headers=headers,
+    )
+    assert save_a.status_code == 200
+    entry_a = save_a.json()["result"]["diary"]["entry_id"]
+
+    # Save Diary B with a DIFFERENT password "pw-beta" on the SAME date -> must NOT overwrite Diary A!
+    save_b = client.post(
+        "/api/ai-apps/app-09/run",
+        json={
+            "action": "save_diary",
+            "entry_date": "2026-10-01",
+            "weather": "비 18°C",
+            "title": "비밀 일기 베타",
+            "content": "베타 암호로 잠근 별도의 일기입니다.\n부산 바다에서 보낸 또 다른 비밀 기록.",
+            "password": "pw-beta",
+        },
+        headers=headers,
+    )
+    assert save_b.status_code == 200
+    b_res = save_b.json()["result"]
+    entry_b = b_res["diary"]["entry_id"]
+    assert entry_b != entry_a
+    assert b_res["is_update"] is False
+    assert [e["entry_id"] for e in b_res["entries"]] == [entry_b]
+    assert b_res["hidden_locked_count"] == 1
+
+    # Querying with NO password shows 0 entries and 2 hidden
+    list_empty = client.post(
+        "/api/ai-apps/app-09/run",
+        json={"action": "list_diaries"},
+        headers=headers,
+    ).json()["result"]
+    assert list_empty["entries"] == []
+    assert list_empty["hidden_locked_count"] == 2
+
+    # Querying with "pw-alpha" shows ONLY Diary A in list & similarity search
+    list_a = client.post(
+        "/api/ai-apps/app-09/run",
+        json={"action": "list_diaries", "password": "pw-alpha"},
+        headers=headers,
+    ).json()["result"]
+    assert [e["entry_id"] for e in list_a["entries"]] == [entry_a]
+    assert list_a["hidden_locked_count"] == 1
+
+    sim_a = client.post(
+        "/api/ai-apps/app-09/run",
+        json={
+            "action": "search_similar",
+            "content": "부산 바다에서 보낸 비밀 여행 기록",
+            "password": "pw-alpha",
+        },
+        headers=headers,
+    ).json()["result"]
+    assert [s["entry_id"] for s in sim_a["similar_diaries"]] == [entry_a]
+
+    # Querying with "pw-beta" shows ONLY Diary B in list & similarity search
+    list_b = client.post(
+        "/api/ai-apps/app-09/run",
+        json={"action": "list_diaries", "password": "pw-beta"},
+        headers=headers,
+    ).json()["result"]
+    assert [e["entry_id"] for e in list_b["entries"]] == [entry_b]
+    assert list_b["hidden_locked_count"] == 1
+
+    sim_b = client.post(
+        "/api/ai-apps/app-09/run",
+        json={
+            "action": "search_similar",
+            "content": "부산 바다에서 보낸 비밀 여행 기록",
+            "password": "pw-beta",
+        },
+        headers=headers,
+    ).json()["result"]
+    assert [s["entry_id"] for s in sim_b["similar_diaries"]] == [entry_b]
+
+    # Direct read of Diary B with "pw-alpha" MUST fail with 400
+    cross_read = client.post(
+        "/api/ai-apps/app-09/run",
+        json={"action": "read_diary", "entry_id": entry_b, "password": "pw-alpha"},
+        headers=headers,
+    )
+    assert cross_read.status_code == 400

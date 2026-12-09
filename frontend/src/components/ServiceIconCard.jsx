@@ -68,7 +68,7 @@ export function getServiceImageUrl(slug) {
   return SERVICE_IMAGE_MAP[slug] || '/service-icons/app-06.svg';
 }
 
-export default function ServiceIconCard({ service, onClick, testId }) {
+export default function ServiceIconCard({ service, onClick, testId, category }) {
   const imageUrl = getServiceImageUrl(service.slug);
 
   return (
@@ -76,6 +76,8 @@ export default function ServiceIconCard({ service, onClick, testId }) {
       type="button"
       onClick={() => onClick(service)}
       data-testid={testId || `service-icon-${service.slug}`}
+      data-service-slug={service.slug}
+      data-category={category || undefined}
       aria-label={service.name}
       className="group flex flex-col items-center justify-center text-center gap-2.5 w-full max-w-[196px] sm:max-w-[216px] mx-auto px-4 py-3.5 rounded-2xl bg-white border border-slate-200 shadow-sm hover:border-indigo-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 transition-all"
     >

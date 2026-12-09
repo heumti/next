@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -11,7 +12,13 @@ from app.ai_modules.picture_diary.db import (
     DiaryUserConfig,
     get_picture_diary_session,
 )
+from app.ai_modules.picture_diary.folder_picker import (
+    create_local_subdirectory,
+    list_local_directories,
+    open_native_folder_dialog,
+)
 from app.ai_modules.picture_diary.storage import (
+    filter_records_by_password,
     load_user_embedding_records,
     normalize_entry_date,
     rank_similar_diaries,
@@ -114,34 +121,51 @@ async def _build_diary_image_prompt(
     return base_prompt
 
 
-def _serialize_entry_summary(
+def _serialize_unlocked_entry(
     rec: dict[str, Any],
-    password: Optional[str] = None,
+    decrypted: dict[str, Any],
 ) -> dict[str, Any]:
-    decrypted, locked = try_decrypt_entry_file(rec["encrypted_file_path"], password)
-    title = ""
-    preview = ""
-    image_url = None
-    if decrypted:
-        title = str(decrypted.get("title") or "").strip()
-        raw_content = str(decrypted.get("content") or "").strip().replace("\n", " ")
-        preview = raw_content[:90]
-        image_url = decrypted.get("image_url")
+    title = str(decrypted.get("title") or "").strip()
+    raw_content = str(decrypted.get("content") or "").strip().replace("\n", " ")
+    preview = raw_content[:90]
     return {
         "entry_id": rec["entry_id"],
         "entry_date": rec["entry_date"],
         "year": rec["year"],
         "month": rec["month"],
         "weather": rec["weather"],
-        "title": title or (f"{rec['entry_date']} 그림일기" if not locked else f"{rec['entry_date']} (암호화됨)"),
+        "title": title or f"{rec['entry_date']} 그림일기",
         "preview": preview,
-        "image_url": image_url,
+        "image_url": decrypted.get("image_url"),
         "paragraph_count": len(rec.get("paragraphs") or []),
         "embedding_provider": rec.get("embedding_provider") or "",
         "embedding_model": rec.get("embedding_model") or "",
         "encrypted_file_path": rec["encrypted_file_path"],
         "embedding_file_path": rec["embedding_file_path"],
-        "locked": locked,
+        "locked": False,
+    }
+
+
+def _extract_today_info(
+    unlocked_pairs: list[tuple[dict[str, Any], dict[str, Any]]],
+    today_date: str,
+) -> tuple[Optional[str], Optional[dict[str, Any]]]:
+    match = next(((r, dec) for r, dec in unlocked_pairs if r["entry_date"] == today_date), None)
+    if match is None:
+        return None, None
+    today_rec, decrypted = match
+    paras = today_rec.get("paragraphs") or []
+    return today_rec["entry_id"], {
+        **decrypted,
+        "year": today_rec["year"],
+        "month": today_rec["month"],
+        "paragraph_count": len(paras),
+        "embedding_dims": len(paras[0]["vector"]) if paras and paras[0].get("vector") else 0,
+        "embedding_provider": today_rec.get("embedding_provider") or "",
+        "embedding_model": today_rec.get("embedding_model") or "",
+        "encrypted_file_path": today_rec["encrypted_file_path"],
+        "embedding_file_path": today_rec["embedding_file_path"],
+        "relative_dir": f"{today_rec['year']}/{today_rec['month']}",
     }
 
 
@@ -238,18 +262,29 @@ async def run_picture_diary(payload: dict[str, Any], user_id: int) -> dict[str, 
             auto_meta = await _fetch_auto_date_and_weather(user_id)
             records = load_user_embedding_records(db, user_id, saved_storage_dir or None)
             records.sort(key=lambda r: (r["entry_date"], r["entry_id"]), reverse=True)
-            entries = [_serialize_entry_summary(r, password or None) for r in records]
+            unlocked_pairs, hidden_locked_count = filter_records_by_password(
+                records, password or None
+            )
+            entries = [_serialize_unlocked_entry(r, dec) for r, dec in unlocked_pairs]
+            today_entry_id, today_diary = _extract_today_info(
+                unlocked_pairs, auto_meta["today_date"]
+            )
             return {
                 "action": "init",
                 **auto_meta,
                 "storage_dir": saved_storage_dir,
                 "storage_configured": bool(saved_storage_dir),
+                "today_entry_id": today_entry_id,
+                "today_diary": today_diary,
                 "entries": entries,
+                "hidden_locked_count": hidden_locked_count,
+                "total_stored_count": len(records),
                 **_model_info_dict(client),
             }
 
         if action == "set_storage_dir":
             raw_dir = str(payload.get("storage_dir") or "").strip()
+            today_str = current_kst_now().strftime("%Y-%m-%d")
             if not raw_dir:
                 # Allow clearing storage dir explicitly
                 if cfg is None:
@@ -262,7 +297,11 @@ async def run_picture_diary(payload: dict[str, Any], user_id: int) -> dict[str, 
                     "action": "set_storage_dir",
                     "storage_dir": "",
                     "storage_configured": False,
+                    "today_entry_id": None,
+                    "today_diary": None,
                     "entries": [],
+                    "hidden_locked_count": 0,
+                    "total_stored_count": 0,
                     **_model_info_dict(client),
                 }
 
@@ -284,23 +323,132 @@ async def run_picture_diary(payload: dict[str, Any], user_id: int) -> dict[str, 
 
             records = load_user_embedding_records(db, user_id, resolved_str)
             records.sort(key=lambda r: (r["entry_date"], r["entry_id"]), reverse=True)
+            unlocked_pairs, hidden_locked_count = filter_records_by_password(
+                records, password or None
+            )
+            today_entry_id, today_diary = _extract_today_info(unlocked_pairs, today_str)
             return {
                 "action": "set_storage_dir",
                 "storage_dir": resolved_str,
                 "storage_configured": True,
-                "entries": [_serialize_entry_summary(r, password or None) for r in records],
+                "today_entry_id": today_entry_id,
+                "today_diary": today_diary,
+                "entries": [_serialize_unlocked_entry(r, dec) for r, dec in unlocked_pairs],
+                "hidden_locked_count": hidden_locked_count,
+                "total_stored_count": len(records),
                 **_model_info_dict(client),
+            }
+
+        if action == "pick_storage_dir":
+            initial_dir = str(payload.get("initial_dir") or saved_storage_dir).strip() or None
+            selected_path, err_msg = await asyncio.to_thread(
+                open_native_folder_dialog,
+                initial_dir,
+                "그림일기 로컬 저장 위치 선택",
+            )
+            if err_msg:
+                return {
+                    "action": "pick_storage_dir",
+                    "picked": False,
+                    "canceled": False,
+                    "native_supported": False,
+                    "error": err_msg,
+                    "storage_dir": saved_storage_dir,
+                    "storage_configured": bool(saved_storage_dir),
+                    **_model_info_dict(client),
+                }
+            if not selected_path:
+                return {
+                    "action": "pick_storage_dir",
+                    "picked": False,
+                    "canceled": True,
+                    "native_supported": True,
+                    "storage_dir": saved_storage_dir,
+                    "storage_configured": bool(saved_storage_dir),
+                    **_model_info_dict(client),
+                }
+
+            try:
+                resolved = validate_and_prepare_storage_dir(selected_path)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=str(exc),
+                ) from exc
+
+            resolved_str = str(resolved)
+            if cfg is None:
+                cfg = DiaryUserConfig(user_id=user_id, storage_dir=resolved_str)
+            else:
+                cfg.storage_dir = resolved_str
+            db.add(cfg)
+            db.commit()
+
+            today_str = current_kst_now().strftime("%Y-%m-%d")
+            records = load_user_embedding_records(db, user_id, resolved_str)
+            records.sort(key=lambda r: (r["entry_date"], r["entry_id"]), reverse=True)
+            unlocked_pairs, hidden_locked_count = filter_records_by_password(
+                records, password or None
+            )
+            today_entry_id, today_diary = _extract_today_info(unlocked_pairs, today_str)
+            return {
+                "action": "pick_storage_dir",
+                "picked": True,
+                "canceled": False,
+                "native_supported": True,
+                "storage_dir": resolved_str,
+                "storage_configured": True,
+                "today_entry_id": today_entry_id,
+                "today_diary": today_diary,
+                "entries": [_serialize_unlocked_entry(r, dec) for r, dec in unlocked_pairs],
+                "hidden_locked_count": hidden_locked_count,
+                "total_stored_count": len(records),
+                **_model_info_dict(client),
+            }
+
+        if action == "browse_directories":
+            target_path = str(payload.get("path") or saved_storage_dir).strip() or None
+            listing = list_local_directories(target_path)
+            return {
+                "action": "browse_directories",
+                **listing,
+            }
+
+        if action == "create_directory":
+            parent_path = str(payload.get("parent_path") or "").strip()
+            folder_name = str(payload.get("folder_name") or "").strip()
+            try:
+                created = create_local_subdirectory(parent_path, folder_name)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=str(exc),
+                ) from exc
+            listing = list_local_directories(str(created))
+            return {
+                "action": "create_directory",
+                "created_path": str(created),
+                **listing,
             }
 
         if action == "list_diaries":
             effective_dir = str(payload.get("storage_dir") or saved_storage_dir).strip()
+            today_str = current_kst_now().strftime("%Y-%m-%d")
             records = load_user_embedding_records(db, user_id, effective_dir or None)
             records.sort(key=lambda r: (r["entry_date"], r["entry_id"]), reverse=True)
+            unlocked_pairs, hidden_locked_count = filter_records_by_password(
+                records, password or None
+            )
+            today_entry_id, today_diary = _extract_today_info(unlocked_pairs, today_str)
             return {
                 "action": "list_diaries",
                 "storage_dir": effective_dir,
                 "storage_configured": bool(effective_dir),
-                "entries": [_serialize_entry_summary(r, password or None) for r in records],
+                "today_entry_id": today_entry_id,
+                "today_diary": today_diary,
+                "entries": [_serialize_unlocked_entry(r, dec) for r, dec in unlocked_pairs],
+                "hidden_locked_count": hidden_locked_count,
+                "total_stored_count": len(records),
                 **_model_info_dict(client),
             }
 
@@ -312,12 +460,19 @@ async def run_picture_diary(payload: dict[str, Any], user_id: int) -> dict[str, 
             effective_dir = str(payload.get("storage_dir") or saved_storage_dir).strip()
 
             paragraphs = split_diary_paragraphs(content)
+            stored_records = load_user_embedding_records(db, user_id, effective_dir or None)
+            unlocked_pairs, hidden_locked_count = filter_records_by_password(
+                stored_records, password or None
+            )
             if not paragraphs:
                 return {
                     "action": "search_similar",
                     "query_paragraph_count": 0,
                     "embedding_dims": 0,
                     "similar_diaries": [],
+                    "hidden_locked_count": hidden_locked_count,
+                    "total_stored_count": len(stored_records),
+                    "password_provided": bool(password.strip()),
                     **_model_info_dict(client),
                 }
 
@@ -325,7 +480,6 @@ async def run_picture_diary(payload: dict[str, Any], user_id: int) -> dict[str, 
             vectors = emb_res["vectors"]
             dims = len(vectors[0]) if vectors and vectors[0] else 0
 
-            stored_records = load_user_embedding_records(db, user_id, effective_dir or None)
             similar = rank_similar_diaries(
                 query_vectors=vectors,
                 query_paragraphs=paragraphs,
@@ -341,6 +495,9 @@ async def run_picture_diary(payload: dict[str, Any], user_id: int) -> dict[str, 
                 "embedding_dims": dims,
                 "embedding_fallback_notice": emb_res.get("fallback_notice"),
                 "similar_diaries": similar,
+                "hidden_locked_count": hidden_locked_count,
+                "total_stored_count": len(stored_records),
+                "password_provided": bool(password.strip()),
                 **_model_info_dict(client),
             }
 
@@ -389,7 +546,42 @@ async def run_picture_diary(payload: dict[str, Any], user_id: int) -> dict[str, 
             title = raw_title or (paragraphs[0][:34] if paragraphs else f"{entry_date} 그림일기")
 
             existing_id = str(payload.get("entry_id") or "").strip()
-            entry_id = existing_id or f"{entry_date}_{uuid.uuid4().hex[:8]}"
+            original_password = str(payload.get("original_password") or "")
+            existing_records = load_user_embedding_records(db, user_id, str(storage_path))
+            unlocked_existing, _ = filter_records_by_password(existing_records, password)
+            same_date_pair = next(
+                ((r, dec) for r, dec in unlocked_existing if r["entry_date"] == entry_date),
+                None,
+            )
+
+            is_update = False
+            prev_created_at = None
+            if existing_id:
+                entry_id = existing_id
+                matched_rec = next((r for r in existing_records if r["entry_id"] == existing_id), None)
+                if matched_rec is not None:
+                    prev_dec, locked_cur = try_decrypt_entry_file(
+                        matched_rec["encrypted_file_path"], password
+                    )
+                    if locked_cur and original_password.strip():
+                        prev_dec, locked_cur = try_decrypt_entry_file(
+                            matched_rec["encrypted_file_path"], original_password
+                        )
+                    if locked_cur or prev_dec is None:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="기존 일기의 암호가 일치하지 않아 수정할 수 없습니다. 새 일기로 작성하거나 동일한 암호를 입력해 주세요.",
+                        )
+                    is_update = True
+                    prev_created_at = prev_dec.get("created_at")
+            elif same_date_pair is not None:
+                # Same-password diary already exists for this date -> update it in place
+                same_date_rec, prev_dec = same_date_pair
+                entry_id = same_date_rec["entry_id"]
+                is_update = True
+                prev_created_at = prev_dec.get("created_at")
+            else:
+                entry_id = f"{entry_date}_{uuid.uuid4().hex[:8]}"
 
             # 1) Compute paragraph-level embedding vectors (multiple vectors per diary!)
             emb_res = await client.create_embeddings(paragraphs, input_type="passage")
@@ -429,7 +621,7 @@ async def run_picture_diary(payload: dict[str, Any], user_id: int) -> dict[str, 
                 "image_model": img_res.get("image_model") or client.image_model,
                 "image_provider": img_res.get("provider") or client.image_provider,
                 "image_fallback_notice": img_res.get("fallback_notice"),
-                "created_at": now_iso,
+                "created_at": prev_created_at or now_iso,
                 "updated_at": now_iso,
             }
 
@@ -500,9 +692,11 @@ async def run_picture_diary(payload: dict[str, Any], user_id: int) -> dict[str, 
 
             records = load_user_embedding_records(db, user_id, str(storage_path))
             records.sort(key=lambda r: (r["entry_date"], r["entry_id"]), reverse=True)
+            unlocked_pairs, hidden_locked_count = filter_records_by_password(records, password)
 
             return {
                 "action": "save_diary",
+                "is_update": is_update,
                 "storage_dir": str(storage_path),
                 "storage_configured": True,
                 "diary": {
@@ -517,7 +711,9 @@ async def run_picture_diary(payload: dict[str, Any], user_id: int) -> dict[str, 
                     "embedding_file_path": str(emb_path),
                     "relative_dir": f"{entry_date[:4]}/{entry_date[5:7]}",
                 },
-                "entries": [_serialize_entry_summary(r, password) for r in records],
+                "entries": [_serialize_unlocked_entry(r, dec) for r, dec in unlocked_pairs],
+                "hidden_locked_count": hidden_locked_count,
+                "total_stored_count": len(records),
                 **_model_info_dict(client),
             }
 
@@ -662,13 +858,16 @@ async def run_picture_diary(payload: dict[str, Any], user_id: int) -> dict[str, 
             db.commit()
             records = load_user_embedding_records(db, user_id, str(storage_path))
             records.sort(key=lambda r: (r["entry_date"], r["entry_id"]), reverse=True)
+            unlocked_pairs, hidden_locked_count = filter_records_by_password(records, password)
             return {
                 "action": "seed_test_diaries",
                 "created_count": len(seeded_titles),
                 "seeded_titles": seeded_titles,
                 "storage_dir": str(storage_path),
                 "storage_configured": True,
-                "entries": [_serialize_entry_summary(r, password) for r in records],
+                "entries": [_serialize_unlocked_entry(r, dec) for r, dec in unlocked_pairs],
+                "hidden_locked_count": hidden_locked_count,
+                "total_stored_count": len(records),
                 **_model_info_dict(client),
             }
 

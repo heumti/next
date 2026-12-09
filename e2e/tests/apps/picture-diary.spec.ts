@@ -1,5 +1,4 @@
 import os from 'os';
-import path from 'path';
 
 import { test, expect } from '@playwright/test';
 import {
@@ -26,12 +25,15 @@ test.describe('Standalone Encrypted AI Picture Diary Spec (app-09)', () => {
     await registerUserViaApi(request, user);
     await loginViaUI(page, { username: user.username, password: user.password });
 
-    // Dashboard shows AI 그림일기 on app-09
+    // Dashboard shows '전체 서비스' without AI prefix & displays 그림일기 in BOTH 그림 and 일상생활 categories
+    await expect(page.getByRole('heading', { name: /전체 서비스/ })).toBeVisible();
+    await expect(page.getByTestId('service-category-section-그림')).toContainText('그림일기');
+    await expect(page.getByTestId('service-category-section-일상생활')).toContainText('그림일기');
     const card = page.getByTestId('service-icon-app-09');
-    await expect(card).toContainText('AI 그림일기');
+    await expect(card).toContainText('그림일기');
     await card.click();
     await expect(page).toHaveURL(/\/apps\/app-09/);
-    await expect(page.getByTestId('picture-diary-title')).toHaveText('AI 그림일기');
+    await expect(page.getByTestId('picture-diary-title')).toHaveText('그림일기');
 
     // 1) Auto-filled date & weather, OpenAI default embedding model badge, save blocked without local dir
     await expect(page.getByTestId('diary-date-input')).toHaveValue(/^\d{4}-\d{2}-\d{2}$/);
@@ -42,10 +44,19 @@ test.describe('Standalone Encrypted AI Picture Diary Spec (app-09)', () => {
     await expect(page.getByTestId('diary-no-storage-warning')).toBeVisible();
     await expect(page.getByTestId('diary-save-btn')).toBeDisabled();
 
-    // 2) Configure a local storage directory & encryption password
-    const tempVault = path.join(os.tmpdir(), `picture_diary_e2e_${Date.now()}`);
-    await page.getByTestId('diary-storage-dir-input').fill(tempVault);
-    await page.getByTestId('diary-set-dir-btn').click();
+    // 2) Configure a local storage directory via the folder explorer modal (and verify native explorer button exists)
+    await expect(page.getByTestId('diary-open-explorer-btn')).toBeVisible();
+    await page.getByTestId('diary-storage-dir-input').fill(os.tmpdir());
+    await page.getByTestId('diary-browse-modal-btn').click();
+    const browserModal = page.getByTestId('diary-folder-browser-modal');
+    await expect(browserModal).toBeVisible();
+    await expect(page.getByTestId('diary-folder-current-path')).not.toContainText('불러오는 중');
+    const newFolderName = `picture_diary_e2e_${Date.now()}`;
+    await page.getByTestId('diary-new-folder-input').fill(newFolderName);
+    await page.getByTestId('diary-create-folder-btn').click();
+    await expect(page.getByTestId('diary-folder-current-path')).toContainText(newFolderName);
+    await page.getByTestId('diary-folder-select-confirm-btn').click();
+    await expect(browserModal).toHaveCount(0);
     await expect(page.getByTestId('diary-storage-configured-badge')).toBeVisible();
     await expect(page.getByTestId('diary-save-btn')).toBeEnabled();
 
@@ -62,9 +73,12 @@ test.describe('Standalone Encrypted AI Picture Diary Spec (app-09)', () => {
 
     await expect(page.getByTestId('diary-illustration-img')).toBeVisible({ timeout: 10000 });
     await expect(page.getByTestId('diary-notice-banner')).toContainText('문단 임베딩 2개');
+    await expect(page.getByTestId('diary-edit-mode-badge')).toContainText('오늘 일기 수정 모드');
+    await expect(page.getByTestId('diary-save-btn')).toContainText('오늘 일기 수정');
 
-    // 4) Start a new diary and type 2 lines related to 제주 바다 & 감귤 라떼 -> left panel auto-displays Diary #1!
+    // 4) Start a new draft on today's date -> shows 'already written today -> edits existing' notice & searches related diaries on left
     await page.getByTestId('diary-new-btn').click();
+    await expect(page.getByTestId('diary-today-exists-banner')).toBeVisible();
     await page
       .getByTestId('diary-content-input')
       .fill(
@@ -75,14 +89,23 @@ test.describe('Standalone Encrypted AI Picture Diary Spec (app-09)', () => {
     await expect(firstScoreBadge).toBeVisible({ timeout: 8000 });
     await expect(page.getByTestId('diary-similar-panel')).toContainText('제주 바다와 감귤 라떼');
 
-    // 5) Click the similar diary on the left -> decrypts & displays past diary content + illustration
+    // 5) Click the similar diary on the left -> opens dedicated full-screen dialog viewer with decrypted content + illustration
     await page.locator('[data-testid^="diary-similar-card-"]').first().click();
-    await expect(page.getByTestId('diary-past-viewer')).toBeVisible();
+    const viewer = page.getByTestId('diary-past-viewer');
+    await expect(viewer).toBeVisible();
+    await expect(viewer).toHaveAttribute('role', 'dialog');
     await expect(page.getByTestId('diary-past-content')).toContainText('협재 해변');
     await expect(page.getByTestId('diary-past-image')).toBeVisible();
     await page.getByTestId('diary-close-viewer-btn').click();
+    await expect(viewer).toHaveCount(0);
 
-    // 6) Click 'Test 일기 작성' -> seeds 5 cosine-similarity test diaries & verifies accurate top match
+    // 6) Saving again on today's date updates today's diary in-place instead of creating a duplicate!
+    await page.getByTestId('diary-title-input').fill('제주 바다와 감귤 라떼 (수정본)');
+    await page.getByTestId('diary-save-btn').click();
+    await expect(page.getByTestId('diary-notice-banner')).toContainText('수정 저장');
+    await expect(page.getByTestId('diary-tab-archive')).toContainText('저장 일기 (1)');
+
+    // 7) Click 'Test 일기 작성' -> seeds 5 cosine-similarity test diaries & verifies accurate top match + archive click opens new screen
     await page.getByTestId('diary-seed-test-btn').click();
     await expect(page.getByTestId('diary-notice-banner')).toContainText('Test 일기 5건');
     await expect(page.getByTestId('diary-tab-archive')).toContainText('저장 일기 (6)');
@@ -97,5 +120,31 @@ test.describe('Standalone Encrypted AI Picture Diary Spec (app-09)', () => {
       '감기로 병원 방문',
       { timeout: 8000 }
     );
+
+    // Clicking a saved diary in the archive tab also opens the dedicated full-screen viewer
+    await page.getByTestId('diary-tab-archive').click();
+    await page.locator('[data-testid^="diary-archive-item-"]').first().click();
+    await expect(page.getByTestId('diary-past-viewer')).toBeVisible();
+    await page.getByTestId('diary-close-viewer-btn').click();
+
+    // 8) Per-diary distinct password isolation: switch password -> previous 6 diaries hidden; save a new diary -> only that diary is visible!
+    await page.getByTestId('diary-password-input').fill('SecondSecret!99');
+    await page.getByTestId('diary-unlock-btn').click();
+    await expect(page.getByTestId('diary-tab-archive')).toContainText('저장 일기 (0)');
+    await expect(page.getByTestId('diary-locked-count-banner')).toContainText('6건');
+
+    await page.getByTestId('diary-title-input').fill('두 번째 암호 전용 일기');
+    await page
+      .getByTestId('diary-content-input')
+      .fill('다른 사용자 암호로 암호화한 비밀 메모입니다.\n동일한 암호를 입력한 경우에만 볼 수 있습니다.');
+    await page.getByTestId('diary-save-btn').click();
+    await expect(page.getByTestId('diary-tab-archive')).toContainText('저장 일기 (1)');
+    await expect(page.getByTestId('diary-locked-count-banner')).toContainText('6건');
+
+    // Switch back to the original password -> sees only the original 6 diaries, hiding the 1 second-password diary!
+    await page.getByTestId('diary-password-input').fill('DiaryVault!2026');
+    await page.getByTestId('diary-unlock-btn').click();
+    await expect(page.getByTestId('diary-tab-archive')).toContainText('저장 일기 (6)');
+    await expect(page.getByTestId('diary-locked-count-banner')).toContainText('1건');
   });
 });

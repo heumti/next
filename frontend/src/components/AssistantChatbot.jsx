@@ -279,7 +279,7 @@ export default function AssistantChatbot() {
                 id="assistant-chatbot-heading"
                 className="text-[24px] sm:text-[28px] font-bold text-slate-900 leading-tight"
               >
-                AI 비서 챗봇
+                비서 챗봇
               </h2>
               {!loading && (
                 <span

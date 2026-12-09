@@ -627,7 +627,7 @@ export default function StoryTreeApp({ service }) {
                 data-testid="storybook-service-title"
                 className="text-xl font-bold text-slate-900"
               >
-                AI 스토리북 스튜디오
+                스토리북 스튜디오
               </h1>
               {activeAi && (
                 <div

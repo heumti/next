@@ -25,10 +25,10 @@ test.describe('Standalone AI Picture & Masterpiece Docent Spec (app-02)', () => 
     await loginViaUI(page, { username: user.username, password: user.password });
 
     // Dashboard displays renamed Service 2
-    await expect(page.getByTestId('service-icon-app-02')).toContainText('AI 그림·명화 해설 도슨트');
+    await expect(page.getByTestId('service-icon-app-02')).toContainText('그림·명화 해설 도슨트');
     await page.getByTestId('service-icon-app-02').click();
     await expect(page).toHaveURL(/\/apps\/app-02/);
-    await expect(page.getByTestId('art-docent-title')).toHaveText('AI 그림·명화 해설 도슨트');
+    await expect(page.getByTestId('art-docent-title')).toHaveText('그림·명화 해설 도슨트');
 
     // 10 famous paintings gallery renders with real images
     const cards = page.locator('[data-testid^="masterpiece-card-"]');

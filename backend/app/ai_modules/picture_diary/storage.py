@@ -181,7 +181,7 @@ def load_user_embedding_records(
 
 def try_decrypt_entry_file(enc_path_str: str, password: Optional[str]) -> tuple[Optional[dict[str, Any]], bool]:
     """Attempt to decrypt a local `.diary.enc` file; returns (payload_or_none, is_locked)."""
-    if not password:
+    if not (password or "").strip():
         return None, True
     p = Path(enc_path_str)
     if not p.exists():
@@ -195,6 +195,27 @@ def try_decrypt_entry_file(enc_path_str: str, password: Optional[str]) -> tuple[
         return None, True
 
 
+def filter_records_by_password(
+    records: list[dict[str, Any]],
+    password: Optional[str],
+) -> tuple[list[tuple[dict[str, Any], dict[str, Any]]], int]:
+    """Return ONLY records whose `.diary.enc` decrypts with `password`, plus hidden count."""
+    if not records:
+        return [], 0
+    if not (password or "").strip():
+        return [], len(records)
+
+    unlocked: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    hidden_count = 0
+    for rec in records:
+        decrypted, locked = try_decrypt_entry_file(rec["encrypted_file_path"], password)
+        if not locked and decrypted is not None:
+            unlocked.append((rec, decrypted))
+        else:
+            hidden_count += 1
+    return unlocked, hidden_count
+
+
 def rank_similar_diaries(
     *,
     query_vectors: list[list[float]],
@@ -206,8 +227,8 @@ def rank_similar_diaries(
     top_k: int = 6,
     min_score: float = 0.08,
 ) -> list[dict[str, Any]]:
-    """Compare query paragraph vectors against all stored paragraph vectors of the user via cosine similarity."""
-    if not query_vectors or not stored_records:
+    """Compare query paragraph vectors ONLY against stored diaries decryptable with `password`."""
+    if not query_vectors or not stored_records or not (password or "").strip():
         return []
 
     active_idx = (
@@ -222,6 +243,11 @@ def rank_similar_diaries(
             continue
         stored_paras = rec.get("paragraphs") or []
         if not stored_paras:
+            continue
+
+        # Enforce strict password isolation: skip diaries encrypted with a different password
+        decrypted, locked = try_decrypt_entry_file(rec["encrypted_file_path"], password)
+        if locked or decrypted is None:
             continue
 
         best_score = -1.0
@@ -248,6 +274,7 @@ def rank_similar_diaries(
         scored.append(
             {
                 "record": rec,
+                "decrypted": decrypted,
                 "similarity": round(best_score, 4),
                 "active_similarity": round(max(0.0, active_para_best), 4),
                 "rank_score": rank_score,
@@ -264,19 +291,17 @@ def rank_similar_diaries(
     results: list[dict[str, Any]] = []
     for item in scored[:top_k]:
         rec = item["record"]
-        decrypted, locked = try_decrypt_entry_file(rec["encrypted_file_path"], password)
-        matched_excerpt = ""
-        title = ""
-        image_url = None
-        if decrypted:
-            title = str(decrypted.get("title") or "").strip()
-            stored_text_paras = split_diary_paragraphs(str(decrypted.get("content") or ""))
-            s_idx = item["matched_stored_index"]
-            if 0 <= s_idx < len(stored_text_paras):
-                matched_excerpt = stored_text_paras[s_idx][:140]
-            elif stored_text_paras:
-                matched_excerpt = stored_text_paras[0][:140]
-            image_url = decrypted.get("image_url")
+        decrypted = item["decrypted"]
+        title = str(decrypted.get("title") or "").strip()
+        stored_text_paras = split_diary_paragraphs(str(decrypted.get("content") or ""))
+        s_idx = item["matched_stored_index"]
+        if 0 <= s_idx < len(stored_text_paras):
+            matched_excerpt = stored_text_paras[s_idx][:140]
+        elif stored_text_paras:
+            matched_excerpt = stored_text_paras[0][:140]
+        else:
+            matched_excerpt = ""
+        image_url = decrypted.get("image_url")
 
         results.append(
             {
@@ -285,7 +310,7 @@ def rank_similar_diaries(
                 "year": rec["year"],
                 "month": rec["month"],
                 "weather": rec["weather"],
-                "title": title or (f"{rec['entry_date']} 그림일기" if not locked else f"{rec['entry_date']} (암호화됨)"),
+                "title": title or f"{rec['entry_date']} 그림일기",
                 "matched_excerpt": matched_excerpt,
                 "matched_paragraph_index": item["matched_stored_index"],
                 "matched_query_index": item["matched_query_index"],
@@ -294,7 +319,7 @@ def rank_similar_diaries(
                 "similarity": item["similarity"],
                 "similarity_percent": round(item["similarity"] * 100, 1),
                 "image_url": image_url,
-                "locked": locked,
+                "locked": False,
             }
         )
 

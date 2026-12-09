@@ -11,10 +11,10 @@ export function formatDurationShort(seconds) {
 
 export default function RecommendBanner({ personalTop3, globalTop3, onSelectService }) {
   return (
-    <section aria-label="추천 AI 서비스" className="mb-10">
+    <section aria-label="추천 서비스" className="mb-10">
       <div className="flex items-center justify-between mb-4">
         <h2 className="text-lg font-bold text-slate-900">
-          추천 AI 서비스 <span className="text-sm font-normal text-slate-500">(클릭 빈도 및 연결시간 기반)</span>
+          추천 서비스 <span className="text-sm font-normal text-slate-500">(클릭 빈도 및 연결시간 기반)</span>
         </h2>
       </div>
 

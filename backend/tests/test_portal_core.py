@@ -236,34 +236,44 @@ def test_registered_services_hide_service_number_while_placeholders_keep_it(clie
 
     dash = client.get("/api/services/dashboard", headers=headers).json()
     by_slug = {svc["slug"]: svc["name"] for svc in dash["all_services"]}
+    cats_by_slug = {svc["slug"]: svc["categories"] for svc in dash["all_services"]}
 
-    # Registered services (app-01 .. app-05,app-06, app-07, app-08) must NOT display "AI Service NN" prefix
-    assert by_slug["app-01"] == "AI 스토리북 스튜디오"
-    assert by_slug["app-02"] == "AI 그림·명화 해설 도슨트"
+    # Registered services must NOT display "AI Service NN" or leading "AI " prefix
+    assert by_slug["app-01"] == "스토리북 스튜디오"
+    assert by_slug["app-02"] == "그림·명화 해설 도슨트"
     assert by_slug["app-03"] == "주식 정보 30초 체크"
     assert by_slug["app-04"] == "기술 면접 모의 코치"
-    assert by_slug["app-05"] == "AI 스마트 일정 스케줄러"
+    assert by_slug["app-05"] == "스마트 일정 스케줄러"
     assert by_slug["app-06"] == "오늘의 쉼표"
     assert by_slug["app-07"] == "몬스터 디펜스"
     assert by_slug["app-08"] == "초원의 개구리"
-    assert by_slug["app-09"] == "AI 그림일기"
+    assert by_slug["app-09"] == "그림일기"
+    assert dash["category_order"] == ["그림", "게임", "주식", "일상생활", "기타"]
+    assert "그림" in cats_by_slug["app-09"] and "일상생활" in cats_by_slug["app-09"]
+    assert "그림" in cats_by_slug["app-01"]
+    assert "그림" in cats_by_slug["app-02"]
+    assert "주식" in cats_by_slug["app-03"]
+    assert "게임" in cats_by_slug["app-07"] and "게임" in cats_by_slug["app-08"]
+    assert "일상생활" in cats_by_slug["app-05"]
     for slug in ("app-01", "app-02", "app-03", "app-04", "app-05", "app-06", "app-07", "app-08", "app-09"):
-        assert "AI Service" not in by_slug[slug]
+        assert "AI" not in by_slug[slug]
         detail = client.get(f"/api/services/{slug}", headers=headers).json()
         assert detail["name"] == by_slug[slug]
+        assert detail["categories"] == cats_by_slug[slug]
 
-    # Model settings service_specs also omit "AI Service NN" prefix for registered services
+    # Model settings service_specs also omit "AI " prefix for registered services
     ai_settings = client.get("/api/ai-settings/me", headers=headers).json()
     specs_by_key = {s["service_key"]: s["service_name"] for s in ai_settings["service_specs"]}
-    assert specs_by_key["app-01"] == "AI 스토리북 스튜디오"
-    assert specs_by_key["app-02"] == "AI 그림·명화 해설 도슨트"
+    assert specs_by_key["app-01"] == "스토리북 스튜디오"
+    assert specs_by_key["app-02"] == "그림·명화 해설 도슨트"
     assert specs_by_key["app-03"] == "주식 정보 30초 체크"
     assert specs_by_key["app-04"] == "기술 면접 모의 코치"
-    assert specs_by_key["app-05"] == "AI 스마트 일정 스케줄러"
+    assert specs_by_key["app-05"] == "스마트 일정 스케줄러"
     assert specs_by_key["app-06"] == "오늘의 쉼표"
     assert specs_by_key["app-07"] == "몬스터 디펜스"
     assert specs_by_key["app-08"] == "초원의 개구리"
-    assert specs_by_key["app-09"] == "AI 그림일기"
+    assert specs_by_key["app-09"] == "그림일기"
+    assert specs_by_key["assistant"] == "비서 챗봇"
 
     # Simulate legacy DB rows -> seed migrates cleanly
     db = SessionLocal()
@@ -273,9 +283,9 @@ def test_registered_services_hide_service_number_while_placeholders_keep_it(clie
             ("app-02", "AI Service 02 · AI 그림·명화 해설 도슨트", "Image"),
             ("app-03", "AI Service 03 · 주식 정보 30초 체크", "BarChart"),
             ("app-05", "AI 스마트 일정 스케줄러", "Calendar"),
-            ("app-05", "AI Service 05", "Sparkles"),
             ("app-07", "몬스터 디펜스", "Layers"),
             ("app-08", "초원의 개구리", "Sparkles"),
+            ("app-09", "AI 그림일기", "BookOpen"),
         ):
             row = db.query(AIService).filter(AIService.slug == slug).first()
             row.name = legacy
@@ -287,12 +297,12 @@ def test_registered_services_hide_service_number_while_placeholders_keep_it(clie
 
     dash_after = client.get("/api/services/dashboard", headers=headers).json()
     by_slug_after = {svc["slug"]: svc["name"] for svc in dash_after["all_services"]}
-    assert by_slug_after["app-01"] == "AI 스토리북 스튜디오"
-    assert by_slug_after["app-02"] == "AI 그림·명화 해설 도슨트"
+    assert by_slug_after["app-01"] == "스토리북 스튜디오"
+    assert by_slug_after["app-02"] == "그림·명화 해설 도슨트"
     assert by_slug_after["app-03"] == "주식 정보 30초 체크"
     assert by_slug_after["app-04"] == "기술 면접 모의 코치"
-    assert by_slug_after["app-05"] == "AI 스마트 일정 스케줄러"
+    assert by_slug_after["app-05"] == "스마트 일정 스케줄러"
     assert by_slug_after["app-06"] == "오늘의 쉼표"
     assert by_slug_after["app-07"] == "몬스터 디펜스"
     assert by_slug_after["app-08"] == "초원의 개구리"
-    assert by_slug_after["app-09"] == "AI 그림일기"
+    assert by_slug_after["app-09"] == "그림일기"
