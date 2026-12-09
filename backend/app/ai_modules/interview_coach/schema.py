@@ -1,6 +1,6 @@
 """입출력 형식(스키마). 설계서 §3.
 
-1. 요청(InterviewCoachRequest): action 값으로 다섯 형식 중 하나를 고릅니다. 어긋나면 라우터가 422.
+1. 요청(InterviewCoachRequest): action 값으로 여덟 형식 중 하나를 고릅니다. 어긋나면 라우터가 422.
 2. AI 출력(Judgments, Coaching, FollowupJudgment): chat_json이 이 형식으로만 답하게 강제합니다.
    OpenAI 구조화 출력 규칙상 모든 필드를 기본값 없이 required로 둡니다.
 3. 응답: 화면이 받는 결과. 점수·등급은 코드(scoring.py)만 채웁니다.
@@ -8,7 +8,7 @@
 
 from typing import Annotated, Literal, Optional, Union
 
-from pydantic import BaseModel, Field, RootModel, StringConstraints
+from pydantic import BaseModel, Field, RootModel, StringConstraints, field_validator, model_validator
 
 Track = Literal["ai", "backend", "frontend"]
 Status = Literal["covered", "partial", "missing"]
@@ -60,10 +60,64 @@ class ReportRequest(BaseModel):
     track: Optional[Track] = None
 
 
+# ---------- 1-2. 코드 점검 요청 (설계서 §13-6) ----------
+Language = Literal["python", "javascript"]
+MAX_CODE_LINES = 200
+MAX_CODE_CHARS = 6000
+
+
+def _normalize_code(code: str) -> str:
+    """윈도우 줄바꿈(\r\n)을 \n으로 맞춥니다. 줄 번호를 화면·규칙 검사·AI가 똑같이 세기 위함."""
+    return code.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _check_code(code: str) -> str:
+    if not code.strip():
+        raise ValueError("코드를 붙여 넣어 주세요.")
+    lines = len(code.rstrip("\n").split("\n"))
+    if lines > MAX_CODE_LINES:
+        raise ValueError(f"코드는 {MAX_CODE_LINES}줄까지 점검할 수 있습니다 (지금 {lines}줄).")
+    return code
+
+
+class SelfNote(BaseModel):
+    """'먼저 짚어 보기'에서 사용자가 고른 줄과 한 줄 설명."""
+
+    line: int = Field(ge=1, le=MAX_CODE_LINES)
+    note: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+
+class ReviewRequest(BaseModel):
+    action: Literal["review"]
+    language: Language
+    code: str = Field(max_length=MAX_CODE_CHARS)
+    self_notes: list[SelfNote] = Field(default_factory=list, max_length=3)
+
+    _normalize = field_validator("code", mode="before")(lambda v: _normalize_code(v) if isinstance(v, str) else v)
+    _check = field_validator("code")(_check_code)
+
+    @model_validator(mode="after")
+    def _notes_inside_code(self):
+        lines = len(self.code.rstrip("\n").split("\n"))
+        if any(n.line > lines for n in self.self_notes):
+            raise ValueError("짚어 본 줄 번호가 코드 줄 수를 넘습니다.")
+        return self
+
+
+class RecheckRequest(BaseModel):
+    action: Literal["recheck"]  # 고친 코드를 규칙 검사로만 다시 확인 (AI 호출 없음)
+    review_id: SessionId
+    code: str = Field(max_length=MAX_CODE_CHARS)
+
+    _normalize = field_validator("code", mode="before")(lambda v: _normalize_code(v) if isinstance(v, str) else v)
+    _check = field_validator("code")(_check_code)
+
+
 class InterviewCoachRequest(
     RootModel[
         Annotated[
-            Union[StartRequest, AnswerRequest, FollowupRequest, SkipRequest, NextRequest, ReportRequest],
+            Union[StartRequest, AnswerRequest, FollowupRequest, SkipRequest, NextRequest, ReportRequest,
+                  ReviewRequest, RecheckRequest],
             # action 값만 보고 바로 형식을 고릅니다. 틀리면 "어느 action의 어느 필드"가 틀렸는지 오류에 나옵니다.
             Field(discriminator="action"),
         ]
@@ -114,6 +168,39 @@ class FollowupJudgment(BaseModel):
 
 class Variant(BaseModel):
     text: str
+
+
+class AIOpinion(BaseModel):
+    """AI가 추가로 짚는 의견 하나. 줄 범위와 코드 조각은 코드가 실제 코드에서 다시 확인합니다."""
+
+    category: str  # review_rules.AI_CATEGORIES의 키. 목록 밖이면 버림
+    severity: str  # "should" 또는 "note". 그 밖의 값(must 등)은 코드가 should로 낮춤
+    line_start: int
+    line_end: int
+    snippet: str  # 해당 줄에서 그대로 복사한 코드 조각
+    title: str
+    impact: str
+    direction: str
+    example: str  # 최대 3줄. 넘으면 코드가 자름
+
+
+class TailoredNote(BaseModel):
+    rule_id: str  # 확정 지적 규칙 id
+    text: str  # 이 코드에 맞춘 설명 한 줄
+
+
+class SelfFeedback(BaseModel):
+    index: int  # self_notes 순서 (0부터)
+    verdict: str  # reason_ok / reason_differs (확정 지적과 같은 곳) · valid / fine (그 밖)
+    text: str
+
+
+class ReviewAI(BaseModel):
+    """코드 점검 한 번에 AI에게서 받는 것 (호출 1회, 설계서 §13-5)."""
+
+    opinions: list[AIOpinion]
+    tailored: list[TailoredNote]
+    self_feedback: list[SelfFeedback]
 
 
 # ---------- 3. 응답 ----------
@@ -246,3 +333,114 @@ class ReportResult(BaseModel):
     by_track: list[TrackStat]
     weak_points: list[WeakPoint]
     recent: list[RecentSession]
+    code_mistakes: list["CodeMistake"] = []  # 코드 점검에서 자주 나온 실수 Top 3 (설계서 §13-9)
+
+
+# ---------- 4. 코드 점검 응답 (설계서 §13-6) ----------
+class LinkedQuestion(BaseModel):
+    """'이 개념 연습하기' 버튼이 가리키는 면접 질문. 연결은 코드의 표(review_rules)가 정합니다."""
+
+    question_id: str
+    point_id: str
+    track: Track
+    question: str
+    point_label: str
+
+
+class FindingView(BaseModel):
+    """확정 지적: 규칙 검사가 찾은 것. 설명 문장은 코드에 고정된 문장입니다."""
+
+    rule_id: str
+    severity: str
+    severity_label: str
+    category: str
+    spans: list[tuple[int, int]]  # 걸린 곳들 (시작 줄, 끝 줄)
+    count: int
+    title: str
+    impact: str
+    direction: str
+    example: str
+    tailored: str  # AI가 붙인 맞춤 설명 한 줄. AI가 실패했거나 없으면 빈 문자열
+    linked_question: Optional[LinkedQuestion]
+    terms: list[TermView]
+
+
+class OpinionView(BaseModel):
+    category: str
+    category_label: str
+    severity: str  # AI 의견은 should·note만
+    severity_label: str
+    span: tuple[int, int]
+    title: str
+    impact: str
+    direction: str
+    example: str
+    linked_question: Optional[LinkedQuestion]
+    terms: list[TermView]
+
+
+class SelfReviewView(BaseModel):
+    line: int
+    note: str
+    status: Literal["matched", "observation"]  # matched = 확정 지적과 같은 곳 (코드가 판정)
+    rule_id: Optional[str]
+    verdict: Optional[str]  # AI 의견: reason_ok / reason_differs / valid / fine. AI가 없으면 None
+    opinion: str
+
+
+class SyntaxErrorView(BaseModel):
+    line: int
+    message: str
+
+
+class ReviewResult(BaseModel):
+    action: Literal["review"] = "review"
+    review_id: Optional[str] = None  # 하루 제한에 걸렸거나 문법 오류면 None (기록을 만들지 않음)
+    language: Language
+    limited: Optional[Literal["user", "global"]] = None
+    syntax_error: Optional[SyntaxErrorView] = None
+    findings: list[FindingView] = []
+    ai_opinions: list[OpinionView] = []
+    ai_available: bool = False  # AI 의견을 받았는지. False면 화면이 "AI 의견을 불러오지 못했어요"
+    self_review_used: bool = False
+    self_review: list[SelfReviewView] = []
+    missed: list[str] = []  # 확정 지적인데 먼저 짚지 않은 규칙 id (먼저 짚어 보기를 했을 때만)
+    remaining_today: int
+    rechecks_left: int = 0
+
+
+class ResolvedView(BaseModel):
+    rule_id: str
+    title: str
+    before: int
+
+
+class RemainingView(BaseModel):
+    rule_id: str
+    title: str
+    before: int
+    after: int
+    spans: list[tuple[int, int]]
+
+
+class RecheckResult(BaseModel):
+    action: Literal["recheck"] = "recheck"
+    review_id: str
+    syntax_error: Optional[SyntaxErrorView] = None
+    resolved: list[ResolvedView] = []
+    remaining: list[RemainingView] = []
+    new: list[FindingView] = []
+    rechecks_left: int
+
+
+class CodeMistake(BaseModel):
+    rule_id: str
+    title: str
+    severity: str
+    count: int  # 이 실수가 나온 점검 횟수
+    self_found_rate: Optional[int]  # 먼저 짚어 보기를 한 점검 중 직접 짚은 비율(%). 해당 점검이 없으면 None
+    resolved_rate: int  # 다시 확인에서 해결한 비율(%)
+    linked_question: Optional[LinkedQuestion]
+
+
+ReportResult.model_rebuild()

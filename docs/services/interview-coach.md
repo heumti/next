@@ -419,14 +419,14 @@ GLOSSARY: dict[str, Term]      # 사전 전체 (질문마다 따로 두지 않�
 - 프롬프트에 확정 지적 목록을 넣어 반복하지 말라고 지시합니다. 그래도 AI 의견이 같은 줄 범위·같은 카테고리로 오면 코드가 지웁니다.
 - AI 의견마다 줄 번호와 코드 조각을 받아, 그 조각이 실제로 그 줄에 있는지 코드가 확인합니다. 없으면 버립니다(원칙 2 인용 검증과 같은 방식).
 - 보내기 전에 키 모양 문자열을 찾아 가립니다(`py-/js-hardcoded-secret` 규칙과 같은 기준). 화면에 "입력한 코드는 외부 AI 서비스로 전송되며, 원문은 저장되지 않아요"를 안내합니다.
-- AI 호출이 실패하면 확정 지적만 돌려주고 "AI 의견을 불러오지 못했어요"를 표시합니다. 이때는 하루 제한에서 차감하지 않습니다. 한도 초과는 기존과 같이 429.
+- AI 호출이 실패하면(제공자 한도 초과 포함) 확정 지적만 돌려주고 "AI 의견을 불러오지 못했어요"를 표시합니다. 이때는 하루 제한에서 차감하지 않습니다. 면접 연습과 달리 429로 보내지 않는 이유: 코드 점검은 확정 지적만으로도 쓸모 있는 결과가 있기 때문입니다.
 - Mock 모드: AI 의견은 고정 문장 1개, 짚은 곳 의견은 "확정 지적과 겹치면 '이유도 맞아요', 아니면 '타당해요'"로 결정적으로 만듭니다.
 
 ### 13-6. 계약 추가 (action 3개)
 | action | 요청 필드 | 제약 | 응답 `result` 요지 |
 | :--- | :--- | :--- | :--- |
 | `review` | `language`, `code`, `self_notes [{line, note}]` | `language` ∈ `python`·`javascript`, `code` 1~200줄·6,000자, `self_notes` 0~3개(`note` 1~200자, `line`은 코드 줄 범위 안) | `review_id`, `syntax_error {line, message}` 또는 `null`, `findings [{rule_id, severity, lines[], title, impact, direction, example, tailored, linked_question}]`, `ai_opinions [{category, lines[], title, impact, direction, example, linked_question}]`, `ai_available`, `self_review [{line, note, status(matched·observation), rule_id, opinion}]`, `missed [rule_id]`, `remaining_today` |
-| `recheck` | `review_id`, `code` | 남의 리뷰는 404, 리뷰당 5회(초과 409), 언어는 처음 것 | `resolved [rule_id]`, `partial [{rule_id, before, after, lines[]}]`, `new [finding]`, `syntax_error`, `rechecks_left` |
+| `recheck` | `review_id`, `code` | 남의 리뷰는 404, 리뷰당 5회(초과 409, 문법 오류도 1회로 셈), 언어는 처음 것 | `resolved [rule_id]`, `partial [{rule_id, before, after, lines[]}]`, `new [finding]`, `syntax_error`, `rechecks_left` |
 | `report` | (기존) | | 기존 응답 + `code_mistakes [{rule_id, title, count, self_found_rate, resolved_rate, linked_question}]`(Top 3) |
 
 - `linked_question`은 `{question_id, point_id}` 또는 `null`입니다. 화면의 "이 개념 연습하기" 버튼은 해당 트랙으로 `start`하며, 출제 순서는 바꾸지 않습니다(13-9).
@@ -447,7 +447,7 @@ GLOSSARY: dict[str, Term]      # 사전 전체 (질문마다 따로 두지 않�
 - 사용자별 하루 **10회**(`review`만 셈. `recheck`·문법 오류·AI 실패는 제외). 한국 시간 자정에 초기화.
 - 전체 하루 **200회**(모든 사용자 합). 넘으면 "오늘은 코드 점검이 마감됐어요". 팀 공용 키 비용과 관련되므로 PR 설명에 적어 팀 확인을 받습니다.
 - 값은 서비스 상수(`DAILY_REVIEW_LIMIT`, `GLOBAL_DAILY_REVIEW_LIMIT`)로 둡니다. 환경 설정으로 옮기려면 `core/config.py`(팀 공유)를 바꿔야 하므로, 팀이 원할 때 합니다.
-- 구현 전에 팀 코어의 요청 시간 제한을 확인하고, 200줄 입력의 실제 AI 응답 시간이 그 안에 드는지 실측합니다.
+- 팀 코어의 AI 래퍼에는 따로 둔 요청 시간 제한이 없습니다(2026-12-09 확인, SDK 기본값을 따름). 200줄 입력의 실제 AI 응답 시간은 실제 모드 점검 때 잽니다.
 
 ### 13-9. 리포트 반영
 - 리포트 탭에 **"코드 점검에서 자주 나온 실수 Top 3"**를 따로 둡니다(면접의 "자주 빠뜨린 포인트"와 합치지 않음). 항목마다 직접 짚은 비율, 고쳐서 해결한 비율, 연습 버튼.

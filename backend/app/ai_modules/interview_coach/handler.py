@@ -15,7 +15,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import bank, glossary, mock, prompt, scoring
+from . import bank, code_review, glossary, mock, prompt, scoring
 from ._compat import ServiceContext, with_json_chat
 from .db import CoachAnswer, CoachSession, CoachTermOpen, service_session, utcnow
 from .schema import (
@@ -32,8 +32,10 @@ from .schema import (
     PointView,
     QuestionView,
     RecentSession,
+    RecheckRequest,
     ReportRequest,
     ReportResult,
+    ReviewRequest,
     ScoreCard,
     SkipRequest,
     StartRequest,
@@ -95,6 +97,10 @@ async def _run(req: InterviewCoachRequest, ctx: ServiceContext):
             return await _next(db, ctx, body)
         if isinstance(body, ReportRequest):
             return _report(db, ctx.user.id, body)
+        if isinstance(body, ReviewRequest):  # 코드 점검 탭 (설계서 §13, code_review.py)
+            return await code_review.review(db, ctx, body)
+        if isinstance(body, RecheckRequest):
+            return code_review.recheck(db, ctx.user.id, body)
     raise HTTPException(status_code=422, detail="알 수 없는 action입니다.")  # 스키마가 막아 실제로는 오지 않음
 
 
@@ -422,4 +428,6 @@ def _report(db: Session, user_id: int, body: ReportRequest) -> ReportResult:
         by_track=track_stats,
         weak_points=[WeakPoint(**w) for w in weak],
         recent=recent,
+        # 코드 점검 실수는 트랙과 상관없이 모아 보여 줍니다 (코드 점검에는 트랙이 없음)
+        code_mistakes=code_review.code_mistakes(db, user_id),
     )

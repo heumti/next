@@ -3,10 +3,12 @@ import apiClient from '../../api/client';
 import { ServiceBadgeIcon } from '../../components/ServiceIconCard';
 import QuestionPanel from './QuestionPanel';
 import ReportPanel from './ReportPanel';
+import ReviewPanel from './ReviewPanel';
 import SummaryPanel from './SummaryPanel';
 
 // 기술 면접 모의 코치 전용 UI. 이 폴더 밖의 다른 AI 앱, pages/, context/ 는 참조하지 않습니다.
 // 화면 흐름: 트랙 선택(setup) → 문항 풀이(question) → 세션 요약(summary). '내 기록' 탭은 누를 때만 불러옵니다.
+// '코드 점검' 탭(설계서 §13)은 점수 없이 내 코드를 함께 살펴보는 학습용 화면입니다.
 const TRACKS = [
   ['ai', 'AI 서비스 개발', 'LLM 호출 설계, 환각·비용·보안 대응'],
   ['backend', '백엔드', 'DB·트랜잭션, HTTP, 인증, 성능'],
@@ -78,6 +80,15 @@ export default function InterviewCoachApp({ service }) {
     if (result) setReport(result);
   };
 
+  // 코드 점검의 '이 개념 연습하기': 그 트랙을 골라 둔 시작 화면으로 보냅니다. 풀던 연습이 있으면 끊지 않습니다.
+  const practiceTrack = (nextTrack) => {
+    setTab('practice');
+    if (phase !== 'question') {
+      setTrack(nextTrack);
+      setPhase('setup');
+    }
+  };
+
   const restart = () => {
     setPhase('setup');
     setSession(null);
@@ -99,6 +110,7 @@ export default function InterviewCoachApp({ service }) {
       <div className="mb-6 flex gap-1 border-b border-slate-200">
         {[
           ['practice', '연습하기', () => setTab('practice')],
+          ['review', '코드 점검', () => setTab('review')],
           ['report', '내 기록', openReport],
         ].map(([key, name, onClick]) => (
           <button
@@ -124,6 +136,11 @@ export default function InterviewCoachApp({ service }) {
       )}
 
       {tab === 'report' && <ReportPanel report={report} loading={loading} />}
+
+      {/* 탭을 옮겨도 붙여 넣은 코드와 결과가 사라지지 않게, 숨기기만 하고 화면에서 빼지 않습니다. */}
+      <div className={tab === 'review' ? '' : 'hidden'}>
+        <ReviewPanel call={call} loading={loading} onPractice={practiceTrack} />
+      </div>
 
       {tab === 'practice' && phase === 'setup' && (
         <div className="space-y-5" data-testid="interview-coach-setup">

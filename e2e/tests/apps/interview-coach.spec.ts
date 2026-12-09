@@ -157,6 +157,104 @@ test.describe('기술 면접 모의 코치 (interview-coach)', () => {
     throw new Error('밑줄 용어가 있는 질문이 나오지 않았습니다');
   });
 
+  // ---------- 코드 점검 탭 (설계서 §13) ----------
+  // 1줄: import, 2줄: 가변 기본값(고치면 좋음), 3줄: SQL 이어 붙이기(꼭 고치기)
+  const REVIEW_CODE = [
+    'import sqlite3',
+    'def find(cur, name, seen=[]):',
+    '    cur.execute("SELECT * FROM users WHERE name = \'" + name + "\'")',
+    '    return cur.fetchall()',
+  ].join('\n');
+
+  test('코드 점검: 먼저 짚어 보고, 리뷰와 비교하고, 고쳐서 다시 확인한다', async ({ page }) => {
+    await openApp(page);
+    await page.getByTestId(`${ID}-tab-review`).click();
+    await page.getByTestId(`${ID}-review-input`).fill(REVIEW_CODE);
+    await page.getByTestId(`${ID}-review-next`).click();
+
+    // 관점 칩은 결함 이름 대신 생각할 질문만 보여 줌
+    await page.getByTestId(`${ID}-review-lens-security`).click();
+    await expect(page.getByTestId(`${ID}-review-lens-hint`)).not.toContainText('인젝션');
+
+    // 3줄(확정 지적과 같은 곳)과 4줄(그 밖)을 짚음. 메모를 적기 전에는 비교 버튼이 잠김
+    await page.getByTestId(`${ID}-review-line-3`).click();
+    await page.getByTestId(`${ID}-review-line-4`).click();
+    await expect(page.getByTestId(`${ID}-review-submit`)).toBeDisabled();
+    await page.getByTestId(`${ID}-review-note-3`).fill('문자열을 이어 붙여 SQL을 만들어요');
+    await page.getByTestId(`${ID}-review-note-4`).fill('결과가 많으면 느릴 것 같아요');
+    await page.getByTestId(`${ID}-review-submit`).click();
+
+    await expect(page.getByTestId(`${ID}-review-result`)).toBeVisible();
+    await expect(page.getByTestId(`${ID}-review-remaining`)).toContainText('9회');
+    await expect(page.getByTestId(`${ID}-review-matched`)).toContainText('3줄');
+    await expect(page.getByTestId(`${ID}-review-missed`)).toContainText('기본값');
+    await expect(page.getByTestId(`${ID}-review-observed`)).toContainText('4줄');
+
+    // 단계별 힌트: 처음에는 문제와 영향만, 눌러야 방향과 예시가 열림
+    const sql = page.getByTestId(`${ID}-review-finding-py-sql-concat`);
+    await expect(sql).toContainText('꼭 고치기');
+    await expect(sql.getByTestId(`${ID}-review-direction`)).toHaveCount(0);
+    await sql.getByTestId(`${ID}-review-hint`).click();
+    await expect(sql.getByTestId(`${ID}-review-direction`)).toBeVisible();
+    await expect(sql.getByTestId(`${ID}-review-example`)).toHaveCount(0);
+    await sql.getByTestId(`${ID}-review-hint`).click();
+    await expect(sql.getByTestId(`${ID}-review-example`)).toContainText('?');
+    // 설명 속 용어 밑줄
+    await sql.getByTestId(`${ID}-term-sql-injection`).click();
+    await expect(sql.getByTestId(`${ID}-review-term-detail`)).toContainText('SQL 인젝션');
+    // AI 의견은 따로, '틀릴 수 있음' 표시와 함께
+    await expect(page.getByTestId(`${ID}-review-opinion-readability-1`)).toContainText('틀릴 수 있음');
+
+    // 고쳐서 다시 확인 (AI 없이 자동 검사만)
+    const fixed = REVIEW_CODE.replace('seen=[]', 'seen=None').replace(
+      '"SELECT * FROM users WHERE name = \'" + name + "\'"',
+      '"SELECT * FROM users WHERE name = ?", (name,)'
+    );
+    await page.getByTestId(`${ID}-review-edit`).fill(fixed);
+    await page.getByTestId(`${ID}-review-recheck`).click();
+    await expect(page.getByTestId(`${ID}-review-resolved-py-sql-concat`)).toBeVisible();
+    await expect(page.getByTestId(`${ID}-review-resolved-py-mutable-default`)).toBeVisible();
+
+    // 탭을 옮겼다 와도 결과가 남아 있음
+    await page.getByTestId(`${ID}-tab-practice`).click();
+    await page.getByTestId(`${ID}-tab-review`).click();
+    await expect(page.getByTestId(`${ID}-review-result`)).toBeVisible();
+
+    // 내 기록: 코드 점검 실수 Top 3 (면접 연습 기록이 없어도 보임)
+    await page.getByTestId(`${ID}-tab-report`).click();
+    await expect(page.getByTestId(`${ID}-report-empty`)).toBeVisible();
+    await expect(page.getByTestId(`${ID}-code-mistake-py-sql-concat`)).toContainText('직접 짚은 비율 100%');
+    await expect(page.getByTestId(`${ID}-code-mistake-py-sql-concat`)).toContainText('해결한 비율 100%');
+    await expect(page.getByTestId(`${ID}-code-mistake-py-mutable-default`)).toContainText('직접 짚은 비율 0%');
+  });
+
+  test('코드 점검: 건너뛰면 비교 없이 리뷰만 보고, 연습하기로 이어 간다', async ({ page }) => {
+    await openApp(page);
+    await page.getByTestId(`${ID}-tab-review`).click();
+    await page.getByTestId(`${ID}-review-lang-javascript`).click();
+    await page.getByTestId(`${ID}-review-input`).fill('el.innerHTML = text;\nuseEffect(() => { load() });');
+    await page.getByTestId(`${ID}-review-next`).click();
+    await page.getByTestId(`${ID}-review-skip`).click();
+    await expect(page.getByTestId(`${ID}-review-result`)).toBeVisible();
+    await expect(page.getByTestId(`${ID}-review-compare`)).toHaveCount(0);
+    const xss = page.getByTestId(`${ID}-review-finding-js-inner-html`);
+    await expect(xss).toBeVisible();
+    await xss.getByTestId(`${ID}-review-practice`).click();
+    await expect(page.getByTestId(`${ID}-setup`)).toBeVisible();
+    await expect(page.getByTestId(`${ID}-track-frontend`)).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('코드 점검: 문법 오류는 위치만 알려 주고 하루 횟수에 넣지 않는다', async ({ page }) => {
+    await openApp(page);
+    await page.getByTestId(`${ID}-tab-review`).click();
+    await page.getByTestId(`${ID}-review-input`).fill('def f(:\n    pass');
+    await page.getByTestId(`${ID}-review-next`).click();
+    await page.getByTestId(`${ID}-review-skip`).click();
+    await expect(page.getByTestId(`${ID}-review-syntax`)).toContainText('1번째 줄');
+    await page.getByTestId(`${ID}-review-fix`).click();
+    await expect(page.getByTestId(`${ID}-review-input`)).toHaveValue('def f(:\n    pass');
+  });
+
   test('기록이 없으면 내 기록 탭에 안내가 나온다', async ({ page }) => {
     await openApp(page);
     await page.getByTestId(`${ID}-tab-report`).click();
