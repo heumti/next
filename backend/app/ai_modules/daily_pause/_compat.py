@@ -66,6 +66,7 @@ class ServiceSettings(BaseSettings):
     OPENAI_API_KEY: str = ""  # 로그 가림(redact)에만 씀. AI 호출은 팀 래퍼가 함
     OPENAI_MOCK_MODE: bool = False
     OPENAI_JSON_STRATEGY: Literal["schema", "json_object", "prompt"] = "prompt"
+    DATABASE_URL: str = "sqlite:///./app.db"  # 서비스 전용 DB 위치를 정할 때 기준으로만 씀 (db.py)
 
 
 def load_settings() -> Any:

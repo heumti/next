@@ -43,6 +43,17 @@ def _empty_message_cache():
     message_cache.clear()
 
 
+@pytest.fixture(autouse=True)
+def _service_db(tmp_path, monkeypatch):
+    """타로 잠금 기록(서비스 전용 DB)을 테스트마다 새 임시 파일에 둔다: 앞 테스트에서 고른 카드가 잠겨 있으면 안 된다."""
+    from app.ai_modules.daily_pause import db as service_db
+
+    monkeypatch.setenv("DAILY_PAUSE_DATABASE_URL", f"sqlite:///{(tmp_path / 'daily_pause.db').as_posix()}")
+    service_db.reset_engine()
+    yield
+    service_db.reset_engine()
+
+
 @pytest.fixture
 def fixed_today(monkeypatch):
     """'오늘'을 고정해 날짜가 바뀌어도 테스트 결과가 같게 한다."""
@@ -448,33 +459,42 @@ def test_tarot_cards_are_complete():
     assert len({c.key for c in tc.CARDS}) == 22
     for c in tc.CARDS:
         assert len(c.up_keywords) == 3 and len(c.rev_keywords) == 3
-        assert c.up_meaning and c.rev_meaning and c.advice and c.symbol
-        text = " ".join([c.name, c.up_meaning, c.rev_meaning, c.advice, *c.up_keywords, *c.rev_keywords])
+        assert c.up_meaning and c.rev_meaning and c.advice and c.rev_advice and c.symbol
+        assert c.advice != c.rev_advice
+        text = " ".join([c.name, c.up_meaning, c.rev_meaning, c.advice, c.rev_advice, *c.up_keywords, *c.rev_keywords])
         assert not any(word in text for word in _BANNED), c.key
 
 
-def test_tarot_same_day_user_topic_same_cards():
-    a = tarot.draw(_DAY, 7, "work", "three")
-    b = tarot.draw(_DAY, 7, "work", "three")
-    assert a == b
+def test_tarot_same_picks_same_cards_and_pick_order_is_position_order():
+    a = tarot.draw(_DAY, 7, "work", "three", [4, 10, 2])
+    assert a == tarot.draw(_DAY, 7, "work", "three", [4, 10, 2])
+    deck = tarot.shuffled_deck(_DAY, 7, "work")
+    assert [(d.card, d.reversed) for d in a] == [deck[4], deck[10], deck[2]]
+    assert [d.position for d in a] == ["now", "advice", "flow"]
+    b = tarot.draw(_DAY, 7, "work", "three", [2, 10, 4])
+    assert [d.card for d in b] == [d.card for d in reversed(a)]
 
 
-def test_tarot_three_cards_are_distinct_and_one_is_first():
-    for user_id in range(1, 30):
-        three = tarot.draw(_DAY, user_id, "today", "three")
-        one = tarot.draw(_DAY, user_id, "today", "one")
-        assert len({d.card.key for d in three}) == 3
-        assert [d.position for d in three] == ["now", "advice", "flow"]
-        assert (one[0].card, one[0].reversed) == (three[0].card, three[0].reversed)
-        assert one[0].position == "today"
+def test_tarot_different_picks_different_cards():
+    one = {tarot.draw(_DAY, 7, "today", "one", [i])[0].card.key for i in range(22)}
+    assert len(one) == 22  # 펼친 22장은 모두 다른 카드
+    assert tarot.draw(_DAY, 7, "today", "one", [0])[0].position == "today"
+
+
+def test_tarot_draw_rejects_wrong_picks():
+    with pytest.raises(ValueError):
+        tarot.draw(_DAY, 7, "today", "three", [1, 1, 2])
+    with pytest.raises(ValueError):
+        tarot.draw(_DAY, 7, "today", "one", [1, 2])
 
 
 def test_tarot_changes_by_day_user_and_topic():
-    base = tarot.draw(_DAY, 1, "today", "three")
-    days = {tuple(d.card.key for d in tarot.draw(date(2026, 12, n), 1, "today", "three")) for n in range(1, 11)}
-    users = {tuple(d.card.key for d in tarot.draw(_DAY, u, "today", "three")) for u in range(1, 11)}
+    p = [0, 1, 2]
+    base = tarot.draw(_DAY, 1, "today", "three", p)
+    days = {tuple(d.card.key for d in tarot.draw(date(2026, 12, n), 1, "today", "three", p)) for n in range(1, 11)}
+    users = {tuple(d.card.key for d in tarot.draw(_DAY, u, "today", "three", p)) for u in range(1, 11)}
     assert len(days) > 1 and len(users) > 1
-    assert any(tarot.draw(_DAY, 1, t, "three") != base for t in ("work", "relation"))
+    assert any(tarot.draw(_DAY, 1, t, "three", p) != base for t in ("work", "relation"))
 
 
 def test_tarot_reversed_ratio_is_about_one_third():
@@ -487,21 +507,40 @@ def test_tarot_reversed_ratio_is_about_one_third():
 
 
 def test_tarot_prompt_does_not_include_user_id():
-    drawn = tarot.draw(_DAY, 987654, "relation", "three")
+    drawn = tarot.draw(_DAY, 987654, "relation", "three", [0, 1, 2])
     text = " ".join(m["content"] for m in build_tarot_messages("관계", drawn))
     assert "987654" not in text
     assert all(d.card.name in text for d in drawn)
 
 
+def test_tarot_prompt_fixes_length_and_hides_screen_details():
+    """실제 AI 점검(2026-12-09): 영문 이름을 보내면 그대로 옮겨 쓰고, 문장 수 범위를 주면 넘겼다."""
+    for spread, shape in (("one", "정확히 3문장"), ("three", "정확히 5문장")):
+        drawn = tarot.draw(_DAY, 1, "today", spread, [0] if spread == "one" else [0, 1, 2])
+        user = build_tarot_messages("오늘 하루", drawn)[1]["content"]
+        assert shape in user
+        assert all(d.card.name_en not in user for d in drawn)
+
+
+def test_tarot_fallback_uses_advice_matching_orientation():
+    from app.ai_modules.daily_pause.tarot import Drawn
+
+    card = tc.CARDS[5]  # 교황
+    up = tarot_fallback_message([Drawn(card, False, "today", "오늘의 카드")])
+    rev = tarot_fallback_message([Drawn(card, True, "today", "오늘의 카드")])
+    assert card.advice in up and card.rev_advice not in up
+    assert card.rev_advice in rev and card.advice not in rev
+
+
 def test_tarot_fallback_message_uses_cards():
-    drawn = tarot.draw(_DAY, 1, "today", "three")
+    drawn = tarot.draw(_DAY, 1, "today", "three", [0, 1, 2])
     text = tarot_fallback_message(drawn)
     assert text.startswith("오늘 당신에게 온 카드는")
-    assert drawn[1].card.advice in text
+    assert drawn[1].card.advice_for(drawn[1].reversed) in text
 
 
 def test_tarot_runs_in_mock_mode(client, fixed_today):
-    r = client.post(RUN_URL, headers=_headers(client), json={"mode": "tarot", "spread": "three", "topic": "work"})
+    r = client.post(RUN_URL, headers=_headers(client), json={"mode": "tarot", "spread": "three", "topic": "work", "picks": [5, 0, 17]})
     assert r.status_code == 200, r.text
     result = r.json()["result"]
     assert result["mode"] == "tarot" and result["date"] == "2026-12-08"
@@ -513,12 +552,92 @@ def test_tarot_runs_in_mock_mode(client, fixed_today):
     assert result["message_source"] == "ai"
     assert result["message"].startswith("(예시 문장) 오늘 당신에게 온 카드는")
     assert "재미로" in result["notice"]
+    assert result["locked"] is False
+    assert "public domain" in result["attribution"]
+    assert all(c["image"] == f"{c['number']:02d}" for c in result["cards"])
 
 
-def test_tarot_same_request_same_result(client, fixed_today):
+def _tarot(client, h, spread="three", topic="work", picks=(5, 0, 17)):
+    r = client.post(RUN_URL, headers=h, json={"mode": "tarot", "spread": spread, "topic": topic, "picks": list(picks)})
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+def _keys(result):
+    return [c["key"] for c in result["cards"]]
+
+
+def test_tarot_locks_first_picks_for_the_day(client, fixed_today):
     h = _headers(client)
-    body = {"mode": "tarot", "spread": "one", "topic": "today"}
-    assert client.post(RUN_URL, headers=h, json=body).json() == client.post(RUN_URL, headers=h, json=body).json()
+    first = _tarot(client, h, picks=(5, 0, 17))
+    again = _tarot(client, h, picks=(1, 2, 3))  # 다른 자리를 골라도
+    assert again["locked"] is True
+    assert _keys(again) == _keys(first)  # 처음 고른 카드 그대로
+    assert again["message"] == first["message"]
+
+
+def test_tarot_lock_is_separate_per_topic_spread_and_day(client, fixed_today, monkeypatch):
+    h = _headers(client)
+    first = _tarot(client, h, picks=(5, 0, 17))
+    assert _tarot(client, h, topic="relation", picks=(1, 2, 3))["locked"] is False
+    assert _tarot(client, h, spread="one", picks=(4,))["locked"] is False
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: date(2026, 12, 9))
+    tomorrow = _tarot(client, h, picks=(1, 2, 3))
+    assert tomorrow["locked"] is False and tomorrow["date"] == "2026-12-09"
+    assert _keys(tomorrow) != _keys(first) or tomorrow["cards"] != first["cards"]
+
+
+def test_tarot_lock_is_separate_per_user(client, fixed_today):
+    h1 = _headers(client)
+    _tarot(client, h1, picks=(5, 0, 17))
+    user = {"username": "daily_pause_user2", "name": "둘째", "email": "daily_pause_user2@example.com", "password": "Password!123"}
+    client.post("/api/auth/register", json=user)
+    token = client.post("/api/auth/login", json={"username": user["username"], "password": user["password"]}).json()["access_token"]
+    assert _tarot(client, {"Authorization": f"Bearer {token}"}, picks=(1, 2, 3))["locked"] is False
+
+
+def test_tarot_today_before_and_after_drawing(client, fixed_today):
+    h = _headers(client)
+    body = {"mode": "tarot_today", "spread": "three", "topic": "work"}
+    before = client.post(RUN_URL, headers=h, json=body).json()["result"]
+    assert before == {"mode": "tarot_today", "drawn": False, "result": None}
+    first = _tarot(client, h)
+    after = client.post(RUN_URL, headers=h, json=body).json()["result"]
+    assert after["drawn"] is True and after["result"]["locked"] is True
+    assert _keys(after["result"]) == _keys(first)
+
+
+def test_tarot_service_db_is_separate_file(tmp_path, monkeypatch):
+    from app.ai_modules.daily_pause import db as service_db
+
+    monkeypatch.delenv("DAILY_PAUSE_DATABASE_URL", raising=False)
+    monkeypatch.delenv("SERVICE_DB_DIR", raising=False)
+    core = f"sqlite:///{(tmp_path / 'app.db').as_posix()}"
+    assert service_db.resolve_db_url(core) == f"sqlite:///{(tmp_path / 'service_dbs' / 'daily_pause.db').as_posix()}"
+    test_core = f"sqlite:///{(tmp_path / 'test_app.db').as_posix()}"
+    assert service_db.resolve_db_url(test_core).endswith("service_dbs/daily_pause.test_app.db")
+    monkeypatch.setenv("SERVICE_DB_DIR", str(tmp_path / "dbs"))
+    assert service_db.resolve_db_url(core).endswith("dbs/daily_pause.db")
+
+
+def test_tarot_old_draws_are_purged():
+    from datetime import timedelta
+
+    from app.ai_modules.daily_pause import db as service_db
+
+    service_db.lock_picks(1, _DAY - timedelta(days=40), "today", "one", [3])
+    service_db.lock_picks(1, _DAY - timedelta(days=5), "today", "one", [4])
+    service_db.lock_picks(1, _DAY, "today", "one", [5])  # 새로 저장할 때 30일 지난 기록을 지운다
+    assert service_db.get_picks(1, _DAY - timedelta(days=40), "today", "one") is None
+    assert service_db.get_picks(1, _DAY - timedelta(days=5), "today", "one") == [4]
+    assert service_db.purge_user_data(1) == 2
+
+
+def test_tarot_images_exist():
+    from pathlib import Path
+
+    folder = Path(__file__).resolve().parents[3] / "frontend" / "src" / "ai_apps" / "DailyPauseApp" / "tarot"
+    assert sorted(p.name for p in folder.glob("*.jpg")) == [f"{n:02d}.jpg" for n in range(22)]
 
 
 def test_tarot_falls_back_when_ai_fails(client, fixed_today, monkeypatch):
@@ -526,7 +645,7 @@ def test_tarot_falls_back_when_ai_fails(client, fixed_today, monkeypatch):
         raise RuntimeError("secret-key-should-not-leak")
 
     monkeypatch.setattr(JsonChat, "chat_json", broken)
-    r = client.post(RUN_URL, headers=_headers(client), json={"mode": "tarot", "spread": "one", "topic": "today"})
+    r = client.post(RUN_URL, headers=_headers(client), json={"mode": "tarot", "spread": "one", "topic": "today", "picks": [9]})
     assert r.status_code == 200, r.text
     assert r.json()["result"]["message_source"] == "fallback"
     assert "secret" not in r.text
@@ -535,8 +654,9 @@ def test_tarot_falls_back_when_ai_fails(client, fixed_today, monkeypatch):
 def test_tarot_same_cards_reuse_ai_message(client, fixed_today, monkeypatch):
     calls = _count_ai_calls(monkeypatch)
     h = _headers(client)
-    for _ in range(3):
-        client.post(RUN_URL, headers=h, json={"mode": "tarot", "spread": "three", "topic": "work"})
+    for picks in ([5, 0, 17], [1, 2, 3], [5, 0, 17]):
+        client.post(RUN_URL, headers=h, json={"mode": "tarot", "spread": "three", "topic": "work", "picks": picks})
+    client.post(RUN_URL, headers=h, json={"mode": "tarot_today", "spread": "three", "topic": "work"})
     assert calls["n"] == 1
 
 
@@ -547,6 +667,13 @@ def test_tarot_same_cards_reuse_ai_message(client, fixed_today, monkeypatch):
         {"mode": "tarot", "spread": "two", "topic": "today"},
         {"mode": "tarot", "spread": "one", "topic": "money"},
         {"mode": "tarot", "spread": "one"},
+        {"mode": "tarot", "spread": "one", "topic": "today"},  # picks 없음
+        {"mode": "tarot", "spread": "one", "topic": "today", "picks": [1, 2]},  # 개수 틀림
+        {"mode": "tarot", "spread": "three", "topic": "today", "picks": [1, 2]},
+        {"mode": "tarot", "spread": "three", "topic": "today", "picks": [1, 1, 2]},  # 중복
+        {"mode": "tarot", "spread": "one", "topic": "today", "picks": [22]},  # 범위 밖
+        {"mode": "tarot", "spread": "one", "topic": "today", "picks": [-1]},
+        {"mode": "tarot_today", "spread": "one"},
     ],
 )
 def test_tarot_rejects_invalid_payload(client, payload):
