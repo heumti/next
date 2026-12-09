@@ -1,0 +1,378 @@
+"""요청 흐름: 라우터 검증(schema) → 코드 판정(zodiac·saju, fortune_seed) → AI 문장(prompt) → 응답."""
+
+import logging
+
+from app.ai_modules.base import ServiceContext
+
+from . import db, garden, garden_db, message_cache, saju, tarot, work_style
+from . import tarot_cards as tc
+from . import work_style_questions as wq
+from . import work_style_types as wt
+from .clock import now_kst, today_kst
+from .fortune_seed import daily_lucky, daily_scores
+from .mock import mock_fortune
+from .prompt import (
+    build_saju_messages,
+    build_tarot_messages,
+    build_zodiac_messages,
+    fallback_message,
+    saju_fallback_message,
+    tarot_fallback_message,
+)
+from .schema import (
+    AxisOut,
+    BadgeOut,
+    CollectionOut,
+    FlowerInfo,
+    GardenCollectRequest,
+    GardenPlantRequest,
+    GardenRequest,
+    GardenResult,
+    GardenState,
+    GardenWaterRequest,
+    PotOut,
+    DailyPauseRequest,
+    PeerOut,
+    QuestionOut,
+    ScaleOption,
+    SceneOut,
+    TestInfo,
+    TestListRequest,
+    TestListResult,
+    TestSubmitRequest,
+    TestSubmitResult,
+    TypeOut,
+    DayPillarInfo,
+    FortuneText,
+    HourPillarInfo,
+    PillarInfo,
+    RelationInfo,
+    SajuRequest,
+    SajuResult,
+    TarotCardOut,
+    TarotRequest,
+    TarotResult,
+    TarotTodayRequest,
+    TarotTodayResult,
+    ZodiacRequest,
+    ZodiacResult,
+    ZodiacSign,
+)
+from .zodiac import find_sign
+
+logger = logging.getLogger(__name__)
+
+
+async def run(req: DailyPauseRequest, ctx: ServiceContext):
+    body = req.root
+    if isinstance(body, ZodiacRequest):
+        return await _zodiac(body, ctx)
+    if isinstance(body, SajuRequest):
+        return await _saju(body, ctx)
+    # 성향테스트는 AI를 쓰지 않는다: 결과 글을 미리 써 두어 빠르고 비용이 없다.
+    if isinstance(body, TestListRequest):
+        return _test_list()
+    if isinstance(body, TestSubmitRequest):
+        return _test_submit(body)
+    if isinstance(body, TarotTodayRequest):
+        return await _tarot_today(body, ctx)
+    if isinstance(body, TarotRequest):
+        return await _tarot(body, ctx)
+    # 쉼 화분도 AI를 쓰지 않는다: 단계·꽃·뱃지는 모두 코드가 정한다.
+    if isinstance(body, (GardenRequest, GardenPlantRequest, GardenWaterRequest, GardenCollectRequest)):
+        return _garden(body, ctx)
+    raise ValueError(f"지원하지 않는 mode: {body.mode}")  # 스키마가 막으므로 실제로는 오지 않는다
+
+
+async def _write_message(
+    ctx: ServiceContext, messages, fallback_text: str, cache_key: tuple[str, str, str]
+) -> tuple[str, str]:
+    """AI 문장을 받아 온다. 실패해도 판정 결과는 보여 줄 수 있으므로 미리 써 둔 문장으로 바꾼다.
+
+    같은 날 같은 대상이면 처음 받은 AI 글을 다시 쓴다 (message_cache.py 설명 참고).
+    """
+    cached = message_cache.get(*cache_key)
+    if cached is not None:
+        return cached, "ai"
+    try:
+        text = await ctx.openai.chat_json(
+            messages, FortuneText, mock=mock_fortune(fallback_text), temperature=0.8
+        )
+        if text.message.strip():
+            message_cache.put(*cache_key, text.message.strip())
+            return text.message.strip(), "ai"
+    except Exception as exc:  # noqa: BLE001 - 외부 API 오류 종류가 다양해 모두 부분 결과로 처리
+        # 예외 메시지(str(exc))에는 키·주소가 섞일 수 있어 종류만 남긴다.
+        logger.warning("daily-pause: AI 문장 생성 실패 (%s)", type(exc).__name__)
+    return fallback_text, "fallback"
+
+
+async def _zodiac(req: ZodiacRequest, ctx: ServiceContext) -> ZodiacResult:
+    today = today_kst()
+    sign = find_sign(req.birth_month, req.birth_day)
+    # 씨앗에 생일이 아니라 별자리 키를 넣는다: 같은 별자리면 같은 운세가 자연스럽다.
+    scores = daily_scores(today, "zodiac", sign.key)
+    lucky = daily_lucky(today, "zodiac", sign.key)
+
+    message, source = await _write_message(
+        ctx,
+        build_zodiac_messages(sign, scores, lucky),
+        fallback_message(sign.name, scores, lucky),
+        (today.isoformat(), "zodiac", sign.key),
+    )
+    return ZodiacResult(
+        date=today.isoformat(),
+        sign=ZodiacSign(key=sign.key, name=sign.name, symbol=sign.symbol, period=sign.period),
+        scores=scores,
+        lucky=lucky,
+        message=message,
+        message_source=source,
+    )
+
+
+def _test_list() -> TestListResult:
+    return TestListResult(
+        tests=[
+            TestInfo(
+                id=wq.TEST_ID,
+                title=wq.TITLE,
+                description=wq.DESCRIPTION,
+                notice=wq.NOTICE,
+                scale=[ScaleOption(value=v, label=label) for v, label in wq.SCALE],
+                questions=[QuestionOut(id=q.id, text=q.text, a=q.a, b=q.b) for q in wq.QUESTIONS],
+            )
+        ]
+    )
+
+
+def _strength_label(strength: str, side_name: str) -> str:
+    if strength == "balanced":
+        return "두 성향을 오가는 균형형"
+    return f"{'약간' if strength == 'slight' else '뚜렷한'} {side_name} 쪽"
+
+
+def _test_submit(req: TestSubmitRequest) -> TestSubmitResult:
+    code, scores = work_style.score(req.answers)
+    t = wt.TYPES[code]
+
+    axes = []
+    for (key, name, left, left_name, right, right_name), s in zip(wt.AXES, scores):
+        side_name = left_name if s.letter == left else right_name
+        axes.append(
+            AxisOut(
+                key=key,
+                name=name,
+                left_letter=left,
+                left_name=left_name,
+                right_letter=right,
+                right_name=right_name,
+                left_percent=s.left_percent,
+                letter=s.letter,
+                strength=s.strength,
+                strength_label=_strength_label(s.strength, side_name),
+            )
+        )
+
+    mate, clash = wt.mate_of(code), wt.clash_of(code)
+    return TestSubmitResult(
+        test_id=req.test_id,
+        type=TypeOut(
+            code=code,
+            name=t["name"],
+            summary=t["summary"],
+            strengths=t["strengths"],
+            cautions=t["cautions"],
+            scenes=[
+                SceneOut(key=k, label=label, text=t["scenes"][k])
+                for k, label in wt.SCENE_LABELS.items()
+            ],
+            roles=t["roles"],
+            rest=t["rest"],
+        ),
+        axes=axes,
+        mate=PeerOut(code=mate, name=wt.TYPES[mate]["name"], text=wt.MATE_REASON),
+        clash=PeerOut(code=clash, name=wt.TYPES[clash]["name"], text=t["clash_tip"]),
+        notice=wq.RESULT_NOTICE,
+    )
+
+
+def _pillar_info(p: saju.Pillar) -> dict:
+    return {
+        "hanja": p.hanja,
+        "hangul": p.hangul,
+        "stem_element": saju.ELEMENT_LABEL[p.element],
+        "yin_yang": p.yin_yang,
+    }
+
+
+async def _saju(req: SajuRequest, ctx: ServiceContext) -> SajuResult:
+    today = today_kst()
+    mine = saju.day_pillar(req.birth_date)
+    hour = saju.hour_pillar(mine, req.birth_hour) if req.birth_hour is not None else None
+    today_p = saju.day_pillar(today)
+    rel = saju.relation(mine.element, today_p.element)
+
+    # 총운은 오행 관계가 정하고, 나머지는 '오늘 + 일주 번호' 씨앗으로 뽑는다.
+    key = str(mine.index)
+    scores = daily_scores(today, "saju", key, overall=rel.overall)
+    lucky = daily_lucky(today, "saju", key)
+
+    message, source = await _write_message(
+        ctx,
+        build_saju_messages(mine, hour, today_p, rel, scores, lucky),
+        saju_fallback_message(mine, rel, lucky),
+        # 시주를 넣었는지에 따라 AI에게 주는 내용이 달라지므로 저장 기준에도 넣는다.
+        (today.isoformat(), "saju", f"{key}-{hour.index if hour else 'none'}"),
+    )
+    image, keywords = saju.STEM_PROFILE[mine.stem]
+    return SajuResult(
+        date=today.isoformat(),
+        day_pillar=DayPillarInfo(**_pillar_info(mine), image=image, keywords=list(keywords)),
+        hour_pillar=(
+            HourPillarInfo(**_pillar_info(hour), time_range=saju.hour_range(hour.branch))
+            if hour
+            else None
+        ),
+        today_pillar=PillarInfo(**_pillar_info(today_p)),
+        relation=RelationInfo(key=rel.key, label=rel.label, description=rel.description),
+        scores=scores,
+        lucky=lucky,
+        message=message,
+        message_source=source,
+    )
+
+
+def _card_out(d: tarot.Drawn) -> TarotCardOut:
+    c = d.card
+    return TarotCardOut(
+        position=d.position,
+        position_label=d.position_label,
+        number=c.number,
+        roman=c.roman,
+        key=c.key,
+        name=c.name,
+        name_en=c.name_en,
+        symbol=c.symbol,
+        reversed=d.reversed,
+        orientation_label="역방향 · 점검할 때" if d.reversed else "정방향",
+        keywords=list(c.rev_keywords if d.reversed else c.up_keywords),
+        meaning=c.rev_meaning if d.reversed else c.up_meaning,
+        image=f"{c.number:02d}",
+    )
+
+
+def _core_db_url(ctx: ServiceContext):
+    # 전용 DB 파일을 포털 DB 옆에 두기 위해 포털 DB 주소만 참고한다 (포털 DB 자체는 쓰지 않음).
+    return getattr(ctx.settings, "DATABASE_URL", None)
+
+
+async def _tarot_result(ctx: ServiceContext, today, topic: str, spread: str, picks: list[int], locked: bool) -> TarotResult:
+    # 사용자 번호를 씨앗에 넣어 '나만의 덱'이 되게 한다. 이 번호는 AI에게 보내지 않는다.
+    drawn = tarot.draw(today, ctx.user.id, topic, spread, picks)
+    topic_label = tc.TOPICS[topic]
+
+    message, source = await _write_message(
+        ctx,
+        build_tarot_messages(topic_label, drawn),
+        tarot_fallback_message(drawn),
+        (today.isoformat(), "tarot", tarot.cache_key(topic, spread, drawn)),
+    )
+    return TarotResult(
+        date=today.isoformat(),
+        spread=spread,
+        topic=topic,
+        topic_label=topic_label,
+        cards=[_card_out(d) for d in drawn],
+        message=message,
+        message_source=source,
+        notice=tc.NOTICE,
+        locked=locked,
+        attribution=tc.ATTRIBUTION,
+    )
+
+
+async def _tarot_today(req: TarotTodayRequest, ctx: ServiceContext) -> TarotTodayResult:
+    today = today_kst()
+    picks = db.get_picks(ctx.user.id, today, req.topic, req.spread, _core_db_url(ctx))
+    if picks is None:
+        return TarotTodayResult(drawn=False, result=None)
+    return TarotTodayResult(
+        drawn=True, result=await _tarot_result(ctx, today, req.topic, req.spread, picks, locked=True)
+    )
+
+
+async def _tarot(req: TarotRequest, ctx: ServiceContext) -> TarotResult:
+    today = today_kst()
+    # 오늘 처음 고른 자리만 인정한다. 이미 골랐으면 새 picks는 버리고 저장된 자리로 결과를 만든다.
+    picks, locked = db.lock_picks(ctx.user.id, today, req.topic, req.spread, req.picks, _core_db_url(ctx))
+    return await _tarot_result(ctx, today, req.topic, req.spread, picks, locked)
+
+
+# ---------- 쉼 화분 (§13) ----------
+def _badge_out(b: garden.Badge) -> BadgeOut:
+    return BadgeOut(id=b.id, kind=b.kind, flower=b.flower, name=b.name, earned_on=b.earned_on.isoformat())
+
+
+def _garden_state(snap: garden_db.GardenSnapshot) -> GardenState:
+    pot = None
+    if snap.pot is not None:
+        p = snap.pot
+        pot = PotOut(
+            pot_no=p.pot_no,
+            seed_kind=p.seed_kind,
+            flower=p.flower,
+            flower_name=p.flower_name,
+            drops=p.drops,
+            stage=p.stage.index,
+            stage_name=p.stage.name,
+            next_stage_at=p.stage.next_at,
+            bloom_at=garden.BLOOM_DROPS,
+            cheer=p.cheer,
+            meaning=p.meaning,
+            meaning_line=p.meaning_line,
+        )
+    return GardenState(
+        pot=pot,
+        today_waters=snap.today_waters,
+        daily_limit=garden.DAILY_LIMIT,
+        cooldown_sec=garden.COOLDOWN_SEC,
+        retry_after_sec=snap.retry_after_sec,
+        collection=[
+            CollectionOut(
+                flower=c.flower,
+                name=garden.FLOWERS[c.flower].name,
+                group=garden.FLOWERS[c.flower].group,
+                first_bloomed_on=c.first_bloomed_on.isoformat(),
+                count=c.count,
+                meaning=garden.FLOWERS[c.flower].meaning,
+                meaning_line=garden.FLOWERS[c.flower].line,
+            )
+            for c in snap.collection
+        ],
+        badges=[_badge_out(b) for b in snap.badges],
+        catalog=[
+            FlowerInfo(id=f.id, name=f.name, group=f.group, meaning=f.meaning, meaning_line=f.line)
+            for f in garden.FLOWERS.values()
+        ],
+        message=snap.message,
+    )
+
+
+def _garden(req, ctx: ServiceContext) -> GardenResult:
+    now, url, uid = now_kst(), _core_db_url(ctx), ctx.user.id
+    if isinstance(req, GardenPlantRequest):
+        out = garden_db.plant(uid, now, req.seed, req.flower, url)
+    elif isinstance(req, GardenWaterRequest):
+        out = garden_db.water(uid, now, url)
+    elif isinstance(req, GardenCollectRequest):
+        out = garden_db.collect(uid, now, url)
+    else:
+        out = garden_db.Outcome(True, None, garden_db.get_garden(uid, now, url))
+    return GardenResult(
+        mode=req.mode,
+        ok=out.ok,
+        reason=out.reason,
+        stage_up=out.stage_up,
+        new_badges=[_badge_out(b) for b in out.new_badges],
+        garden=_garden_state(out.snapshot),
+    )

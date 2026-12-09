@@ -1,0 +1,194 @@
+"""서비스 전용 DB: 타로 '오늘 고른 자리'(설계서 §12-3)와 쉼 화분(§13) 저장 (팀 restriction.md Database-per-Service).
+
+왜 포털 DB(app.db)를 안 쓰나: 회원 정보 테이블과 섞이지 않게, 그리고 이 서비스 기록만 따로 지우거나
+옮길 수 있게 파일 자체를 나눈다. 그래서 포털의 Base·engine·get_db를 쓰지 않고 여기서 따로 만든다.
+(interview-coach의 db.py와 같은 방식이다.)
+
+DB 파일 위치 (먼저 있는 것을 씀)
+1. 환경 변수 DAILY_PAUSE_DATABASE_URL
+2. 환경 변수 SERVICE_DB_DIR / daily_pause.db
+3. 포털 DATABASE_URL이 sqlite 파일이면 그 옆 service_dbs/ 폴더
+   - 포털 DB가 app.db(운영·개발)면 daily_pause.db
+   - 그 밖(테스트용 test_app.db 등)이면 daily_pause.<이름>.db → 테스트가 개발용 기록을 건드리지 않음
+"""
+
+import os
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Iterator, Optional
+
+from sqlalchemy import JSON, Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, create_engine
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
+
+BACKEND_DIR = Path(__file__).resolve().parents[3]
+DB_NAME = "daily_pause"
+KEEP_DAYS = 30  # 이보다 오래된 뽑기 기록은 지운다: 잠금은 '오늘'에만 쓰이므로 길게 둘 이유가 없다.
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class DailyPauseBase(DeclarativeBase):
+    """포털 Base와 분리된 이 서비스만의 테이블 묶음."""
+
+
+class TarotDraw(DailyPauseBase):
+    __tablename__ = "app_daily_pause_tarot_draws"
+    # 같은 날·같은 사람·같은 주제·같은 방식은 한 줄만: DB가 직접 '하루 한 번'을 지켜 준다.
+    __table_args__ = (UniqueConstraint("user_id", "day", "topic", "spread"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # 포털 users 테이블과 다른 DB 파일이라 외래키를 걸 수 없어, 검증된 user_id를 숫자로만 저장한다.
+    user_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    topic: Mapped[str] = mapped_column(String(16), nullable=False)
+    spread: Mapped[str] = mapped_column(String(8), nullable=False)
+    picks: Mapped[list] = mapped_column(JSON, nullable=False)  # 펼친 22장 중 고른 자리 번호 (고른 순서)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class GardenPot(DailyPauseBase):
+    """쉼 화분 한 개. 무작위 씨앗의 꽃도 심을 때 정해 여기 적는다 → 화면을 다시 열어도 다시 굴릴 수 없다."""
+
+    __tablename__ = "app_daily_pause_garden_pots"
+    __table_args__ = (UniqueConstraint("user_id", "pot_no"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    pot_no: Mapped[int] = mapped_column(Integer, nullable=False)  # 그 사람의 몇 번째 화분인지 (1부터)
+    seed_kind: Mapped[str] = mapped_column(String(8), nullable=False)  # "random" / "chosen"
+    flower: Mapped[str] = mapped_column(String(32), nullable=False)
+    # SQLite는 시간대를 저장하지 않아, 시각은 모두 '시간대 없는 UTC'로 통일해 적는다.
+    planted_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    collected_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)  # 비어 있으면 지금 키우는 화분
+
+
+class GardenWater(DailyPauseBase):
+    """물 한 번 = 한 줄. 방울 수·대기 시간·하루 횟수를 모두 이 기록으로 계산한다."""
+
+    __tablename__ = "app_daily_pause_garden_waters"
+    # 그날 몇 번째 물인지(seq)를 유일하게 묶는다: 두 요청이 동시에 들어와 같은 seq를 쓰려 하면 DB가 하나를 막는다.
+    __table_args__ = (UniqueConstraint("user_id", "day", "seq"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    pot_id: Mapped[int] = mapped_column(ForeignKey("app_daily_pause_garden_pots.id"), index=True, nullable=False)
+    day: Mapped[date] = mapped_column(Date, nullable=False)  # 한국 날짜
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)  # 그날 1~10번째
+    watered_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+def resolve_db_url(core_database_url: Optional[str]) -> str:
+    url = os.getenv("DAILY_PAUSE_DATABASE_URL")
+    if url:
+        return url
+    service_dir = os.getenv("SERVICE_DB_DIR")
+    if service_dir:
+        return f"sqlite:///{(Path(service_dir) / f'{DB_NAME}.db').as_posix()}"
+
+    core = core_database_url or os.getenv("DATABASE_URL") or "sqlite:///./app.db"
+    prefix = "sqlite:///"
+    if core.startswith(prefix) and core[len(prefix):] not in ("", ":memory:"):
+        core_path = Path(core[len(prefix):])
+        if not core_path.is_absolute():
+            core_path = Path.cwd() / core_path  # SQLAlchemy도 상대 경로를 실행 폴더 기준으로 연다
+        name = f"{DB_NAME}.db" if core_path.stem == "app" else f"{DB_NAME}.{core_path.stem}.db"
+        return f"sqlite:///{(core_path.parent / 'service_dbs' / name).as_posix()}"
+    return f"sqlite:///{(BACKEND_DIR / 'service_dbs' / f'{DB_NAME}.db').as_posix()}"
+
+
+_engine: Optional[Engine] = None
+_SessionLocal: Optional[sessionmaker] = None
+
+
+def _get_sessionmaker(core_database_url: Optional[str]) -> sessionmaker:
+    # 엔진은 처음 쓸 때 만든다. 서버 시작이나 테스트 import만으로 DB 파일이 생기지 않게 하려는 것.
+    global _engine, _SessionLocal
+    if _SessionLocal is None:
+        url = resolve_db_url(core_database_url)
+        if url.startswith("sqlite:///"):
+            Path(url[len("sqlite:///"):]).parent.mkdir(parents=True, exist_ok=True)
+            _engine = create_engine(url, connect_args={"check_same_thread": False})
+        else:
+            _engine = create_engine(url)
+        DailyPauseBase.metadata.create_all(bind=_engine)
+        _SessionLocal = sessionmaker(bind=_engine, autoflush=False, expire_on_commit=False)
+    return _SessionLocal
+
+
+def reset_engine() -> None:
+    """엔진을 닫고 다음 사용 때 위치를 다시 정하게 한다 (테스트가 DB 위치를 바꿀 때 사용)."""
+    global _engine, _SessionLocal
+    if _engine is not None:
+        _engine.dispose()
+    _engine, _SessionLocal = None, None
+
+
+@contextmanager
+def service_session(core_database_url: Optional[str] = None) -> Iterator[Session]:
+    """작업이 성공하면 커밋, 예외면 롤백하고 항상 닫는다."""
+    session = _get_sessionmaker(core_database_url)()
+    try:
+        yield session
+        session.commit()
+    except BaseException:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
+def _find(session: Session, user_id: int, day: date, topic: str, spread: str) -> Optional[TarotDraw]:
+    return (
+        session.query(TarotDraw)
+        .filter_by(user_id=user_id, day=day, topic=topic, spread=spread)
+        .one_or_none()
+    )
+
+
+def get_picks(user_id: int, day: date, topic: str, spread: str, core_database_url: Optional[str] = None) -> Optional[list[int]]:
+    """오늘 이미 고른 자리 번호. 아직 안 골랐으면 None."""
+    with service_session(core_database_url) as session:
+        row = _find(session, user_id, day, topic, spread)
+        return list(row.picks) if row else None
+
+
+def lock_picks(
+    user_id: int, day: date, topic: str, spread: str, picks: list[int], core_database_url: Optional[str] = None
+) -> tuple[list[int], bool]:
+    """처음 고른 자리를 저장하고 (실제로 쓸 자리, 이미 잠겨 있었는지)를 돌려준다.
+
+    이미 오늘 고른 기록이 있으면 새 picks는 무시하고 저장된 것을 돌려준다 → '원하는 카드가 나올 때까지 다시 고르기'를 막는다.
+    """
+    try:
+        with service_session(core_database_url) as session:
+            row = _find(session, user_id, day, topic, spread)
+            if row:
+                return list(row.picks), True
+            # 요청마다 오래된 기록을 같이 정리한다. 하루 몇 줄뿐이라 따로 예약 작업을 둘 필요가 없다.
+            session.query(TarotDraw).filter(TarotDraw.day < day - timedelta(days=KEEP_DAYS)).delete()
+            session.add(TarotDraw(user_id=user_id, day=day, topic=topic, spread=spread, picks=list(picks)))
+    except IntegrityError:
+        # 두 요청이 거의 동시에 들어와 다른 쪽이 먼저 저장한 경우: 먼저 저장된 자리를 따른다.
+        saved = get_picks(user_id, day, topic, spread, core_database_url)
+        if saved is None:
+            raise
+        return saved, True
+    return list(picks), False
+
+
+def purge_user_data(user_id: int, core_database_url: Optional[str] = None) -> int:
+    """회원이 삭제될 때 이 서비스의 기록을 지운다 (팀 restriction.md의 정리 함수 규칙).
+
+    포털 DB와 파일이 달라 외래키로 함께 지워지지 않으므로, 회원 삭제 흐름에서 이 함수를 불러야 한다.
+    """
+    with service_session(core_database_url) as session:
+        removed = session.query(TarotDraw).filter(TarotDraw.user_id == user_id).delete()
+        # 물 기록이 화분을 가리키므로 물을 먼저 지운다.
+        removed += session.query(GardenWater).filter(GardenWater.user_id == user_id).delete()
+        removed += session.query(GardenPot).filter(GardenPot.user_id == user_id).delete()
+        return removed
