@@ -74,10 +74,10 @@ DEFAULT_SERVICES = [
     },
     {
         "slug": "app-06",
-        "name": "AI Service 06",
-        "description": "추후 AI 서비스 연결 예정 (아이콘 슬롯 06)",
-        "icon_key": "Languages",
-        "badge_color": "amber",
+        "name": "오늘의 쉼표",
+        "description": "별자리·사주 오늘의 운세와 가벼운 성향테스트로 잠깐 쉬어 가기",
+        "icon_key": "Sparkles",
+        "badge_color": "violet",
         "route_path": "/apps/app-06",
         "is_active": True,
         "default_order": 6,
@@ -196,6 +196,16 @@ def seed_initial_data(db: Session) -> None:
             or existing.name in ("AI Service 05", "AI Service 05 · AI 스마트 일정 스케줄러")
         ):
             # Upgrade placeholder slot 05 to AI 스마트 일정 스케줄러
+            existing.name = svc_data["name"]
+            existing.description = svc_data["description"]
+            existing.icon_key = svc_data["icon_key"]
+            existing.badge_color = svc_data["badge_color"]
+            db.add(existing)
+        elif svc_data["slug"] == "app-06" and (
+            existing.icon_key == "Languages"
+            or existing.name in ("AI Service 06", "AI Service 06 · 오늘의 쉼표")
+        ):
+            # Upgrade placeholder slot 06 to 오늘의 쉼표 (daily-pause)
             existing.name = svc_data["name"]
             existing.description = svc_data["description"]
             existing.icon_key = svc_data["icon_key"]
