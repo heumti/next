@@ -128,6 +128,31 @@ SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
         ],
     },
     {
+        "service_key": "app-09",
+        "service_name": "AI 그림일기",
+        "description": "문단별 임베딩(유사 일기 실시간 검색)과 일기 삽화 생성에 사용할 모델을 각각 설정할 수 있습니다.",
+        "slots": [
+            {
+                "slot_key": "embedding",
+                "label": "문단 임베딩 (Embedding) 모델",
+                "kind": "embedding",
+                "description": "일기 문단별 임베딩 벡터 계산 및 코사인 유사도 검색에 사용됩니다.",
+            },
+            {
+                "slot_key": "image",
+                "label": "일기 그림 생성 모델",
+                "kind": "image",
+                "description": "일기 저장 시 내용과 날씨에 맞는 그림일기 삽화를 그리는 모델입니다. 기본값은 AI 스토리북 스튜디오와 동일하며 개별 변경할 수 있습니다.",
+            },
+            {
+                "slot_key": "text",
+                "label": "삽화 프롬프트 보강 모델",
+                "kind": "text",
+                "description": "일기 내용을 바탕으로 감성적인 영문 그림 프롬프트를 작성하는 데 사용됩니다.",
+            },
+        ],
+    },
+    {
         "service_key": "assistant",
         "service_name": "AI 비서 챗봇",
         "description": "로그인 브리핑 인사와 비서 대화에 사용할 모델을 설정합니다.",
@@ -263,6 +288,13 @@ def resolve_default_slot_model(
         if prov == "custom":
             return settings.CUSTOM_AI_IMAGE_MODEL.strip() or "Qwen-Image"
         return resolve_openai_service_default(service_key, "image")
+
+    if slot_key == "embedding":
+        if prov == "nvidia":
+            return settings.NVIDIA_EMBEDDING_MODEL.strip() or "nvidia/nemotron-3.5-embed-8b"
+        if prov == "custom":
+            return settings.CUSTOM_AI_EMBEDDING_MODEL.strip() or "qwen3-embedding-4b"
+        return settings.OPENAI_EMBEDDING_MODEL.strip() or "text-embedding-3-small"
 
     if slot_key == "vision":
         if prov == "nvidia":

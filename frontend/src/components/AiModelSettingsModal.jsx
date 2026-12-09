@@ -22,10 +22,25 @@ const SLOT_KIND_BADGES = {
   text: { label: '텍스트 LLM', className: 'bg-indigo-50 text-indigo-700 border-indigo-200' },
   image: { label: '이미지 생성', className: 'bg-violet-50 text-violet-700 border-violet-200' },
   vision: { label: '비전(Vision)', className: 'bg-cyan-50 text-cyan-700 border-cyan-200' },
+  embedding: { label: '임베딩(Embedding)', className: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
 };
 
 function getRecommendedModelsForSlot(slotKind, providerId, providers) {
   const meta = (providers || []).find((p) => p.id === providerId);
+  if (slotKind === 'embedding') {
+    const list = [];
+    if (meta?.embedding_model) list.push(meta.embedding_model);
+    const fallbacks =
+      providerId === 'openai'
+        ? ['text-embedding-3-small', 'text-embedding-3-large']
+        : providerId === 'nvidia'
+        ? ['nvidia/nemotron-3.5-embed-8b', 'nvidia/nv-embedqa-e5-v5']
+        : ['qwen3-embedding-4b', 'bge-m3'];
+    fallbacks.forEach((m) => {
+      if (!list.includes(m)) list.push(m);
+    });
+    return list;
+  }
   if (slotKind === 'image') {
     const list = [];
     if (meta?.image_model) list.push(meta.image_model);

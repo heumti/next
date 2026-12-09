@@ -245,8 +245,9 @@ def test_registered_services_hide_service_number_while_placeholders_keep_it(clie
     assert by_slug["app-05"] == "AI 스마트 일정 스케줄러"
     assert by_slug["app-06"] == "오늘의 쉼표"
     assert by_slug["app-07"] == "몬스터 디펜스"
-    assert by_slug["app-08"] == "초원의 개구리"   
-    for slug in ("app-01", "app-02", "app-03", "app-04", "app-05", "app-06","app-07", "app-08"):
+    assert by_slug["app-08"] == "초원의 개구리"
+    assert by_slug["app-09"] == "AI 그림일기"
+    for slug in ("app-01", "app-02", "app-03", "app-04", "app-05", "app-06", "app-07", "app-08", "app-09"):
         assert "AI Service" not in by_slug[slug]
         detail = client.get(f"/api/services/{slug}", headers=headers).json()
         assert detail["name"] == by_slug[slug]
@@ -262,6 +263,7 @@ def test_registered_services_hide_service_number_while_placeholders_keep_it(clie
     assert specs_by_key["app-06"] == "오늘의 쉼표"
     assert specs_by_key["app-07"] == "몬스터 디펜스"
     assert specs_by_key["app-08"] == "초원의 개구리"
+    assert specs_by_key["app-09"] == "AI 그림일기"
 
     # Simulate legacy DB rows -> seed migrates cleanly
     db = SessionLocal()
@@ -293,3 +295,4 @@ def test_registered_services_hide_service_number_while_placeholders_keep_it(clie
     assert by_slug_after["app-06"] == "오늘의 쉼표"
     assert by_slug_after["app-07"] == "몬스터 디펜스"
     assert by_slug_after["app-08"] == "초원의 개구리"
+    assert by_slug_after["app-09"] == "AI 그림일기"

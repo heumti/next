@@ -102,6 +102,16 @@ DEFAULT_SERVICES = [
         "is_active": True,
         "default_order": 8,
     },
+    {
+        "slug": "app-09",
+        "name": "AI 그림일기",
+        "description": "오늘의 날짜·날씨를 자동 입력하고, 문단별 임베딩으로 과거 유사 일기를 실시간 추천하며 암호화 로컬 저장 및 AI 그림을 생성합니다",
+        "icon_key": "BookOpen",
+        "badge_color": "amber",
+        "route_path": "/apps/app-09",
+        "is_active": True,
+        "default_order": 9,
+    },
 ]
 
 

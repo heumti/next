@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fef3c7"/>
+      <stop offset="50%" stop-color="#fde68a"/>
+      <stop offset="100%" stop-color="#fca5a5"/>
+    </linearGradient>
+    <linearGradient id="sky" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="65%" stop-color="#bae6fd"/>
+      <stop offset="100%" stop-color="#fef9c3"/>
+    </linearGradient>
+    <linearGradient id="cover" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fffbeb"/>
+      <stop offset="100%" stop-color="#fef3c7"/>
+    </linearGradient>
+    <filter id="shadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#78350f" flood-opacity="0.22"/>
+    </filter>
+  </defs>
+
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <!-- Soft decorative watercolor clouds -->
+  <circle cx="92" cy="86" r="68" fill="#ffffff" opacity="0.35"/>
+  <circle cx="430" cy="420" r="85" fill="#fb7185" opacity="0.18"/>
+
+  <!-- Picture Diary Notebook -->
+  <g filter="url(#shadow)">
+    <rect x="78" y="54" width="356" height="406" rx="26" fill="url(#cover)" stroke="#d97706" stroke-width="5"/>
+    <!-- Left spine rings -->
+    <rect x="78" y="54" width="32" height="406" rx="14" fill="#f59e0b" opacity="0.24"/>
+    <g fill="#b45309">
+      <circle cx="94" cy="112" r="7"/>
+      <circle cx="94" cy="184" r="7"/>
+      <circle cx="94" cy="256" r="7"/>
+      <circle cx="94" cy="328" r="7"/>
+      <circle cx="94" cy="400" r="7"/>
+    </g>
+
+    <!-- Upper Sketchbook Illustration Frame -->
+    <rect x="128" y="84" width="282" height="178" rx="14" fill="url(#sky)" stroke="#b45309" stroke-width="3.5"/>
+    <!-- Sun & clouds -->
+    <circle cx="352" cy="128" r="24" fill="#fde047"/>
+    <circle cx="352" cy="128" r="34" fill="#fef08a" opacity="0.45"/>
+    <ellipse cx="195" cy="126" rx="34" ry="14" fill="#ffffff" opacity="0.9"/>
+    <ellipse cx="218" cy="120" rx="22" ry="12" fill="#ffffff" opacity="0.92"/>
+    <!-- Watercolor hills & trees -->
+    <path d="M128 214 Q205 162 285 198 T410 186 L410 262 L128 262 Z" fill="#34d399"/>
+    <path d="M128 232 Q235 196 340 226 T410 218 L410 262 L128 262 Z" fill="#059669"/>
+    <!-- Cozy little cottage -->
+    <rect x="292" y="196" width="36" height="28" rx="3" fill="#fef3c7" stroke="#78350f" stroke-width="2"/>
+    <polygon points="286,198 310,176 334,198" fill="#e11d48" stroke="#78350f" stroke-width="2"/>
+    <rect x="305" y="208" width="10" height="16" fill="#92400e"/>
+
+    <!-- Lower Korean Picture Diary Writing Grid Lines -->
+    <g stroke="#d97706" stroke-opacity="0.38" stroke-width="2">
+      <line x1="130" y1="296" x2="408" y2="296"/>
+      <line x1="130" y1="332" x2="408" y2="332"/>
+      <line x1="130" y1="368" x2="408" y2="368"/>
+      <line x1="130" y1="404" x2="408" y2="404"/>
+      <line x1="130" y1="436" x2="408" y2="436"/>
+    </g>
+    <!-- Stylized diary handwriting strokes -->
+    <g stroke="#451a03" stroke-opacity="0.72" stroke-width="5" stroke-linecap="round">
+      <line x1="142" y1="316" x2="296" y2="316"/>
+      <line x1="142" y1="352" x2="365" y2="352"/>
+      <line x1="142" y1="388" x2="328" y2="388"/>
+      <line x1="142" y1="422" x2="245" y2="422"/>
+    </g>
+  </g>
+
+  <!-- Paintbrush / Pen Accent -->
+  <g transform="translate(362, 338) rotate(-32)" filter="url(#shadow)">
+    <rect x="-10" y="-76" width="20" height="120" rx="8" fill="#4f46e5" stroke="#1e1b4b" stroke-width="3"/>
+    <rect x="-10" y="28" width="20" height="18" fill="#fbbf24" stroke="#1e1b4b" stroke-width="2.5"/>
+    <path d="M-10 46 L10 46 L2 74 Q0 80 -2 74 Z" fill="#f43f5e" stroke="#1e1b4b" stroke-width="2.5"/>
+  </g>
+
+  <!-- Encrypted Vault Lock Badge -->
+  <g transform="translate(132, 412)">
+    <circle cx="0" cy="0" r="32" fill="#0f172a" stroke="#fbbf24" stroke-width="3.5"/>
+    <path d="M-10 -3 V-10 A10 10 0 0 1 10 -10 V-3" fill="none" stroke="#fde047" stroke-width="3.5" stroke-linecap="round"/>
+    <rect x="-14" y="-3" width="28" height="20" rx="5" fill="#fbbf24"/>
+    <circle cx="0" cy="6" r="3" fill="#0f172a"/>
+  </g>
+</svg>
