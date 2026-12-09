@@ -1,79 +1,135 @@
-# 통합 AI App Service 플랫폼 (AI App Portal)
+# 통합 App Service 플랫폼 (App Portal)
 
-다양한 AI 애플리케이션 서비스(OpenAI API 활용)를 단일 포털에서 이용할 수 있는 **통합 AI App Service 웹 플랫폼**입니다.회원가입 및 로그인을 완료한 사용자에게만 서비스를 개방하며, 서비스별 **클릭 수(이용 빈도)**와 **연결 시간(체류 시간)** 데이터를 수집·분석하여 **개인별 추천 Top 3** 및 **전체 인기 Top 3** 서비스를 대시보드 최상단에 제공합니다.
+다양한 생성형·실용 애플리케이션 서비스(OpenAI, NVIDIA NIM, 사용자 커스텀 OpenAI 호환 API 지원)를 단일 웹 포털에서 이용할 수 있는 **통합 App Service 웹 플랫폼**입니다.
 
-> 상세 아키텍처, DB ERD, REST API 및 테스트 명세는 [DESIGN.md](./DESIGN.md)를 참고하세요.
+회원가입 및 로그인을 완료한 사용자에게만 서비스를 개방하며, 서비스별 **클릭 수(이용 빈도)**와 **연결 시간(체류 시간)** 데이터를 수집·분석해 **나의 추천 Top 3(개인별)** 및 **전체 인기 Top 3(전체 사용자)** 서비스를 대시보드 상단에 제공합니다. 전체 서비스는 **그림 · 게임 · 주식 · 일상생활 · 기타** 5개 카테고리로 다중 분류되어 제공됩니다.
+
+> 상세 아키텍처, DB ERD, REST API 및 설계 명세는 [DESIGN.md](./DESIGN.md)를 참고하세요.
 
 ---
 
-## 1. 주요 기능
+## 1. 제공 서비스 목록 및 카테고리 분류
+
+전체 9개 서비스(`app-01` ~ `app-09`)와 대시보드 내 **비서 챗봇**이 등록되어 있습니다. 하나의 서비스는 성격에 따라 **여러 카테고리에 중복 포함**될 수 있습니다.
+
+### 1.1 카테고리별 서비스 한눈에 보기
+
+| 카테고리 | 포함 서비스 |
+| :--- | :--- |
+| **그림** | 스토리북 스튜디오 (`app-01`), 그림·명화 해설 도슨트 (`app-02`), 그림일기 (`app-09`) |
+| **게임** | 몬스터 디펜스 (`app-07`), 초원의 개구리 (`app-08`) |
+| **주식** | 주식 정보 30초 체크 (`app-03`) |
+| **일상생활** | 스마트 일정 스케줄러 (`app-05`), 오늘의 쉼표 (`app-06`), 그림일기 (`app-09`) |
+| **기타** | 기술 면접 모의 코치 (`app-04`), 스토리북 스튜디오 (`app-01`), 오늘의 쉼표 (`app-06`) |
+
+### 1.2 개별 서비스 상세 내용
+
+| 슬롯 | 서비스명 | 카테고리 | 독립 DB | 주요 기능 |
+| :---: | :--- | :--- | :---: | :--- |
+| `app-01` | **스토리북 스튜디오** | 그림, 기타 | `story_tree.db` | 초안과 지역·시간·참고 정보를 바탕으로 3단계 자동 스토리 확장, 트리/1:1 문장 비교 편집, 영문 프롬프트 번역 및 맞춤 삽화 이미지 생성·로컬 파일 저장 지원 |
+| `app-02` | **그림·명화 해설 도슨트** | 그림 | - | 세계 명화 10선 갤러리 및 사용자 업로드 그림을 멀티모달 비전(Vision) 모델로 직접 관찰·분석하고 한국어 도슨트 해설로 보강 제공 |
+| `app-03` | **주식 정보 30초 체크** | 주식 | `stock_check.db` | 리딩방·커뮤니티 주식 정보 글에서 주장을 분리해 DART 공시·주가 데이터와 대조 검증하고 투자 판단 훈련 사례 제공 |
+| `app-04` | **기술 면접 모의 코치** | 기타 | `interview_coach.db` | 직무별 기술 면접 질문에 답변하면 채점표 기준으로 점수·빠진 핵심 포인트를 분석하고 심화 꼬리질문 생성 |
+| `app-05` | **스마트 일정 스케줄러** | 일상생활 | `smart_scheduler.db` | 자연어 일정 메모를 LLM으로 분석해 **목표 시각·진행 상태(시작전/진행 중/시작 예정/완료/지연/미완료 종료)·할일**을 자동 추출해 날짜별 스케줄러에 등록하며, 메모 수정 시 스케줄도 자동 업데이트 |
+| `app-06` | **오늘의 쉼표** | 일상생활, 기타 | `daily_pause.db` | 별자리·사주 기반 오늘의 운세 및 가벼운 성향테스트로 일상 속 휴식 제공 |
+| `app-07` | **몬스터 디펜스** | 게임 | `squad_defense.db` | 총병·경화병·중화병·포병 삼각 대형 스쿼드로 진격하는 몬스터 군단과 파괴 가능한 장애물(바위·통나무)·물웅덩이·보물 상자를 상대하는 웨이브 전투 게임. 보물 상자 타격으로 아군 수 증감 변환 및 무기 즉시 적용 지원, AI 다음 스테이지 생성 시 적 수·레벨·아이템 옵션과 Comment 커스터마이징 가능 |
+| `app-08` | **초원의 개구리** | 게임 | `aqua_quest.db` | 20×20 이상 초원 맵에서 개구리가 물길과 3초 유지 임시 물 흔적(최대 10칸 이동 제한)을 활용해 고속 순찰 코브라를 피해 제한시간 내 모든 먹이를 사냥하는 게임. 오프라인 11개 난이도 프리셋 및 AI 다음 스테이지 생성(적 수·장애물 수/크기·먹이 수·Comment 커스터마이징) 지원 |
+| `app-09` | **그림일기** | 그림, 일상생활 | `picture_diary.db` | 오늘 날짜·실시간 날씨 자동 입력, **파일 탐색창**(Windows 기본 파일 탐색창 + 웹 내장 폴더 탐색창)으로 로컬 저장 위치 설정(미설정 시 저장 차단). **일기별 개별 사용자 암호**(SHA-256 해시 대칭키 + HMAC-SHA256)로 `YYYY/MM/*.diary.enc` 암호화 저장 및 **동일 암호 일기만 열람·연관 검색 격리**. 문단별 임베딩 벡터 평문 저장(`*.embeddings.json`)과 작성 중 실시간 코사인 유사도 연관 일기 추천, 저장 시 그림 동시 생성, 오늘 일기 자동 수정 모드, 연관/저장 일기 클릭 시 전용 풀스크린 뷰어, `Test 일기 작성`(5건 시드) 지원 |
+| 대시보드 | **비서 챗봇** | 포털 공통 | `user_cache.db` | 로그인 시 오늘의 날씨·주요 뉴스 브리핑과 자유 대화 제공, 서비스 화면 이용 후 메인 대시보드 복귀 시 기존 대화 내역 유지 |
+
+---
+
+## 2. 포털 주요 기능
 
 - **회원가입 · 로그인 및 비로그인 접근 차단**
-  - 회원가입 시 **사용자 ID(`username`), 이름(`name`), E-mail(`email`), 비밀번호(`password`)**를 입력받습니다.
-  - E-mail은 소문자 정규화(`strip().lower()`) 후 DB `UNIQUE` 제약으로 **동일 E-mail 중복 가입을 차단(`409 Conflict`)**합니다.
+  - 회원가입 시 **사용자 ID(`username`), 이름(`name`), E-mail(`email`), 비밀번호(`password`)**를 입력받으며, E-mail은 소문자 정규화(`strip().lower()`) 후 DB `UNIQUE` 제약으로 **중복 가입을 차단(`409 Conflict`)**합니다.
   - Frontend(`ProtectedRoute`)와 Backend(`get_current_user` JWT 검증 + DB 실존 확인) 이중 가드로 비로그인 접근을 전면 차단합니다.
-- **관리자(Admin) 기능 (`/admin`)**
-  - 서버 시작 시 `backend/.env`의 `ADMIN_USERNAME`, `ADMIN_PASSWORD` 등 설정값으로 관리자 계정을 자동 생성 및 비밀번호 동기화합니다.
-  - 등록된 일반 사용자의 **이름, E-mail, 권한(`USER`/`ADMIN`), 비밀번호** 변경 및 삭제를 지원합니다(본인·최후 Admin 보호 및 삭제 시 이용 로그 `ON DELETE CASCADE` 정리).
-  - 특정 E-mail(`EXACT`, 예: `bad@spam.com`) 또는 도메인(`DOMAIN`, 예: `@temp-mail.org`)의 **가입 차단 등록 및 해제**를 실시간 관리합니다(`403 Forbidden`).
-- **이용 로그 수집 및 추천 대시보드 (`/`)**
-  - 서비스 아이콘 클릭 시 세션을 시작(`POST /api/usage/start`)해 클릭 수(+1)를 기록하고, 앱 체류 중 주기적 `heartbeat` 및 이탈/탭 닫기 시 `end`(`keepalive: true`) 호출로 연결 시간을 누적 저장합니다.
-  - 누적 클릭 수와 연결 시간에 로그 완화 + 정규화 가중 합산을 적용하여 대시보드 최상단에 **나의 추천 Top 3(개인별)**와 **전체 인기 Top 3(전체 사용자)**를 배치하고, 하단에 **전체 AI 서비스 아이콘 그리드**를 제공합니다.
+- **관리자(Admin) 콘솔 (`/admin`)**
+  - 서버 시작 시 `backend/.env`의 `ADMIN_USERNAME`, `ADMIN_PASSWORD` 설정으로 관리자 계정을 자동 생성·동기화합니다.
+  - 등록된 사용자의 **이름, E-mail, 권한(`USER`/`ADMIN`), 비밀번호** 변경 및 삭제(삭제 시 이용 로그 `ON DELETE CASCADE`), 특정 E-mail(`EXACT`) 또는 도메인(`DOMAIN`) **가입 차단 등록·해제(`403 Forbidden`)**를 지원합니다.
+- **대시보드 · 추천 · 카테고리 분류 (`/`)**
+  - **오늘의 날씨 배너**, **비서 챗봇**, **추천 서비스**(나의 추천 Top 3 / 전체 인기 Top 3), **오늘의 뉴스(RSS)**, **전체 서비스(카테고리 탭 및 섹션)**를 한 화면에서 제공합니다.
+  - 서비스 아이콘 클릭 시 세션 시작(`POST /api/usage/start`), 주기적 `heartbeat`, 이탈/종료 시 `end`(`keepalive: true`)로 클릭 수와 체류 시간을 집계해 추천 순위에 반영합니다.
+- **상단 헤더 `Model 설정` 모달 (공급자 · 서비스별 다중 모델 독립 설정)**
+  - 헤더의 **`Model 설정`** 버튼에서 전역 공급자(`OpenAI`, `NVIDIA`, `Custom`)를 선택하고, 각 서비스의 **텍스트·이미지·비전·임베딩** 등 1개 또는 2개 이상 모델 슬롯을 서비스별로 독립 설정할 수 있습니다.
+  - **공급자별 주요 기본 모델**:
+    - **OpenAI**: 텍스트 `gpt-6-luna` (선택 `gpt-6.1-terra`), 이미지 `gpt-image-2.5-flare`, 임베딩 `text-embedding-3-small`
+    - **NVIDIA**: 텍스트 `z-ai/glm-5.3-flash`, 비전 `qwen3-v1-32b`, 이미지 `Qwen-Image`, 임베딩 `nvidia/nemotron-3.5-embed-8b`
+    - **Custom**: 스토리북·스케줄러 텍스트 `solar-open-100b`, 비전 `qwen3-vl-32b`, 이미지 `Qwen-Image`, 임베딩 `qwen3-embedding-4b`
+  - **그림일기(`app-09`)**의 이미지 생성 기본 모델은 **스토리북 스튜디오(`app-01`)**와 동일하게 시작하지만, 설정 변경 시 서로 동기화되지 않고 각각 독립적으로 변경할 수 있습니다.
 - **서비스 간 무영향(Zero Cross-Impact) 격리 구조**
-  - 현재 단계에서는 추후 연결될 8개 AI 서비스 아이콘 슬롯(`app-01` ~ `app-08`)과 `PlaceholderApp` 화면이 제공됩니다.
-  - 신규 AI 서비스 추가 시 Backend(`backend/app/ai_modules/{slug}/`, `registry.py`)와 Frontend(`frontend/src/ai_apps/{AppName}/`, `registry.js`)를 독립 폴더로 분리하며, `ServiceErrorBoundary`와 백엔드 예외 격리 래퍼(`/api/ai-apps/{slug}/run`)로 특정 서비스 장애가 다른 서비스에 전파되지 않도록 보장합니다.
+  - Backend(`backend/app/ai_modules/{slug}/`, `registry.py`)와 Frontend(`frontend/src/ai_apps/{AppName}/`, `registry.js`)를 서비스별 독립 폴더 및 독립 SQLite DB로 분리하며, `ServiceErrorBoundary`와 `/api/ai-apps/{slug}/run` 예외 격리 래퍼로 특정 서비스 장애가 다른 서비스에 전파되지 않습니다.
 
 ---
 
-## 2. 기술 스택 및 디렉토리 구조
+## 3. 기술 스택 및 디렉토리 구조
 
-- **Backend**: Python 3.13, FastAPI, SQLAlchemy, SQLite, PyJWT, bcrypt, OpenAI Python SDK (`backend/.venv` 가상환경 격리)
+- **Backend**: Python 3.12+, FastAPI, SQLAlchemy, SQLite, PyJWT, bcrypt, OpenAI Python SDK
 - **Frontend**: React 18, Vite, Tailwind CSS, React Router, Axios, Lucide React
 - **E2E Verification**: Playwright (`@playwright/test`)
 
 ```text
 next/
-├── DESIGN.md                 # 전체 시스템 설계서
-├── README.md                 # 프로젝트 소개 및 실행 가이드
-├── .gitignore                # .venv, .env, *.db, node_modules 등 제외
+├── DESIGN.md                        # 전체 시스템 설계서
+├── README.md                        # 프로젝트 소개, 서비스 목록 및 실행 가이드
+├── .gitignore                       # .venv, .env, *.db, node_modules 등 제외
+├── .venv/                           # Python 가상환경 (워크스페이스 루트 또는 backend/.venv)
 ├── backend/
-│   ├── .venv/                # Python 가상환경 (직접 생성)
-│   ├── .env-example          # 백엔드 환경변수 템플릿
-│   ├── .env                  # 실제 환경변수 (Git 제외)
-│   ├── requirements.txt      # 백엔드 패키지 목록
+│   ├── .env-example                 # 백엔드 환경변수 템플릿
+│   ├── .env                         # 실제 환경변수 (Git 제외)
+│   ├── requirements.txt             # 백엔드 패키지 목록
 │   ├── app/
-│   │   ├── main.py           # FastAPI 엔트리포인트 및 lifespan 시딩
-│   │   ├── core/             # config.py(.env 검증), security.py(JWT/bcrypt), openai_client.py
-│   │   ├── db/               # database.py(SQLite PRAGMA FK), seed.py
-│   │   ├── models/           # user, blocked_email, service, usage
-│   │   ├── schemas/          # 요청/응답 Pydantic 스키마
-│   │   ├── services/         # email_policy, tracker, recommendation
-│   │   ├── ai_modules/       # 개별 AI 서비스 독립 패키지 및 registry.py
-│   │   └── routers/          # auth, admin, services, usage, ai_apps
-│   └── tests/                # pytest 단위/통합 테스트 및 apps/ 단독 테스트
+│   │   ├── main.py                  # FastAPI 엔트리포인트 및 lifespan 시딩
+│   │   ├── core/                    # config.py, security.py, openai_client.py, service_model_specs.py
+│   │   ├── db/                      # database.py, seed.py (서비스/카테고리 정의), user_cache_db.py
+│   │   ├── models/                  # user, blocked_email, service, usage, ai_setting
+│   │   ├── schemas/                 # Pydantic 요청/응답 스키마
+│   │   ├── services/                # email_policy, tracker, recommendation, weather, rss_news, assistant
+│   │   ├── ai_modules/              # 9개 독립 서비스 패키지 및 registry.py
+│   │   │   ├── story_tree/          # app-01 스토리북 스튜디오
+│   │   │   ├── art_docent/          # app-02 그림·명화 해설 도슨트
+│   │   │   ├── stock_check/         # app-03 주식 정보 30초 체크
+│   │   │   ├── interview_coach/     # app-04 기술 면접 모의 코치
+│   │   │   ├── smart_scheduler/     # app-05 스마트 일정 스케줄러
+│   │   │   ├── daily_pause/         # app-06 오늘의 쉼표
+│   │   │   ├── squad_defense/       # app-07 몬스터 디펜스
+│   │   │   ├── aqua_quest/          # app-08 초원의 개구리
+│   │   │   └── picture_diary/       # app-09 그림일기 (암호화·임베딩·파일 탐색창)
+│   │   └── routers/                 # auth, admin, services, usage, ai_settings, assistant, news, weather, ai_apps
+│   └── tests/                       # pytest 단위/통합 테스트
 ├── frontend/
-│   ├── .env-example          # 프론트엔드 환경변수 템플릿
-│   ├── .env                  # 프론트엔드 로컬 설정 (Git 제외)
+│   ├── .env-example                 # 프론트엔드 환경변수 템플릿
+│   ├── .env                         # 프론트엔드 로컬 설정 (Git 제외)
 │   ├── package.json
+│   ├── public/                      # 서비스 아이콘(/service-icons), 게임 스프라이트, 명화 이미지
 │   └── src/
-│       ├── api/              # Axios 클라이언트 (JWT 헤더 자동 첨부)
-│       ├── context/          # AuthContext.jsx
-│       ├── components/       # ProtectedRoute, AdminRoute, Header, RecommendBanner, ServiceIconCard, ServiceErrorBoundary
-│       ├── hooks/            # useUsageTracker.js
-│       ├── ai_apps/          # 개별 AI 서비스 UI 플러그인, registry.js, PlaceholderApp.jsx
-│       └── pages/            # LoginPage, RegisterPage, DashboardPage, AdminPage, AppWorkspacePage
+│       ├── api/                     # Axios 클라이언트 (JWT 자동 첨부)
+│       ├── context/                 # AuthContext.jsx
+│       ├── components/              # Header, AiModelSettingsModal, AssistantChatbot, RecommendBanner, ServiceIconCard 등
+│       ├── hooks/                   # useUsageTracker.js
+│       ├── ai_apps/                 # 9개 독립 서비스 React UI 및 registry.js
+│       │   ├── StoryTreeApp/        # app-01 스토리북 스튜디오
+│       │   ├── ArtDocentApp/        # app-02 그림·명화 해설 도슨트
+│       │   ├── StockCheckApp/       # app-03 주식 정보 30초 체크
+│       │   ├── InterviewCoachApp/   # app-04 기술 면접 모의 코치
+│       │   ├── SmartSchedulerApp/   # app-05 스마트 일정 스케줄러
+│       │   ├── DailyPauseApp/       # app-06 오늘의 쉼표
+│       │   ├── SquadDefenseApp/     # app-07 몬스터 디펜스
+│       │   ├── AquaQuestApp/        # app-08 초원의 개구리
+│       │   └── PictureDiaryApp/     # app-09 그림일기
+│       └── pages/                   # LoginPage, RegisterPage, DashboardPage, AdminPage, AppWorkspacePage
 └── e2e/
     ├── package.json
-    ├── playwright.config.ts  # Backend(.venv) + Frontend(Vite) 자동 기동 및 test_app.db 격리
-    ├── fixtures/             # auth.fixture.ts (.env 참조 및 DB 초기화)
-    └── tests/                # TC-01 ~ TC-07 E2E 스펙 및 apps/ 단독 스펙
+    ├── playwright.config.ts         # Backend + Frontend 자동 기동 및 테스트 DB 격리
+    ├── fixtures/                    # auth.fixture.ts (.env 참조 및 DB 초기화)
+    └── tests/                       # 코어 스펙 및 tests/apps/*.spec.ts 서비스 단독 스펙
 ```
 
 ---
 
-## 3. 사전 준비 및 환경변수 설정
+## 4. 사전 준비 및 환경변수 설정
 
-### 3.1 Backend 환경변수 (`backend/.env`)
+### 4.1 Backend 환경변수 (`backend/.env`)
 
 `backend/.env-example`을 복사해 `backend/.env`를 생성한 뒤 실제 값을 입력합니다.
 
@@ -83,25 +139,26 @@ Copy-Item backend\.env-example backend\.env
 
 > **중요**: `OPENAI_API_KEY`, `JWT_SECRET_KEY`, `ADMIN_PASSWORD`는 `config.py`에 기본값이 없으며, 비어 있거나 `.env-example`의 예시 문자열(`change-this-...`, `sk-your-openai-api-key-here`)이 그대로 남아 있으면 서버가 기동되지 않습니다.
 
-| 변수명                                         | 설명                                  | 비고                             |
-| :--------------------------------------------- | :------------------------------------ | :------------------------------- |
-| `OPENAI_API_KEY`                             | OpenAI API 키                         | 필수 (플레이스홀더 불가)         |
-| `OPENAI_DEFAULT_MODEL`                       | 기본 OpenAI 모델                      | 기본값 `gpt-4o-mini`           |
-| `OPENAI_MOCK_MODE`                           | OpenAI 모킹 모드 (`true`/`false`) | 로컬/테스트 시 `true` 권장     |
-| `DATABASE_URL`                               | SQLite DB 경로                        | 기본값 `sqlite:///./app.db`    |
-| `JWT_SECRET_KEY`                             | JWT 서명 비밀키                       | 필수 (플레이스홀더 불가)         |
-| `ADMIN_USERNAME`                             | 초기 관리자 ID                        | 기본값 `admin`                 |
-| `ADMIN_NAME`                                 | 초기 관리자 표시 이름                 | 기본값 `시스템관리자`          |
-| `ADMIN_EMAIL`                                | 초기 관리자 이메일                    | 기본값 `admin@example.com`     |
-| `ADMIN_PASSWORD`                             | 초기 관리자 비밀번호                  | 필수 (플레이스홀더 불가)         |
-| `REC_WEIGHT_CLICK` / `REC_WEIGHT_DURATION` | 추천 점수 가중치                      | 기본값 각 `0.5`                |
-| `MAX_SESSION_DURATION_SECONDS`               | 단일 세션 최대 인정 시간(초)          | 기본값 `3600`                  |
-| `CORS_ORIGINS`                               | 허용 프론트엔드 Origin                | 기본값 `http://localhost:5173` |
-| `RSS_FEED_URL`                               | 오늘의 뉴스 RSS 피드 URL              | 기본값 Google 뉴스 한국어판      |
-| `RSS_NEWS_LIMIT`                             | 대시보드에 표시할 뉴스 제목 수        | 기본값 `5`                     |
-| `RSS_CACHE_TTL_SECONDS`                      | RSS 피드 서버 메모리 캐시 TTL(초)     | 기본값 `300`                   |
+| 구분 | 변수명 | 설명 | 기본값 / 비고 |
+| :--- | :--- | :--- | :--- |
+| **OpenAI** | `OPENAI_API_KEY` | OpenAI API 키 | 필수 (플레이스홀더 불가) |
+| | `OPENAI_DEFAULT_MODEL`, `OPENAI_MODELS` | 기본 모델 및 선택 목록 | `gpt-6-luna` / `gpt-6-luna,gpt-6.1-terra` |
+| | `OPENAI_IMAGE_MODEL`, `OPENAI_EMBEDDING_MODEL` | 이미지·임베딩 기본 모델 | `gpt-image-2.5-flare` / `text-embedding-3-small` |
+| | `OPENAI_MOCK_MODE` | API 모킹 모드 (`true`/`false`) | 로컬 테스트 시 `true` 권장 |
+| **NVIDIA** | `NVIDIA_API_KEY`, `NVIDIA_BASE_URL` | NVIDIA NIM 키 및 엔드포인트 | `https://integrate.api.nvidia.com/v1` |
+| | `NVIDIA_DEFAULT_MODEL`, `NVIDIA_VISION_MODEL` | 텍스트·비전 기본 모델 | `z-ai/glm-5.3-flash` / `qwen3-v1-32b` |
+| | `NVIDIA_IMAGE_MODEL`, `NVIDIA_EMBEDDING_MODEL` | 이미지·임베딩 기본 모델 | `Qwen-Image` / `nvidia/nemotron-3.5-embed-8b` |
+| **Custom** | `CUSTOM_AI_API_KEY`, `CUSTOM_AI_BASE_URL` | Ollama/vLLM 등 호환 서버 설정 | `http://localhost:11434/v1` |
+| | `CUSTOM_AI_STORY_MODEL`, `CUSTOM_AI_SCHEDULER_MODEL` | 스토리북·스케줄러 기본 모델 | `solar-open-100b` |
+| | `CUSTOM_AI_IMAGE_MODEL`, `CUSTOM_AI_EMBEDDING_MODEL` | 이미지·임베딩 기본 모델 | `Qwen-Image` / `qwen3-embedding-4b` |
+| **보안·DB** | `DATABASE_URL`, `SERVICE_DB_DIR` | 메인 DB 및 서비스별 DB 디렉터리 | `sqlite:///./app.db` |
+| | `JWT_SECRET_KEY`, `ACCESS_TOKEN_EXPIRE_MINUTES` | JWT 서명 비밀키 및 만료(분) | 필수 / `60` |
+| | `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_EMAIL` | 초기 관리자 자동 시딩 계정 | `ADMIN_PASSWORD` 필수 |
+| **포털·외부** | `REC_WEIGHT_CLICK`, `REC_WEIGHT_DURATION` | 추천 점수 가중치 | 각 `0.5` |
+| | `WEATHER_DEFAULT_CITY`, `RSS_FEED_URL`, `RSS_NEWS_LIMIT` | 날씨 기본 도시 및 뉴스 RSS | `수원`, Google 뉴스, `5` |
+| | `DART_API_KEY`, `DATA_GO_KR_API_KEY`, `EXTERNAL_DATA_MOCK_MODE` | 주식 정보 30초 체크 외부 API | 선택 (`false`) |
 
-### 3.2 Frontend 환경변수 (`frontend/.env`)
+### 4.2 Frontend 환경변수 (`frontend/.env`)
 
 ```powershell
 Copy-Item frontend\.env-example frontend\.env
@@ -113,29 +170,30 @@ Copy-Item frontend\.env-example frontend\.env
 
 ---
 
-## 4. 설치 및 실행 방법 (Windows PowerShell 기준)
+## 5. 설치 및 실행 방법 (Windows PowerShell 기준)
 
-### 4.1 Backend 가상환경(`.venv`) 구축 및 실행
+### 5.1 Backend 가상환경 구축 및 실행
 
 ```powershell
-cd backend
+# 가상환경 생성 및 패키지 설치
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
 
 # FastAPI 서버 실행 (http://localhost:8000)
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
+Set-Location backend
+..\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
 ```
 
 - API Swagger 문서: `http://localhost:8000/docs`
 - 헬스 체크: `GET http://localhost:8000/api/health`
 
-### 4.2 Frontend 설치 및 실행
+### 5.2 Frontend 설치 및 실행
 
 새 터미널을 열어 프론트엔드 개발 서버를 실행합니다.
 
 ```powershell
-cd frontend
+Set-Location frontend
 npm install
 npm run dev
 ```
@@ -144,61 +202,61 @@ npm run dev
 
 ---
 
-## 5. 기본 사용 흐름
+## 6. 기본 사용 흐름
 
-1. **초기 접속**: 비로그인 상태로 `http://localhost:5173` 접근 시 자동으로 `/login`으로 이동합니다.
-2. **회원가입 (`/register`)**: `사용자 ID`, `이름`, `E-mail`, `비밀번호`를 입력해 가입 후 로그인합니다.
-3. **메인 대시보드 (`/`)**:
-   - 상단에 **나의 추천 Top 3 (개인별)**와 **전체 인기 Top 3 (전체 사용자)**가 표시됩니다(초기 이력이 3개 미만인 슬롯은 `기본 추천` 배지로 보충).
-   - **오늘의 뉴스 (RSS)**: `RSS_FEED_URL`에서 받아온 최신 뉴스 제목 5개를 표시하며, 제목 클릭 시 모달에서 상세 내용·관련 기사 목록·원문 링크를 확인할 수 있습니다.
-   - 하단에 **전체 AI 서비스** 아이콘 그리드(`AI Service 01` ~ `08`)가 표시됩니다.
-4. **AI App 연결 (`/apps/:slug`)**:
-   - 아이콘 클릭 시 클릭 수가 +1 기록되고 앱 화면으로 이동합니다.
-   - 상단에서 실시간 **연결 시간 타이머**가 동작하며, `전체 서비스로 돌아가기` 클릭 또는 브라우저 탭 종료 시 누적 연결 시간이 저장되어 추천 순위에 반영됩니다.
-5. **관리자 콘솔 (`/admin`)**:
-   - `backend/.env`에 설정한 `ADMIN_USERNAME` / `ADMIN_PASSWORD`로 로그인하면 헤더에 **관리자 설정** 버튼이 표시됩니다.
-   - 가입 사용자 목록에서 **정보변경**(이름/이메일/권한/비밀번호) 및 **삭제**를 수행할 수 있고, 특정 이메일(`EXACT`) 또는 도메인(`DOMAIN`)의 가입을 차단·해제할 수 있습니다.
+1. **로그인 · 회원가입 (`/login`, `/register`)**: 비로그인 상태로 접속 시 `/login`으로 이동하며, 가입 후 로그인해 대시보드에 진입합니다.
+2. **메인 대시보드 (`/`)**:
+   - 상단 헤더의 **`Model 설정`** 버튼에서 공급자(OpenAI/NVIDIA/Custom)와 서비스별 모델 슬롯을 언제든 변경할 수 있습니다.
+   - **오늘의 날씨**, **비서 챗봇**, **추천 서비스 (개인 Top 3 · 전체 인기 Top 3)**, **오늘의 뉴스 (RSS)**가 표시됩니다.
+   - 하단 **전체 서비스**에서 **전체 / 그림 / 게임 / 주식 / 일상생활 / 기타** 카테고리 탭으로 원하는 서비스를 탐색하고 실행합니다.
+3. **서비스 이용 (`/apps/:slug`)**:
+   - 서비스 아이콘 클릭 시 클릭 수가 기록되고 상단에서 연결 시간이 집계됩니다.
+   - **그림일기(`app-09`)**는 먼저 **`파일 탐색창`**(또는 **`폴더 탐색`**)으로 로컬 저장 폴더를 지정하고 사용자 암호를 입력한 뒤 일기를 작성·저장합니다. 일기마다 서로 다른 암호를 지정할 수 있으며, 입력한 암호와 일치하는 일기만 목록과 연관 일기에 표시됩니다.
+4. **관리자 콘솔 (`/admin`)**: 관리자 계정 로그인 시 헤더의 **관리자 설정** 버튼으로 사용자 정보 수정·삭제 및 이메일/도메인 차단 정책을 관리할 수 있습니다.
 
 ---
 
-## 6. 테스트 실행 방법
+## 7. 테스트 실행 방법
 
-### 6.1 Backend 테스트 (`pytest`)
+### 7.1 Backend 단위·통합 테스트 (`pytest`)
 
 ```powershell
-cd backend
-.\.venv\Scripts\python.exe -m pytest -v
+Set-Location backend
+..\.venv\Scripts\python.exe -m pytest -v
+
+# 특정 서비스 테스트만 실행 (예: 그림일기)
+..\.venv\Scripts\python.exe -m pytest tests/test_picture_diary.py -v
 ```
 
-### 6.2 Web E2E 테스트 (`Playwright`)
-
-최초 1회 패키지 및 Chromium 브라우저를 설치한 뒤 실행합니다. E2E 실행 시 `playwright.config.ts`가 `backend/.venv`와 프론트엔드 서버를 격리된 `backend/test_app.db`로 자동 기동합니다.
+### 7.2 Web E2E 테스트 (`Playwright`)
 
 ```powershell
-cd e2e
+Set-Location e2e
 npm install
 npx playwright install chromium
 
-# 전체 E2E 테스트 실행 (TC-01 ~ TC-07)
+# 전체 E2E 테스트 실행
 npx playwright test
 
-# 개별 스펙만 단독 실행 (예: app-01)
-npx playwright test tests/apps/app-01.spec.ts
+# 개별 서비스 스펙 단독 실행 (예: 그림일기)
+npx playwright test tests/apps/picture-diary.spec.ts
 ```
 
 ---
 
-## 7. 신규 AI 서비스 추가 방법 (격리 개발 가이드)
+## 8. 신규 서비스 추가 방법 (격리 개발 가이드)
 
-새로운 AI 서비스(`{slug}`)를 추가할 때 기존 포털 코어나 다른 AI 서비스 코드는 수정하지 않습니다.
+새로운 서비스(`{slug}`)를 추가할 때 기존 포털 코어나 다른 서비스 코드를 수정하지 않고 독립적으로 확장할 수 있습니다.
 
-1. **DB 등록**: `backend/app/db/seed.py` (또는 `ai_services` 테이블)에 신규 서비스 메타데이터 등록 (`app_{slug}_*` 전용 테이블 필요 시 별도 모델 추가).
+1. **서비스·카테고리·모델 스펙 등록**:
+   - `backend/app/db/seed.py`: `DEFAULT_SERVICES` 및 `SERVICE_CATEGORY_MAP`에 신규 서비스 메타데이터와 소속 카테고리(복수 지정 가능) 등록
+   - `backend/app/core/service_model_specs.py`: `SERVICE_MODEL_SPECS`에 서비스별 모델 슬롯 등록
 2. **Backend 구현**:
-   - `backend/app/ai_modules/{slug}/` 폴더에 해당 서비스의 스키마·프롬프트·핸들러 작성 (`app/core/openai_client.py` 사용).
-   - `backend/app/ai_modules/registry.py`의 `SERVICE_HANDLERS["{slug}"]`에 1줄 등록.
-   - `backend/tests/apps/test_{slug}.py` 단독 테스트 작성.
+   - `backend/app/ai_modules/{slug}/` 폴더에 스키마·DB·핸들러 작성 (`app/core/openai_client.py` 사용)
+   - `backend/app/ai_modules/registry.py`의 `SERVICE_HANDLERS["{slug}"]`에 등록
+   - `backend/tests/test_{slug}.py` 단독 테스트 작성
 3. **Frontend 구현**:
-   - `frontend/src/ai_apps/{AppName}/index.jsx` 작성.
-   - `frontend/src/ai_apps/registry.js`의 `APP_REGISTRY`에 `lazy(() => import('./{AppName}'))` 1줄 등록.
+   - `frontend/src/ai_apps/{AppName}/index.jsx` 작성 및 아이콘 이미지(`frontend/public/service-icons/{slug}.*`) 추가
+   - `frontend/src/ai_apps/registry.js` 및 `frontend/src/components/ServiceIconCard.jsx`의 `SERVICE_IMAGE_MAP`에 등록
 4. **E2E 검증**:
-   - `e2e/tests/apps/{slug}.spec.ts` 단독 스펙 실행 후 전체 `npx playwright test`로 타 서비스 무영향 확인.
+   - `e2e/tests/apps/{slug}.spec.ts` 단독 스펙 및 전체 회귀 테스트 실행
