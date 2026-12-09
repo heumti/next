@@ -8,7 +8,8 @@ export const APP_REGISTRY = {
   'app-03': lazy(() => import('./StockCheckApp')),
   'app-04': lazy(() => import('./InterviewCoachApp')),
   'app-05': lazy(() => import('./SmartSchedulerApp')),
-  'app-07': lazy(() => import('./SquadDefenseApp')),
+  'app-06': lazy(() => import('./DailyPauseApp')),
+  'app-07': lazy(() => import('./SquadDefenseApp')),  
   'app-08': lazy(() => import('./AquaQuestApp')),
 };
 

@@ -89,6 +89,19 @@ SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
         ],
     },
     {
+        "service_key": "app-06",
+        "service_name": "오늘의 쉼표",
+        "description": "별자리·사주 운세 문장을 쓰는 데 사용할 모델을 설정합니다. (성향테스트는 AI를 쓰지 않습니다)",
+        "slots": [
+            {
+                "slot_key": "text",
+                "label": "운세 문장 모델",
+                "kind": "text",
+                "description": "코드가 정한 점수·행운 항목을 3~4문장의 운세 글로 풀어 씁니다.",
+            },
+        ],
+    },
+    {
         "service_key": "app-07",
         "service_name": "몬스터 디펜스",
         "description": "다음 스테이지에 등장할 괴물(방어력·수), 장애물, 무기·아군 아이템 구성을 설계하는 모델을 설정합니다.",
@@ -100,7 +113,7 @@ SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
                 "description": "전투 결과와 아군 전력에 맞춰 다음 스테이지 괴물·아이템 웨이브를 생성합니다.",
             },
         ],
-    },
+    },              
     {
         "service_key": "app-08",
         "service_name": "초원의 개구리",
