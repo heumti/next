@@ -9,3 +9,8 @@ KST = timezone(timedelta(hours=9))
 
 def today_kst() -> date:
     return datetime.now(KST).date()
+
+
+def now_kst() -> datetime:
+    """쉼 화분의 '3분 뒤에 다시'처럼 시각이 필요한 곳에서 쓴다. 테스트는 이 함수를 바꿔 시간을 돌린다."""
+    return datetime.now(KST)
