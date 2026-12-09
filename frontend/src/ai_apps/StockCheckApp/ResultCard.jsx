@@ -1,3 +1,5 @@
+import CandleChart from './CandleChart';
+
 // 체크 결과 카드. 서버가 정한 등급(grade)을 그대로 보여 줄 뿐, 화면에서 판정을 바꾸지 않습니다.
 
 // 등급별 색: 안심(일치)은 초록, 주의(맥락 누락)는 노랑, 경고(불일치)는 빨강, 판정 불가는 회색 계열
@@ -71,6 +73,19 @@ export default function ResultCard({ result }) {
         </span>
         {result.cached && <span className="text-xs text-slate-400">· 최근 같은 글의 저장된 결과</span>}
       </div>
+
+      {/* 외부 조회 일부가 실패해 건너뛴 판정 안내 (실패해도 나머지 결과는 보여 줌) */}
+      {result.notices?.length > 0 && (
+        <ul className="space-y-1 rounded-xl border border-slate-200 bg-slate-50 p-3">
+          {result.notices.map((n) => (
+            <li key={n} data-testid="stock-check-notice" className="text-xs text-slate-600">
+              ℹ {n}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {result.chart && <CandleChart chart={result.chart} />}
 
       {result.risk_signals.length > 0 && (
         <ul className="space-y-1 rounded-xl border border-rose-200 bg-rose-50 p-3">
