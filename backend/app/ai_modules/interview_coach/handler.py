@@ -12,7 +12,7 @@ import uuid
 from typing import Optional
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import bank, code_review, glossary, mock, prompt, scoring
@@ -52,6 +52,35 @@ logger = logging.getLogger(__name__)
 
 RATE_LIMIT_MESSAGE = "AI 요청이 잠시 몰렸습니다. 10초쯤 뒤에 같은 버튼을 다시 눌러 주세요. 작성한 답변은 그대로 있습니다."
 
+# ---------- 하루 답변 한도 (설계서 §14) ----------
+# AI 키는 팀 서비스가 함께 쓰는 무료 키라, 한 사람이 한도를 다 쓰면 다른 서비스까지 멈춥니다.
+# 답변 1개 = AI 호출 최대 2번(채점 + 꼬리질문 1회)이라 '성공한 답변 수'만 세도 호출 수 상한이 정해집니다.
+# AI 호출이 실패하면 답변이 저장되지 않으므로(롤백) 자연히 세지 않습니다.
+DAILY_ANSWER_LIMIT = 30  # 사용자 한 명 (5문항 연습 6번)
+GLOBAL_DAILY_ANSWER_LIMIT = 600  # 모든 사용자 합계 (계정을 여러 개 만들어 우회하는 것 대비)
+ANSWER_LIMIT_MESSAGE = "오늘 답변 횟수를 다 썼어요. 한국 시간 0시에 다시 열려요. 지난 기록은 '내 기록' 탭에서 볼 수 있어요."
+GLOBAL_LIMIT_MESSAGE = "오늘은 전체 사용량이 많아 연습을 잠시 닫았어요. 한국 시간 0시에 다시 열려요."
+
+
+def _answers_today(db: Session, user_id: Optional[int] = None) -> int:
+    since = code_review.day_start_utc(code_review.now_utc())  # 코드 점검과 같은 '한국 시간 하루' 기준
+    stmt = select(func.count()).select_from(CoachAnswer).where(CoachAnswer.created_at >= since)
+    if user_id is not None:
+        stmt = stmt.where(CoachAnswer.user_id == user_id)
+    return db.execute(stmt).scalar_one()
+
+
+def answers_left(db: Session, user_id: int) -> int:
+    return max(0, DAILY_ANSWER_LIMIT - _answers_today(db, user_id))
+
+
+def _check_answer_limit(db: Session, user_id: int) -> None:
+    """AI를 부르기 전에 확인합니다. 429는 화면이 문구만 띄우므로 작성한 답변이 지워지지 않습니다."""
+    if answers_left(db, user_id) <= 0:
+        raise HTTPException(status_code=429, detail=ANSWER_LIMIT_MESSAGE)
+    if _answers_today(db) >= GLOBAL_DAILY_ANSWER_LIMIT:
+        raise HTTPException(status_code=429, detail=GLOBAL_LIMIT_MESSAGE)
+
 
 def is_rate_limited(exc: BaseException) -> bool:
     """AI 제공자가 호출 한도 때문에 거절했는지 판단합니다.
@@ -72,6 +101,8 @@ def is_rate_limited(exc: BaseException) -> bool:
 async def run(req: InterviewCoachRequest, ctx: ServiceContext):
     try:
         return await _run(req, ctx)
+    except HTTPException:
+        raise  # 서비스가 직접 정한 응답(404·409·하루 한도 429 등)은 문구를 그대로 둡니다
     except Exception as exc:
         if is_rate_limited(exc):
             # 502(오류 화면)로 보내면 화면이 바뀌며 입력한 답변이 사라집니다. 429는 화면이 안내 문구만 띄웁니다.
@@ -229,6 +260,7 @@ def _card(
         model_answer=_model_answer(q) if (followup is None or a.followup_answer is not None) else None,
         improved=improved,
         term_help=bool(_opened_terms(db, s.id).get(a.idx)),
+        answers_left_today=answers_left(db, s.user_id),
     )
 
 
@@ -239,6 +271,8 @@ def _model_answer(q: bank.Question) -> list[ModelPoint]:
 # ---------- start ----------
 async def _start(db: Session, ctx: ServiceContext, body: StartRequest) -> StartResult:
     user_id = ctx.user.id
+    # 남은 답변이 0이면 시작부터 막습니다. 1개 이상이면 시작은 허용하고 답변 때 다시 확인합니다.
+    _check_answer_limit(db, user_id)
     history = _answers_of(db, user_id, body.track)
     missed = scoring.missed_by_question((a.question_id, a.final_judgments) for _, a in history)
     last_session_id = history[-1][0].id if history else None
@@ -258,6 +292,7 @@ async def _start(db: Session, ctx: ServiceContext, body: StartRequest) -> StartR
         total=len(order),
         index=0,
         question=_question_view(bank.get(order[0]), shown),
+        answers_left_today=answers_left(db, user_id),
     )
 
 
@@ -270,6 +305,7 @@ async def _answer(db: Session, ctx: ServiceContext, body: AnswerRequest) -> Scor
         raise _conflict("지금 답할 문항이 아닙니다.")
     if _answer_row(db, s.id, body.index) is not None:
         raise _conflict("이미 답한 문항입니다.")
+    _check_answer_limit(db, ctx.user.id)  # 순서 검사 뒤에 둬야 잘못된 요청에 한도 문구가 나가지 않음
 
     q = bank.get(s.question_ids[body.index])
     asked = _shown_text(s, body.index)

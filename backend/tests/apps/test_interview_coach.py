@@ -532,6 +532,60 @@ def test_rate_limit_returns_429_and_keeps_nothing(client, monkeypatch):
     assert r.status_code == 200
 
 
+def test_daily_answer_limit_per_user_global_and_next_day(client, monkeypatch):
+    # 설계서 §14: 공유 무료 키를 지키려고 '성공한 답변 수'를 한국 시간 하루 단위로 셉니다
+    from app.ai_modules.interview_coach import handler as coach_handler
+
+    monkeypatch.setattr(coach_handler, "DAILY_ANSWER_LIMIT", 2)
+    monkeypatch.setattr(coach_handler, "GLOBAL_DAILY_ANSWER_LIMIT", 3)
+    a, b = _headers(client, "coach_limit_a"), _headers(client, "coach_limit_b")
+    st = _post(client, a, action="start", track="ai", count=3).json()["result"]
+    assert st["answers_left_today"] == 2
+    card = _post(client, a, action="answer", session_id=st["session_id"], index=0, text=WEAK_ANSWER).json()["result"]
+    assert card["answers_left_today"] == 1
+    _post(client, a, action="next", session_id=st["session_id"])
+    card = _post(client, a, action="answer", session_id=st["session_id"], index=1, text=WEAK_ANSWER).json()["result"]
+    assert card["answers_left_today"] == 0
+    # 사용자 한도: 답변도, 새 연습 시작도 429 (작성한 답변이 화면에 남도록 문구만)
+    _post(client, a, action="next", session_id=st["session_id"])
+    r = _post(client, a, action="answer", session_id=st["session_id"], index=2, text=WEAK_ANSWER)
+    assert r.status_code == 429 and r.json()["detail"] == coach_handler.ANSWER_LIMIT_MESSAGE
+    r = _post(client, a, action="start", track="ai")
+    assert r.status_code == 429 and r.json()["detail"] == coach_handler.ANSWER_LIMIT_MESSAGE
+    # 한도에 걸려도 기록 보기는 됨
+    assert _post(client, a, action="report").status_code == 200
+    # 전체 한도: b는 자기 몫이 남아도 전체 3개를 채운 뒤에는 막힘
+    sb = _post(client, b, action="start", track="ai", count=3).json()["result"]
+    assert _post(client, b, action="answer", session_id=sb["session_id"], index=0, text=WEAK_ANSWER).status_code == 200
+    _post(client, b, action="next", session_id=sb["session_id"])
+    r = _post(client, b, action="answer", session_id=sb["session_id"], index=1, text=WEAK_ANSWER)
+    assert r.status_code == 429 and r.json()["detail"] == coach_handler.GLOBAL_LIMIT_MESSAGE
+    # 한국 시간으로 다음 날이 되면 다시 열림
+    tomorrow = datetime.now(timezone.utc) + timedelta(days=1)
+    monkeypatch.setattr(code_review, "now_utc", lambda: tomorrow)
+    r = _post(client, a, action="answer", session_id=st["session_id"], index=2, text=WEAK_ANSWER)
+    # (저장 시각은 실제 '오늘'이라, 시계를 하루 앞당긴 이 테스트에서는 남은 수가 다시 줄지 않습니다)
+    assert r.status_code == 200 and r.json()["result"]["answers_left_today"] == 2
+
+
+def test_failed_ai_answer_does_not_use_daily_limit(client, monkeypatch):
+    from app.ai_modules.interview_coach import handler as coach_handler, mock
+
+    monkeypatch.setattr(coach_handler, "DAILY_ANSWER_LIMIT", 1)
+    h = _headers(client)
+    st = _post(client, h, action="start", track="ai").json()["result"]
+    real_evaluate = mock.evaluate
+
+    def broken(*_a):
+        raise RuntimeError("provider down")
+
+    monkeypatch.setattr(mock, "evaluate", broken)
+    assert _post(client, h, action="answer", session_id=st["session_id"], index=0, text=WEAK_ANSWER).status_code == 502
+    monkeypatch.setattr(mock, "evaluate", real_evaluate)
+    r = _post(client, h, action="answer", session_id=st["session_id"], index=0, text=WEAK_ANSWER)
+    assert r.status_code == 200 and r.json()["result"]["answers_left_today"] == 0
+
+
 # ---------- 3. 전용 DB · 팀 입구 ----------
 # ---------- 용어 사전 (설계서 §11) ----------
 def test_term_matching_uses_word_boundaries():

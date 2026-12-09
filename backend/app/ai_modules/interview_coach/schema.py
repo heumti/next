@@ -255,6 +255,7 @@ class StartResult(BaseModel):
     total: int
     index: int
     question: QuestionView
+    answers_left_today: int  # 오늘 남은 답변 수 (설계서 §14)
 
 
 class ScoreCard(BaseModel):
@@ -276,6 +277,7 @@ class ScoreCard(BaseModel):
     model_answer: Optional[list[ModelPoint]] = None
     improved: Optional[bool] = None  # followup 응답에서만: 꼬리질문으로 점수가 올랐는지
     term_help: bool = False  # 답하기 전에 용어 설명을 열어 봤는지. 점수에는 영향 없음 (표시만)
+    answers_left_today: int = 0  # 오늘 남은 답변 수 (설계서 §14)
 
 
 class SummaryItem(BaseModel):
