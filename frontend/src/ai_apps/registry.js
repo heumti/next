@@ -6,6 +6,7 @@ import PlaceholderApp from './PlaceholderApp';
 export const APP_REGISTRY = {
   // --- SERVICE APPS ---
   'stock-check': lazy(() => import('./StockCheckApp')),
+  'interview-coach': lazy(() => import('./InterviewCoachApp')),
   // --- END SERVICE APPS ---
 };
 
