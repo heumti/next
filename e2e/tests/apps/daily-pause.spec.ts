@@ -18,7 +18,7 @@ const user = {
   password: 'Password!123',
 };
 
-// 타로 '하루 한 번' 기록은 포털 DB가 아니라 서비스 전용 DB 파일에 있어 resetTestDb()가 비우지 않는다.
+// 타로 '하루 한 번' 기록과 쉼 화분은 포털 DB가 아니라 서비스 전용 DB 파일에 있어 resetTestDb()가 비우지 않는다.
 // 비우지 않으면 회원이 지워진 뒤 같은 번호로 다시 만들어진 사용자가 이전 실행에서 고른 카드에 잠긴다.
 // (백엔드가 파일을 열어 두고 있어 파일을 지우지 않고 표 내용만 비운다.)
 function resetServiceDb() {
@@ -28,8 +28,10 @@ function resetServiceDb() {
   const script = `
 import sqlite3, sys
 conn = sqlite3.connect(sys.argv[1])
-if conn.execute("SELECT 1 FROM sqlite_master WHERE name='app_daily_pause_tarot_draws'").fetchone():
-    conn.execute("DELETE FROM app_daily_pause_tarot_draws")
+# 물 기록이 화분을 가리키므로 물 → 화분 순서로 비운다.
+for table in ("app_daily_pause_tarot_draws", "app_daily_pause_garden_waters", "app_daily_pause_garden_pots"):
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name=?", (table,)).fetchone():
+        conn.execute(f"DELETE FROM {table}")
 conn.commit()
 conn.close()
 `;
@@ -130,6 +132,41 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await expect(page.getByTestId(`${SLUG}-tarot-locked`)).toContainText('오늘 이미 뽑은 카드');
     await expect(page.getByTestId(`${SLUG}-tarot-shuffle`)).toHaveCount(0);
     await expect(page.getByTestId(`${SLUG}-tarot-message`)).toHaveText(first ?? '');
+  });
+
+  test('쉼 화분: 씨앗 심기 → 물 주기 → 3분 대기, 머리말 화분과 새로고침 뒤에도 유지', async ({ page }) => {
+    const G = `${SLUG}-garden`;
+    // 처음에는 씨앗이 없어 머리말 화분이 '씨앗 심기'를 안내한다
+    await expect(page.getByTestId(`${SLUG}-minipot`)).toContainText('씨앗 심기');
+    await page.getByTestId(`${SLUG}-minipot`).click();
+    await expect(page.getByTestId(`${G}-seed-picker`)).toBeVisible();
+    await expect(page.getByTestId(`${G}-plant`)).toBeDisabled();
+
+    await page.getByTestId(`${G}-seed-tulip`).click();
+    await expect(page.getByTestId(`${G}-plant`)).toContainText('튤립 심기');
+    await page.getByTestId(`${G}-plant`).click();
+    await expect(page.getByTestId(`${G}-stage`)).toHaveText('씨앗');
+    await expect(page.getByTestId(`${G}-drops`)).toContainText('0 / 30방울');
+    // 화분 아래에는 응원 글귀: 씨앗 단계 글귀로 시작해 물을 줄 때마다 바뀐다
+    await expect(page.getByTestId(`${G}-cheer`)).toContainText('시작은 늘 작아요');
+
+    const water = page.getByTestId(`${G}-water`);
+    await water.click();
+    await expect(page.getByTestId(`${G}-drops`)).toContainText('1 / 30방울');
+    await expect(page.getByTestId(`${G}-notice`)).toContainText('한 방울');
+    await expect(page.getByTestId(`${G}-cheer`)).not.toContainText('시작은 늘 작아요');
+    await expect(page.getByTestId(`${G}-meaning`)).toHaveCount(0); // 꽃말은 만개 때만
+    // 한 번 주면 3분 동안 버튼이 잠기고 남은 시간을 보여 준다
+    await expect(water).toBeDisabled();
+    await expect(water).toContainText('뒤에 다시');
+    await expect(page.getByTestId(`${SLUG}-minipot-today`)).toHaveText('오늘 1/10');
+
+    // 새로고침해도 방울과 대기 시간은 서버 기록을 따른다
+    await page.reload();
+    await page.getByTestId(`${SLUG}-tab-garden`).click();
+    await expect(page.getByTestId(`${G}-drops`)).toContainText('1 / 30방울');
+    await expect(page.getByTestId(`${G}-water`)).toBeDisabled();
+    await expect(page.getByTestId(`${G}-book-tulip`)).toHaveAttribute('data-collected', 'false');
   });
 
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {

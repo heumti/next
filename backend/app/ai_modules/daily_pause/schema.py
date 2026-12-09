@@ -6,6 +6,7 @@ from typing import Annotated, Literal, Optional, Union
 from pydantic import BaseModel, Field, RootModel, model_validator
 
 from .clock import today_kst
+from .garden import CHOSEN_IDS
 from .tarot import DECK_SIZE, SPREAD_SIZE
 from .work_style_questions import QUESTIONS, TEST_ID
 
@@ -83,8 +84,49 @@ class TarotRequest(BaseModel):
         return self
 
 
+# ---------- 쉼 화분 (§13) ----------
+class GardenRequest(BaseModel):
+    """지금 화분·도감·뱃지 조회."""
+
+    mode: Literal["garden"]
+
+
+class GardenPlantRequest(BaseModel):
+    mode: Literal["garden_plant"]
+    seed: Literal["random", "chosen"]
+    # 직접 고를 수 있는 꽃은 '선택 꽃' 10종뿐이다. 무작위 꽃 이름을 보내 골라 심는 것을 여기서 막는다(422).
+    flower: Optional[Literal[CHOSEN_IDS]] = None  # type: ignore[valid-type]
+
+    @model_validator(mode="after")
+    def _flower_matches_seed(self):
+        if self.seed == "chosen" and self.flower is None:
+            raise ValueError("심을 꽃을 골라 주세요.")
+        if self.seed == "random" and self.flower is not None:
+            raise ValueError("무작위 씨앗은 꽃을 고르지 않습니다.")
+        return self
+
+
+class GardenWaterRequest(BaseModel):
+    mode: Literal["garden_water"]
+
+
+class GardenCollectRequest(BaseModel):
+    mode: Literal["garden_collect"]
+
+
 AnyRequest = Annotated[
-    Union[ZodiacRequest, SajuRequest, TestListRequest, TestSubmitRequest, TarotTodayRequest, TarotRequest],
+    Union[
+        ZodiacRequest,
+        SajuRequest,
+        TestListRequest,
+        TestSubmitRequest,
+        TarotTodayRequest,
+        TarotRequest,
+        GardenRequest,
+        GardenPlantRequest,
+        GardenWaterRequest,
+        GardenCollectRequest,
+    ],
     Field(discriminator="mode"),
 ]
 
@@ -268,6 +310,73 @@ class TarotTodayResult(BaseModel):
     mode: Literal["tarot_today"] = "tarot_today"
     drawn: bool
     result: Optional[TarotResult]
+
+
+class FlowerInfo(BaseModel):
+    id: str
+    name: str
+    group: Literal["random", "chosen"]
+    meaning: str  # 화면은 피운 꽃의 꽃말만 보여 준다
+    meaning_line: str
+
+
+class PotOut(BaseModel):
+    pot_no: int
+    seed_kind: Literal["random", "chosen"]
+    flower: Optional[str]  # 무작위 씨앗은 만개 전까지 null
+    flower_name: Optional[str]
+    drops: int
+    stage: int  # 0 씨앗 ~ 6 만개
+    stage_name: str
+    next_stage_at: Optional[int]  # 다음 단계가 되는 누적 방울 수 (만개면 null)
+    bloom_at: int
+    cheer: str  # 화분 아래 응원 글귀 (물 줄 때마다 바뀜)
+    meaning: Optional[str]  # 꽃말: 만개했을 때만
+    meaning_line: Optional[str]
+
+
+class CollectionOut(BaseModel):
+    flower: str
+    name: str
+    group: Literal["random", "chosen"]
+    first_bloomed_on: str
+    count: int
+    meaning: str
+    meaning_line: str
+
+
+class BadgeOut(BaseModel):
+    id: str
+    kind: Literal["flower", "grand"]
+    flower: Optional[str]
+    name: str
+    earned_on: str
+
+
+class GardenState(BaseModel):
+    pot: Optional[PotOut]
+    today_waters: int
+    daily_limit: int
+    cooldown_sec: int
+    retry_after_sec: int  # 0이면 지금 물을 줄 수 있음 (하루 횟수는 따로 확인)
+    collection: list[CollectionOut]
+    badges: list[BadgeOut]
+    catalog: list[FlowerInfo]  # 꽃 20종 이름표 (그림은 화면이 id로 그린다)
+    message: str
+
+
+GardenReason = Literal["pot_exists", "no_pot", "bloomed", "daily_limit", "cooldown", "not_bloomed"]
+
+
+class GardenResult(BaseModel):
+    """네 가지 화분 요청의 공통 응답. 막힌 요청도 오류가 아니라 ok=false와 이유로 돌려준다."""
+
+    mode: Literal["garden", "garden_plant", "garden_water", "garden_collect"]
+    ok: bool
+    reason: Optional[GardenReason]
+    stage_up: bool
+    new_badges: list[BadgeOut]
+    garden: GardenState
 
 
 # AI에게 받는 형식. 필드에 기본값을 두지 않아야(=required) 제공자의 strict 스키마 규칙과 맞는다.

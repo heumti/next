@@ -1,4 +1,4 @@
-"""서비스 전용 DB: 타로 '오늘 고른 자리' 저장 (설계서 §12-3, 팀 restriction.md Database-per-Service).
+"""서비스 전용 DB: 타로 '오늘 고른 자리'(설계서 §12-3)와 쉼 화분(§13) 저장 (팀 restriction.md Database-per-Service).
 
 왜 포털 DB(app.db)를 안 쓰나: 회원 정보 테이블과 섞이지 않게, 그리고 이 서비스 기록만 따로 지우거나
 옮길 수 있게 파일 자체를 나눈다. 그래서 포털의 Base·engine·get_db를 쓰지 않고 여기서 따로 만든다.
@@ -18,7 +18,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator, Optional
 
-from sqlalchemy import JSON, Date, DateTime, Integer, String, UniqueConstraint, create_engine
+from sqlalchemy import JSON, Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
@@ -49,6 +49,37 @@ class TarotDraw(DailyPauseBase):
     spread: Mapped[str] = mapped_column(String(8), nullable=False)
     picks: Mapped[list] = mapped_column(JSON, nullable=False)  # 펼친 22장 중 고른 자리 번호 (고른 순서)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class GardenPot(DailyPauseBase):
+    """쉼 화분 한 개. 무작위 씨앗의 꽃도 심을 때 정해 여기 적는다 → 화면을 다시 열어도 다시 굴릴 수 없다."""
+
+    __tablename__ = "app_daily_pause_garden_pots"
+    __table_args__ = (UniqueConstraint("user_id", "pot_no"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    pot_no: Mapped[int] = mapped_column(Integer, nullable=False)  # 그 사람의 몇 번째 화분인지 (1부터)
+    seed_kind: Mapped[str] = mapped_column(String(8), nullable=False)  # "random" / "chosen"
+    flower: Mapped[str] = mapped_column(String(32), nullable=False)
+    # SQLite는 시간대를 저장하지 않아, 시각은 모두 '시간대 없는 UTC'로 통일해 적는다.
+    planted_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    collected_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)  # 비어 있으면 지금 키우는 화분
+
+
+class GardenWater(DailyPauseBase):
+    """물 한 번 = 한 줄. 방울 수·대기 시간·하루 횟수를 모두 이 기록으로 계산한다."""
+
+    __tablename__ = "app_daily_pause_garden_waters"
+    # 그날 몇 번째 물인지(seq)를 유일하게 묶는다: 두 요청이 동시에 들어와 같은 seq를 쓰려 하면 DB가 하나를 막는다.
+    __table_args__ = (UniqueConstraint("user_id", "day", "seq"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    pot_id: Mapped[int] = mapped_column(ForeignKey("app_daily_pause_garden_pots.id"), index=True, nullable=False)
+    day: Mapped[date] = mapped_column(Date, nullable=False)  # 한국 날짜
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)  # 그날 1~10번째
+    watered_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
 def resolve_db_url(core_database_url: Optional[str]) -> str:
@@ -156,4 +187,8 @@ def purge_user_data(user_id: int, core_database_url: Optional[str] = None) -> in
     포털 DB와 파일이 달라 외래키로 함께 지워지지 않으므로, 회원 삭제 흐름에서 이 함수를 불러야 한다.
     """
     with service_session(core_database_url) as session:
-        return session.query(TarotDraw).filter(TarotDraw.user_id == user_id).delete()
+        removed = session.query(TarotDraw).filter(TarotDraw.user_id == user_id).delete()
+        # 물 기록이 화분을 가리키므로 물을 먼저 지운다.
+        removed += session.query(GardenWater).filter(GardenWater.user_id == user_id).delete()
+        removed += session.query(GardenPot).filter(GardenPot.user_id == user_id).delete()
+        return removed

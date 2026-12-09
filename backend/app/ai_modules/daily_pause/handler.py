@@ -4,11 +4,11 @@ import logging
 
 from app.ai_modules.base import ServiceContext
 
-from . import db, message_cache, saju, tarot, work_style
+from . import db, garden, garden_db, message_cache, saju, tarot, work_style
 from . import tarot_cards as tc
 from . import work_style_questions as wq
 from . import work_style_types as wt
-from .clock import today_kst
+from .clock import now_kst, today_kst
 from .fortune_seed import daily_lucky, daily_scores
 from .mock import mock_fortune
 from .prompt import (
@@ -21,6 +21,16 @@ from .prompt import (
 )
 from .schema import (
     AxisOut,
+    BadgeOut,
+    CollectionOut,
+    FlowerInfo,
+    GardenCollectRequest,
+    GardenPlantRequest,
+    GardenRequest,
+    GardenResult,
+    GardenState,
+    GardenWaterRequest,
+    PotOut,
     DailyPauseRequest,
     PeerOut,
     QuestionOut,
@@ -68,6 +78,9 @@ async def run(req: DailyPauseRequest, ctx: ServiceContext):
         return await _tarot_today(body, ctx)
     if isinstance(body, TarotRequest):
         return await _tarot(body, ctx)
+    # 쉼 화분도 AI를 쓰지 않는다: 단계·꽃·뱃지는 모두 코드가 정한다.
+    if isinstance(body, (GardenRequest, GardenPlantRequest, GardenWaterRequest, GardenCollectRequest)):
+        return _garden(body, ctx)
     raise ValueError(f"지원하지 않는 mode: {body.mode}")  # 스키마가 막으므로 실제로는 오지 않는다
 
 
@@ -293,3 +306,73 @@ async def _tarot(req: TarotRequest, ctx: ServiceContext) -> TarotResult:
     # 오늘 처음 고른 자리만 인정한다. 이미 골랐으면 새 picks는 버리고 저장된 자리로 결과를 만든다.
     picks, locked = db.lock_picks(ctx.user.id, today, req.topic, req.spread, req.picks, _core_db_url(ctx))
     return await _tarot_result(ctx, today, req.topic, req.spread, picks, locked)
+
+
+# ---------- 쉼 화분 (§13) ----------
+def _badge_out(b: garden.Badge) -> BadgeOut:
+    return BadgeOut(id=b.id, kind=b.kind, flower=b.flower, name=b.name, earned_on=b.earned_on.isoformat())
+
+
+def _garden_state(snap: garden_db.GardenSnapshot) -> GardenState:
+    pot = None
+    if snap.pot is not None:
+        p = snap.pot
+        pot = PotOut(
+            pot_no=p.pot_no,
+            seed_kind=p.seed_kind,
+            flower=p.flower,
+            flower_name=p.flower_name,
+            drops=p.drops,
+            stage=p.stage.index,
+            stage_name=p.stage.name,
+            next_stage_at=p.stage.next_at,
+            bloom_at=garden.BLOOM_DROPS,
+            cheer=p.cheer,
+            meaning=p.meaning,
+            meaning_line=p.meaning_line,
+        )
+    return GardenState(
+        pot=pot,
+        today_waters=snap.today_waters,
+        daily_limit=garden.DAILY_LIMIT,
+        cooldown_sec=garden.COOLDOWN_SEC,
+        retry_after_sec=snap.retry_after_sec,
+        collection=[
+            CollectionOut(
+                flower=c.flower,
+                name=garden.FLOWERS[c.flower].name,
+                group=garden.FLOWERS[c.flower].group,
+                first_bloomed_on=c.first_bloomed_on.isoformat(),
+                count=c.count,
+                meaning=garden.FLOWERS[c.flower].meaning,
+                meaning_line=garden.FLOWERS[c.flower].line,
+            )
+            for c in snap.collection
+        ],
+        badges=[_badge_out(b) for b in snap.badges],
+        catalog=[
+            FlowerInfo(id=f.id, name=f.name, group=f.group, meaning=f.meaning, meaning_line=f.line)
+            for f in garden.FLOWERS.values()
+        ],
+        message=snap.message,
+    )
+
+
+def _garden(req, ctx: ServiceContext) -> GardenResult:
+    now, url, uid = now_kst(), _core_db_url(ctx), ctx.user.id
+    if isinstance(req, GardenPlantRequest):
+        out = garden_db.plant(uid, now, req.seed, req.flower, url)
+    elif isinstance(req, GardenWaterRequest):
+        out = garden_db.water(uid, now, url)
+    elif isinstance(req, GardenCollectRequest):
+        out = garden_db.collect(uid, now, url)
+    else:
+        out = garden_db.Outcome(True, None, garden_db.get_garden(uid, now, url))
+    return GardenResult(
+        mode=req.mode,
+        ok=out.ok,
+        reason=out.reason,
+        stage_up=out.stage_up,
+        new_badges=[_badge_out(b) for b in out.new_badges],
+        garden=_garden_state(out.snapshot),
+    )
