@@ -44,6 +44,7 @@ AI_CATEGORIES: dict[str, tuple[str, Optional[tuple[str, str]]]] = {
     "effect": ("useEffect 사용", ("fe-effect", "deps")),
     "n-plus-1": ("반복 조회(N+1)", ("be-n-plus-1", "definition")),
     "list-key": ("목록 key", ("fe-key", "identity")),
+    "resource": ("자원 정리(연결·파일 닫기)", None),
     "error-handling": ("오류 처리", None),
     "bug-risk": ("버그 위험", None),
     "performance": ("성능", None),
@@ -153,6 +154,7 @@ def check(language: Language, code: str) -> CheckResult:
     hits = _check_python(code) if language == "python" else _check_javascript(code)
     if isinstance(hits, CheckResult):  # 문법 오류
         return hits
+    hits = [*hits, *_key_shape_hits(language, code)]
     grouped: dict[str, Finding] = {}
     for rule_id, span in hits:
         f = grouped.setdefault(rule_id, Finding(RULE_BY_ID[rule_id]))
@@ -193,6 +195,16 @@ _KEY_SHAPES = re.compile(
     r"sk-[A-Za-z0-9_\-]{16,}|AKIA[0-9A-Z]{16}|gh[pous]_[A-Za-z0-9]{20,}|xox[abpr]-[A-Za-z0-9\-]{10,}"
     r"|AIza[0-9A-Za-z_\-]{30,}|-----BEGIN [A-Z ]*PRIVATE KEY-----"
 )
+
+
+def _key_shape_hits(language: Language, code: str) -> list[tuple[str, Span]]:
+    """변수 이름이 openai_key·MY_CRED처럼 이름 규칙에 안 걸려도, 값이 실제 키 모양이면 확정 지적으로 잡습니다.
+
+    이름 규칙은 오탐을 줄이려고 좁게 두었는데, 그 틈으로 진짜 키가 빠져나간 사례(실제 AI 점검)가 있어 보완합니다.
+    키 모양은 접두사와 길이가 정해져 있어 잘못 잡을 일이 거의 없고, 주석 속 키도 저장소에 올라가면 똑같이 새므로 함께 잡습니다.
+    """
+    rule_id = "py-hardcoded-secret" if language == "python" else "js-hardcoded-secret"
+    return [(rule_id, (code.count("\n", 0, m.start()) + 1,) * 2) for m in _KEY_SHAPES.finditer(code)]
 
 
 # ---------------- Python (ast) ----------------
