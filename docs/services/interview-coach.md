@@ -399,7 +399,7 @@ GLOSSARY: dict[str, Term]      # 사전 전체 (질문마다 따로 두지 않�
 | :--- | :--- | :--- | :--- |
 | `py-sql-concat` | `execute()` 첫 인자를 f-string·`+`·`%`·`.format`으로 만듦 | 꼭 고치기 | `be-validation`(`injection`) |
 | `py-eval` | `eval()`·`exec()` 호출 | 꼭 고치기 | — |
-| `py-hardcoded-secret` | 이름에 key·secret·password·token이 든 변수에 8자 이상 문자열 대입 | 꼭 고치기 | `ai-privacy`(`key_safety`) |
+| `py-hardcoded-secret` | 이름에 key·secret·password·token이 든 변수에 8자 이상 문자열 대입, 또는 이름과 상관없이 값이 키 모양(`sk-`, `AKIA`, `ghp_`, `xox`, `AIza`, 개인 키 머리글)인 곳(주석 포함) | 꼭 고치기 | `ai-privacy`(`key_safety`) |
 | `py-silent-except` | `except:` 또는 본문이 `pass`뿐인 except | 꼭 고치기 | — |
 | `py-requests-no-timeout` | `requests.get/post`에 `timeout` 인자 없음 | 고치면 좋음 | `ai-failure`(`timeout`) |
 | `py-mutable-default` | 함수 기본값이 `[]`·`{}` | 고치면 좋음 | — |
@@ -410,6 +410,8 @@ GLOSSARY: dict[str, Term]      # 사전 전체 (질문마다 따로 두지 않�
 | `js-effect-no-deps` | `useEffect(...)`에 두 번째 인자 없음 | 고치면 좋음 | `fe-effect`(`deps`) |
 
 - 반복문 안 DB 조회(N+1)와 `.map` 안 JSX의 key 누락은 규칙만으로는 오탐이 많아 **AI 의견**으로 둡니다. AI가 고르는 카테고리 enum에 `n-plus-1`(→`be-n-plus-1`), `list-key`(→`fe-key`)를 넣어 면접 질문 연결은 유지합니다.
+- 프롬프트에는 분류 이름과 함께 '언제 쓰는지' 설명을 줍니다(`review_prompt.CATEGORY_GUIDE`). 연결·파일을 닫지 않는 문제는 `resource`(면접 질문 연결 없음)로 분류합니다.
+- 2026-12-09 실제 AI(NVIDIA `z-ai/glm-5.3-flash`) 점검 뒤 보정: ① `OPENAI_KEY = "sk-proj-..."`가 이름 규칙에 안 걸려 확정 지적에서 빠짐 → 키 모양 값은 이름과 상관없이 잡음. ② 'DB 연결을 닫지 않음'이 `effect`로 분류돼 React 질문이 연결됨 → 분류 설명과 `resource` 추가.
 - 연결 질문이 없는 규칙(`eval`, 예외 삼키기, 가변 기본값)은 용어 사전 설명만 연결합니다. 질문 은행 추가는 이번 범위 밖입니다.
 - 연결은 코드가 정합니다. AI는 정해진 카테고리 id 안에서만 고르고, 없는 id는 버립니다.
 

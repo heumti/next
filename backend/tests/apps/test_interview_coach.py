@@ -705,7 +705,7 @@ def test_service_error_is_isolated_as_502(client, monkeypatch):
 # ---------- 코드 점검 탭 (설계서 §13) ----------
 from datetime import datetime, timedelta, timezone  # noqa: E402
 
-from app.ai_modules.interview_coach import code_review, review_mock, review_rules  # noqa: E402
+from app.ai_modules.interview_coach import code_review, review_mock, review_prompt, review_rules  # noqa: E402
 from app.ai_modules.interview_coach.schema import AIOpinion, ReviewAI, SelfFeedback, TailoredNote  # noqa: E402
 
 # 규칙마다 '걸려야 하는 코드'와 '걸리면 안 되는 코드'. 규칙을 고치다 이 표가 깨지면 규칙을 다시 봅니다.
@@ -725,8 +725,10 @@ RULE_CASES = {
     ),
     "py-hardcoded-secret": (
         ['API_KEY = "sk-live-1234567890abcd"', 'client = OpenAI(api_key="abcd1234efgh5678")',
-         'conf = {"password": "hunter2hunter2"}'],
-        ['import os\napi_key = os.environ["OPENAI_API_KEY"]', 'sort_key = "created_at_desc"',
+         'conf = {"password": "hunter2hunter2"}',
+         # 이름 규칙에 안 걸려도 값이 키 모양이면 잡음 (실제 AI 점검에서 놓쳤던 사례)
+         'OPENAI_KEY = "sk-proj-abcdefghijklmnop1234"', "# 예전 키: AKIA" + "ABCDEFGHIJKLMNOP"],
+        ['import os\napi_key = os.environ["OPENAI_API_KEY"]', 'sort_key = "created_at_desc"', 'hint = "sk-..."',
          'TOKEN_ENV = "OPENAI_API_KEY"', "max_tokens = 1000", 'password = ""'],
     ),
     "py-silent-except": (
@@ -751,7 +753,8 @@ RULE_CASES = {
         ["model.eval();", 'const s = "eval(x)";', "evaluate(x);"],
     ),
     "js-hardcoded-secret": (
-        ['const apiKey = "AIzaSy123456789abcdefg";', 'const cfg = { clientSecret: "abcdefgh12345678" };'],
+        ['const apiKey = "AIzaSy123456789abcdefg";', 'const cfg = { clientSecret: "abcdefgh12345678" };',
+         'const openaiKey = "sk-proj-abcdefghijklmnop1234";'],
         ["const apiKey = process.env.API_KEY;", 'const tokenType = "Bearer-token-x";',
          "const accessToken = `${prefix}-abcdefgh`;"],
     ),
@@ -790,6 +793,21 @@ def test_every_rule_has_cases_and_valid_links():
     for _label, target in review_rules.AI_CATEGORIES.values():
         if target:  # 연결된 면접 질문과 포인트가 실제로 있어야 함
             bank.get(target[0]).point(target[1])
+
+
+def test_key_shape_and_name_rule_hits_on_same_line_are_one_spot():
+    # 이름 규칙과 키 모양 검사가 같은 줄을 둘 다 잡아도 '한 곳'으로 셉니다 (다시 점검의 곳 수 비교가 흔들리지 않게)
+    [f] = review_rules.check("python", 'x = 1\nAPI_KEY = "sk-abcdefghijklmnop1234"\n').findings
+    assert f.rule.id == "py-hardcoded-secret" and f.spans == [(2, 2)]
+
+
+def test_ai_categories_all_have_prompt_guides():
+    # 분류마다 '언제 쓰는지' 설명이 프롬프트에 들어가야 AI가 이름만 보고 잘못 고르지 않습니다
+    assert set(review_prompt.CATEGORY_GUIDE) == set(review_rules.AI_CATEGORIES)
+    system = review_prompt.review_messages("python", ["x = 1"], [], [], 3)[0]["content"]
+    for key, guide in review_prompt.CATEGORY_GUIDE.items():
+        assert f"{key}: {guide}" in system
+    assert "resource" in review_rules.AI_CATEGORIES and review_rules.linked_question("resource") is None
 
 
 def test_rule_spans_cover_multiline_code_and_group_repeats():
