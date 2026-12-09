@@ -3,8 +3,9 @@
 핵심
 - 씨앗 = 날짜 | "tarot" | 사용자 번호 | 주제. 같은 날 같은 사람이 같은 주제로 다시 눌러도 같은 카드가 나온다
   → "원하는 카드가 나올 때까지 다시 뽑기"를 막는다.
-- 뽑기 방식(한 장/세 장)은 씨앗에 넣지 않는다. 하루에 한 번 섞은 덱에서 한 장은 첫 장, 세 장은 앞의 세 장을 쓴다.
-  그래서 '오늘의 한 장'과 '세 장 흐름의 지금 카드'가 언제나 같아 이야기가 어긋나지 않는다.
+- 화면에 펼친 22장의 i번째 자리 = 섞인 덱의 i번째 카드 (설계서 §12-3). 사용자가 고른 자리 번호(picks)가 곧 결과 카드다.
+  서버는 고르기 전에 덱 순서를 알려 주지 않으므로, 화면에서 미리 카드를 알 수 없다.
+- 처음 고른 자리는 db.py에 하루 동안 잠가 두어 '원하는 카드가 나올 때까지 다시 고르기'를 막는다.
 - 사용자 번호는 씨앗에만 쓰고 AI에게 보내지 않는다.
 """
 
@@ -38,12 +39,16 @@ def shuffled_deck(day: date, user_id: int, topic: str) -> list[tuple[Card, bool]
     return [(c, _hash(seed, c.key, "reversed")[0] % 3 == 0) for c in order]
 
 
-def draw(day: date, user_id: int, topic: str, spread: str) -> list[Drawn]:
+DECK_SIZE = len(CARDS)
+
+
+def draw(day: date, user_id: int, topic: str, spread: str, picks: list[int]) -> list[Drawn]:
+    """고른 자리 번호(고른 순서대로)를 카드로 바꾼다. 세 장이면 고른 순서가 지금·조언·흐름이 된다."""
+    if len(picks) != SPREAD_SIZE[spread] or len(set(picks)) != len(picks):
+        raise ValueError("picks 개수나 중복이 맞지 않습니다.")  # 스키마가 먼저 막으므로 실제로는 오지 않는다
     deck = shuffled_deck(day, user_id, topic)
-    if spread == "one":
-        card, rev = deck[0]
-        return [Drawn(card, rev, *ONE_POSITION)]
-    return [Drawn(card, rev, key, label) for (card, rev), (key, label) in zip(deck[:3], POSITIONS)]
+    slots = [ONE_POSITION] if spread == "one" else list(POSITIONS)
+    return [Drawn(*deck[p], key, label) for p, (key, label) in zip(picks, slots)]
 
 
 def cache_key(topic: str, spread: str, drawn: list[Drawn]) -> str:

@@ -70,21 +70,46 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await expect(page.getByTestId(`${ID}-test-type-code`)).toHaveText(/^[ST][PR][DC][QX]$/);
   });
 
-  test('타로: 주제·방식을 골라 세 장을 뒤집고, 다시 뽑아도 같은 카드다', async ({ page }) => {
+  test('타로: 섞기 → 22장 펼치기 → 세 장 고르기 → 그림 카드, 새로고침하면 오늘 뽑은 카드로 잠긴다', async ({ page }) => {
     await page.getByTestId(`${ID}-tab-tarot`).click();
     await page.getByTestId(`${ID}-tarot-topic-work`).click();
     await page.getByTestId(`${ID}-tarot-spread-three`).click();
-    await page.getByTestId(`${ID}-tarot-draw`).click();
+    await page.getByTestId(`${ID}-tarot-shuffle`).click();
+
+    // 섞기가 끝나면 뒷면 22장이 펼쳐진다
+    await expect(page.locator(`[data-testid^="${ID}-tarot-slot-"]`)).toHaveCount(22);
+    const open = page.getByTestId(`${ID}-tarot-open`);
+    await expect(open).toBeDisabled();
+    // 부채꼴에서는 카드가 겹쳐 있어 마우스로 가운데를 누르면 옆 카드가 눌린다. 키보드(Enter)로 고른다 — 키보드 접근성 확인도 겸한다.
+    const pick = (i: number) => page.getByTestId(`${ID}-tarot-slot-${i}`).press('Enter');
+    for (const i of [3, 11, 18]) {
+      await pick(i);
+    }
+    // 세 장을 다 고르면 나머지 카드는 더 고를 수 없고, 고른 카드를 다시 누르면 취소된다
+    await expect(page.getByTestId(`${ID}-tarot-slot-0`)).toBeDisabled();
+    await pick(18);
+    await expect(open).toBeDisabled();
+    await pick(20);
+    await expect(page.getByTestId(`${ID}-tarot-slot-20`)).toHaveAttribute('aria-pressed', 'true');
+    await open.click();
 
     for (let i = 0; i < 3; i++) {
       await expect(page.getByTestId(`${ID}-tarot-card-${i}`)).toBeVisible();
+      await expect(page.getByTestId(`${ID}-tarot-image-${i}`)).toHaveAttribute('src', /\d\d.*\.jpg/);
     }
     await expect(page.getByTestId(`${ID}-tarot-card-0`)).toContainText('지금');
     await expect(page.getByTestId(`${ID}-tarot-message`)).toContainText('(예시 문장) 오늘 당신에게 온 카드는');
+    await expect(page.getByTestId(`${ID}-tarot-attribution`)).toContainText('public domain');
+    await expect(page.getByTestId(`${ID}-tarot-locked`)).toHaveCount(0);
     const first = await page.getByTestId(`${ID}-tarot-message`).textContent();
 
-    // 같은 날 같은 주제로 다시 뽑으면 같은 카드·같은 풀이 (다시 뽑기로 카드를 바꿀 수 없다)
-    await page.getByTestId(`${ID}-tarot-draw`).click();
+    // 새로고침 뒤 같은 주제·방식으로 들어가면 섞기 없이 오늘 뽑은 카드가 바로 나온다
+    await page.reload();
+    await page.getByTestId(`${ID}-tab-tarot`).click();
+    await page.getByTestId(`${ID}-tarot-topic-work`).click();
+    await page.getByTestId(`${ID}-tarot-spread-three`).click();
+    await expect(page.getByTestId(`${ID}-tarot-locked`)).toContainText('오늘 이미 뽑은 카드');
+    await expect(page.getByTestId(`${ID}-tarot-shuffle`)).toHaveCount(0);
     await expect(page.getByTestId(`${ID}-tarot-message`)).toHaveText(first ?? '');
   });
 

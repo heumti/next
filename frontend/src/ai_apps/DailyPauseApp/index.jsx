@@ -77,7 +77,7 @@ export default function DailyPauseApp({ service }) {
         <SajuTab run={run} />
       </div>
       <div hidden={tab !== 'tarot'}>
-        <TarotTab run={run} />
+        <TarotTab run={run} active={tab === 'tarot'} />
       </div>
       <div hidden={tab !== 'test'}>
         <WorkStyleTab run={run} active={tab === 'test'} />

@@ -6,6 +6,7 @@ from typing import Annotated, Literal, Optional, Union
 from pydantic import BaseModel, Field, RootModel, model_validator
 
 from .clock import today_kst
+from .tarot import DECK_SIZE, SPREAD_SIZE
 from .work_style_questions import QUESTIONS, TEST_ID
 
 
@@ -54,14 +55,36 @@ class TestSubmitRequest(BaseModel):
     )
 
 
+TarotSpread = Literal["one", "three"]  # 한 장 / 세 장(지금·조언·흐름)
+TarotTopic = Literal["today", "work", "relation"]
+
+
+class TarotTodayRequest(BaseModel):
+    """오늘 이미 뽑았는지 묻기. 뽑았으면 섞기·펼치기를 건너뛰고 결과를 바로 보여 준다."""
+
+    mode: Literal["tarot_today"]
+    spread: TarotSpread
+    topic: TarotTopic
+
+
 class TarotRequest(BaseModel):
     mode: Literal["tarot"]
-    spread: Literal["one", "three"]  # 한 장 / 세 장(지금·조언·흐름)
-    topic: Literal["today", "work", "relation"]
+    spread: TarotSpread
+    topic: TarotTopic
+    # 펼친 22장 중 고른 자리 번호(0~21), 고른 순서대로. 개수는 방식(1 또는 3)과 같아야 한다.
+    picks: list[Annotated[int, Field(ge=0, le=DECK_SIZE - 1)]] = Field(min_length=1, max_length=3)
+
+    @model_validator(mode="after")
+    def _picks_match_spread(self):
+        if len(self.picks) != SPREAD_SIZE[self.spread]:
+            raise ValueError("고른 카드 수가 방식과 맞지 않습니다.")
+        if len(set(self.picks)) != len(self.picks):
+            raise ValueError("같은 자리를 두 번 고를 수 없습니다.")
+        return self
 
 
 AnyRequest = Annotated[
-    Union[ZodiacRequest, SajuRequest, TestListRequest, TestSubmitRequest, TarotRequest],
+    Union[ZodiacRequest, SajuRequest, TestListRequest, TestSubmitRequest, TarotTodayRequest, TarotRequest],
     Field(discriminator="mode"),
 ]
 
@@ -224,6 +247,7 @@ class TarotCardOut(BaseModel):
     orientation_label: str  # "정방향" / "역방향 · 점검할 때"
     keywords: list[str]
     meaning: str
+    image: str  # 그림 파일 번호 "00"~"21" (화면이 tarot/<번호>.jpg를 보여 줌)
 
 
 class TarotResult(BaseModel):
@@ -236,6 +260,14 @@ class TarotResult(BaseModel):
     message: str
     message_source: Literal["ai", "fallback"]
     notice: str
+    locked: bool  # True면 오늘 이미 고른 카드를 돌려준 것 (새로 보낸 picks는 쓰지 않음)
+    attribution: str  # 카드 그림 출처 표기
+
+
+class TarotTodayResult(BaseModel):
+    mode: Literal["tarot_today"] = "tarot_today"
+    drawn: bool
+    result: Optional[TarotResult]
 
 
 # AI에게 받는 형식. 필드에 기본값을 두지 않아야(=required) 제공자의 strict 스키마 규칙과 맞는다.
