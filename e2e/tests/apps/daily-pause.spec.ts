@@ -1,4 +1,7 @@
 import { test, expect } from '@playwright/test';
+import { execFileSync } from 'child_process';
+import fs from 'fs';
+import path from 'path';
 import {
   loginViaUI,
   registerUserViaApi,
@@ -15,9 +18,28 @@ const user = {
   password: 'Password!123',
 };
 
+// 타로 '하루 한 번' 기록은 포털 DB가 아니라 서비스 전용 DB 파일에 있어 resetTestDb()가 비우지 않는다.
+// 비우지 않으면 회원이 지워진 뒤 같은 번호로 다시 만들어진 사용자가 이전 실행에서 고른 카드에 잠긴다.
+// (백엔드가 파일을 열어 두고 있어 파일을 지우지 않고 표 내용만 비운다.)
+function resetServiceDb() {
+  const backendDir = path.resolve(__dirname, '../../../backend');
+  const dbPath = path.join(backendDir, 'service_dbs', 'daily_pause.test_app.db');
+  if (!fs.existsSync(dbPath)) return;
+  const script = `
+import sqlite3, sys
+conn = sqlite3.connect(sys.argv[1])
+if conn.execute("SELECT 1 FROM sqlite_master WHERE name='app_daily_pause_tarot_draws'").fetchone():
+    conn.execute("DELETE FROM app_daily_pause_tarot_draws")
+conn.commit()
+conn.close()
+`;
+  execFileSync(path.join(backendDir, '.venv', 'Scripts', 'python.exe'), ['-c', script, dbPath], { cwd: backendDir });
+}
+
 test.describe('오늘의 쉼표 (daily-pause)', () => {
   test.beforeEach(async ({ page, request }) => {
     resetTestDb();
+    resetServiceDb();
     await registerUserViaApi(request, user);
     await loginViaUI(page, { username: user.username, password: user.password });
     await page.getByTestId(`service-icon-${SLUG}`).first().click();
@@ -67,21 +89,46 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await expect(page.getByTestId(`${SLUG}-test-type-code`)).toHaveText(/^[ST][PR][DC][QX]$/);
   });
 
-  test('타로: 주제·방식을 골라 세 장을 뒤집고, 다시 뽑아도 같은 카드다', async ({ page }) => {
+  test('타로: 섞기 → 22장 펼치기 → 세 장 고르기 → 그림 카드, 새로고침하면 오늘 뽑은 카드로 잠긴다', async ({ page }) => {
     await page.getByTestId(`${SLUG}-tab-tarot`).click();
     await page.getByTestId(`${SLUG}-tarot-topic-work`).click();
     await page.getByTestId(`${SLUG}-tarot-spread-three`).click();
-    await page.getByTestId(`${SLUG}-tarot-draw`).click();
+    await page.getByTestId(`${SLUG}-tarot-shuffle`).click();
+
+    // 섞기가 끝나면 뒷면 22장이 펼쳐진다
+    await expect(page.locator(`[data-testid^="${SLUG}-tarot-slot-"]`)).toHaveCount(22);
+    const open = page.getByTestId(`${SLUG}-tarot-open`);
+    await expect(open).toBeDisabled();
+    // 부채꼴에서는 카드가 겹쳐 있어 마우스로 가운데를 누르면 옆 카드가 눌린다. 키보드(Enter)로 고른다 — 키보드 접근성 확인도 겸한다.
+    const pick = (i: number) => page.getByTestId(`${SLUG}-tarot-slot-${i}`).press('Enter');
+    for (const i of [3, 11, 18]) {
+      await pick(i);
+    }
+    // 세 장을 다 고르면 나머지 카드는 더 고를 수 없고, 고른 카드를 다시 누르면 취소된다
+    await expect(page.getByTestId(`${SLUG}-tarot-slot-0`)).toBeDisabled();
+    await pick(18);
+    await expect(open).toBeDisabled();
+    await pick(20);
+    await expect(page.getByTestId(`${SLUG}-tarot-slot-20`)).toHaveAttribute('aria-pressed', 'true');
+    await open.click();
 
     for (let i = 0; i < 3; i++) {
       await expect(page.getByTestId(`${SLUG}-tarot-card-${i}`)).toBeVisible();
+      await expect(page.getByTestId(`${SLUG}-tarot-image-${i}`)).toHaveAttribute('src', /\d\d.*\.jpg/);
     }
     await expect(page.getByTestId(`${SLUG}-tarot-card-0`)).toContainText('지금');
     await expect(page.getByTestId(`${SLUG}-tarot-message`)).toContainText('(예시 문장) 오늘 당신에게 온 카드는');
+    await expect(page.getByTestId(`${SLUG}-tarot-attribution`)).toContainText('public domain');
+    await expect(page.getByTestId(`${SLUG}-tarot-locked`)).toHaveCount(0);
     const first = await page.getByTestId(`${SLUG}-tarot-message`).textContent();
 
-    // 같은 날 같은 주제로 다시 뽑으면 같은 카드·같은 풀이 (다시 뽑기로 카드를 바꿀 수 없다)
-    await page.getByTestId(`${SLUG}-tarot-draw`).click();
+    // 새로고침 뒤 같은 주제·방식으로 들어가면 섞기 없이 오늘 뽑은 카드가 바로 나온다
+    await page.reload();
+    await page.getByTestId(`${SLUG}-tab-tarot`).click();
+    await page.getByTestId(`${SLUG}-tarot-topic-work`).click();
+    await page.getByTestId(`${SLUG}-tarot-spread-three`).click();
+    await expect(page.getByTestId(`${SLUG}-tarot-locked`)).toContainText('오늘 이미 뽑은 카드');
+    await expect(page.getByTestId(`${SLUG}-tarot-shuffle`)).toHaveCount(0);
     await expect(page.getByTestId(`${SLUG}-tarot-message`)).toHaveText(first ?? '');
   });
 

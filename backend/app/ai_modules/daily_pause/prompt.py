@@ -102,17 +102,28 @@ def fallback_message(sign_name: str, scores: Scores, lucky: Lucky) -> str:
 
 # ---------- 타로 (설계서 §11-4) ----------
 # 운세용 SYSTEM_PROMPT와 금지 규칙은 같고, 길이·호칭·역방향 표현만 다르다.
+# 실제 AI 점검(2026-12-09)에서 나온 문제를 규칙으로 막는다:
+# 지시보다 긴 글(5~6문장), 화면 카드 칸에 이미 있는 영문 이름·'정방향' 표기·뜻 문구를 그대로 되풀이.
 TAROT_SYSTEM_PROMPT = """당신은 직장인의 쉬는 시간에 읽히는 '오늘의 타로' 풀이를 쓰는 글쓴이입니다.
 - 다정하고 가벼운 말투(해요체)로 씁니다.
-- 카드가 1장이면 3~4문장(180자 안팎), 3장이면 4~5문장(260자 안팎)으로 씁니다.
+- 문장 수는 사용자가 지정한 수를 정확히 지킵니다. 더 쓰지 않습니다.
 - 첫 문장은 '오늘 당신에게 온 카드는'으로 시작합니다.
-- 카드가 3장이면 지금 → 조언 → 흐름 순서로 한 문장씩 잇고, 마지막에 한 줄로 정리합니다.
+- 화면에 카드 이름·방향·뜻이 따로 보이므로, 그 내용을 되풀이하지 말고 '오늘 어떻게 지내면 좋을지'로 풀어 씁니다.
+  - 영문 카드 이름을 쓰지 않습니다.
+  - '정방향', '역방향'이라는 말을 쓰지 않습니다.
+  - 주어진 뜻 문장을 그대로 옮겨 쓰지 않습니다.
 - 주어진 카드와 방향을 바꾸거나 새 카드를 만들지 않습니다. 주어진 뜻과 키워드 안에서 풀어 씁니다.
-- 역방향은 '막힘·실패'가 아니라 '속도를 늦추고 점검할 때'로 표현합니다.
+- 역방향 카드는 '막힘·실패'가 아니라 '속도를 늦추고 점검할 때'로 풀어 씁니다.
 - 글쓴이 자신을 드러내는 1인칭 표현(저는, 제가, ~볼게요, ~할게요, ~추천할게요, ~바랄게요)을 쓰지 않습니다.
 - 불안을 주는 표현(사고, 질병, 금전 손실, 이별·실패 단정)을 쓰지 않습니다.
 - 투자·의료·법률 판단으로 읽힐 수 있는 조언을 하지 않습니다.
 - 결과는 {"message": "..."} 형식의 JSON으로만 답합니다."""
+
+# 문장 구성을 방식마다 고정한다. '3~4문장'처럼 범위를 주면 실제 AI가 윗값을 넘기는 일이 잦았다.
+_TAROT_SHAPE = {
+    1: "정확히 3문장, 150자 안팎으로 써 주세요. (1) 카드 소개 (2) 오늘의 흐름 (3) 작은 행동 제안",
+    3: "정확히 5문장, 250자 안팎으로 써 주세요. (1) 세 카드 소개 (2) 지금 (3) 조언 (4) 흐름 (5) 한 줄 정리",
+}
 
 
 def _short_name(drawn: Drawn) -> str:
@@ -124,8 +135,9 @@ def _card_line(d: Drawn) -> str:
     c = d.card
     keywords = c.rev_keywords if d.reversed else c.up_keywords
     meaning = c.rev_meaning if d.reversed else c.up_meaning
+    # 영문 이름은 보내지 않는다(보내면 문장에 그대로 옮겨 쓴다). 방향은 해석에 필요해서 보낸다.
     return (
-        f"- {d.position_label}: {c.name}({c.name_en}), {'역방향' if d.reversed else '정방향'}, "
+        f"- {d.position_label}: {_short_name(d)}, {'역방향(점검할 때)' if d.reversed else '정방향'}, "
         f"키워드 {', '.join(keywords)}, 뜻: {meaning}"
     )
 
@@ -135,7 +147,7 @@ def build_tarot_messages(topic_label: str, drawn: list[Drawn]) -> list[dict[str,
     user = (
         f"주제: {topic_label}\n"
         f"카드 {len(drawn)}장:\n" + "\n".join(_card_line(d) for d in drawn) + "\n"
-        f"위 카드로 '{topic_label}' 주제의 오늘의 타로 풀이를 써 주세요."
+        f"위 카드로 '{topic_label}' 주제의 오늘의 타로 풀이를 {_TAROT_SHAPE[len(drawn)]}"
     )
     return [{"role": "system", "content": TAROT_SYSTEM_PROMPT}, {"role": "user", "content": user}]
 
@@ -152,10 +164,10 @@ def tarot_fallback_message(drawn: list[Drawn]) -> str:
     """AI가 실패했을 때: 카드 뜻과 조언 문구를 자리 순서대로 잇는다."""
     if len(drawn) == 1:
         d = drawn[0]
-        return f"오늘 당신에게 온 카드는 {ieyo(_label(d))}. 지금은 {ieyo(_meaning(d))}. {d.card.advice}"
+        return f"오늘 당신에게 온 카드는 {ieyo(_label(d))}. 지금은 {ieyo(_meaning(d))}. {d.card.advice_for(d.reversed)}"
     now, advice, flow = drawn
     return (
         f"오늘 당신에게 온 카드는 지금 {_label(now)}, 조언 {_label(advice)}, 흐름 {ieyo(_label(flow))}. "
-        f"지금은 {ieyo(_meaning(now))}. {advice.card.advice} "
+        f"지금은 {ieyo(_meaning(now))}. {advice.card.advice_for(advice.reversed)} "
         f"앞으로의 흐름은 {ieyo(_meaning(flow))}."
     )

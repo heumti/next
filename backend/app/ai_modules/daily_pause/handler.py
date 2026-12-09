@@ -4,7 +4,7 @@ import logging
 
 from app.ai_modules.base import ServiceContext
 
-from . import message_cache, saju, tarot, work_style
+from . import db, message_cache, saju, tarot, work_style
 from . import tarot_cards as tc
 from . import work_style_questions as wq
 from . import work_style_types as wt
@@ -42,6 +42,8 @@ from .schema import (
     TarotCardOut,
     TarotRequest,
     TarotResult,
+    TarotTodayRequest,
+    TarotTodayResult,
     ZodiacRequest,
     ZodiacResult,
     ZodiacSign,
@@ -62,6 +64,8 @@ async def run(req: DailyPauseRequest, ctx: ServiceContext):
         return _test_list()
     if isinstance(body, TestSubmitRequest):
         return _test_submit(body)
+    if isinstance(body, TarotTodayRequest):
+        return await _tarot_today(body, ctx)
     if isinstance(body, TarotRequest):
         return await _tarot(body, ctx)
     raise ValueError(f"지원하지 않는 mode: {body.mode}")  # 스키마가 막으므로 실제로는 오지 않는다
@@ -240,28 +244,52 @@ def _card_out(d: tarot.Drawn) -> TarotCardOut:
         orientation_label="역방향 · 점검할 때" if d.reversed else "정방향",
         keywords=list(c.rev_keywords if d.reversed else c.up_keywords),
         meaning=c.rev_meaning if d.reversed else c.up_meaning,
+        image=f"{c.number:02d}",
     )
 
 
-async def _tarot(req: TarotRequest, ctx: ServiceContext) -> TarotResult:
-    today = today_kst()
-    # 사용자 번호를 씨앗에 넣어 '나만의 카드'가 되게 한다. 이 번호는 AI에게 보내지 않는다.
-    drawn = tarot.draw(today, ctx.user.id, req.topic, req.spread)
-    topic_label = tc.TOPICS[req.topic]
+def _core_db_url(ctx: ServiceContext):
+    # 전용 DB 파일을 포털 DB 옆에 두기 위해 포털 DB 주소만 참고한다 (포털 DB 자체는 쓰지 않음).
+    return getattr(ctx.settings, "DATABASE_URL", None)
+
+
+async def _tarot_result(ctx: ServiceContext, today, topic: str, spread: str, picks: list[int], locked: bool) -> TarotResult:
+    # 사용자 번호를 씨앗에 넣어 '나만의 덱'이 되게 한다. 이 번호는 AI에게 보내지 않는다.
+    drawn = tarot.draw(today, ctx.user.id, topic, spread, picks)
+    topic_label = tc.TOPICS[topic]
 
     message, source = await _write_message(
         ctx,
         build_tarot_messages(topic_label, drawn),
         tarot_fallback_message(drawn),
-        (today.isoformat(), "tarot", tarot.cache_key(req.topic, req.spread, drawn)),
+        (today.isoformat(), "tarot", tarot.cache_key(topic, spread, drawn)),
     )
     return TarotResult(
         date=today.isoformat(),
-        spread=req.spread,
-        topic=req.topic,
+        spread=spread,
+        topic=topic,
         topic_label=topic_label,
         cards=[_card_out(d) for d in drawn],
         message=message,
         message_source=source,
         notice=tc.NOTICE,
+        locked=locked,
+        attribution=tc.ATTRIBUTION,
     )
+
+
+async def _tarot_today(req: TarotTodayRequest, ctx: ServiceContext) -> TarotTodayResult:
+    today = today_kst()
+    picks = db.get_picks(ctx.user.id, today, req.topic, req.spread, _core_db_url(ctx))
+    if picks is None:
+        return TarotTodayResult(drawn=False, result=None)
+    return TarotTodayResult(
+        drawn=True, result=await _tarot_result(ctx, today, req.topic, req.spread, picks, locked=True)
+    )
+
+
+async def _tarot(req: TarotRequest, ctx: ServiceContext) -> TarotResult:
+    today = today_kst()
+    # 오늘 처음 고른 자리만 인정한다. 이미 골랐으면 새 picks는 버리고 저장된 자리로 결과를 만든다.
+    picks, locked = db.lock_picks(ctx.user.id, today, req.topic, req.spread, req.picks, _core_db_url(ctx))
+    return await _tarot_result(ctx, today, req.topic, req.spread, picks, locked)

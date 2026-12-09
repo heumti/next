@@ -9,7 +9,7 @@ work_style_types.py와 같은 이유로 글을 코드와 따로 둔다: 문구�
 - 그림 대신 화면에 쓸 간단한 기호(symbol)만 둔다. 전통 타로 그림은 판본별 저작권 판단이 애매해 쓰지 않는다.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 ROMAN = (
     "0", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X",
@@ -28,14 +28,19 @@ class Card:
     up_meaning: str
     rev_keywords: tuple[str, str, str]
     rev_meaning: str
-    advice: str  # AI 실패 시 기본 문장에 쓰는 한 줄
+    advice: str  # AI 실패 시 기본 문장에 쓰는 한 줄 (정방향)
+    rev_advice: str = ""  # 역방향일 때의 한 줄. 아래 REV_ADVICE에서 채운다
 
     @property
     def roman(self) -> str:
         return ROMAN[self.number]
 
+    def advice_for(self, reversed_: bool) -> str:
+        # 역방향 카드에 정방향 조언을 붙이면 뜻과 조언이 어긋난다 (실제 AI 점검 2026-12-09에서 발견).
+        return self.rev_advice if reversed_ else self.advice
 
-CARDS: tuple[Card, ...] = (
+
+_CARDS: tuple[Card, ...] = (
     Card(0, "fool", "바보", "The Fool", "✧",
          ("첫걸음", "호기심", "가벼움"), "새로운 일을 부담 없이 시작해 보기 좋은 때",
          ("서두름", "준비", "확인"), "출발 전에 챙길 것을 한 번 더 보는 때",
@@ -126,10 +131,40 @@ CARDS: tuple[Card, ...] = (
          "오늘 끝낸 일에 스스로 마침표를 찍어 주세요."),
 )
 
+# 역방향 조언 한 줄. 카드 정의와 줄을 맞추면 표가 너무 넓어져 따로 둔다.
+REV_ADVICE = {
+    "fool": "출발 전에 챙길 것을 하나만 메모해 두세요.",
+    "magician": "오늘은 할 일 목록에서 하나를 덜어 내 보세요.",
+    "high_priestess": "혼자 고민하던 일을 한 사람에게 가볍게 이야기해 보세요.",
+    "empress": "남을 챙기기 전에 나를 위한 10분을 먼저 확보하세요.",
+    "emperor": "정해 둔 규칙 하나를 오늘만 느슨하게 풀어 보세요.",
+    "hierophant": "늘 하던 방식 하나에 '왜'를 붙여 보세요.",
+    "lovers": "망설여지는 선택은 기준을 적어 보고 솔직하게 말해 보세요.",
+    "chariot": "잠깐 멈춰 지금 방향이 맞는지 확인해 보세요.",
+    "strength": "힘을 내려 애쓰기보다 숨을 고르는 시간을 가지세요.",
+    "hermit": "혼자 버티던 일에 도움을 한 번 요청해 보세요.",
+    "wheel_of_fortune": "서두르지 말고 다음 기회를 위한 준비를 하나 해 두세요.",
+    "justice": "결정 전에 다른 쪽 이야기도 한 번 들어 보세요.",
+    "hanged_man": "미뤄 둔 일을 딱 한 걸음만 움직여 보세요.",
+    "death": "끝내기 아쉬운 일은 서두르지 말고 천천히 정리해 보세요.",
+    "temperance": "오늘 일정에서 무리한 일 하나를 덜어 내 보세요.",
+    "devil": "나를 지치게 하는 습관 하나와 잠시 거리를 두어 보세요.",
+    "tower": "작은 변화의 신호를 메모해 두고 미리 준비해 보세요.",
+    "star": "기대를 조금 낮추고 나를 쉬게 하는 시간을 가지세요.",
+    "moon": "애매했던 일을 하나 골라 사실부터 확인해 보세요.",
+    "sun": "오늘은 무리하지 말고 충전하는 시간을 챙기세요.",
+    "judgement": "스스로에게 조금 너그러운 말을 건네 보세요.",
+    "world": "거의 다 끝난 일의 마지막 한 걸음을 챙겨 보세요.",
+}
+
+CARDS: tuple[Card, ...] = tuple(replace(c, rev_advice=REV_ADVICE[c.key]) for c in _CARDS)
+
 TOPICS = {"today": "오늘 하루", "work": "일", "relation": "관계"}
 
 # 세 장 흐름의 자리. 한 장 뽑기는 첫 자리(now)만 쓴다.
 POSITIONS = (("now", "지금"), ("advice", "조언"), ("flow", "흐름"))
 ONE_POSITION = ("today", "오늘의 카드")
 
+# 카드 그림: 1909년 라이더-웨이트 원판 스캔(위키미디어 공용, public domain). 설계서 §12-1.
+ATTRIBUTION = "카드 그림: Rider–Waite tarot (1909), Pamela Colman Smith, public domain (Wikimedia Commons)"
 NOTICE = "재미로 보는 콘텐츠예요. 중요한 결정은 카드가 아니라 충분한 정보와 대화로 내려 주세요."
