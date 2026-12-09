@@ -74,6 +74,8 @@ test.describe('기술 면접 모의 코치 (interview-coach)', () => {
     await expect(page.getByTestId(`${ID}-setup`)).toBeVisible();
     await page.getByTestId(`${ID}-track-backend`).click();
     await page.getByTestId(`${ID}-start`).click();
+    // 하루 답변 한도(설계서 §14): 시작하면 남은 수가 보이고, 답할 때마다 1씩 줄어듭니다.
+    await expect(page.getByTestId(`${ID}-answers-left`)).toHaveText('오늘 남은 답변 30개');
 
     for (let i = 1; i <= 3; i += 1) {
       await expect(page.getByTestId(`${ID}-progress`)).toContainText(`문항 ${i} / 3`);
@@ -82,6 +84,7 @@ test.describe('기술 면접 모의 코치 (interview-coach)', () => {
       await page.getByTestId(`${ID}-answer`).fill('짧은 답');
       await expect(page.getByTestId(`${ID}-submit`)).toBeDisabled();
       await answerWeakly(page);
+      await expect(page.getByTestId(`${ID}-answers-left`)).toHaveText(`오늘 남은 답변 ${30 - i}개`);
       await expect(page.getByTestId(`${ID}-score`)).toContainText('0');
       await expect(page.getByTestId(`${ID}-grade`)).toHaveText('보완 필요');
       await expect(page.getByTestId(`${ID}-followup-question`)).not.toBeEmpty();
@@ -253,6 +256,25 @@ test.describe('기술 면접 모의 코치 (interview-coach)', () => {
     await expect(page.getByTestId(`${ID}-review-syntax`)).toContainText('1번째 줄');
     await page.getByTestId(`${ID}-review-fix`).click();
     await expect(page.getByTestId(`${ID}-review-input`)).toHaveValue('def f(:\n    pass');
+  });
+
+  test('하루 답변 한도에 걸리면 안내만 띄우고 작성한 답변은 지우지 않는다', async ({ page }) => {
+    // 답변 요청만 429로 바꿉니다. 시작 등 나머지는 백엔드(Mock 모드)가 그대로 처리합니다.
+    await page.route('**/api/ai-apps/app-04/**', (route) => {
+      if (route.request().postDataJSON()?.action !== 'answer') return route.continue();
+      return route.fulfill({
+        status: 429,
+        contentType: 'application/json',
+        body: JSON.stringify({ detail: '오늘 답변 횟수를 다 썼어요. 한국 시간 0시에 다시 열려요.' }),
+      });
+    });
+    await openApp(page);
+    await page.getByTestId(`${ID}-start`).click();
+    await page.getByTestId(`${ID}-answer`).fill(WEAK_ANSWER);
+    await page.getByTestId(`${ID}-submit`).click();
+    await expect(page.getByTestId(`${ID}-error`)).toContainText('오늘 답변 횟수를 다 썼어요');
+    await expect(page.getByTestId(`${ID}-answer`)).toHaveValue(WEAK_ANSWER);
+    await expect(page.getByTestId('service-error-fallback')).toHaveCount(0);
   });
 
   test('기록이 없으면 내 기록 탭에 안내가 나온다', async ({ page }) => {

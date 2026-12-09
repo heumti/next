@@ -26,6 +26,8 @@ export default function InterviewCoachApp({ service }) {
   const [report, setReport] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  // 오늘 남은 답변 수. 시작·채점 응답에 함께 오며, 한도에 갑자기 막히지 않게 미리 보여 줍니다 (설계서 §14).
+  const [answersLeft, setAnswersLeft] = useState(null);
   const [fatalError, setFatalError] = useState(null);
 
   if (fatalError) {
@@ -39,7 +41,9 @@ export default function InterviewCoachApp({ service }) {
     setError('');
     try {
       const res = await apiClient.post(`/api/ai-apps/${service.slug}/run`, body);
-      return res.data?.result ?? null;
+      const result = res.data?.result ?? null;
+      if (typeof result?.answers_left_today === 'number') setAnswersLeft(result.answers_left_today);
+      return result;
     } catch (err) {
       const status = err.response?.status;
       if (!status || status >= 500) {
@@ -192,6 +196,12 @@ export default function InterviewCoachApp({ service }) {
             {loading ? '준비 중...' : '연습 시작'}
           </button>
         </div>
+      )}
+
+      {tab === 'practice' && phase === 'question' && answersLeft !== null && (
+        <p data-testid="interview-coach-answers-left" className="text-right text-xs text-slate-500">
+          오늘 남은 답변 {answersLeft}개
+        </p>
       )}
 
       {tab === 'practice' && phase === 'question' && session && question && (
