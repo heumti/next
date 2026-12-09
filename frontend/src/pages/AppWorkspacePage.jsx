@@ -82,7 +82,11 @@ export default function AppWorkspacePage() {
     <div className="min-h-screen bg-slate-50" data-testid={`app-workspace-${slug}`}>
       <Header />
 
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+      <div
+        className={`${
+          slug === 'app-07' || slug === 'app-08' ? 'max-w-7xl' : 'max-w-5xl'
+        } mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6`}
+      >
         <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
           <button
             type="button"

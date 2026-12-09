@@ -59,8 +59,8 @@ export const SERVICE_IMAGE_MAP = {
   'app-04': '/service-icons/app-04.svg',
   'app-05': '/service-icons/app-05.svg',
   'app-06': '/service-icons/app-06.svg',
-  'app-07': '/service-icons/app-07.svg',
-  'app-08': '/service-icons/app-08.svg',
+  'app-07': '/service-icons/app-07.png',
+  'app-08': '/service-icons/app-08.png',
 };
 
 export function getServiceImageUrl(slug) {

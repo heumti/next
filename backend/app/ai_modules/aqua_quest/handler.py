@@ -202,6 +202,11 @@ async def run_aqua_quest(payload: dict[str, Any], user_id: int) -> dict[str, Any
                 max_dry_steps=max_dry,
                 death_reason=death_reason,
                 user_id=user_id,
+                enemy_count_adj=str(payload.get("enemy_count_adj") or "normal"),
+                obstacle_count_adj=str(payload.get("obstacle_count_adj") or "normal"),
+                obstacle_size_adj=str(payload.get("obstacle_size_adj") or "normal"),
+                prey_count_adj=str(payload.get("prey_count_adj") or "normal"),
+                custom_comment=str(payload.get("custom_comment") or ""),
             )
 
             gen_row = AquaGeneratedStage(

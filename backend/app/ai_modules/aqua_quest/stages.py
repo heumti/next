@@ -273,10 +273,16 @@ def validate_and_repair_stage(stage: dict[str, Any]) -> dict[str, Any]:
     if difficulty not in DIFFICULTY_LABELS:
         difficulty = "easy"
 
+    target_sec = int(stage.get("target_clear_seconds", 45))
+    base_limit_by_diff = {"easy": 75, "normal": 90, "hard": 115, "master": 135}
+    default_limit = base_limit_by_diff.get(difficulty, 90) + max(0, len(treasures) - 8) * 5
+    raw_limit = stage.get("time_limit_seconds")
+    time_limit_seconds = max(30, min(240, int(raw_limit) if raw_limit is not None else default_limit))
+
     return {
         "stage_number": int(stage.get("stage_number", 1)),
         "preset_id": stage.get("preset_id"),
-        "title": str(stage.get("title") or "아쿠아 미궁").strip()[:120],
+        "title": str(stage.get("title") or "개구리 초원 미로").strip()[:120],
         "subtitle": str(stage.get("subtitle") or "").strip()[:200],
         "difficulty": difficulty,
         "difficulty_label": DIFFICULTY_LABELS[difficulty],
@@ -287,7 +293,8 @@ def validate_and_repair_stage(stage: dict[str, Any]) -> dict[str, Any]:
         "player_start": {"r": pr, "c": pc},
         "treasures": treasures,
         "enemies": enemies,
-        "target_clear_seconds": int(stage.get("target_clear_seconds", 45)),
+        "target_clear_seconds": target_sec,
+        "time_limit_seconds": time_limit_seconds,
         "max_dry_steps": 10,
         "trail_duration_ms": 3000,
         "player_step_ms": 216,
@@ -752,6 +759,7 @@ def build_procedural_stage(
     enemy_count: int = 2,
     treasure_count: int = 6,
     wall_clusters: int = 6,
+    wall_cluster_size: str = "normal",
     extra_oases: int = 2,
 ) -> dict[str, Any]:
     """Deterministic procedural stage generator that always produces rich, varied >=20x20 maps."""
@@ -789,22 +797,32 @@ def build_procedural_stage(
         occ = rng.randint(4, cols - 5)
         _paint_rect(grid, orr, occ, orr + 1, occ + 1, "W")
 
-    # Place wall clusters on non-water dry cells
+    # Place wall clusters on non-water dry cells respecting requested obstacle size (small / normal / large)
+    size_mode = wall_cluster_size if wall_cluster_size in ("small", "normal", "large") else "normal"
     for _ in range(wall_clusters):
-        wr = rng.randint(4, rows - 5)
-        wc = rng.randint(4, cols - 5)
+        wr = rng.randint(3, rows - 5)
+        wc = rng.randint(3, cols - 5)
         horiz = rng.choice([True, False])
-        length = rng.randint(2, 4)
+        if size_mode == "small":
+            length = rng.randint(1, 2)
+            thickness = 1
+        elif size_mode == "large":
+            length = rng.randint(4, 6)
+            thickness = 2
+        else:
+            length = rng.randint(2, 4)
+            thickness = 1
         for k in range(length):
-            rr = wr + (0 if horiz else k)
-            cc = wc + (k if horiz else 0)
-            if 3 <= rr < rows - 3 and 3 <= cc < cols - 3 and grid[rr][cc] == ".":
-                grid[rr][cc] = "#"
+            for t_off in range(thickness):
+                rr = wr + (t_off if horiz else k)
+                cc = wc + (k if horiz else t_off)
+                if 3 <= rr < rows - 3 and 3 <= cc < cols - 3 and grid[rr][cc] == ".":
+                    grid[rr][cc] = "#"
 
     player_start = {"r": 2, "c": 2}
     grid[2][2] = "W"
 
-    # Select well-spread dry cells near water (distance 1..5) for treasures
+    # Select well-spread dry cells near water (distance 1..5) for prey
     water_dist = compute_min_dry_distances_from_water(grid)
     max_t_dist = 3 if difficulty == "easy" else 4 if difficulty == "normal" else 5
     candidates = [
@@ -816,26 +834,36 @@ def build_procedural_stage(
     ]
     rng.shuffle(candidates)
     treasures: list[dict[str, int]] = []
-    for r, c in candidates:
-        if all(abs(r - t["r"]) + abs(c - t["c"]) >= 3 for t in treasures):
-            treasures.append({"r": r, "c": c})
-            if len(treasures) >= treasure_count:
-                break
+    for min_gap in (3, 2, 1):
+        if len(treasures) >= treasure_count:
+            break
+        for r, c in candidates:
+            if any(t["r"] == r and t["c"] == c for t in treasures):
+                continue
+            if all(abs(r - t["r"]) + abs(c - t["c"]) >= min_gap for t in treasures):
+                treasures.append({"r": r, "c": c})
+                if len(treasures) >= treasure_count:
+                    break
 
-    # Place enemies on permanent water well away from player start
+    # Place cobras on permanent water well away from player start
     water_cells = [
         (r, c)
         for r in range(2, rows - 2)
         for c in range(2, cols - 2)
-        if grid[r][c] == "W" and abs(r - 2) + abs(c - 2) >= 8
+        if grid[r][c] == "W" and abs(r - 2) + abs(c - 2) >= 7
     ]
     rng.shuffle(water_cells)
     enemies: list[dict[str, int]] = []
-    for r, c in water_cells:
-        if all(abs(r - e["r"]) + abs(c - e["c"]) >= 5 for e in enemies):
-            enemies.append({"r": r, "c": c, "dir": rng.randint(0, 3)})
-            if len(enemies) >= enemy_count:
-                break
+    for min_gap in (5, 3, 2):
+        if len(enemies) >= enemy_count:
+            break
+        for r, c in water_cells:
+            if any(e["r"] == r and e["c"] == c for e in enemies):
+                continue
+            if all(abs(r - e["r"]) + abs(c - e["c"]) >= min_gap for e in enemies):
+                enemies.append({"r": r, "c": c, "dir": rng.randint(0, 3)})
+                if len(enemies) >= enemy_count:
+                    break
 
     target_sec = {"easy": 45, "normal": 60, "hard": 80, "master": 100}.get(difficulty, 60)
     return validate_and_repair_stage(

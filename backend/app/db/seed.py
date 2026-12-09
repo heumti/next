@@ -84,9 +84,9 @@ DEFAULT_SERVICES = [
     },
     {
         "slug": "app-07",
-        "name": "AI Service 07",
-        "description": "추후 AI 서비스 연결 예정 (아이콘 슬롯 07)",
-        "icon_key": "Image",
+        "name": "몬스터 디펜스",
+        "description": "총병·경화병·중화병·포병 스쿼드로 진격하는 몬스터 군단과 장애물을 막아내고 AI가 다음 웨이브를 설계하는 전투 디펜스 게임",
+        "icon_key": "Layers",
         "badge_color": "rose",
         "route_path": "/apps/app-07",
         "is_active": True,
@@ -94,8 +94,8 @@ DEFAULT_SERVICES = [
     },
     {
         "slug": "app-08",
-        "name": "아쿠아 보물 헌터",
-        "description": "물길과 3초 임시 물길을 활용해 고속 순찰 적을 피해 모든 보물을 회수하고 AI가 다음 스테이지를 생성하는 게임",
+        "name": "초원의 개구리",
+        "description": "개구리가 초원의 물길과 3초 임시 물길을 활용해 고속 순찰 코브라를 피해 모든 먹이를 사냥하고 AI가 다음 스테이지를 생성하는 게임",
         "icon_key": "Sparkles",
         "badge_color": "cyan",
         "route_path": "/apps/app-08",
@@ -211,11 +211,32 @@ def seed_initial_data(db: Session) -> None:
             existing.icon_key = svc_data["icon_key"]
             existing.badge_color = svc_data["badge_color"]
             db.add(existing)
+        elif svc_data["slug"] == "app-07" and (
+            existing.icon_key == "Image"
+            or existing.name in (
+                "AI Service 07",
+                "AI Service 07 · 스쿼드 방어전",
+                "스쿼드 방어전",
+                "몬스터 러시 디펜스",
+            )
+        ):
+            # Upgrade placeholder or previous title on slot 07 to 몬스터 디펜스 (squad-defense)
+            existing.name = svc_data["name"]
+            existing.description = svc_data["description"]
+            existing.icon_key = svc_data["icon_key"]
+            existing.badge_color = svc_data["badge_color"]
+            db.add(existing)            
         elif svc_data["slug"] == "app-08" and (
             existing.icon_key == "BarChart"
-            or existing.name in ("AI Service 08", "AI Service 08 · 아쿠아 보물 헌터")
+            or existing.name in (
+                "AI Service 08",
+                "AI Service 08 · 아쿠아 보물 헌터",
+                "아쿠아 보물 헌터",
+                "개구리 연못 대모험",
+                "개구리 초원 헌터",
+            )
         ):
-            # Upgrade placeholder slot 08 to 아쿠아 보물 헌터 (aqua-quest)
+            # Upgrade placeholder or previous title on slot 08 to 초원의 개구리 (aqua-quest)
             existing.name = svc_data["name"]
             existing.description = svc_data["description"]
             existing.icon_key = svc_data["icon_key"]
