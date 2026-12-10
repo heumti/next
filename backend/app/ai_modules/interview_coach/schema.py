@@ -62,8 +62,12 @@ class ReportRequest(BaseModel):
 
 # ---------- 1-2. 코드 점검 요청 (설계서 §13-6) ----------
 Language = Literal["python", "javascript"]
-MAX_CODE_LINES = 200
-MAX_CODE_CHARS = 6000
+# 전문 상한(규칙 검사·지도가 봄)과 AI 범위 상한(AI가 봄)을 나눕니다 (설계서 §17). 규칙 검사는 1,000줄도 1초 안이지만
+# AI는 입력이 길수록 느리고 비싸서, AI가 한 번에 보는 양은 이전 상한(200줄·6,000자)을 그대로 둡니다.
+MAX_CODE_LINES = 1000
+MAX_CODE_CHARS = 40000
+MAX_RANGE_LINES = 200
+MAX_RANGE_CHARS = 6000
 
 
 def _normalize_code(code: str) -> str:
@@ -88,31 +92,44 @@ class SelfNote(BaseModel):
 
 
 class ReviewRequest(BaseModel):
+    """1단계: 전문을 규칙 검사·코드 지도로 봅니다 (AI 없음). 먼저 짚어 보기는 범위를 고른 뒤 2단계로 보냅니다."""
+
     action: Literal["review"]
     language: Language
     code: str = Field(max_length=MAX_CODE_CHARS)
+
+    _normalize = field_validator("code", mode="before")(lambda v: _normalize_code(v) if isinstance(v, str) else v)
+    _check = field_validator("code")(_check_code)
+
+
+class ReviewAIRequest(BaseModel):
+    """2단계: 1단계 점검의 고른 범위에 AI 의견을 붙입니다 (설계서 §16·§17).
+
+    코드 원문은 서버에 저장하지 않으므로 화면이 1단계와 같은 전문을 다시 보냅니다.
+    서버는 다시 받은 코드로 규칙 검사를 돌려 1단계 기록과 대조합니다.
+    """
+
+    action: Literal["review_ai"]
+    review_id: SessionId
+    language: Language
+    code: str = Field(max_length=MAX_CODE_CHARS)
+    range: tuple[int, int]  # AI가 볼 줄 범위 (시작, 끝), 1부터
     self_notes: list[SelfNote] = Field(default_factory=list, max_length=3)
 
     _normalize = field_validator("code", mode="before")(lambda v: _normalize_code(v) if isinstance(v, str) else v)
     _check = field_validator("code")(_check_code)
 
     @model_validator(mode="after")
-    def _notes_inside_code(self):
-        lines = len(self.code.rstrip("\n").split("\n"))
-        if any(n.line > lines for n in self.self_notes):
-            raise ValueError("짚어 본 줄 번호가 코드 줄 수를 넘습니다.")
+    def _range_and_notes(self):
+        lines = self.code.rstrip("\n").split("\n")
+        start, end = self.range
+        if not (1 <= start <= end <= len(lines)):
+            raise ValueError("고른 범위가 코드 밖입니다.")
+        if end - start + 1 > MAX_RANGE_LINES or len("\n".join(lines[start - 1:end])) > MAX_RANGE_CHARS:
+            raise ValueError(f"AI가 볼 범위는 {MAX_RANGE_LINES}줄·{MAX_RANGE_CHARS:,}자까지 고를 수 있습니다.")
+        if any(not (start <= n.line <= end) for n in self.self_notes):
+            raise ValueError("짚어 본 줄은 고른 범위 안이어야 합니다.")
         return self
-
-
-class ReviewAIRequest(ReviewRequest):
-    """2단계: 1단계 점검에 AI 의견을 붙입니다 (설계서 §16).
-
-    코드 원문은 서버에 저장하지 않으므로 화면이 1단계와 같은 코드·짚어 본 곳을 다시 보냅니다.
-    서버는 다시 받은 코드로 규칙 검사를 돌려 1단계 기록과 대조합니다.
-    """
-
-    action: Literal["review_ai"]  # type: ignore[assignment]
-    review_id: SessionId
 
 
 class RecheckRequest(BaseModel):
@@ -413,6 +430,19 @@ class CheckView(BaseModel):
     found: int  # 걸린 곳 수
 
 
+class OutlineItem(BaseModel):
+    """코드 지도 한 칸 (설계서 §17). notes는 확정 지적이 아닌 '참고' 표시입니다(길어요·깊어요)."""
+
+    name: str
+    kind: Literal["function", "class", "method"]
+    start: int
+    end: int
+    length: int
+    depth: int
+    finding_count: int
+    notes: list[str] = []
+
+
 class ReviewResult(BaseModel):
     action: Literal["review"] = "review"
     review_id: Optional[str] = None  # 하루 제한에 걸렸거나 문법 오류면 None (기록을 만들지 않음)
@@ -425,6 +455,13 @@ class ReviewResult(BaseModel):
     checks: list[CheckView] = []
     # 1단계 응답에서 참이면 화면이 이어서 review_ai를 부릅니다. 한도에 걸렸으면 거짓(규칙 결과만 보여 줌).
     ai_pending: bool = False
+    # 코드 지도 (설계서 §17). JavaScript는 정규식으로 찾은 대략적인 구분이라 outline_exact가 거짓입니다.
+    outline: list[OutlineItem] = []
+    outline_exact: bool = True
+    # 전문이 AI 상한(200줄·6,000자)을 넘으면 needs_range가 참이고, 화면이 범위를 고르게 합니다.
+    # suggested_range는 처음에 골라 둘 범위 (확정 지적이 가장 무거운 함수). 짧은 코드는 전체입니다.
+    needs_range: bool = False
+    suggested_range: Optional[tuple[int, int]] = None
     ai_opinions: list[OpinionView] = []
     ai_available: bool = False  # AI 의견을 받았는지. False면 화면이 "AI 의견을 불러오지 못했어요"
     self_review_used: bool = False
@@ -442,11 +479,15 @@ class ReviewAIResult(BaseModel):
 
     action: Literal["review_ai"] = "review_ai"
     review_id: str
+    range: tuple[int, int]  # AI가 본 범위
     ai_available: bool = False
     limited: Optional[Literal["user", "global"]] = None
-    findings: list[FindingView] = []  # 맞춤 설명(tailored)이 채워진 확정 지적
+    findings: list[FindingView] = []  # 맞춤 설명(tailored)이 채워진 확정 지적 (범위 안만 설명이 붙음)
     ai_opinions: list[OpinionView] = []
-    self_review: list[SelfReviewView] = []  # AI 피드백(verdict·opinion)이 채워진 짚어 본 곳
+    # 먼저 짚어 보기 결과는 AI가 실패해도 채웁니다('같은 곳' 판정은 코드가 하므로). AI 피드백만 비어 있습니다.
+    self_review_used: bool = False
+    self_review: list[SelfReviewView] = []
+    missed: list[str] = []  # 범위 안 확정 지적 중 먼저 짚지 않은 규칙 id
     remaining_today: int
 
 

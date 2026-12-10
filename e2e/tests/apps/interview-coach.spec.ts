@@ -303,11 +303,56 @@ test.describe('기술 면접 모의 코치 (interview-coach)', () => {
     await openApp(page);
     await page.getByTestId(`${ID}-tab-review`).click();
     await page.getByTestId(`${ID}-review-input`).fill('def f(:\n    pass');
-    await page.getByTestId(`${ID}-review-next`).click();
-    await page.getByTestId(`${ID}-review-skip`).click();
+    await page.getByTestId(`${ID}-review-next`).click(); // 1단계에서 바로 알려 줌 (짚어 보기로 가지 않음)
     await expect(page.getByTestId(`${ID}-review-syntax`)).toContainText('1번째 줄');
     await page.getByTestId(`${ID}-review-fix`).click();
     await expect(page.getByTestId(`${ID}-review-input`)).toHaveValue('def f(:\n    pass');
+  });
+
+  // 200줄이 넘는 코드: 1~2줄 import·빈 줄, 그다음 43줄짜리 함수 6개 (f3만 eval → 132~173줄)
+  const BIG_CODE = ['import requests', '']
+    .concat(...[0, 1, 2, 3, 4, 5].map((n) => [
+      `def f${n}(url):`,
+      ...Array(40).fill('    x = 1'),
+      n === 3 ? '    return eval(url)' : '    return x',
+      '',
+    ]))
+    .join('\n');
+
+  test('코드 점검: 큰 코드는 지도에서 AI가 볼 범위를 고르고, 그 안에서만 짚고 의견을 받는다', async ({ page }) => {
+    await openApp(page);
+    await page.getByTestId(`${ID}-tab-review`).click();
+    await page.getByTestId(`${ID}-review-input`).fill(BIG_CODE);
+    await page.getByTestId(`${ID}-review-next`).click();
+    // 자동 검사 문제가 있는 f3을 미리 골라 둠
+    await expect(page.getByTestId(`${ID}-review-pick`)).toBeVisible();
+    await expect(page.getByTestId(`${ID}-review-outline-f3`)).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId(`${ID}-review-outline-f3`)).toContainText('자동 검사 1곳');
+    await expect(page.getByTestId(`${ID}-review-range`)).toContainText('132~173줄');
+    // 지도에서 다른 함수 고르기
+    await page.getByTestId(`${ID}-review-outline-f1`).click();
+    await expect(page.getByTestId(`${ID}-review-range`)).toContainText('46~87줄');
+    // 줄로 직접 고르기: 너무 넓으면 다음으로 못 감
+    await page.getByTestId(`${ID}-review-pick-lines`).click();
+    await page.getByTestId(`${ID}-review-line-1`).click();
+    await page.getByTestId(`${ID}-review-line-250`).click();
+    await expect(page.getByTestId(`${ID}-review-range`)).toContainText('줄여 주세요');
+    await expect(page.getByTestId(`${ID}-review-range-next`)).toBeDisabled();
+    await page.getByTestId(`${ID}-review-pick-outline`).click();
+    await page.getByTestId(`${ID}-review-outline-f3`).click();
+    await page.getByTestId(`${ID}-review-range-next`).click();
+    // 짚어 보기는 고른 범위의 줄만 보여 줌 (원본 줄 번호 그대로)
+    await expect(page.getByTestId(`${ID}-review-line-131`)).toHaveCount(0);
+    await page.getByTestId(`${ID}-review-line-173`).click();
+    await page.getByTestId(`${ID}-review-note-173`).fill('eval이 위험해 보여요');
+    await page.getByTestId(`${ID}-review-submit`).click();
+    await expect(page.getByTestId(`${ID}-review-ai-range`)).toContainText('132~173줄');
+    await expect(page.getByTestId(`${ID}-review-matched`)).toContainText('173줄');
+    await expect(page.getByTestId(`${ID}-review-opinion-readability-132`)).toBeVisible(); // 범위 안 첫 줄
+    await expect(page.getByTestId(`${ID}-review-remaining`)).toContainText('9회');
+    // 다른 부분 점검: 새 점검으로 다시 범위 고르기 (자동 검사는 무료)
+    await page.getByTestId(`${ID}-review-other-range`).click();
+    await expect(page.getByTestId(`${ID}-review-pick`)).toBeVisible();
   });
 
   test('하루 답변 한도에 걸리면 안내만 띄우고 작성한 답변은 지우지 않는다', async ({ page }) => {

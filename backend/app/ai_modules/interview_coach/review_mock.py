@@ -1,18 +1,22 @@
 """코드 점검 탭의 Mock 모드 응답. 테스트는 실제 AI를 부르지 않으므로 여기서 결정적으로 만듭니다 (설계서 §13-5).
 
-- opinions: 첫 번째 내용 있는 줄에 '읽기 쉬움' 의견 하나 (그 줄을 그대로 snippet으로 써서 코드 확인을 통과)
+- opinions: 고른 범위 안 첫 번째 내용 있는 줄에 '읽기 쉬움' 의견 하나 (그 줄을 그대로 snippet으로 써서 코드 확인을 통과)
 - tailored: 확정 지적마다 "N번째 줄이 해당돼요"
 - self_feedback: 확정 지적과 같은 곳이면 reason_ok, 아니면 valid
 """
+
+from typing import Optional
 
 from .review_rules import Finding
 from .schema import AIOpinion, ReviewAI, SelfFeedback, TailoredNote
 
 
-def review(code_lines: list[str], findings: list[Finding], self_notes: list[tuple[int, str, bool]]) -> ReviewAI:
+def review(code_lines: list[str], findings: list[Finding], self_notes: list[tuple[int, str, bool]],
+           rng: Optional[tuple[int, int]] = None) -> ReviewAI:
+    lo, hi = rng or (1, len(code_lines))
     opinions = []
     for number, line in enumerate(code_lines, start=1):
-        if line.strip():
+        if lo <= number <= hi and line.strip():
             opinions.append(AIOpinion(
                 category="readability", severity="note", line_start=number, line_end=number,
                 snippet=line.strip()[:40],

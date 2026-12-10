@@ -1,14 +1,17 @@
 import { useRef, useState } from 'react';
 import CodeView from './CodeView';
+import OutlinePanel from './OutlinePanel';
 import TermText from './TermText';
 
-// 코드 점검 탭 (설계서 §13). 점수 없이 학습을 돕는 화면입니다.
-// 흐름: 코드 붙여 넣기(input) → 먼저 짚어 보기(self) → 결과(result) → 고쳐서 다시 확인
-// 결과는 두 단계로 받습니다(설계서 §16): 규칙 검사 결과를 바로 보여 주고, AI 의견은 뒤이어 채웁니다.
+// 코드 점검 탭 (설계서 §13·§16·§17). 점수 없이 학습을 돕는 화면입니다.
+// 흐름: 코드 붙여 넣기(input) → [review: 규칙 검사·코드 지도, 1초 안]
+//       → AI가 볼 범위 고르기(pick, 큰 코드만) → 먼저 짚어 보기(self) → 결과(result) + [review_ai: AI 의견, 뒤이어]
 // 확정 지적·'같은 곳' 판정·하루 제한은 서버 코드가 정하고, 이 화면은 보여 주기만 합니다.
+// 규칙 검사 결과는 1단계에서 이미 받았지만 짚어 보기가 끝날 때까지 펼쳐 보이지 않습니다(답을 미리 보면 짚어 보기 의미가 없어서).
 
-const MAX_LINES = 200;
-const MAX_CHARS = 6000;
+// 전문 상한. 규칙 검사는 큰 코드도 빠르고, AI는 고른 범위만 봅니다 (서버 schema와 같은 값).
+const MAX_LINES = 1000;
+const MAX_CHARS = 40000;
 const MAX_NOTES = 3;
 
 // 막막할 때 누르는 관점 칩. 결함 이름(SQL 인젝션 등)은 쓰지 않고 '생각할 질문'만 줍니다 (정답을 흘리지 않게).
@@ -134,7 +137,7 @@ function ScopeGuide() {
           <p className="mb-1 font-medium text-emerald-700">보는 것</p>
           <ul className="list-disc space-y-1 pl-5 text-slate-600">
             <li>자동 검사: 입력이 코드로 실행될 위험, 비밀 값 노출, 오류 처리, 외부 호출 시간 제한, 자주 하는 버그 패턴</li>
-            <li>AI 의견: 그 밖에 고치면 좋을 점을 확실한 것만 최대 5개</li>
+            <li>AI 의견: 그 밖에 고치면 좋을 점을 확실한 것만 최대 5개 (200줄이 넘는 코드는 고른 부분만)</li>
           </ul>
         </div>
         <div>
@@ -262,6 +265,7 @@ export default function ReviewPanel({ call, loading, onPractice }) {
   const [notes, setNotes] = useState([]); // [{ line, note }]
   const [lens, setLens] = useState(null);
   const [result, setResult] = useState(null);
+  const [range, setRange] = useState([1, 1]); // AI가 볼 줄 범위 [시작, 끝]
   const [edited, setEdited] = useState('');
   const [recheck, setRecheck] = useState(null);
   const [rechecksLeft, setRechecksLeft] = useState(0);
@@ -284,28 +288,40 @@ export default function ReviewPanel({ call, loading, onPractice }) {
     }
   };
 
-  const submit = async (withNotes) => {
-    const selfNotes = withNotes ? notes.filter((x) => x.note.trim()).map((x) => ({ line: x.line, note: x.note.trim() })) : [];
-    if (!withNotes) setNotes([]); // 건너뛰면 고른 줄 표시도 지움
-    const res = await call({ action: 'review', language, code, self_notes: selfNotes });
+  // 1단계: 전문을 규칙 검사·코드 지도로 봅니다(AI 없음, 하루 횟수 차감 없음). 큰 코드면 범위 고르기로, 아니면 짚어 보기로.
+  const startReview = async (source) => {
+    pendingRef.current = null;
+    setAiState('idle');
+    setNotes([]);
+    const res = await call({ action: 'review', language, code: source });
     if (!res) return;
     setResult(res);
-    setEdited(code);
+    setEdited(source);
     setRecheck(null);
     setRechecksLeft(res.rechecks_left);
     setCopied(false);
-    setStage('result');
-    pendingRef.current = null;
-    setAiState(res.limited ? 'limited' : 'idle');
-    if (res.ai_pending) loadOpinions(res.review_id, selfNotes);
+    if (res.syntax_error) {
+      setStage('result');
+      return;
+    }
+    setRange(res.suggested_range);
+    setStage(res.needs_range ? 'pick' : 'self');
   };
 
-  // 2단계: AI 의견. 서버는 코드 원문을 저장하지 않으므로 같은 코드를 다시 보냅니다(서버가 1단계 기록과 대조).
+  const submit = (withNotes) => {
+    const selfNotes = withNotes ? notes.filter((x) => x.note.trim()).map((x) => ({ line: x.line, note: x.note.trim() })) : [];
+    if (!withNotes) setNotes([]); // 건너뛰면 고른 줄 표시도 지움
+    setStage('result');
+    loadOpinions(result.review_id, selfNotes);
+  };
+
+  // 2단계: 고른 범위의 AI 의견과 짚어 보기 판정. 서버는 코드 원문을 저장하지 않으므로 같은 코드를 다시 보냅니다
+  // (서버가 1단계 기록과 대조). 한도에 걸렸어도 부릅니다: 짚어 보기 판정은 AI 없이 코드가 하므로 받을 수 있습니다.
   const loadOpinions = async (reviewId, selfNotes) => {
     pendingRef.current = reviewId;
-    setAiState('pending');
+    setAiState(result.ai_pending ? 'pending' : 'limited');
     const ai = await call(
-      { action: 'review_ai', review_id: reviewId, language, code, self_notes: selfNotes },
+      { action: 'review_ai', review_id: reviewId, language, code, range, self_notes: selfNotes },
       { background: true },
     );
     if (pendingRef.current !== reviewId) return; // 그사이 새 점검을 시작함
@@ -319,7 +335,10 @@ export default function ReviewPanel({ call, loading, onPractice }) {
       ai_available: ai.ai_available,
       remaining_today: ai.remaining_today,
       limited: ai.limited ?? prev.limited,
-      ...(ai.ai_available ? { findings: ai.findings, ai_opinions: ai.ai_opinions, self_review: ai.self_review } : {}),
+      self_review_used: ai.self_review_used,
+      self_review: ai.self_review,
+      missed: ai.missed,
+      ...(ai.ai_available ? { findings: ai.findings, ai_opinions: ai.ai_opinions } : {}),
     }));
     setAiState(ai.ai_available ? 'done' : ai.limited ? 'limited' : 'failed');
   };
@@ -333,12 +352,8 @@ export default function ReviewPanel({ call, loading, onPractice }) {
 
   // '새로 리뷰받기': 고친 코드로 처음부터 (AI를 다시 부르므로 하루 제한에서 1회 차감)
   const reviewAgain = () => {
-    pendingRef.current = null;
-    setAiState('idle');
     setCode(edited);
-    setNotes([]);
-    setResult(null);
-    setStage('self');
+    startReview(edited);
   };
 
   const copy = async () => {
@@ -389,23 +404,43 @@ export default function ReviewPanel({ call, loading, onPractice }) {
         />
         <div className="flex items-center justify-between text-xs">
           <span className={tooLong ? 'text-rose-600' : 'text-slate-400'}>
-            {code.trim() ? lines.length : 0} / {MAX_LINES}줄 · {code.length} / {MAX_CHARS}자
+            {code.trim() ? lines.length : 0} / {MAX_LINES}줄 · {code.length.toLocaleString()} / {MAX_CHARS.toLocaleString()}자
+            {' '}· 200줄이 넘으면 AI가 볼 부분을 골라요
           </span>
           <button
             type="button"
             data-testid="interview-coach-review-next"
-            disabled={!code.trim() || tooLong}
-            onClick={() => setStage('self')}
+            disabled={loading || !code.trim() || tooLong}
+            onClick={() => startReview(code)}
             className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
           >
-            다음: 먼저 짚어 보기
+            {loading ? '자동 검사 중...' : '다음'}
           </button>
         </div>
       </div>
     );
   }
 
-  // ---------- 2. 먼저 짚어 보기 ----------
+  // ---------- 2. AI가 볼 범위 고르기 (큰 코드만) ----------
+  if (stage === 'pick') {
+    return (
+      <OutlinePanel
+        lines={lines}
+        outline={result.outline}
+        exact={result.outline_exact}
+        findingTotal={result.findings.reduce((sum, f) => sum + f.count, 0)}
+        range={range}
+        onChange={setRange}
+        onNext={() => {
+          setNotes([]);
+          setStage('self');
+        }}
+        onBack={() => setStage('input')}
+      />
+    );
+  }
+
+  // ---------- 3. 먼저 짚어 보기 (고른 범위 안에서) ----------
   if (stage === 'self') {
     return (
       <div data-testid="interview-coach-review-self" className="space-y-4">
@@ -413,6 +448,7 @@ export default function ReviewPanel({ call, loading, onPractice }) {
           <p className="font-semibold text-slate-900">리뷰를 보기 전에, 걱정되는 곳을 먼저 짚어 보세요</p>
           <p className="text-sm text-slate-500">
             줄 번호를 눌러 최대 {MAX_NOTES}곳을 고르고 이유를 한 줄로 적어 보세요. 리뷰와 나란히 비교해 드려요.
+            {result.needs_range && ` 고른 ${range[0]}~${range[1]}줄 안에서 짚어 주세요.`}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -435,7 +471,13 @@ export default function ReviewPanel({ call, loading, onPractice }) {
             {lens[2]}
           </p>
         )}
-        <CodeView lines={lines} selectable selected={notes.map((x) => x.line)} onPick={pickLine} />
+        <CodeView
+          lines={lines.slice(range[0] - 1, range[1])}
+          start={range[0]}
+          selectable
+          selected={notes.map((x) => x.line)}
+          onPick={pickLine}
+        />
         {notes.length > 0 && (
           <ul className="space-y-2">
             {notes.map((x) => (
@@ -457,19 +499,22 @@ export default function ReviewPanel({ call, loading, onPractice }) {
           <button
             type="button"
             data-testid="interview-coach-review-submit"
-            disabled={loading || !notes.some((x) => x.note.trim())}
+            disabled={!notes.some((x) => x.note.trim())}
             onClick={() => submit(true)}
             className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
           >
-            {loading ? '살펴보는 중...' : '리뷰 받고 비교하기'}
+            리뷰 받고 비교하기
           </button>
-          <button type="button" onClick={() => setStage('input')} className="text-sm text-slate-500 hover:underline">
-            코드 고치기
+          <button
+            type="button"
+            onClick={() => setStage(result.needs_range ? 'pick' : 'input')}
+            className="text-sm text-slate-500 hover:underline"
+          >
+            {result.needs_range ? '범위 다시 고르기' : '코드 고치기'}
           </button>
           <button
             type="button"
             data-testid="interview-coach-review-skip"
-            disabled={loading}
             onClick={() => submit(false)}
             className="ml-auto text-xs text-slate-400 hover:underline"
           >
@@ -480,13 +525,13 @@ export default function ReviewPanel({ call, loading, onPractice }) {
     );
   }
 
-  // ---------- 3. 결과 ----------
+  // ---------- 4. 결과 ----------
   if (result.syntax_error) {
     return (
       <div data-testid="interview-coach-review-syntax" className="space-y-3 text-sm">
         <p className="rounded-lg bg-rose-50 p-3 text-rose-700">
           {result.syntax_error.line}번째 줄 근처에 문법 오류가 있어요. 먼저 고친 뒤 다시 점검해 주세요. (
-          {result.syntax_error.message}) 이번 요청은 하루 횟수에 들어가지 않아요.
+          {result.syntax_error.message}) 하루 횟수에는 들어가지 않아요.
         </p>
         <button
           type="button"
@@ -540,6 +585,23 @@ export default function ReviewPanel({ call, loading, onPractice }) {
             : '오늘 받을 수 있는 AI 의견을 모두 썼어요.'}{' '}
           자동 검사 결과는 그대로 볼 수 있어요. 한국 시간 0시에 다시 열려요.
         </p>
+      )}
+
+      {result.needs_range && (
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <p data-testid="interview-coach-review-ai-range" className="text-slate-600">
+            AI가 본 범위: {range[0]}~{range[1]}줄 · 자동 검사는 전체 {lines.length}줄
+          </p>
+          <button
+            type="button"
+            data-testid="interview-coach-review-other-range"
+            disabled={loading}
+            onClick={() => startReview(code)}
+            className="text-emerald-700 hover:underline"
+          >
+            다른 부분 점검하기 (AI 의견 1회 사용)
+          </button>
+        </div>
       )}
 
       <CodeView lines={lines} marks={marks} />
@@ -629,6 +691,8 @@ export default function ReviewPanel({ call, loading, onPractice }) {
         type="button"
         data-testid="interview-coach-review-new"
         onClick={() => {
+          pendingRef.current = null;
+          setAiState('idle');
           setCode('');
           setNotes([]);
           setResult(null);
