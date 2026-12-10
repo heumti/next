@@ -955,6 +955,30 @@ def test_review_flow_with_self_review(client, isolated_service_db):
     assert b"UNIQUE_MARKER_42" not in isolated_service_db.read_bytes()
 
 
+def test_review_reports_every_checked_rule_with_counts(client):
+    # 설계서 §15-B: '찾은 게 없다'가 '안 봤다'로 읽히지 않게, 그 언어의 자동 검사 항목 전체를 곳 수와 함께 돌려줍니다
+    h = _headers(client)
+    code = "import requests\nrequests.get(a)\nrequests.get(b)\n"
+    res = _post(client, h, action="review", language="python", code=code).json()["result"]
+    py_rules = [r for r in review_rules.RULES if r.language == "python"]
+    assert [c["rule_id"] for c in res["checks"]] == [r.id for r in py_rules]
+    found = {c["rule_id"]: c["found"] for c in res["checks"]}
+    assert found["py-requests-no-timeout"] == 2 and sum(found.values()) == 2
+    assert all(c["label"] for c in res["checks"])
+    js = _post(client, h, action="review", language="javascript", code="const a = 1;\n").json()["result"]
+    assert {c["rule_id"] for c in js["checks"]} == {r.id for r in review_rules.RULES if r.language == "javascript"}
+    assert all(c["found"] == 0 for c in js["checks"])
+    # 문법 오류면 검사를 못 했으므로 범위도 보여 주지 않음
+    broken = _post(client, h, action="review", language="python", code="def f(:\n    pass").json()["result"]
+    assert broken["checks"] == []
+
+
+def test_every_rule_has_a_short_unique_label():
+    for lang in ("python", "javascript"):
+        labels = [r.label for r in review_rules.RULES if r.language == lang]
+        assert all(0 < len(x) <= 30 for x in labels) and len(set(labels)) == len(labels)
+
+
 def test_review_without_self_notes_has_no_comparison(client):
     h = _headers(client)
     res = _post(client, h, action="review", language="javascript",

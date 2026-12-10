@@ -247,6 +247,31 @@ test.describe('기술 면접 모의 코치 (interview-coach)', () => {
     await expect(page.getByTestId(`${ID}-track-frontend`)).toHaveAttribute('aria-pressed', 'true');
   });
 
+  test('코드 점검: 보는 것과 보지 않는 것을 안내하고, 확인한 항목과 AI 의견 없음을 보여 준다', async ({ page }) => {
+    // AI 의견이 0개인 경우만 만들기 위해 실제 응답(백엔드 Mock 모드)을 받아 의견 목록만 비웁니다.
+    await page.route('**/api/ai-apps/app-04/**', async (route) => {
+      if (route.request().postDataJSON()?.action !== 'review') return route.continue();
+      const response = await route.fetch();
+      const json = await response.json();
+      json.result.ai_opinions = [];
+      return route.fulfill({ response, json });
+    });
+    await openApp(page);
+    await page.getByTestId(`${ID}-tab-review`).click();
+    const scope = page.getByTestId(`${ID}-review-scope`);
+    await scope.locator('summary').click();
+    await expect(scope).toContainText('코드를 실제로 실행한 결과');
+    await page.getByTestId(`${ID}-review-input`).fill('import requests\nrequests.get(url)\n');
+    await page.getByTestId(`${ID}-review-next`).click();
+    await page.getByTestId(`${ID}-review-skip`).click();
+    const checks = page.getByTestId(`${ID}-review-checks`);
+    await expect(checks).toContainText('자동 검사 6개 항목 확인 · 문제 1개 · 통과 5개');
+    await checks.locator('summary').click();
+    await expect(page.getByTestId(`${ID}-review-check-py-requests-no-timeout`)).toContainText('1곳');
+    await expect(page.getByTestId(`${ID}-review-check-py-eval`)).toContainText('발견 안 됨');
+    await expect(page.getByTestId(`${ID}-review-no-opinions`)).toBeVisible();
+  });
+
   test('코드 점검: 문법 오류는 위치만 알려 주고 하루 횟수에 넣지 않는다', async ({ page }) => {
     await openApp(page);
     await page.getByTestId(`${ID}-tab-review`).click();

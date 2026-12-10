@@ -23,6 +23,7 @@ from ._compat import ServiceContext
 from .db import CoachReview, CoachReviewFinding, utcnow
 from .schema import (
     AIOpinion,
+    CheckView,
     CodeMistake,
     FindingView,
     LinkedQuestion,
@@ -70,6 +71,12 @@ def _count_today(db: Session, since: datetime, user_id: Optional[int] = None) ->
 
 
 # ---------- 화면용 변환 ----------
+def check_views(language: str, findings: list[rules.Finding]) -> list[CheckView]:
+    """그 언어의 규칙을 정의 순서대로, 걸린 곳 수와 함께. 규칙 목록은 코드가 정하므로 AI 응답과 상관없습니다."""
+    counts = {f.rule.id: f.count for f in findings}
+    return [CheckView(rule_id=r.id, label=r.label, found=counts.get(r.id, 0)) for r in rules.RULES if r.language == language]
+
+
 def _terms(*texts: str) -> list[TermView]:
     text = " ".join(texts)
     return [TermView(id=t.id, word=t.word, short=t.short, surfaces=glossary.surfaces(t, text))
@@ -219,6 +226,7 @@ async def review(db: Session, ctx: ServiceContext, body: ReviewRequest) -> Revie
         review_id=review_id,
         language=body.language,
         findings=[finding_view(f, tailored.get(f.rule.id, "")) for f in findings],
+        checks=check_views(body.language, findings),
         ai_opinions=opinions,
         ai_available=ai is not None,
         self_review_used=bool(notes),
