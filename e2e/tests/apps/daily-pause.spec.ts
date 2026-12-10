@@ -113,6 +113,41 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await expect(page.getByTestId(`${ID}-tarot-message`)).toHaveText(first ?? '');
   });
 
+  test('쉼 화분: 씨앗 심기 → 물 주기 → 3분 대기, 머리말 화분과 새로고침 뒤에도 유지', async ({ page }) => {
+    const G = `${ID}-garden`;
+    // 처음에는 씨앗이 없어 머리말 화분이 '씨앗 심기'를 안내한다
+    await expect(page.getByTestId(`${ID}-minipot`)).toContainText('씨앗 심기');
+    await page.getByTestId(`${ID}-minipot`).click();
+    await expect(page.getByTestId(`${G}-seed-picker`)).toBeVisible();
+    await expect(page.getByTestId(`${G}-plant`)).toBeDisabled();
+
+    await page.getByTestId(`${G}-seed-tulip`).click();
+    await expect(page.getByTestId(`${G}-plant`)).toContainText('튤립 심기');
+    await page.getByTestId(`${G}-plant`).click();
+    await expect(page.getByTestId(`${G}-stage`)).toHaveText('씨앗');
+    await expect(page.getByTestId(`${G}-drops`)).toContainText('0 / 30방울');
+    // 화분 아래에는 응원 글귀: 씨앗 단계 글귀로 시작해 물을 줄 때마다 바뀐다
+    await expect(page.getByTestId(`${G}-cheer`)).toContainText('시작은 늘 작아요');
+
+    const water = page.getByTestId(`${G}-water`);
+    await water.click();
+    await expect(page.getByTestId(`${G}-drops`)).toContainText('1 / 30방울');
+    await expect(page.getByTestId(`${G}-notice`)).toContainText('한 방울');
+    await expect(page.getByTestId(`${G}-cheer`)).not.toContainText('시작은 늘 작아요');
+    await expect(page.getByTestId(`${G}-meaning`)).toHaveCount(0); // 꽃말은 만개 때만
+    // 한 번 주면 3분 동안 버튼이 잠기고 남은 시간을 보여 준다
+    await expect(water).toBeDisabled();
+    await expect(water).toContainText('뒤에 다시');
+    await expect(page.getByTestId(`${ID}-minipot-today`)).toHaveText('오늘 1/10');
+
+    // 새로고침해도 방울과 대기 시간은 서버 기록을 따른다
+    await page.reload();
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await expect(page.getByTestId(`${G}-drops`)).toContainText('1 / 30방울');
+    await expect(page.getByTestId(`${G}-water`)).toBeDisabled();
+    await expect(page.getByTestId(`${G}-book-tulip`)).toHaveAttribute('data-collected', 'false');
+  });
+
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {
     await page.route(`**/api/ai-apps/${SLUG}/**`, (route) =>
       route.fulfill({
