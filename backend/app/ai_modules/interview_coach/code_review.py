@@ -50,6 +50,9 @@ DAILY_REVIEW_LIMIT = 10  # 사용자 한 명이 하루에 받을 수 있는 AI �
 GLOBAL_DAILY_REVIEW_LIMIT = 200  # 모든 사용자를 합친 하루 상한 (계정을 여러 개 만들어 우회하는 것 대비)
 MAX_RECHECKS = 5  # 점검 하나에서 '다시 확인'을 누를 수 있는 횟수 (규칙 검사만이라 싸지만 무제한은 막음)
 MAX_ITEMS = 5  # 화면에 펼쳐 보이는 지적 수 (확정 지적 먼저)
+# 확정 지적이 칸을 다 채워도 AI 의견은 이만큼 싣습니다 (설계서 §18). 문제가 많은 코드일수록 규칙이 못 잡는
+# N+1 같은 의견이 더 필요한데, 칸 규칙 때문에 AI가 만든 의견을 버리는 일이 실제 측정에서 있었습니다.
+MIN_OPINIONS = 2
 KST = timezone(timedelta(hours=9))
 
 SELF_VERDICTS = {True: ("reason_ok", "reason_differs"), False: ("valid", "fine")}
@@ -129,7 +132,7 @@ def verify_opinions(
     lo, hi = rng or (1, len(code_lines))
     kept: list[OpinionView] = []
     used: list[tuple[str, int, int]] = []
-    if limit <= 0:  # 확정 지적만으로 화면 칸(5개)이 찼으면 AI 의견은 싣지 않음
+    if limit <= 0:
         return kept
     for op in opinions:
         if op.category not in rules.AI_CATEGORIES:
@@ -160,6 +163,11 @@ def verify_opinions(
         if len(kept) >= limit:
             break
     return kept
+
+
+def opinion_limit(finding_count: int) -> int:
+    """AI 의견을 몇 개까지 받을지. 화면 칸(5개)에서 확정 지적을 뺀 수, 단 최소 MIN_OPINIONS개."""
+    return max(MIN_OPINIONS, MAX_ITEMS - finding_count)
 
 
 # ---------- review ----------
@@ -286,11 +294,11 @@ async def review_ai(db: Session, ctx: ServiceContext, body: ReviewAIRequest) -> 
     items, _exact = outline.build(body.language, body.code)
     context = outline.context_lines(body.language, sent_lines, rng, items)
     note_args = [(line, note, hit is not None) for line, note, hit in notes]
-    limit = max(0, MAX_ITEMS - len(in_range))
+    limit = opinion_limit(len(in_range))
     ai: Optional[ReviewAI] = None
     try:
         ai = await ctx.openai.chat_json(
-            review_prompt.review_messages(body.language, sent_lines, in_range, note_args, max(limit, 1),
+            review_prompt.review_messages(body.language, sent_lines, in_range, note_args, limit,
                                           rng=rng, context=context),
             ReviewAI,
             mock=lambda _m: review_mock.review(sent_lines, in_range, note_args, rng),
