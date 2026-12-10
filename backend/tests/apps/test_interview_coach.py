@@ -1332,3 +1332,36 @@ def test_ai_opinions_outside_range_are_dropped():
                              snippet=lines[n - 1], title="t", impact="i", direction="d", example="")
     kept = code_review.verify_opinions([op(1), op(2), op(3)], lines, [], 5, rng=(2, 3))
     assert [k.span for k in kept] == [(2, 2), (3, 3)]
+
+
+# ---------- AI 의견 칸 보장 (설계서 §18) ----------
+FIVE_RULES_CODE = (
+    "import requests\n"
+    'OPENAI_KEY = "sk-proj-abcdefghijklmnop"\n'
+    "def find(cur, name, cache={}):\n"
+    "    cur.execute(\"SELECT * FROM users WHERE name = '\" + name + \"'\")\n"
+    "    try:\n"
+    "        return requests.get(name)\n"
+    "    except:\n"
+    "        pass\n"
+)
+
+
+def test_opinion_limit_keeps_room_for_ai_even_when_findings_fill_the_list():
+    assert [code_review.opinion_limit(n) for n in (0, 3, 4, 5, 9)] == [5, 2, 2, 2, 2]
+
+
+def test_many_findings_do_not_drop_ai_opinions(client, monkeypatch):
+    # 실제 측정에서 확정 지적이 5종이면 AI가 만든 의견을 모두 버렸습니다 (칸 0개). 이제 최소 2개는 싣습니다.
+    sent = {}
+    real_messages = review_prompt.review_messages
+
+    def spy(*args, **kwargs):
+        sent["max_opinions"] = args[4]
+        return real_messages(*args, **kwargs)
+
+    monkeypatch.setattr(review_prompt, "review_messages", spy)
+    res = _full_review(client, _headers(client), language="python", code=FIVE_RULES_CODE)
+    assert len(res["findings"]) == 5
+    assert sent["max_opinions"] == code_review.MIN_OPINIONS
+    assert res["ai_available"] and len(res["ai_opinions"]) == 1  # Mock은 1번째 줄에 의견 하나
