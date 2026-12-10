@@ -153,6 +153,25 @@ SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
         ],
     },
     {
+        "service_key": "app-10",
+        "service_name": "독서 토론",
+        "description": "챕터별 독서 토론·이전 챕터 요약·한영 번역 모델과 동일 도서 토론 임베딩 모델을 각각 설정할 수 있습니다.",
+        "slots": [
+            {
+                "slot_key": "text",
+                "label": "독서 토론 · 요약 · 번역 모델",
+                "kind": "text",
+                "description": "챕터별 독서 토론 대화, 이전 챕터 토큰 절약 요약, 한↔영 번역에 사용됩니다.",
+            },
+            {
+                "slot_key": "embedding",
+                "label": "토론 기억 임베딩 (Embedding) 모델",
+                "kind": "embedding",
+                "description": "같은 책의 다른 챕터 토론 내용을 로컬 디스크 벡터로 저장·검색하는 데 사용됩니다.",
+            },
+        ],
+    },
+    {
         "service_key": "assistant",
         "service_name": "비서 챗봇",
         "description": "로그인 브리핑 인사와 비서 대화에 사용할 모델을 설정합니다.",

@@ -40,10 +40,15 @@ async def run_ai_app(
         }
 
     active_cfg = build_active_ai_config(db, current_user.id, service_key=slug)
+    effective_payload = payload
+    if slug == "app-10":
+        effective_payload = dict(payload or {})
+        if not str(effective_payload.get("reader_name") or "").strip():
+            effective_payload["reader_name"] = current_user.name or current_user.username
 
     try:
         with use_active_ai_config(active_cfg):
-            result = await handler(payload, current_user.id)
+            result = await handler(effective_payload, current_user.id)
         return {"slug": slug, "status": "ok", "result": result}
     except HTTPException:
         raise

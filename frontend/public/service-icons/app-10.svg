@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg10" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f766e"/>
+      <stop offset="55%" stop-color="#115e59"/>
+      <stop offset="100%" stop-color="#134e4a"/>
+    </linearGradient>
+    <linearGradient id="pageL" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#fffbeb"/>
+      <stop offset="100%" stop-color="#fef3c7"/>
+    </linearGradient>
+    <linearGradient id="pageR" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#fde68a"/>
+      <stop offset="100%" stop-color="#fffbeb"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="44" fill="url(#bg10)"/>
+  <circle cx="62" cy="58" r="46" fill="#2dd4bf" opacity="0.14"/>
+  <circle cx="206" cy="204" r="56" fill="#fbbf24" opacity="0.14"/>
+
+  <!-- Two warm speech bubbles above the open book -->
+  <g transform="translate(46, 34)">
+    <rect x="0" y="0" width="92" height="50" rx="18" fill="#fef3c7" stroke="#f59e0b" stroke-width="3"/>
+    <path d="M26 50 L18 64 L40 50 Z" fill="#fef3c7" stroke="#f59e0b" stroke-width="3" stroke-linejoin="round"/>
+    <line x1="18" y1="19" x2="74" y2="19" stroke="#b45309" stroke-width="4" stroke-linecap="round"/>
+    <line x1="18" y1="32" x2="58" y2="32" stroke="#d97706" stroke-width="4" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(122, 54)">
+    <rect x="0" y="0" width="90" height="48" rx="18" fill="#ccfbf1" stroke="#14b8a6" stroke-width="3"/>
+    <path d="M64 48 L72 62 L50 48 Z" fill="#ccfbf1" stroke="#14b8a6" stroke-width="3" stroke-linejoin="round"/>
+    <line x1="16" y1="18" x2="72" y2="18" stroke="#0f766e" stroke-width="4" stroke-linecap="round"/>
+    <line x1="16" y1="31" x2="54" y2="31" stroke="#0d9488" stroke-width="4" stroke-linecap="round"/>
+  </g>
+
+  <!-- Open Book -->
+  <g transform="translate(30, 126)">
+    <!-- Cover shadow -->
+    <rect x="4" y="12" width="188" height="84" rx="12" fill="#78350f"/>
+    <!-- Left Page -->
+    <path d="M12 10 Q56 0 98 14 L98 86 Q56 74 12 84 Z" fill="url(#pageL)" stroke="#d97706" stroke-width="2.5"/>
+    <!-- Right Page -->
+    <path d="M184 10 Q140 0 98 14 L98 86 Q140 74 184 84 Z" fill="url(#pageR)" stroke="#d97706" stroke-width="2.5"/>
+    <!-- Center Spine -->
+    <line x1="98" y1="14" x2="98" y2="86" stroke="#b45309" stroke-width="3"/>
+    <!-- Bookmark Ribbon -->
+    <path d="M120 12 L134 12 L134 52 L127 44 L120 52 Z" fill="#f43f5e"/>
+    <!-- Page Text Lines -->
+    <line x1="26" y1="30" x2="82" y2="33" stroke="#92400e" stroke-width="3" stroke-linecap="round" opacity="0.65"/>
+    <line x1="26" y1="45" x2="82" y2="48" stroke="#92400e" stroke-width="3" stroke-linecap="round" opacity="0.5"/>
+    <line x1="26" y1="60" x2="70" y2="62" stroke="#92400e" stroke-width="3" stroke-linecap="round" opacity="0.45"/>
+    <line x1="112" y1="60" x2="168" y2="57" stroke="#92400e" stroke-width="3" stroke-linecap="round" opacity="0.55"/>
+    <line x1="112" y1="72" x2="156" y2="70" stroke="#92400e" stroke-width="3" stroke-linecap="round" opacity="0.45"/>
+  </g>
+</svg>

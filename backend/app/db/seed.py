@@ -23,6 +23,7 @@ SERVICE_CATEGORY_MAP: dict[str, list[str]] = {
     "app-07": ["게임"],
     "app-08": ["게임"],
     "app-09": ["그림", "일상생활"],
+    "app-10": ["일상생활", "기타"],
 }
 
 
@@ -133,6 +134,16 @@ DEFAULT_SERVICES = [
         "route_path": "/apps/app-09",
         "is_active": True,
         "default_order": 9,
+    },
+    {
+        "slug": "app-10",
+        "name": "독서 토론",
+        "description": "도서명 또는 txt 파일을 목차·30KB 문단 단위로 자동 분류해 챕터별 스포일러 방지 독서 토론(영어 기본·한국어 번역)과 동일 도서 임베딩 기억을 제공합니다",
+        "icon_key": "BookOpen",
+        "badge_color": "teal",
+        "route_path": "/apps/app-10",
+        "is_active": True,
+        "default_order": 10,
     },
 ]
 
