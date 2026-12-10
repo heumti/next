@@ -1,10 +1,11 @@
 """쉼 화분 저장·판정 (설계서 §13). 규칙(garden.py)과 기록(db.py)을 이어 '지금 화분 상태'를 만든다.
 
-대기 시간·하루 횟수는 화면이 아니라 여기서, 저장된 물 준 시각으로 판정한다.
-→ 새로고침이나 창을 여러 개 열어 버튼을 다시 눌러도 방울이 늘지 않는다.
+남은 물·하루 횟수·미션 완료는 화면이 아니라 여기서, 저장된 기록으로 판정한다 (§13-11).
+→ 새로고침이나 창을 여러 개 열어 버튼을 다시 눌러도 방울이나 받은 물이 늘지 않는다.
+
+portal: 포털 이용 기록(portal_usage.read_services 결과). 읽지 못했으면 None이고, 그때는 포털 미션만 '확인할 수 없음'이 된다.
 """
 
-import math
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from typing import Optional
@@ -15,7 +16,10 @@ from sqlalchemy.orm import Session
 
 from . import garden as g
 from .clock import KST
-from .db import GardenPot, GardenWater, service_session
+from .db import Activity, GardenMission, GardenPot, GardenWater, TarotDraw, service_session
+from .portal_usage import PortalService
+
+Portal = Optional[list[PortalService]]
 
 
 @dataclass
@@ -34,6 +38,20 @@ class PotState:
 
 
 @dataclass
+class MissionState:
+    id: str
+    slot: int  # 같은 미션의 몇 번째 칸인지 ('다른 서비스 써 보기'는 하루 3칸)
+    title: str
+    target: str  # 받을 때 보낼 서비스 slug (완료·받음일 때만). 쉼표 안 미션은 빈 문자열
+    service_name: Optional[str]  # 완료한 서비스 이름, 아직이면 권하는 서비스 이름
+    route: Optional[str]  # 그 서비스로 가는 주소 (포털 미션)
+    tab: Optional[str]  # 그 일을 하는 쉼표 탭 (쉼표 안 미션)
+    done: bool
+    claimed: bool
+    available: bool  # 포털 이용 기록을 못 읽었으면 False
+
+
+@dataclass
 class CollectionItem:
     flower: str
     first_bloomed_on: date
@@ -44,7 +62,8 @@ class CollectionItem:
 class GardenSnapshot:
     pot: Optional[PotState]
     today_waters: int
-    retry_after_sec: int
+    water_left: int
+    missions: list[MissionState]
     collection: list[CollectionItem]
     badges: list[g.Badge]
     message: str
@@ -95,13 +114,6 @@ def _last_watered(session: Session, user_id: int) -> Optional[datetime]:
     return session.query(func.max(GardenWater.watered_at)).filter(GardenWater.user_id == user_id).scalar()
 
 
-def _retry_after(last: Optional[datetime], now: datetime) -> int:
-    if last is None:
-        return 0
-    passed = (_utc_naive(now) - last).total_seconds()
-    return max(0, math.ceil(g.COOLDOWN_SEC - passed))
-
-
 def _first_bloomed(session: Session, user_id: int) -> dict[str, tuple[date, int]]:
     rows = (
         session.query(GardenPot.flower, func.min(GardenPot.collected_at), func.count(GardenPot.id))
@@ -112,12 +124,96 @@ def _first_bloomed(session: Session, user_id: int) -> dict[str, tuple[date, int]
     return {flower: (_kst_day(first), count) for flower, first, count in rows}
 
 
-def _snapshot(session: Session, user_id: int, now: datetime, message: Optional[str] = None) -> GardenSnapshot:
+# ---------- 미션 판정 ----------
+def _claimed(session: Session, user_id: int, today: date) -> list[GardenMission]:
+    return (
+        session.query(GardenMission)
+        .filter(GardenMission.user_id == user_id, GardenMission.day == today)
+        .order_by(GardenMission.mission_id, GardenMission.slot)
+        .all()
+    )
+
+
+def _own_done(session: Session, user_id: int, today: date) -> dict[str, bool]:
+    kinds = {k for (k,) in session.query(Activity.kind).filter_by(user_id=user_id, day=today).all()}
+    # 타로는 원래 '오늘 고른 자리'를 저장하므로 그 기록을 그대로 쓴다 (따로 남기지 않음).
+    tarot = session.query(TarotDraw.id).filter_by(user_id=user_id, day=today).first() is not None
+    return {"fortune": "fortune" in kinds, "tarot": tarot, "test": "test" in kinds}
+
+
+def _explore_done(portal: Portal) -> list[PortalService]:
+    """오늘 3분 이상 쓴 서비스 (오늘 처음 쓴 순서는 알 수 없어 포털 진열 순서)."""
+    return [s for s in portal or [] if s.today_sec >= g.EXPLORE_MIN_SEC]
+
+
+def _first_visit_done(portal: Portal, today: date) -> list[PortalService]:
+    """오늘 처음 열어 본 서비스 (그 서비스의 이용 기록이 오늘 것뿐)."""
+    return [s for s in portal or [] if s.first_used_on == today]
+
+
+def _suggestions(portal: Portal, skip: set[str]) -> list[PortalService]:
+    # 권하는 순서: 한 번도 안 써 본 서비스 → 오늘 아직 안 쓴 서비스 → 나머지 (포털 진열 순서는 유지).
+    rest = [s for s in portal or [] if s.slug not in skip]
+    return sorted(rest, key=lambda s: (s.first_used_on is not None, s.used_today))
+
+
+def _missions(session: Session, user_id: int, today: date, portal: Portal) -> list[MissionState]:
+    claimed: dict[str, list[GardenMission]] = {}
+    for row in _claimed(session, user_id, today):
+        claimed.setdefault(row.mission_id, []).append(row)
+    own = _own_done(session, user_id, today)
+    by_slug = {s.slug: s for s in portal or []}
+    ok = portal is not None
+
+    def portal_item(m: g.Mission, slot: int, svc: Optional[PortalService], target: str, done: bool, got: bool):
+        # 받은 기록은 포털을 못 읽어도 그대로 보여 준다(이미 준 물이라서).
+        name = svc.name if svc else (target or None)
+        return MissionState(m.id, slot, m.title, target, name, svc.route if svc else None, None, done, got, ok or got)
+
+    items: list[MissionState] = []
+    for m in g.MISSIONS:
+        rows = claimed.get(m.id, [])
+        if m.source == "own":
+            got = bool(rows)
+            items.append(MissionState(m.id, 1, m.title, "", None, None, m.tab, got or own[m.id], got, True))
+            continue
+
+        # 포털 미션: 받은 칸 → 완료했지만 아직 안 받은 칸 → 권하는 서비스 칸 순서로 하루 횟수만큼 채운다.
+        done_list = _explore_done(portal) if m.id == "explore" else _first_visit_done(portal, today)
+        used = {r.target for r in rows}
+        slots: list[MissionState] = [
+            portal_item(m, i, by_slug.get(r.target), r.target, True, True) for i, r in enumerate(rows, start=1)
+        ]
+        for svc in done_list:
+            if len(slots) >= m.per_day:
+                break
+            if svc.slug not in used:
+                slots.append(portal_item(m, len(slots) + 1, svc, svc.slug, True, False))
+                used.add(svc.slug)
+        hints = _suggestions(portal, used) if m.id == "explore" else [
+            s for s in _suggestions(portal, used) if s.first_used_on is None  # 처음 써 볼 서비스만 권한다
+        ]
+        while len(slots) < m.per_day:
+            hint = hints.pop(0) if hints else None
+            slots.append(portal_item(m, len(slots) + 1, hint, "", False, False))
+        items.extend(slots)
+    return items
+
+
+def _water_left(missions: list[MissionState], today_waters: int) -> int:
+    got = sum(1 for m in missions if m.claimed)
+    return max(0, min(g.BASE_WATER + got, g.DAILY_LIMIT) - today_waters)
+
+
+def _snapshot(
+    session: Session, user_id: int, now: datetime, portal: Portal, message: Optional[str] = None
+) -> GardenSnapshot:
     today = now.date()
     pot_row = _active_pot(session, user_id)
     today_waters = _today_waters(session, user_id, today)
+    missions = _missions(session, user_id, today, portal)
+    left = _water_left(missions, today_waters)
     last = _last_watered(session, user_id)
-    retry = _retry_after(last, now)
     bloomed = _first_bloomed(session, user_id)
 
     pot = None
@@ -150,15 +246,16 @@ def _snapshot(session: Session, user_id: int, now: datetime, message: Optional[s
             message = g.pick_message(today, "welcome_back")
         elif today_waters == 0:
             message = g.pick_message(today, "first_today")
-        elif retry > 0:
-            message = g.pick_message(today, "cooldown")
+        elif left == 0:
+            message = g.pick_message(today, "no_water")
         else:
             message = g.pick_message(today, "growing")
 
     return GardenSnapshot(
         pot=pot,
         today_waters=today_waters,
-        retry_after_sec=retry,
+        water_left=left,
+        missions=missions,
         collection=[
             CollectionItem(flower, day, count)
             for flower, (day, count) in sorted(bloomed.items(), key=lambda kv: (kv[1][0], kv[0]))
@@ -168,19 +265,24 @@ def _snapshot(session: Session, user_id: int, now: datetime, message: Optional[s
     )
 
 
-def get_garden(user_id: int, now: datetime, core_database_url: Optional[str] = None) -> GardenSnapshot:
+def get_garden(user_id: int, now: datetime, portal: Portal = None, core_database_url: Optional[str] = None) -> GardenSnapshot:
     with service_session(core_database_url) as session:
-        return _snapshot(session, user_id, now)
+        return _snapshot(session, user_id, now, portal)
 
 
 def plant(
-    user_id: int, now: datetime, seed: str, flower: Optional[str], core_database_url: Optional[str] = None
+    user_id: int,
+    now: datetime,
+    seed: str,
+    flower: Optional[str],
+    portal: Portal = None,
+    core_database_url: Optional[str] = None,
 ) -> Outcome:
     """새 화분 심기. 무작위면 여기서 꽃을 정해 저장한다 (한 사람이 키우는 화분은 하나뿐)."""
     try:
         with service_session(core_database_url) as session:
             if _active_pot(session, user_id) is not None:
-                return Outcome(False, "pot_exists", _snapshot(session, user_id, now))
+                return Outcome(False, "pot_exists", _snapshot(session, user_id, now, portal))
             last_no = session.query(func.max(GardenPot.pot_no)).filter(GardenPot.user_id == user_id).scalar() or 0
             pot_no = last_no + 1
             if seed == "random":
@@ -189,28 +291,28 @@ def plant(
                 GardenPot(user_id=user_id, pot_no=pot_no, seed_kind=seed, flower=flower, planted_at=_utc_naive(now))
             )
             session.flush()  # 방금 심은 화분이 아래 상태 계산에 보이도록 DB에 먼저 보낸다
-            return Outcome(True, None, _snapshot(session, user_id, now))
+            return Outcome(True, None, _snapshot(session, user_id, now, portal))
     except IntegrityError:
         # 두 요청이 같은 화분 번호로 동시에 심으려 한 경우: 먼저 심은 쪽을 따른다.
-        return Outcome(False, "pot_exists", get_garden(user_id, now, core_database_url))
+        return Outcome(False, "pot_exists", get_garden(user_id, now, portal, core_database_url))
 
 
-def water(user_id: int, now: datetime, core_database_url: Optional[str] = None) -> Outcome:
+def water(user_id: int, now: datetime, portal: Portal = None, core_database_url: Optional[str] = None) -> Outcome:
     """물 한 방울. 막히면 오류가 아니라 이유(reason)를 담아 돌려준다."""
     today = now.date()
     try:
         with service_session(core_database_url) as session:
             pot = _active_pot(session, user_id)
             if pot is None:
-                return Outcome(False, "no_pot", _snapshot(session, user_id, now))
+                return Outcome(False, "no_pot", _snapshot(session, user_id, now, portal))
             before = g.stage_of(_drops(session, pot))
             if before.index == g.BLOOM_STAGE:
-                return Outcome(False, "bloomed", _snapshot(session, user_id, now))
+                return Outcome(False, "bloomed", _snapshot(session, user_id, now, portal))
             done_today = _today_waters(session, user_id, today)
             if done_today >= g.DAILY_LIMIT:
-                return Outcome(False, "daily_limit", _snapshot(session, user_id, now))
-            if _retry_after(_last_watered(session, user_id), now) > 0:
-                return Outcome(False, "cooldown", _snapshot(session, user_id, now))
+                return Outcome(False, "daily_limit", _snapshot(session, user_id, now, portal))
+            if _water_left(_missions(session, user_id, today, portal), done_today) <= 0:
+                return Outcome(False, "no_water", _snapshot(session, user_id, now, portal))
 
             session.add(
                 GardenWater(user_id=user_id, pot_id=pot.id, day=today, seq=done_today + 1, watered_at=_utc_naive(now))
@@ -220,23 +322,68 @@ def water(user_id: int, now: datetime, core_database_url: Optional[str] = None) 
             stage_up = after.index > before.index
             # 단계가 오른 순간에는 그 단계 인사를 한다 (만개는 _snapshot이 꽃 이름으로 인사).
             message = g.STAGE_UP.get(after.index) if stage_up else None
-            return Outcome(True, None, _snapshot(session, user_id, now, message), stage_up=stage_up)
+            return Outcome(True, None, _snapshot(session, user_id, now, portal, message), stage_up=stage_up)
     except IntegrityError:
-        # 거의 동시에 두 번 눌러 같은 seq를 쓰려다 막힌 쪽: 다른 쪽 물이 이미 들어갔으니 대기 중으로 답한다.
-        return Outcome(False, "cooldown", get_garden(user_id, now, core_database_url))
+        # 거의 동시에 두 번 눌러 같은 seq를 쓰려다 막힌 쪽: 다른 쪽 물이 이미 들어갔으니 한 방울만 인정한다.
+        return Outcome(False, "duplicate", get_garden(user_id, now, portal, core_database_url))
 
 
-def collect(user_id: int, now: datetime, core_database_url: Optional[str] = None) -> Outcome:
+def claim(
+    user_id: int,
+    now: datetime,
+    mission_id: str,
+    target: Optional[str],
+    portal: Portal = None,
+    core_database_url: Optional[str] = None,
+) -> Outcome:
+    """완료한 미션의 물 받기. 완료 여부는 화면이 아니라 여기서 다시 판정한다."""
+    today = now.date()
+    mission = g.MISSION_BY_ID[mission_id]
+    try:
+        with service_session(core_database_url) as session:
+            items = [m for m in _missions(session, user_id, today, portal) if m.id == mission_id]
+            got = [m for m in items if m.claimed]
+            if mission.source == "own":
+                target = ""
+                if got:
+                    return Outcome(False, "claimed", _snapshot(session, user_id, now, portal))
+                if not items[0].done:
+                    return Outcome(False, "not_done", _snapshot(session, user_id, now, portal))
+            else:
+                target = target or ""
+                if any(m.target == target for m in got) or len(got) >= mission.per_day:
+                    return Outcome(False, "claimed", _snapshot(session, user_id, now, portal))
+                if not any(m.done and m.target == target for m in items):
+                    return Outcome(False, "not_done", _snapshot(session, user_id, now, portal))
+
+            session.add(
+                GardenMission(
+                    user_id=user_id,
+                    day=today,
+                    mission_id=mission_id,
+                    slot=len(got) + 1,
+                    target=target,
+                    claimed_at=_utc_naive(now),
+                )
+            )
+            session.flush()
+            return Outcome(True, None, _snapshot(session, user_id, now, portal, g.pick_message(today, "claimed")))
+    except IntegrityError:
+        # 동시에 두 번 눌러 같은 칸(slot)이나 같은 서비스를 두 번 받으려다 막힌 쪽.
+        return Outcome(False, "claimed", get_garden(user_id, now, portal, core_database_url))
+
+
+def collect(user_id: int, now: datetime, portal: Portal = None, core_database_url: Optional[str] = None) -> Outcome:
     """만개한 화분을 도감에 담는다. 이번에 새로 생긴 뱃지를 함께 돌려준다."""
     with service_session(core_database_url) as session:
         pot = _active_pot(session, user_id)
         if pot is None:
-            return Outcome(False, "no_pot", _snapshot(session, user_id, now))
+            return Outcome(False, "no_pot", _snapshot(session, user_id, now, portal))
         if _drops(session, pot) < g.BLOOM_DROPS:
-            return Outcome(False, "not_bloomed", _snapshot(session, user_id, now))
+            return Outcome(False, "not_bloomed", _snapshot(session, user_id, now, portal))
         before = {b.id for b in g.badges_for({f: d for f, (d, _) in _first_bloomed(session, user_id).items()})}
         name = g.FLOWERS[pot.flower].name
         pot.collected_at = _utc_naive(now)
         session.flush()
-        snap = _snapshot(session, user_id, now, f"{g.subject(name)} 도감에 담겼어요. 새 씨앗을 심어 볼까요?")
+        snap = _snapshot(session, user_id, now, portal, f"{g.subject(name)} 도감에 담겼어요. 새 씨앗을 심어 볼까요?")
         return Outcome(True, None, snap, new_badges=[b for b in snap.badges if b.id not in before])
