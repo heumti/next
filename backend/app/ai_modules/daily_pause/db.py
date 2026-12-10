@@ -18,7 +18,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator, Optional
 
-from sqlalchemy import JSON, Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, create_engine
+from sqlalchemy import JSON, Date, DateTime, Integer, String, UniqueConstraint, create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
@@ -76,7 +76,9 @@ class GardenWater(DailyPauseBase):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
-    pot_id: Mapped[int] = mapped_column(ForeignKey("app_daily_pause_garden_pots.id"), index=True, nullable=False)
+    # 외래키를 걸지 않는다: 팀 E2E 초기화가 외래키 검사를 켠 채 표를 만든 순서대로 비우므로, 걸면 화분 표를 먼저
+    # 지우다 막힌다. 두 표를 함께 지울 때는 코드가 물 → 화분 순서로 지운다(purge_user_data).
+    pot_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
     day: Mapped[date] = mapped_column(Date, nullable=False)  # 한국 날짜
     seq: Mapped[int] = mapped_column(Integer, nullable=False)  # 그날 1~10번째
     watered_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
