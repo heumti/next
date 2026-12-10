@@ -104,6 +104,17 @@ class ReviewRequest(BaseModel):
         return self
 
 
+class ReviewAIRequest(ReviewRequest):
+    """2단계: 1단계 점검에 AI 의견을 붙입니다 (설계서 §16).
+
+    코드 원문은 서버에 저장하지 않으므로 화면이 1단계와 같은 코드·짚어 본 곳을 다시 보냅니다.
+    서버는 다시 받은 코드로 규칙 검사를 돌려 1단계 기록과 대조합니다.
+    """
+
+    action: Literal["review_ai"]  # type: ignore[assignment]
+    review_id: SessionId
+
+
 class RecheckRequest(BaseModel):
     action: Literal["recheck"]  # 고친 코드를 규칙 검사로만 다시 확인 (AI 호출 없음)
     review_id: SessionId
@@ -117,7 +128,7 @@ class InterviewCoachRequest(
     RootModel[
         Annotated[
             Union[StartRequest, AnswerRequest, FollowupRequest, SkipRequest, NextRequest, ReportRequest,
-                  ReviewRequest, RecheckRequest],
+                  ReviewRequest, ReviewAIRequest, RecheckRequest],
             # action 값만 보고 바로 형식을 고릅니다. 틀리면 "어느 action의 어느 필드"가 틀렸는지 오류에 나옵니다.
             Field(discriminator="action"),
         ]
@@ -412,6 +423,8 @@ class ReviewResult(BaseModel):
     # 그 언어의 자동 검사 항목 전체. '찾은 게 없다'가 '아무것도 안 봤다'로 읽히지 않게 확인 범위를 함께 보여 줍니다.
     # 문법 오류나 하루 제한으로 검사를 못 했으면 빈 목록입니다.
     checks: list[CheckView] = []
+    # 1단계 응답에서 참이면 화면이 이어서 review_ai를 부릅니다. 한도에 걸렸으면 거짓(규칙 결과만 보여 줌).
+    ai_pending: bool = False
     ai_opinions: list[OpinionView] = []
     ai_available: bool = False  # AI 의견을 받았는지. False면 화면이 "AI 의견을 불러오지 못했어요"
     self_review_used: bool = False
@@ -419,6 +432,22 @@ class ReviewResult(BaseModel):
     missed: list[str] = []  # 확정 지적인데 먼저 짚지 않은 규칙 id (먼저 짚어 보기를 했을 때만)
     remaining_today: int
     rechecks_left: int = 0
+
+
+class ReviewAIResult(BaseModel):
+    """2단계 응답 (설계서 §16). 화면은 1단계 결과에 이 값들을 덮어씁니다.
+
+    ai_available이 거짓이면(AI 실패·한도) 1단계 결과를 그대로 두고 안내만 띄웁니다.
+    """
+
+    action: Literal["review_ai"] = "review_ai"
+    review_id: str
+    ai_available: bool = False
+    limited: Optional[Literal["user", "global"]] = None
+    findings: list[FindingView] = []  # 맞춤 설명(tailored)이 채워진 확정 지적
+    ai_opinions: list[OpinionView] = []
+    self_review: list[SelfReviewView] = []  # AI 피드백(verdict·opinion)이 채워진 짚어 본 곳
+    remaining_today: int
 
 
 class ResolvedView(BaseModel):

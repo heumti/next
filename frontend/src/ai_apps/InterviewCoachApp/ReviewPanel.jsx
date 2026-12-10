@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import CodeView from './CodeView';
 import TermText from './TermText';
 
 // 코드 점검 탭 (설계서 §13). 점수 없이 학습을 돕는 화면입니다.
 // 흐름: 코드 붙여 넣기(input) → 먼저 짚어 보기(self) → 결과(result) → 고쳐서 다시 확인
+// 결과는 두 단계로 받습니다(설계서 §16): 규칙 검사 결과를 바로 보여 주고, AI 의견은 뒤이어 채웁니다.
 // 확정 지적·'같은 곳' 판정·하루 제한은 서버 코드가 정하고, 이 화면은 보여 주기만 합니다.
 
 const MAX_LINES = 200;
@@ -265,6 +266,10 @@ export default function ReviewPanel({ call, loading, onPractice }) {
   const [recheck, setRecheck] = useState(null);
   const [rechecksLeft, setRechecksLeft] = useState(0);
   const [copied, setCopied] = useState(false);
+  // AI 의견 상태: idle(안 부름) · pending(기다리는 중) · done · failed(실패) · limited(오늘 횟수 소진)
+  const [aiState, setAiState] = useState('idle');
+  // 지금 기다리는 점검 id. 기다리는 동안 새로 점검하면 늦게 온 예전 응답이 새 결과를 덮지 않게 비교합니다.
+  const pendingRef = useRef(null);
 
   const lines = splitLines(code);
   const tooLong = lines.length > MAX_LINES || code.length > MAX_CHARS;
@@ -290,6 +295,33 @@ export default function ReviewPanel({ call, loading, onPractice }) {
     setRechecksLeft(res.rechecks_left);
     setCopied(false);
     setStage('result');
+    pendingRef.current = null;
+    setAiState(res.limited ? 'limited' : 'idle');
+    if (res.ai_pending) loadOpinions(res.review_id, selfNotes);
+  };
+
+  // 2단계: AI 의견. 서버는 코드 원문을 저장하지 않으므로 같은 코드를 다시 보냅니다(서버가 1단계 기록과 대조).
+  const loadOpinions = async (reviewId, selfNotes) => {
+    pendingRef.current = reviewId;
+    setAiState('pending');
+    const ai = await call(
+      { action: 'review_ai', review_id: reviewId, language, code, self_notes: selfNotes },
+      { background: true },
+    );
+    if (pendingRef.current !== reviewId) return; // 그사이 새 점검을 시작함
+    pendingRef.current = null;
+    if (!ai) {
+      setAiState('failed');
+      return;
+    }
+    setResult((prev) => ({
+      ...prev,
+      ai_available: ai.ai_available,
+      remaining_today: ai.remaining_today,
+      limited: ai.limited ?? prev.limited,
+      ...(ai.ai_available ? { findings: ai.findings, ai_opinions: ai.ai_opinions, self_review: ai.self_review } : {}),
+    }));
+    setAiState(ai.ai_available ? 'done' : ai.limited ? 'limited' : 'failed');
   };
 
   const doRecheck = async () => {
@@ -301,6 +333,8 @@ export default function ReviewPanel({ call, loading, onPractice }) {
 
   // '새로 리뷰받기': 고친 코드로 처음부터 (AI를 다시 부르므로 하루 제한에서 1회 차감)
   const reviewAgain = () => {
+    pendingRef.current = null;
+    setAiState('idle');
     setCode(edited);
     setNotes([]);
     setResult(null);
@@ -447,20 +481,6 @@ export default function ReviewPanel({ call, loading, onPractice }) {
   }
 
   // ---------- 3. 결과 ----------
-  if (result.limited) {
-    return (
-      <div data-testid="interview-coach-review-limited" className="space-y-3 text-sm">
-        <p className="rounded-lg bg-amber-50 p-3 text-amber-800">
-          {result.limited === 'user'
-            ? '오늘 받을 수 있는 코드 점검을 모두 썼어요. 내일(한국 시간 0시 이후) 다시 이용해 주세요.'
-            : '오늘은 코드 점검이 마감됐어요. 내일 다시 이용해 주세요.'}
-        </p>
-        <button type="button" onClick={() => setStage('self')} className="text-slate-500 hover:underline">
-          돌아가기
-        </button>
-      </div>
-    );
-  }
   if (result.syntax_error) {
     return (
       <div data-testid="interview-coach-review-syntax" className="space-y-3 text-sm">
@@ -503,9 +523,22 @@ export default function ReviewPanel({ call, loading, onPractice }) {
         <span data-testid="interview-coach-review-remaining" className="ml-auto">오늘 남은 점검 {result.remaining_today}회</span>
       </div>
 
-      {!result.ai_available && (
+      {aiState === 'pending' && (
+        <p data-testid="interview-coach-review-ai-pending" className="rounded-lg bg-sky-50 p-3 text-sm text-sky-800">
+          AI 의견을 불러오고 있어요(1~3분). 그동안 아래 자동 검사 결과를 먼저 살펴보세요.
+        </p>
+      )}
+      {aiState === 'failed' && (
         <p data-testid="interview-coach-review-ai-down" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
           AI 의견을 불러오지 못했어요. 자동 검사 결과만 보여 드려요. 이번 요청은 하루 횟수에 들어가지 않아요.
+        </p>
+      )}
+      {aiState === 'limited' && (
+        <p data-testid="interview-coach-review-limited" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
+          {result.limited === 'global'
+            ? '오늘은 AI 의견이 마감됐어요.'
+            : '오늘 받을 수 있는 AI 의견을 모두 썼어요.'}{' '}
+          자동 검사 결과는 그대로 볼 수 있어요. 한국 시간 0시에 다시 열려요.
         </p>
       )}
 

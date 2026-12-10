@@ -1,6 +1,6 @@
 """코드 점검 탭의 요청 처리 (설계서 §13).
 
-화면 → POST .../run {action: "review" | "recheck"} → handler.run → 이 파일 → 규칙 검사(review_rules) + AI 의견 → 서비스 전용 DB
+화면 → POST .../run {action: "review" | "review_ai" | "recheck"} → handler.run → 이 파일 → 규칙 검사(review_rules) + AI 의견 → 서비스 전용 DB
 
 - 확정 지적·'같은 곳을 짚었는지'·하루 제한·해결 여부는 모두 코드가 정합니다. AI는 의견과 설명 문장만 씁니다.
 - 코드 원문은 DB와 로그 어디에도 남기지 않습니다. 저장은 규칙 id·곳 수·시각뿐입니다.
@@ -33,6 +33,8 @@ from .schema import (
     RemainingView,
     ResolvedView,
     ReviewAI,
+    ReviewAIRequest,
+    ReviewAIResult,
     ReviewRequest,
     ReviewResult,
     SelfReviewView,
@@ -157,33 +159,105 @@ def verify_opinions(
 
 
 # ---------- review ----------
-async def review(db: Session, ctx: ServiceContext, body: ReviewRequest) -> ReviewResult:
-    user_id = ctx.user.id
-    now = now_utc()
-    since = day_start_utc(now)
+def _limited(db: Session, user_id: int) -> tuple[Optional[str], int]:
+    """(한도 종류 또는 None, 사용자의 오늘 남은 점검 수). AI를 부르기 직전에 확인합니다."""
+    since = day_start_utc(now_utc())
     used_today = _count_today(db, since, user_id)
-    if used_today >= DAILY_REVIEW_LIMIT:
-        # 오류 코드 대신 정상 응답으로 알려 줍니다. 오류 화면으로 넘어가면 붙여 넣은 코드가 사라지기 때문입니다.
-        return ReviewResult(language=body.language, limited="user", remaining_today=0)
+    left = max(0, DAILY_REVIEW_LIMIT - used_today)
+    if left <= 0:
+        return "user", 0
     if _count_today(db, since) >= GLOBAL_DAILY_REVIEW_LIMIT:
-        return ReviewResult(language=body.language, limited="global",
-                            remaining_today=DAILY_REVIEW_LIMIT - used_today)
+        return "global", left
+    return None, left
 
+
+def _match_notes(findings: list[rules.Finding], self_notes) -> list[tuple[int, str, Optional[rules.Finding]]]:
+    """먼저 짚어 보기: 고른 줄이 확정 지적의 줄 범위 안이면 '같은 곳' (코드가 판정)."""
+    return [(n.line, n.note, next((f for f in findings if f.contains(n.line)), None)) for n in self_notes]
+
+
+def _self_views(notes, feedback: Optional[dict[int, tuple[str, str]]] = None) -> list[SelfReviewView]:
+    feedback = feedback or {}
+    return [
+        SelfReviewView(line=line, note=note, status="matched" if hit else "observation",
+                       rule_id=hit.rule.id if hit else None,
+                       verdict=feedback.get(i, (None, ""))[0], opinion=feedback.get(i, (None, ""))[1])
+        for i, (line, note, hit) in enumerate(notes)
+    ]
+
+
+# ---------- review: 1단계 (규칙 검사만, 1초 안) ----------
+async def review(db: Session, ctx: ServiceContext, body: ReviewRequest) -> ReviewResult:
+    """규칙 검사 결과를 바로 돌려줍니다 (설계서 §16). AI 의견은 화면이 이어서 review_ai로 받습니다.
+
+    AI 응답을 기다리는 1~3분 동안 사용자가 볼 거리가 없으면 멈춘 것처럼 느끼기 때문에 둘로 나눴습니다.
+    이 단계는 AI를 부르지 않으므로 하루 횟수를 차감하지 않고, 한도에 걸린 사람도 규칙 검사 결과는 받습니다.
+    """
+    user_id = ctx.user.id
+    limited, left = _limited(db, user_id)
     checked = rules.check(body.language, body.code)
     if checked.syntax_error:
-        # 고장 난 코드에 대한 AI 리뷰는 품질이 낮고 비용만 듭니다. AI를 부르지 않고 하루 제한에서도 빼지 않습니다.
+        # 고장 난 코드에 대한 AI 리뷰는 품질이 낮고 비용만 듭니다. AI를 부르지 않고 기록도 만들지 않습니다.
         line, message = checked.syntax_error
         return ReviewResult(language=body.language, syntax_error=SyntaxErrorView(line=line, message=message),
-                            remaining_today=DAILY_REVIEW_LIMIT - used_today)
+                            remaining_today=left)
 
     findings = checked.findings
-    # 먼저 짚어 보기: 고른 줄이 확정 지적의 줄 범위 안이면 '같은 곳' (코드가 판정)
-    notes = []
-    for n in body.self_notes:
-        hit = next((f for f in findings if f.contains(n.line)), None)
-        notes.append((n.line, n.note, hit))
+    notes = _match_notes(findings, body.self_notes)
     found_ids = {hit.rule.id for _l, _n, hit in notes if hit}
 
+    review_id = uuid.uuid4().hex
+    # ai_ok=False로 먼저 저장합니다. 2단계에서 AI가 성공해야 True가 되고, 그때 하루 횟수에 들어갑니다.
+    db.add(CoachReview(id=review_id, user_id=user_id, language=body.language, self_review_used=bool(notes),
+                       finding_count=len(findings), ai_ok=False, created_at=now_utc()))
+    for f in findings:
+        db.add(CoachReviewFinding(review_id=review_id, user_id=user_id, rule_id=f.rule.id, count=f.count,
+                                  found_by_user=f.rule.id in found_ids))
+    db.flush()
+
+    return ReviewResult(
+        review_id=review_id,
+        language=body.language,
+        limited=limited,
+        findings=[finding_view(f, "") for f in findings],
+        checks=check_views(body.language, findings),
+        ai_pending=limited is None,
+        self_review_used=bool(notes),
+        self_review=_self_views(notes),
+        missed=[f.rule.id for f in findings if f.rule.id not in found_ids] if notes else [],
+        remaining_today=left,
+        rechecks_left=MAX_RECHECKS,
+    )
+
+
+# ---------- review_ai: 2단계 (AI 의견) ----------
+async def review_ai(db: Session, ctx: ServiceContext, body: ReviewAIRequest) -> ReviewAIResult:
+    """1단계에서 만든 점검에 AI 의견을 붙입니다 (설계서 §16).
+
+    코드 원문은 저장하지 않으므로 화면이 코드를 다시 보냅니다. 다른 코드로 바꿔치기하지 못하게
+    다시 받은 코드로 규칙 검사를 돌려, 1단계에서 DB에 남긴 결과(언어·규칙 id·곳 수·짚어 보기 여부)와 대조합니다.
+    """
+    user_id = ctx.user.id
+    row = db.get(CoachReview, body.review_id)
+    if row is None or row.user_id != user_id:  # 남의 점검은 '없음'으로 답해 존재 여부도 숨깁니다
+        raise HTTPException(status_code=404, detail="코드 점검 기록을 찾을 수 없습니다.")
+    if row.ai_ok:
+        raise HTTPException(status_code=409, detail="이미 AI 의견을 받은 점검이에요. 새로 점검해 주세요.")
+
+    checked = rules.check(body.language, body.code)
+    stored = {f.rule_id: f.count for f in db.execute(
+        select(CoachReviewFinding).where(CoachReviewFinding.review_id == row.id)).scalars()}
+    current = {f.rule.id: f.count for f in checked.findings}
+    if (checked.syntax_error or body.language != row.language or current != stored
+            or bool(body.self_notes) != row.self_review_used):
+        raise HTTPException(status_code=409, detail="처음 점검한 코드와 달라요. 새로 점검해 주세요.")
+
+    limited, left = _limited(db, user_id)
+    if limited:
+        return ReviewAIResult(review_id=row.id, limited=limited, remaining_today=left)
+
+    findings = checked.findings
+    notes = _match_notes(findings, body.self_notes)
     # AI에는 비밀 값을 가린 사본을 보냅니다. 줄 수는 그대로라 줄 번호가 원본과 맞습니다.
     sent_lines = rules.split_lines(rules.mask_secrets(body.language, body.code))
     note_args = [(line, note, hit is not None) for line, note, hit in notes]
@@ -195,50 +269,33 @@ async def review(db: Session, ctx: ServiceContext, body: ReviewRequest) -> Revie
             ReviewAI,
             mock=lambda _m: review_mock.review(sent_lines, findings, note_args),
         )
-    except Exception as exc:  # noqa: BLE001 - AI가 실패해도 확정 지적은 돌려줍니다
+    except Exception as exc:  # noqa: BLE001 - AI가 실패해도 1단계의 확정 지적은 이미 화면에 있습니다
         # 예외 내용(str(exc))에는 키나 코드 일부가 섞일 수 있어 종류만 남깁니다.
         logger.warning("interview-coach 코드 점검 AI 실패 (%s)", type(exc).__name__)
+        return ReviewAIResult(review_id=row.id, remaining_today=left)
 
     tailored: dict[str, str] = {}
-    opinions: list[OpinionView] = []
+    rule_ids = {f.rule.id for f in findings}
+    for t in ai.tailored:
+        if t.rule_id in rule_ids and t.rule_id not in tailored and t.text.strip():
+            tailored[t.rule_id] = _clip(t.text, 150)
+    opinions = verify_opinions(ai.opinions, sent_lines, findings, limit)
     feedback: dict[int, tuple[str, str]] = {}
-    if ai is not None:
-        rule_ids = {f.rule.id for f in findings}
-        for t in ai.tailored:
-            if t.rule_id in rule_ids and t.rule_id not in tailored and t.text.strip():
-                tailored[t.rule_id] = _clip(t.text, 150)
-        opinions = verify_opinions(ai.opinions, sent_lines, findings, limit)
-        for fb in ai.self_feedback:
-            if 0 <= fb.index < len(notes) and fb.index not in feedback:
-                matched = notes[fb.index][2] is not None
-                if fb.verdict in SELF_VERDICTS[matched]:  # 코드 판정과 어긋난 의견은 버림
-                    feedback[fb.index] = (fb.verdict, _clip(fb.text, 200))
+    for fb in ai.self_feedback:
+        if 0 <= fb.index < len(notes) and fb.index not in feedback:
+            matched = notes[fb.index][2] is not None
+            if fb.verdict in SELF_VERDICTS[matched]:  # 코드 판정과 어긋난 의견은 버림
+                feedback[fb.index] = (fb.verdict, _clip(fb.text, 200))
 
-    review_id = uuid.uuid4().hex
-    db.add(CoachReview(id=review_id, user_id=user_id, language=body.language, self_review_used=bool(notes),
-                       finding_count=len(findings), ai_ok=ai is not None, created_at=now))
-    for f in findings:
-        db.add(CoachReviewFinding(review_id=review_id, user_id=user_id, rule_id=f.rule.id, count=f.count,
-                                  found_by_user=f.rule.id in found_ids))
+    row.ai_ok = True  # 이 순간 하루 횟수에 들어갑니다
     db.flush()
-
-    return ReviewResult(
-        review_id=review_id,
-        language=body.language,
+    return ReviewAIResult(
+        review_id=row.id,
+        ai_available=True,
         findings=[finding_view(f, tailored.get(f.rule.id, "")) for f in findings],
-        checks=check_views(body.language, findings),
         ai_opinions=opinions,
-        ai_available=ai is not None,
-        self_review_used=bool(notes),
-        self_review=[
-            SelfReviewView(line=line, note=note, status="matched" if hit else "observation",
-                           rule_id=hit.rule.id if hit else None,
-                           verdict=feedback.get(i, (None, ""))[0], opinion=feedback.get(i, (None, ""))[1])
-            for i, (line, note, hit) in enumerate(notes)
-        ],
-        missed=[f.rule.id for f in findings if f.rule.id not in found_ids] if notes else [],
-        remaining_today=DAILY_REVIEW_LIMIT - _count_today(db, since, user_id),
-        rechecks_left=MAX_RECHECKS,
+        self_review=_self_views(notes, feedback),
+        remaining_today=max(0, left - 1),
     )
 
 
