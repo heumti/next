@@ -85,6 +85,20 @@ def test_find_sign_boundaries(month, day, key):
     assert find_sign(month, day).key == key
 
 
+def test_screen_zodiac_table_matches_server():
+    """입력 화면의 미리보기 별자리표(ZodiacTab.jsx)가 서버 표(zodiac.py)와 같아야 한다: 미리보기와 결과가 어긋나지 않게."""
+    import re
+    from pathlib import Path
+
+    from app.ai_modules.daily_pause.zodiac import SIGNS
+
+    jsx = Path(__file__).resolve().parents[3] / "frontend/src/ai_apps/DailyPauseApp/ZodiacTab.jsx"
+    rows = re.findall(r"\['(\w+)', '([^']+)', '(.)', (\d+), (\d+), '([^']+)'\]", jsx.read_text(encoding="utf-8"))
+    assert [(k, n, sym, (int(m), int(d)), p) for k, n, sym, m, d, p in rows] == [
+        (s.key, s.name, s.symbol, s.start, s.period) for s in SIGNS
+    ]
+
+
 def test_every_day_of_year_has_exactly_one_sign():
     # 윤년 2000년의 366일을 모두 돌려 빈틈이 없는지 확인
     from datetime import timedelta

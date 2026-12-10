@@ -51,8 +51,10 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
   });
 
   test('별자리 운세를 보여 준다 (백엔드 Mock 모드)', async ({ page }) => {
-    await page.getByTestId(`${SLUG}-zodiac-month`).selectOption('3');
-    await page.getByTestId(`${SLUG}-zodiac-day`).selectOption('14');
+    await page.getByTestId(`${SLUG}-zodiac-month-3`).click();
+    await page.getByTestId(`${SLUG}-zodiac-day-14`).click();
+    // 고르는 즉시 별자리를 미리 보여 준다
+    await expect(page.getByTestId(`${SLUG}-zodiac-preview`)).toContainText('물고기자리');
     await page.getByTestId(`${SLUG}-zodiac-submit`).click();
 
     const result = page.getByTestId(`${SLUG}-fortune-result`);
@@ -63,8 +65,11 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
 
   test('사주 일주와 시주를 보여 준다', async ({ page }) => {
     await page.getByTestId(`${SLUG}-tab-saju`).click();
-    await page.getByTestId(`${SLUG}-saju-date`).fill('2000-01-01');
-    await page.getByTestId(`${SLUG}-saju-hour`).selectOption('12');
+    await page.getByTestId(`${SLUG}-saju-year`).selectOption('2000');
+    await page.getByTestId(`${SLUG}-saju-month`).selectOption('1');
+    await page.getByTestId(`${SLUG}-saju-day`).selectOption('1');
+    await page.getByTestId(`${SLUG}-saju-sijin-6`).click(); // 오시(11~13시) → 서버에는 12시로 보낸다
+    await expect(page.getByTestId(`${SLUG}-saju-preview`)).toContainText('2000년 1월 1일, 오시');
     await page.getByTestId(`${SLUG}-saju-submit`).click();
 
     const result = page.getByTestId(`${SLUG}-fortune-result`).filter({ hasText: '일주' });
@@ -171,8 +176,8 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     // 미션: 「하러 가기」 → 운세 보기 → 화분으로 돌아와 「물 받기」 → 한 방울 더
     await expect(page.getByTestId(`${G}-mission-fortune-1`)).toHaveAttribute('data-done', 'false');
     await page.getByTestId(`${G}-go-fortune-1`).click();
-    await page.getByTestId(`${SLUG}-zodiac-month`).selectOption('3');
-    await page.getByTestId(`${SLUG}-zodiac-day`).selectOption('14');
+    await page.getByTestId(`${SLUG}-zodiac-month-3`).click();
+    await page.getByTestId(`${SLUG}-zodiac-day-14`).click();
     await page.getByTestId(`${SLUG}-zodiac-submit`).click();
     await expect(page.getByTestId(`${SLUG}-fortune-result`)).toBeVisible();
     await page.getByTestId(`${SLUG}-tab-garden`).click();
@@ -199,8 +204,8 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
         body: JSON.stringify({ detail: 'injected' }),
       })
     );
-    await page.getByTestId(`${SLUG}-zodiac-month`).selectOption('7');
-    await page.getByTestId(`${SLUG}-zodiac-day`).selectOption('1');
+    await page.getByTestId(`${SLUG}-zodiac-month-7`).click();
+    await page.getByTestId(`${SLUG}-zodiac-day-1`).click();
     await page.getByTestId(`${SLUG}-zodiac-submit`).click();
     await expect(page.getByTestId('service-error-fallback')).toBeVisible();
     await expect(page.getByTestId('back-to-dashboard-btn')).toBeVisible();
