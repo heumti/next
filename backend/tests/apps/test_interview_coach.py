@@ -931,19 +931,25 @@ REVIEW_CODE = (
 )
 
 
-def _full_review(client, h, **body):
-    """화면처럼 1단계(review) 뒤 2단계(review_ai)를 이어 부르고, 화면이 하듯 두 응답을 합칩니다 (설계서 §16)."""
+def _full_review(client, h, self_notes=(), range=None, **body):  # noqa: A002 - 요청 필드 이름과 맞춤
+    """화면처럼 1단계(review) 뒤 2단계(review_ai)를 이어 부르고, 화면이 하듯 두 응답을 합칩니다 (설계서 §16·§17).
+
+    범위를 주지 않으면 1단계가 골라 둔 범위(suggested_range)를 씁니다. 짚어 보기는 범위를 고른 뒤라 2단계로 보냅니다.
+    """
     first = _post(client, h, action="review", **body)
     assert first.status_code == 200, first.text
     res = first.json()["result"]
-    if not res["ai_pending"]:
+    if res["syntax_error"]:
         return res
-    second = _post(client, h, action="review_ai", review_id=res["review_id"], **body)
+    second = _post(client, h, action="review_ai", review_id=res["review_id"], self_notes=list(self_notes),
+                   range=range or res["suggested_range"], **body)
     assert second.status_code == 200, second.text
     ai = second.json()["result"]
     if ai["ai_available"]:
-        res.update(findings=ai["findings"], ai_opinions=ai["ai_opinions"], self_review=ai["self_review"])
-    res.update(ai_available=ai["ai_available"], remaining_today=ai["remaining_today"], limited=ai["limited"])
+        res.update(findings=ai["findings"], ai_opinions=ai["ai_opinions"])
+    res.update(ai_available=ai["ai_available"], remaining_today=ai["remaining_today"],
+               limited=ai["limited"] or res["limited"], self_review=ai["self_review"], missed=ai["missed"],
+               self_review_used=ai["self_review_used"])
     return res
 
 
@@ -973,25 +979,26 @@ def test_review_first_stage_is_rules_only_and_free(client, monkeypatch):
     # 1단계는 AI를 부르지 않고 바로 돌려주며, 하루 횟수도 줄지 않음 (설계서 §16)
     monkeypatch.setattr(review_mock, "review", lambda *_a: pytest.fail("1단계에서는 AI를 부르지 않아야 합니다"))
     h = _headers(client)
-    res = _post(client, h, action="review", language="python", code=REVIEW_CODE,
-                self_notes=[{"line": 4, "note": "이어 붙여요"}]).json()["result"]
+    res = _post(client, h, action="review", language="python", code=REVIEW_CODE).json()["result"]
     assert res["ai_pending"] and not res["ai_available"] and res["ai_opinions"] == []
     assert [f["rule_id"] for f in res["findings"]] == ["py-sql-concat", "py-mutable-default"]
     assert res["findings"][0]["tailored"] == ""
-    assert res["self_review"][0]["status"] == "matched" and res["self_review"][0]["verdict"] is None
-    assert res["remaining_today"] == code_review.DAILY_REVIEW_LIMIT
+    assert res["self_review"] == [] and res["remaining_today"] == code_review.DAILY_REVIEW_LIMIT
+    # 짧은 코드는 범위를 고를 필요 없이 전체 (설계서 §17)
+    assert not res["needs_range"] and res["suggested_range"] == [1, 5]
+    assert [(o["name"], o["start"], o["end"], o["finding_count"]) for o in res["outline"]] == [("find", 3, 5, 2)]
 
 
 def test_review_ai_checks_owner_same_code_and_runs_once(client):
     h, other = _headers(client), _headers(client, "coach_review_ai_other")
-    body = {"language": "python", "code": REVIEW_CODE, "self_notes": [{"line": 4, "note": "이어 붙여요"}]}
-    rid = _post(client, h, action="review", **body).json()["result"]["review_id"]
+    body = {"language": "python", "code": REVIEW_CODE, "range": [1, 5],
+            "self_notes": [{"line": 4, "note": "이어 붙여요"}]}
+    rid = _post(client, h, action="review", language="python", code=REVIEW_CODE).json()["result"]["review_id"]
     # 남의 점검은 없는 것처럼
     assert _post(client, other, action="review_ai", review_id=rid, **body).status_code == 404
-    # 1단계와 다른 코드·언어·짚어 보기로는 AI 의견을 받을 수 없음 (규칙 결과를 기록과 대조)
-    for changed in ({**body, "code": "x = 1\n", "self_notes": []},
+    # 1단계와 다른 코드·언어로는 AI 의견을 받을 수 없음 (규칙 결과를 기록과 대조)
+    for changed in ({**body, "code": "x = 1\n", "range": [1, 1], "self_notes": []},
                     {**body, "code": REVIEW_CODE + "requests.get(u)\n"},
-                    {**body, "self_notes": []},
                     {**body, "language": "javascript"}):
         assert _post(client, h, action="review_ai", review_id=rid, **changed).status_code == 409, changed
     ok = _post(client, h, action="review_ai", review_id=rid, **body)
@@ -1027,21 +1034,28 @@ def test_every_rule_has_a_short_unique_label():
 
 def test_review_without_self_notes_has_no_comparison(client):
     h = _headers(client)
-    res = _post(client, h, action="review", language="javascript",
-                code="el.innerHTML = text;\nuseEffect(() => { load() });").json()["result"]
+    res = _full_review(client, h, language="javascript",
+                       code="el.innerHTML = text;\nuseEffect(() => { load() });")
     assert [f["rule_id"] for f in res["findings"]] == ["js-inner-html", "js-effect-no-deps"]
     assert not res["self_review_used"] and res["missed"] == [] and res["self_review"] == []
     assert res["findings"][0]["linked_question"]["question_id"] == "fe-xss"
 
 
+_AI = {"action": "review_ai", "review_id": "x" * 32, "language": "python"}
+
+
 @pytest.mark.parametrize("body", [
-    {"action": "review", "language": "python", "code": "x = 1\n" * 201},
-    {"action": "review", "language": "python", "code": "x" * 6001},
+    {"action": "review", "language": "python", "code": "x = 1\n" * 1001},
+    {"action": "review", "language": "python", "code": "x" * 40001},
     {"action": "review", "language": "python", "code": "   \n "},
     {"action": "review", "language": "go", "code": "x := 1"},
-    {"action": "review", "language": "python", "code": "x = 1", "self_notes": [{"line": 2, "note": "?"}]},
-    {"action": "review", "language": "python", "code": "x = 1",
-     "self_notes": [{"line": 1, "note": "a"}] * 4},
+    # 2단계: 범위는 코드 안·200줄·6,000자 이하, 짚은 줄은 범위 안 (설계서 §17)
+    {**_AI, "code": "x = 1\n" * 300, "range": [1, 201]},
+    {**_AI, "code": "x = 1\n" * 3, "range": [2, 4]},
+    {**_AI, "code": "x = 1\n" * 3, "range": [3, 2]},
+    {**_AI, "code": "x" * 70 + "\n" + ("y" * 90 + "\n") * 80, "range": [1, 80]},
+    {**_AI, "code": "x = 1\n" * 9, "range": [1, 5], "self_notes": [{"line": 6, "note": "?"}]},
+    {**_AI, "code": "x = 1", "range": [1, 1], "self_notes": [{"line": 1, "note": "a"}] * 4},
 ])
 def test_review_rejects_invalid_input(client, body):
     assert client.post(RUN_URL, headers=_headers(client), json=body).status_code == 422
@@ -1051,9 +1065,9 @@ def test_secrets_are_masked_before_ai(client, monkeypatch):
     sent = {}
     real = review_mock.review
 
-    def spy(lines, findings, notes):
+    def spy(lines, findings, notes, rng):
         sent["code"] = "\n".join(lines)
-        return real(lines, findings, notes)
+        return real(lines, findings, notes, rng)
 
     monkeypatch.setattr(review_mock, "review", spy)
     h = _headers(client)
@@ -1080,7 +1094,7 @@ def test_ai_failure_keeps_findings_and_is_not_counted(client, monkeypatch):
 
 
 def test_ai_self_feedback_must_agree_with_code_judgment(client, monkeypatch):
-    def contrary(lines, findings, notes):
+    def contrary(lines, findings, notes, rng):
         # 코드가 '같은 곳'이라 판정한 메모에 'fine'(괜찮음)을, 다른 곳에 'reason_ok'를 붙인 엉뚱한 응답
         return ReviewAI(opinions=[], tailored=[TailoredNote(rule_id="py-unknown", text="x")],
                         self_feedback=[SelfFeedback(index=0, verdict="fine", text="괜찮아요"),
@@ -1112,6 +1126,7 @@ def test_daily_limits_per_user_and_global(client, monkeypatch):
     # 한도에 걸려도 규칙 검사 결과는 받음 (AI만 건너뜀, 설계서 §16)
     limited = _full_review(client, a, **body)
     assert limited["limited"] == "user" and not limited["ai_pending"] and limited["review_id"]
+    assert not limited["ai_available"]
     assert [f["rule_id"] for f in limited["findings"]] == ["py-eval"]
     assert _full_review(client, b, **body)["limited"] is None  # 전체 3번째
     assert _full_review(client, b, **body)["limited"] == "global"
@@ -1123,8 +1138,8 @@ def test_daily_limits_per_user_and_global(client, monkeypatch):
 
 def test_recheck_compares_with_stored_result_and_updates_report(client):
     h, other = _headers(client), _headers(client, "coach_review_other")
-    first = _post(client, h, action="review", language="python", code=REVIEW_CODE + "requests.get(url)\n",
-                  self_notes=[{"line": 4, "note": "SQL을 이어 붙여요"}]).json()["result"]
+    first = _full_review(client, h, language="python", code=REVIEW_CODE + "requests.get(url)\n",
+                         self_notes=[{"line": 4, "note": "SQL을 이어 붙여요"}])
     rid = first["review_id"]
     fixed = (
         "def find(cur, name, seen=None):\n"
@@ -1165,3 +1180,155 @@ def test_purge_user_data_removes_code_reviews(client):
 
     with service_session(None) as s:
         assert s.query(CoachReview).filter(CoachReview.user_id == user_id).count() == 0
+
+
+# ---------- 코드 지도와 AI 범위 선택 (설계서 §17) ----------
+from app.ai_modules.interview_coach import outline  # noqa: E402
+
+DEEP_PY = (
+    "import os\n"                      # 1
+    "from db import conn\n"            # 2
+    "\n"                               # 3
+    "@app.get('/x')\n"                 # 4
+    "def handler(a):\n"                # 5
+    "    if a:\n"                      # 6
+    "        for i in a:\n"            # 7
+    "            while i:\n"           # 8
+    "                with open(i) as f:\n"  # 9
+    "                    pass\n"       # 10
+    "    return helper(a)\n"           # 11
+    "\n"                               # 12
+    "def helper(x):\n"                 # 13
+    "    def inner():\n"               # 14
+    "        pass\n"                   # 15
+    "    return x\n"                   # 16
+    "\n"                               # 17
+    "class Repo:\n"                    # 18
+    "    def find(self, n):\n"         # 19
+    "        return n\n"               # 20
+)
+
+
+def test_python_outline_lists_functions_classes_methods_with_notes():
+    items, exact = outline.build("python", DEEP_PY)
+    assert exact
+    # 데코레이터 줄부터 함수, 함수 안의 함수(inner)는 지도에 따로 올리지 않음
+    assert [(i.name, i.kind, i.start, i.end, i.depth) for i in items] == [
+        ("handler", "function", 4, 11, 4), ("helper", "function", 13, 16, 0),
+        ("Repo", "class", 18, 20, 0), ("Repo.find", "method", 19, 20, 0)]
+    assert items[0].notes == [outline.NOTE_DEEP] and items[1].notes == []
+    long_code = "def big():\n" + "    x = 1\n" * 60
+    assert outline.build("python", long_code)[0][0].notes == [outline.NOTE_LONG]
+
+
+def test_javascript_outline_is_approximate_and_ignores_strings_and_comments():
+    js = (
+        'import React from "react";\n'                         # 1
+        "// function fake() {}\n"                               # 2
+        'const s = "function alsoFake() {}";\n'                 # 3
+        "export function load(id) {\n"                          # 4
+        "  if (id) { return fetch(id); }\n"                     # 5
+        "}\n"                                                   # 6
+        "const View = ({ a }) => (\n"                           # 7
+        "  <div>{a}</div>\n"                                    # 8
+        ");\n"                                                  # 9
+        "const add = async x => { return x + 1; };\n"           # 10
+        "const total = (a + b);\n"                              # 11
+        "let h = function inner(y) { return y; };\n"            # 12
+        "class Store extends Base {\n"                          # 13
+        "  static create(a) { return new Store(a); }\n"         # 14
+        "  async save() {\n"                                    # 15
+        "    if (this.x) { this.y(); }\n"                       # 16
+        "  }\n"                                                 # 17
+        "}\n"                                                   # 18
+        "items.forEach(function (x) { console.log(x); });\n"    # 19
+    )
+    items, exact = outline.build("javascript", js)
+    assert not exact  # 화면에 '대략적인 구분' 표시
+    assert [(i.name, i.kind, i.start, i.end) for i in items] == [
+        ("load", "function", 4, 6), ("View", "function", 7, 9), ("add", "function", 10, 10),
+        ("h", "function", 12, 12), ("Store", "class", 13, 18),
+        ("Store.create", "method", 14, 14), ("Store.save", "method", 15, 17)]
+
+
+def _big_python(functions: int = 6, body: int = 40) -> str:
+    out = ["import requests", ""]
+    for n in range(functions):
+        out.append(f"def f{n}(url):")
+        out += ["    x = 1"] * body
+        out.append("    return requests.get(url)" if n == 3 else "    return x")
+        out.append("")
+    return "\n".join(out) + "\n"
+
+
+def test_suggested_range_picks_heaviest_function_and_respects_limits():
+    code = _big_python()  # 6개 × 43줄 ≈ 260줄 > 200줄
+    lines = code.rstrip("\n").split("\n")
+    items, _ = outline.build("python", code)
+    findings = review_rules.check("python", code).findings
+    assert outline.needs_range(lines)
+    f3 = next(i for i in items if i.name == "f3")
+    assert outline.suggest_range(items, findings, lines) == (f3.start, f3.end)  # 지적이 있는 함수
+    # 지적이 없으면 가장 긴 함수, 함수가 없으면 앞 200줄
+    assert outline.suggest_range(items, [], lines)[0] == items[0].start
+    flat = ["x = 1"] * 300
+    assert outline.suggest_range([], [], flat) == (1, 200)
+    # 글자 수 상한(6,000자)에 맞춰 끝 줄을 당김
+    wide = ["y" * 99] * 150
+    start, end = outline.fit_range(wide, 1, 150)
+    assert outline.range_ok(wide, start, end) and not outline.range_ok(wide, start, end + 1)
+
+
+def test_context_lines_are_imports_and_called_function_heads_only():
+    items, _ = outline.build("python", DEEP_PY)
+    lines = DEEP_PY.rstrip("\n").split("\n")
+    # handler(4~11)는 helper를 부름 → import 두 줄과 helper의 첫 줄만
+    assert outline.context_lines("python", lines, (4, 11), items) == [1, 2, 13]
+    msgs = review_prompt.review_messages("python", lines, [], [], 3, rng=(4, 11), context=[1, 2, 13])
+    system, user = msgs[0]["content"], msgs[1]["content"]
+    assert "4~11번째 줄만" in system
+    assert "<context>\n 1|import os\n 2|from db import conn\n13|def helper(x):\n</context>" in user
+    assert " 5|def handler(a):" in user and "class Repo" not in user
+    # 전체를 볼 때는 지금처럼 범위 안내와 참고 줄 없이
+    whole = review_prompt.review_messages("python", lines, [], [], 3, rng=(1, len(lines)), context=[1])
+    assert "<context>" not in whole[1]["content"] and "번째 줄만" not in whole[0]["content"]
+
+
+def test_big_file_reviews_only_the_chosen_range(client, monkeypatch):
+    sent = {}
+    real = review_mock.review
+
+    def spy(lines, findings, notes, rng):
+        sent["rules"] = [f.rule.id for f in findings]
+        return real(lines, findings, notes, rng)
+
+    monkeypatch.setattr(review_mock, "review", spy)
+    h = _headers(client)
+    # f3에 꼭 고치기(eval, 무게 3), f0에 고치면 좋음(가변 기본값, 무게 1) → f3를 골라 둠
+    code = (_big_python().replace("def f0(url):\n    x = 1", "def f0(url, seen=[]):\n    x = 1", 1)
+            .replace("return requests.get(url)", "return eval(url)"))
+    first = _post(client, h, action="review", language="python", code=code).json()["result"]
+    assert first["needs_range"] and first["outline_exact"]
+    assert {f["rule_id"] for f in first["findings"]} == {"py-eval", "py-mutable-default"}
+    by_name = {o["name"]: o for o in first["outline"]}
+    f3 = by_name["f3"]
+    assert first["suggested_range"] == [f3["start"], f3["end"]] and f3["finding_count"] == 1
+
+    res = _full_review(client, h, language="python", code=code,
+                       self_notes=[{"line": f3["end"], "note": "eval이 위험해요"}])
+    assert sent["rules"] == ["py-eval"]  # AI에는 범위 안 지적만
+    tailored = {f["rule_id"]: f["tailored"] for f in res["findings"]}
+    assert tailored["py-eval"] and tailored["py-mutable-default"] == ""  # 범위 밖은 규칙 설명만
+    assert all(f3["start"] <= o["span"][0] <= f3["end"] for o in res["ai_opinions"]) and res["ai_opinions"]
+    # 짚어 보기 판정은 2단계에서 기록되고, 놓친 것은 범위 안 지적만 셈
+    assert res["self_review"][0]["status"] == "matched" and res["missed"] == []
+    mistakes = {m["rule_id"]: m for m in _post(client, h, action="report").json()["result"]["code_mistakes"]}
+    assert mistakes["py-eval"]["self_found_rate"] == 100
+
+
+def test_ai_opinions_outside_range_are_dropped():
+    lines = ["a = 1", "b = 2", "c = 3"]
+    op = lambda n: AIOpinion(category="readability", severity="note", line_start=n, line_end=n,  # noqa: E731
+                             snippet=lines[n - 1], title="t", impact="i", direction="d", example="")
+    kept = code_review.verify_opinions([op(1), op(2), op(3)], lines, [], 5, rng=(2, 3))
+    assert [k.span for k in kept] == [(2, 2), (3, 3)]
