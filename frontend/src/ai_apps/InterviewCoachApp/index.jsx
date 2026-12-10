@@ -36,8 +36,10 @@ export default function InterviewCoachApp({ service }) {
 
   // 모든 요청이 지나는 한 곳. 서버 오류(5xx)·연결 실패는 오류 화면으로 넘기고,
   // 4xx(입력 오류, 순서 위반 등)는 이 화면에 문구로 보여 줍니다.
-  const call = async (body) => {
-    setLoading(true);
+  // background: 코드 점검의 AI 의견처럼 화면 뒤에서 오래 기다리는 요청. 버튼을 잠그지 않고(loading 그대로),
+  // 응답 없이 연결이 끊기면(오래 걸려 중간에서 끊긴 경우 등) 오류 화면 대신 null을 돌려 그 자리만 안내합니다.
+  const call = async (body, { background = false } = {}) => {
+    if (!background) setLoading(true);
     setError('');
     try {
       const res = await apiClient.post(`/api/ai-apps/${service.slug}/run`, body);
@@ -46,6 +48,7 @@ export default function InterviewCoachApp({ service }) {
       return result;
     } catch (err) {
       const status = err.response?.status;
+      if (!status && background) return null;
       if (!status || status >= 500) {
         setFatalError(new Error(err.response?.data?.detail || '서비스 오류'));
         return null;
@@ -54,7 +57,7 @@ export default function InterviewCoachApp({ service }) {
       setError(typeof detail === 'string' ? detail : '입력값을 확인해 주세요.');
       return null;
     } finally {
-      setLoading(false);
+      if (!background) setLoading(false);
     }
   };
 

@@ -248,9 +248,9 @@ test.describe('기술 면접 모의 코치 (interview-coach)', () => {
   });
 
   test('코드 점검: 보는 것과 보지 않는 것을 안내하고, 확인한 항목과 AI 의견 없음을 보여 준다', async ({ page }) => {
-    // AI 의견이 0개인 경우만 만들기 위해 실제 응답(백엔드 Mock 모드)을 받아 의견 목록만 비웁니다.
+    // AI 의견이 0개인 경우만 만들기 위해 2단계 응답(백엔드 Mock 모드)을 받아 의견 목록만 비웁니다.
     await page.route('**/api/ai-apps/interview-coach/**', async (route) => {
-      if (route.request().postDataJSON()?.action !== 'review') return route.continue();
+      if (route.request().postDataJSON()?.action !== 'review_ai') return route.continue();
       const response = await route.fetch();
       const json = await response.json();
       json.result.ai_opinions = [];
@@ -270,6 +270,33 @@ test.describe('기술 면접 모의 코치 (interview-coach)', () => {
     await expect(page.getByTestId(`${ID}-review-check-py-requests-no-timeout`)).toContainText('1곳');
     await expect(page.getByTestId(`${ID}-review-check-py-eval`)).toContainText('발견 안 됨');
     await expect(page.getByTestId(`${ID}-review-no-opinions`)).toBeVisible();
+  });
+
+  test('코드 점검: 자동 검사 결과를 먼저 보여 주고, AI 의견은 뒤이어 채운다', async ({ page }) => {
+    // 2단계(AI 의견) 응답을 붙잡아 두었다가 풀어 줍니다. 그동안 1단계 결과가 먼저 보여야 합니다.
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route('**/api/ai-apps/interview-coach/**', async (route) => {
+      if (route.request().postDataJSON()?.action !== 'review_ai') return route.continue();
+      await held;
+      return route.continue();
+    });
+    await openApp(page);
+    await page.getByTestId(`${ID}-tab-review`).click();
+    await page.getByTestId(`${ID}-review-input`).fill('x = eval(text)\n');
+    await page.getByTestId(`${ID}-review-next`).click();
+    await page.getByTestId(`${ID}-review-skip`).click();
+    await expect(page.getByTestId(`${ID}-review-ai-pending`)).toBeVisible();
+    await expect(page.getByTestId(`${ID}-review-finding-py-eval`)).toBeVisible();
+    await expect(page.getByTestId(`${ID}-review-remaining`)).toContainText('10회'); // 아직 차감 전
+    // 기다리는 동안에도 다시 확인(규칙만)은 쓸 수 있음
+    await page.getByTestId(`${ID}-review-edit`).fill('x = int(text)\n');
+    await page.getByTestId(`${ID}-review-recheck`).click();
+    await expect(page.getByTestId(`${ID}-review-resolved-py-eval`)).toBeVisible();
+    release();
+    await expect(page.getByTestId(`${ID}-review-ai-pending`)).toHaveCount(0);
+    await expect(page.getByTestId(`${ID}-review-opinion-readability-1`)).toBeVisible();
+    await expect(page.getByTestId(`${ID}-review-remaining`)).toContainText('9회');
   });
 
   test('코드 점검: 문법 오류는 위치만 알려 주고 하루 횟수에 넣지 않는다', async ({ page }) => {

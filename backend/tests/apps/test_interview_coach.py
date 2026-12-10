@@ -931,13 +931,27 @@ REVIEW_CODE = (
 )
 
 
+def _full_review(client, h, **body):
+    """화면처럼 1단계(review) 뒤 2단계(review_ai)를 이어 부르고, 화면이 하듯 두 응답을 합칩니다 (설계서 §16)."""
+    first = _post(client, h, action="review", **body)
+    assert first.status_code == 200, first.text
+    res = first.json()["result"]
+    if not res["ai_pending"]:
+        return res
+    second = _post(client, h, action="review_ai", review_id=res["review_id"], **body)
+    assert second.status_code == 200, second.text
+    ai = second.json()["result"]
+    if ai["ai_available"]:
+        res.update(findings=ai["findings"], ai_opinions=ai["ai_opinions"], self_review=ai["self_review"])
+    res.update(ai_available=ai["ai_available"], remaining_today=ai["remaining_today"], limited=ai["limited"])
+    return res
+
+
 def test_review_flow_with_self_review(client, isolated_service_db):
     h = _headers(client)
-    r = _post(client, h, action="review", language="python", code=REVIEW_CODE,
-              self_notes=[{"line": 4, "note": "문자열을 이어 붙여서 위험해 보여요"},
-                          {"line": 5, "note": "결과가 많으면 느릴 것 같아요"}])
-    assert r.status_code == 200
-    res = r.json()["result"]
+    res = _full_review(client, h, language="python", code=REVIEW_CODE,
+                       self_notes=[{"line": 4, "note": "문자열을 이어 붙여서 위험해 보여요"},
+                                   {"line": 5, "note": "결과가 많으면 느릴 것 같아요"}])
     # 확정 지적: 꼭 고치기(SQL) 먼저, 고치면 좋음(가변 기본값) 다음
     assert [f["rule_id"] for f in res["findings"]] == ["py-sql-concat", "py-mutable-default"]
     sql = res["findings"][0]
@@ -953,6 +967,38 @@ def test_review_flow_with_self_review(client, isolated_service_db):
     assert res["remaining_today"] == code_review.DAILY_REVIEW_LIMIT - 1 and res["rechecks_left"] == 5
     # 코드 원문은 어디에도 저장하지 않음 (서비스 DB 파일 전체에서 코드 속 표식을 찾음)
     assert b"UNIQUE_MARKER_42" not in isolated_service_db.read_bytes()
+
+
+def test_review_first_stage_is_rules_only_and_free(client, monkeypatch):
+    # 1단계는 AI를 부르지 않고 바로 돌려주며, 하루 횟수도 줄지 않음 (설계서 §16)
+    monkeypatch.setattr(review_mock, "review", lambda *_a: pytest.fail("1단계에서는 AI를 부르지 않아야 합니다"))
+    h = _headers(client)
+    res = _post(client, h, action="review", language="python", code=REVIEW_CODE,
+                self_notes=[{"line": 4, "note": "이어 붙여요"}]).json()["result"]
+    assert res["ai_pending"] and not res["ai_available"] and res["ai_opinions"] == []
+    assert [f["rule_id"] for f in res["findings"]] == ["py-sql-concat", "py-mutable-default"]
+    assert res["findings"][0]["tailored"] == ""
+    assert res["self_review"][0]["status"] == "matched" and res["self_review"][0]["verdict"] is None
+    assert res["remaining_today"] == code_review.DAILY_REVIEW_LIMIT
+
+
+def test_review_ai_checks_owner_same_code_and_runs_once(client):
+    h, other = _headers(client), _headers(client, "coach_review_ai_other")
+    body = {"language": "python", "code": REVIEW_CODE, "self_notes": [{"line": 4, "note": "이어 붙여요"}]}
+    rid = _post(client, h, action="review", **body).json()["result"]["review_id"]
+    # 남의 점검은 없는 것처럼
+    assert _post(client, other, action="review_ai", review_id=rid, **body).status_code == 404
+    # 1단계와 다른 코드·언어·짚어 보기로는 AI 의견을 받을 수 없음 (규칙 결과를 기록과 대조)
+    for changed in ({**body, "code": "x = 1\n", "self_notes": []},
+                    {**body, "code": REVIEW_CODE + "requests.get(u)\n"},
+                    {**body, "self_notes": []},
+                    {**body, "language": "javascript"}):
+        assert _post(client, h, action="review_ai", review_id=rid, **changed).status_code == 409, changed
+    ok = _post(client, h, action="review_ai", review_id=rid, **body)
+    assert ok.status_code == 200 and ok.json()["result"]["ai_available"]
+    assert ok.json()["result"]["remaining_today"] == code_review.DAILY_REVIEW_LIMIT - 1
+    # 같은 점검에 두 번은 안 됨
+    assert _post(client, h, action="review_ai", review_id=rid, **body).status_code == 409
 
 
 def test_review_reports_every_checked_rule_with_counts(client):
@@ -1011,8 +1057,8 @@ def test_secrets_are_masked_before_ai(client, monkeypatch):
 
     monkeypatch.setattr(review_mock, "review", spy)
     h = _headers(client)
-    res = _post(client, h, action="review", language="python",
-                code='OPENAI_KEY = "x"\nclient = OpenAI(api_key="sk-proj-abcdefghijklmnop")\n').json()["result"]
+    res = _full_review(client, h, language="python",
+                       code='OPENAI_KEY = "x"\nclient = OpenAI(api_key="sk-proj-abcdefghijklmnop")\n')
     assert "sk-proj-abcdefghijklmnop" not in sent["code"] and review_rules.MASK in sent["code"]
     assert [f["rule_id"] for f in res["findings"]] == ["py-hardcoded-secret"]  # 지적은 원본 기준
 
@@ -1023,10 +1069,9 @@ def test_ai_failure_keeps_findings_and_is_not_counted(client, monkeypatch):
 
     monkeypatch.setattr(review_mock, "review", broken)
     h = _headers(client)
-    r = _post(client, h, action="review", language="python", code="x = eval(text)\n",
-              self_notes=[{"line": 1, "note": "eval이 위험해 보여요"}])
-    res = r.json()["result"]
-    assert r.status_code == 200 and not res["ai_available"]
+    res = _full_review(client, h, language="python", code="x = eval(text)\n",
+                       self_notes=[{"line": 1, "note": "eval이 위험해 보여요"}])
+    assert not res["ai_available"]
     assert [f["rule_id"] for f in res["findings"]] == ["py-eval"] and res["findings"][0]["tailored"] == ""
     assert res["ai_opinions"] == [] and res["self_review"][0]["status"] == "matched"
     assert res["self_review"][0]["verdict"] is None
@@ -1044,8 +1089,8 @@ def test_ai_self_feedback_must_agree_with_code_judgment(client, monkeypatch):
 
     monkeypatch.setattr(review_mock, "review", contrary)
     h = _headers(client)
-    res = _post(client, h, action="review", language="python", code="x = eval(text)\ny = 2\n",
-                self_notes=[{"line": 1, "note": "a"}, {"line": 2, "note": "b"}]).json()["result"]
+    res = _full_review(client, h, language="python", code="x = eval(text)\ny = 2\n",
+                       self_notes=[{"line": 1, "note": "a"}, {"line": 2, "note": "b"}])
     assert [s["verdict"] for s in res["self_review"]] == [None, None]
     assert res["findings"][0]["tailored"] == ""
 
@@ -1062,16 +1107,18 @@ def test_daily_limits_per_user_and_global(client, monkeypatch):
     monkeypatch.setattr(code_review, "DAILY_REVIEW_LIMIT", 2)
     monkeypatch.setattr(code_review, "GLOBAL_DAILY_REVIEW_LIMIT", 3)
     a, b = _headers(client, "coach_review_a"), _headers(client, "coach_review_b")
-    body = {"action": "review", "language": "python", "code": "x = 1\n"}
-    assert [client.post(RUN_URL, headers=a, json=body).json()["result"]["remaining_today"] for _ in range(2)] == [1, 0]
-    limited = client.post(RUN_URL, headers=a, json=body).json()["result"]
-    assert limited["limited"] == "user" and limited["review_id"] is None
-    assert client.post(RUN_URL, headers=b, json=body).json()["result"]["limited"] is None  # 전체 3번째
-    assert client.post(RUN_URL, headers=b, json=body).json()["result"]["limited"] == "global"
+    body = {"language": "python", "code": "x = eval(t)\n"}
+    assert [_full_review(client, a, **body)["remaining_today"] for _ in range(2)] == [1, 0]
+    # 한도에 걸려도 규칙 검사 결과는 받음 (AI만 건너뜀, 설계서 §16)
+    limited = _full_review(client, a, **body)
+    assert limited["limited"] == "user" and not limited["ai_pending"] and limited["review_id"]
+    assert [f["rule_id"] for f in limited["findings"]] == ["py-eval"]
+    assert _full_review(client, b, **body)["limited"] is None  # 전체 3번째
+    assert _full_review(client, b, **body)["limited"] == "global"
     # 한국 시간으로 다음 날이 되면 다시 쓸 수 있음
     tomorrow = datetime.now(timezone.utc) + timedelta(days=1)
     monkeypatch.setattr(code_review, "now_utc", lambda: tomorrow)
-    assert client.post(RUN_URL, headers=a, json=body).json()["result"]["limited"] is None
+    assert _full_review(client, a, **body)["limited"] is None
 
 
 def test_recheck_compares_with_stored_result_and_updates_report(client):

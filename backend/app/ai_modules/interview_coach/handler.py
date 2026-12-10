@@ -35,6 +35,7 @@ from .schema import (
     RecheckRequest,
     ReportRequest,
     ReportResult,
+    ReviewAIRequest,
     ReviewRequest,
     ScoreCard,
     SkipRequest,
@@ -128,6 +129,9 @@ async def _run(req: InterviewCoachRequest, ctx: ServiceContext):
             return await _next(db, ctx, body)
         if isinstance(body, ReportRequest):
             return _report(db, ctx.user.id, body)
+        # ReviewAIRequest는 ReviewRequest를 물려받아 만든 형식이라 먼저 확인해야 합니다 (isinstance가 둘 다 참)
+        if isinstance(body, ReviewAIRequest):  # 코드 점검 2단계: AI 의견 (설계서 §16)
+            return await code_review.review_ai(db, ctx, body)
         if isinstance(body, ReviewRequest):  # 코드 점검 탭 (설계서 §13, code_review.py)
             return await code_review.review(db, ctx, body)
         if isinstance(body, RecheckRequest):
