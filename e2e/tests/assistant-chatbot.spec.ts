@@ -53,7 +53,7 @@ test.describe('AI Secretary Chatbot on Login', () => {
     // Interactive chat hits real backend /api/assistant/chat (OPENAI_MOCK_MODE=true)
     await page.getByTestId('assistant-chat-input').fill('어떤 AI 서비스를 이용할 수 있어?');
     await page.getByTestId('assistant-chat-send-btn').click();
-    await expect(page.getByTestId('assistant-chat-messages')).toContainText('AI 스토리북 스튜디오');
+    await expect(page.getByTestId('assistant-chat-messages')).toContainText('스토리북 스튜디오');
     await expect(page.getByTestId('assistant-chat-messages')).toContainText('스토리 확장');
   });
 

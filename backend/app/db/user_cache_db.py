@@ -56,6 +56,26 @@ def get_current_hour_slot(now: Optional[datetime] = None) -> str:
     return dt.strftime("%Y-%m-%d %H")
 
 
+def get_current_kst_date(now: Optional[datetime] = None) -> str:
+    """Return KST calendar date string, e.g. '2026-12-10'."""
+    dt = (now or current_kst_now()).astimezone(KST)
+    return dt.strftime("%Y-%m-%d")
+
+
+def _extract_kst_date_str(raw_iso: str) -> str:
+    """Parse an ISO timestamp into its KST YYYY-MM-DD calendar date."""
+    s = str(raw_iso or "").strip()
+    if not s:
+        return ""
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=KST)
+        return dt.astimezone(KST).strftime("%Y-%m-%d")
+    except Exception:
+        return s[:10] if len(s) >= 10 else ""
+
+
 def get_user_cache_db_dir() -> Path:
     raw = os.getenv("USER_CACHE_DB_DIR", "").strip()
     db_dir = Path(raw) if raw else (BACKEND_DIR / "user_cache_dbs")
@@ -217,8 +237,13 @@ def _prune_assistant_chat_history(
     conn: sqlite3.Connection,
     max_messages: int,
     max_bytes: int,
-) -> tuple[list[dict[str, Any]], int, int]:
-    """Enforce message count & UTF-8 byte-size limits by evicting oldest messages first."""
+) -> tuple[list[dict[str, Any]], int, int, int]:
+    """Reset prior-day chat messages automatically and enforce count & UTF-8 byte-size limits.
+
+    Returns:
+        (kept_items, size_pruned_count, total_bytes, daily_cleared_count)
+    """
+    today_date = get_current_kst_date()
     rows = conn.execute(
         """
         SELECT id, role, content, is_greeting, created_at
@@ -229,29 +254,39 @@ def _prune_assistant_chat_history(
 
     items: list[dict[str, Any]] = []
     byte_sizes: list[int] = []
+    daily_expired_ids: list[int] = []
+
     for row in rows:
+        row_id = int(row[0])
+        created_at_str = str(row[4] or "")
+        row_date = _extract_kst_date_str(created_at_str)
+        if row_date != today_date:
+            daily_expired_ids.append(row_id)
+            continue
+
         content_str = str(row[2] or "")
         size = len(content_str.encode("utf-8"))
         items.append(
             {
-                "id": int(row[0]),
+                "id": row_id,
                 "role": str(row[1]),
                 "content": content_str,
                 "is_greeting": bool(row[3]),
-                "created_at": str(row[4]),
+                "created_at": created_at_str,
             }
         )
         byte_sizes.append(size)
 
     total_bytes = sum(byte_sizes)
-    to_delete_ids: list[int] = []
+    size_pruned_ids: list[int] = []
 
     while (len(items) > max_messages or total_bytes > max_bytes) and len(items) > 1:
         oldest = items.pop(0)
         oldest_size = byte_sizes.pop(0)
-        to_delete_ids.append(oldest["id"])
+        size_pruned_ids.append(oldest["id"])
         total_bytes -= oldest_size
 
+    to_delete_ids = daily_expired_ids + size_pruned_ids
     if to_delete_ids:
         placeholders = ",".join("?" for _ in to_delete_ids)
         conn.execute(
@@ -259,7 +294,7 @@ def _prune_assistant_chat_history(
             to_delete_ids,
         )
 
-    return items, len(to_delete_ids), total_bytes
+    return items, len(size_pruned_ids), total_bytes, len(daily_expired_ids)
 
 
 def read_assistant_chat_history(
@@ -267,7 +302,7 @@ def read_assistant_chat_history(
     max_messages: Optional[int] = None,
     max_bytes: Optional[int] = None,
 ) -> dict[str, Any]:
-    """Read bounded AI assistant chat history from the user's dedicated local DB."""
+    """Read today's bounded AI assistant chat history (prior days auto-cleared daily)."""
     lim_msgs, lim_bytes = get_assistant_history_limits(max_messages, max_bytes)
     db_path = get_user_cache_db_path(user_id)
     if not db_path.exists():
@@ -281,10 +316,10 @@ def read_assistant_chat_history(
 
     with closing(sqlite3.connect(db_path)) as conn:
         _ensure_schema(conn)
-        items, pruned, total_bytes = _prune_assistant_chat_history(
+        items, pruned, total_bytes, daily_cleared = _prune_assistant_chat_history(
             conn, lim_msgs, lim_bytes
         )
-        if pruned > 0:
+        if pruned > 0 or daily_cleared > 0:
             conn.commit()
     return {
         "messages": items,
@@ -301,7 +336,7 @@ def append_assistant_chat_messages(
     max_messages: Optional[int] = None,
     max_bytes: Optional[int] = None,
 ) -> dict[str, Any]:
-    """Append assistant/user chat messages and evict oldest entries when size limits are exceeded."""
+    """Append assistant/user chat messages and auto-clear prior days / evict oldest when over limits."""
     lim_msgs, lim_bytes = get_assistant_history_limits(max_messages, max_bytes)
     db_path = get_user_cache_db_path(user_id)
     now_iso = current_kst_now().isoformat()
@@ -322,7 +357,7 @@ def append_assistant_chat_messages(
                 """,
                 (role, content, is_greeting, created_at),
             )
-        items, pruned, total_bytes = _prune_assistant_chat_history(
+        items, pruned, total_bytes, _daily_cleared = _prune_assistant_chat_history(
             conn, lim_msgs, lim_bytes
         )
         conn.commit()

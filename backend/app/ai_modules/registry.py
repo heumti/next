@@ -6,6 +6,7 @@ from app.ai_modules.daily_pause.team_entry import run_team as run_daily_pause
 from app.ai_modules.smart_scheduler.handler import run_smart_scheduler
 from app.ai_modules.interview_coach.team_entry import run_team as run_interview_coach
 from app.ai_modules.picture_diary.handler import run_picture_diary
+from app.ai_modules.reading_club.handler import run_reading_club
 from app.ai_modules.squad_defense.handler import run_squad_defense
 from app.ai_modules.stock_check.team_entry import run_team as run_stock_check
 from app.ai_modules.story_tree.handler import run_story_tree
@@ -23,4 +24,5 @@ SERVICE_HANDLERS: dict[str, ServiceHandler] = {
     "app-07": run_squad_defense,
     "app-08": run_aqua_quest,
     "app-09": run_picture_diary,
+    "app-10": run_reading_club,
 }

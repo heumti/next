@@ -248,8 +248,10 @@ def test_registered_services_hide_service_number_while_placeholders_keep_it(clie
     assert by_slug["app-07"] == "몬스터 디펜스"
     assert by_slug["app-08"] == "초원의 개구리"
     assert by_slug["app-09"] == "그림일기"
+    assert by_slug["app-10"] == "독서 토론"
     assert dash["category_order"] == ["그림", "게임", "주식", "일상생활", "기타"]
     assert "그림" in cats_by_slug["app-09"] and "일상생활" in cats_by_slug["app-09"]
+    assert "일상생활" in cats_by_slug["app-10"] and "기타" in cats_by_slug["app-10"]
     assert "그림" in cats_by_slug["app-01"]
     assert "그림" in cats_by_slug["app-02"]
     assert "주식" in cats_by_slug["app-03"]
@@ -273,6 +275,7 @@ def test_registered_services_hide_service_number_while_placeholders_keep_it(clie
     assert specs_by_key["app-07"] == "몬스터 디펜스"
     assert specs_by_key["app-08"] == "초원의 개구리"
     assert specs_by_key["app-09"] == "그림일기"
+    assert specs_by_key["app-10"] == "독서 토론"
     assert specs_by_key["assistant"] == "비서 챗봇"
 
     # Simulate legacy DB rows -> seed migrates cleanly

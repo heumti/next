@@ -12,6 +12,7 @@ import { useAuth } from '../context/AuthContext';
 import {
   DEFAULT_MAX_BYTES,
   DEFAULT_MAX_MESSAGES,
+  getLocalDateKey,
   loadAssistantChatSession,
   saveAssistantChatSession,
 } from '../utils/assistantChatStorage';
@@ -92,8 +93,9 @@ export default function AssistantChatbot() {
 
   const initializeChat = useCallback(async () => {
     if (!user?.id || !token) return;
-    if (initializedTokenRef.current === `${user.id}:${token}`) return;
-    initializedTokenRef.current = `${user.id}:${token}`;
+    const initKey = `${user.id}:${token}:${getLocalDateKey()}`;
+    if (initializedTokenRef.current === initKey) return;
+    initializedTokenRef.current = initKey;
 
     // 1) 다른 서비스를 이용하다가 돌아온 경우(동일 로그인 세션):
     //    새로운 로그인 인사를 생성하지 않고 기존 대화 내용만 그대로 복원
@@ -312,8 +314,8 @@ export default function AssistantChatbot() {
               )}
             </div>
             <p className="text-[18px] text-slate-500 mt-1">
-              오늘의 날씨·뉴스 브리핑과 포털 이용을 도와드리며, 최근 대화 내용을
-              안전하게 보관합니다.
+              오늘의 날씨·뉴스 브리핑과 포털 이용을 도와드리며, 매일 접속 시 이전 날짜의 대화는
+              자동으로 초기화됩니다.
             </p>
           </div>
         </div>

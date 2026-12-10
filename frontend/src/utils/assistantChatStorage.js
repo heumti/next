@@ -4,6 +4,13 @@ const SERVICE_VISITED_KEY = 'assistant_chat_session_service_visited';
 export const DEFAULT_MAX_MESSAGES = 30;
 export const DEFAULT_MAX_BYTES = 16384;
 
+export function getLocalDateKey(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export function markServiceVisitedForSession(token) {
   if (!token) return;
   try {
@@ -86,10 +93,16 @@ function getSessionStorageKey(userId) {
 export function loadAssistantChatSession(userId, token) {
   if (!userId || !token) return null;
   try {
-    const raw = sessionStorage.getItem(getSessionStorageKey(userId));
+    const storageKey = getSessionStorageKey(userId);
+    const raw = sessionStorage.getItem(storageKey);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || parsed.token !== token || !Array.isArray(parsed.messages)) {
+      return null;
+    }
+    const todayKey = getLocalDateKey();
+    if (!parsed.dateKey || parsed.dateKey !== todayKey) {
+      sessionStorage.removeItem(storageKey);
       return null;
     }
     const trimmed = trimMessagesToLimit(parsed.messages, {
@@ -98,6 +111,7 @@ export function loadAssistantChatSession(userId, token) {
     });
     return {
       token: parsed.token,
+      dateKey: parsed.dateKey,
       messages: trimmed.messages,
       meta: parsed.meta || null,
       totalBytes: trimmed.totalBytes,
@@ -117,9 +131,11 @@ export function saveAssistantChatSession(
 ) {
   const trimmed = trimMessagesToLimit(messages, limits);
   if (!userId || !token) return trimmed;
+  const dateKey = getLocalDateKey();
   try {
     const payload = {
       token,
+      dateKey,
       messages: trimmed.messages,
       meta,
       limits: {
@@ -142,6 +158,7 @@ export function saveAssistantChatSession(
         getSessionStorageKey(userId),
         JSON.stringify({
           token,
+          dateKey,
           messages: half,
           meta,
           limits: {

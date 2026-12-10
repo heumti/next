@@ -10,32 +10,33 @@
 
 ## 1. 제공 서비스 목록 및 카테고리 분류
 
-전체 9개 서비스(`app-01` ~ `app-09`)와 대시보드 내 **비서 챗봇**이 등록되어 있습니다. 하나의 서비스는 성격에 따라 **여러 카테고리에 중복 포함**될 수 있습니다.
+전체 10개 서비스(`app-01` ~ `app-10`)와 대시보드 내 **비서 챗봇**이 등록되어 있습니다. 하나의 서비스는 성격에 따라 **여러 카테고리에 중복 포함**될 수 있습니다.
 
 ### 1.1 카테고리별 서비스 한눈에 보기
 
-| 카테고리 | 포함 서비스 |
-| :--- | :--- |
-| **그림** | 스토리북 스튜디오 (`app-01`), 그림·명화 해설 도슨트 (`app-02`), 그림일기 (`app-09`) |
-| **게임** | 몬스터 디펜스 (`app-07`), 초원의 개구리 (`app-08`) |
-| **주식** | 주식 정보 30초 체크 (`app-03`) |
-| **일상생활** | 스마트 일정 스케줄러 (`app-05`), 오늘의 쉼표 (`app-06`), 그림일기 (`app-09`) |
-| **기타** | 기술 면접 모의 코치 (`app-04`), 스토리북 스튜디오 (`app-01`), 오늘의 쉼표 (`app-06`) |
+| 카테고리           | 포함 서비스                                                                                                        |
+| :----------------- | :----------------------------------------------------------------------------------------------------------------- |
+| **그림**     | 스토리북 스튜디오 (`app-01`), 그림·명화 해설 도슨트 (`app-02`), 그림일기 (`app-09`)                         |
+| **게임**     | 몬스터 디펜스 (`app-07`), 초원의 개구리 (`app-08`)                                                             |
+| **주식**     | 주식 정보 30초 체크 (`app-03`)                                                                                   |
+| **일상생활** | 스마트 일정 스케줄러 (`app-05`), 오늘의 쉼표 (`app-06`), 그림일기 (`app-09`), 독서 토론 (`app-10`)         |
+| **기타**     | 기술 면접 모의 코치 (`app-04`), 스토리북 스튜디오 (`app-01`), 오늘의 쉼표 (`app-06`), 독서 토론 (`app-10`) |
 
 ### 1.2 개별 서비스 상세 내용
 
-| 슬롯 | 서비스명 | 카테고리 | 독립 DB | 주요 기능 |
-| :---: | :--- | :--- | :---: | :--- |
-| `app-01` | **스토리북 스튜디오** | 그림, 기타 | `story_tree.db` | 초안과 지역·시간·참고 정보를 바탕으로 3단계 자동 스토리 확장, 트리/1:1 문장 비교 편집, 영문 프롬프트 번역 및 맞춤 삽화 이미지 생성·로컬 파일 저장 지원 |
-| `app-02` | **그림·명화 해설 도슨트** | 그림 | - | 세계 명화 10선 갤러리 및 사용자 업로드 그림을 멀티모달 비전(Vision) 모델로 직접 관찰·분석하고 한국어 도슨트 해설로 보강 제공 |
-| `app-03` | **주식 정보 30초 체크** | 주식 | `stock_check.db` | 리딩방·커뮤니티 주식 정보 글에서 주장을 분리해 DART 공시·주가 데이터와 대조 검증하고 투자 판단 훈련 사례 제공 |
-| `app-04` | **기술 면접 모의 코치** | 기타 | `interview_coach.db` | 직무별 기술 면접 질문에 답변하면 채점표 기준으로 점수·빠진 핵심 포인트를 분석하고 심화 꼬리질문 생성 |
-| `app-05` | **스마트 일정 스케줄러** | 일상생활 | `smart_scheduler.db` | 자연어 일정 메모를 LLM으로 분석해 **목표 시각·진행 상태(시작전/진행 중/시작 예정/완료/지연/미완료 종료)·할일**을 자동 추출해 날짜별 스케줄러에 등록하며, 메모 수정 시 스케줄도 자동 업데이트 |
-| `app-06` | **오늘의 쉼표** | 일상생활, 기타 | `daily_pause.db` | 별자리·사주 기반 오늘의 운세 및 가벼운 성향테스트로 일상 속 휴식 제공 |
-| `app-07` | **몬스터 디펜스** | 게임 | `squad_defense.db` | 총병·경화병·중화병·포병 삼각 대형 스쿼드로 진격하는 몬스터 군단과 파괴 가능한 장애물(바위·통나무)·물웅덩이·보물 상자를 상대하는 웨이브 전투 게임. 보물 상자 타격으로 아군 수 증감 변환 및 무기 즉시 적용 지원, AI 다음 스테이지 생성 시 적 수·레벨·아이템 옵션과 Comment 커스터마이징 가능 |
-| `app-08` | **초원의 개구리** | 게임 | `aqua_quest.db` | 20×20 이상 초원 맵에서 개구리가 물길과 3초 유지 임시 물 흔적(최대 10칸 이동 제한)을 활용해 고속 순찰 코브라를 피해 제한시간 내 모든 먹이를 사냥하는 게임. 오프라인 11개 난이도 프리셋 및 AI 다음 스테이지 생성(적 수·장애물 수/크기·먹이 수·Comment 커스터마이징) 지원 |
-| `app-09` | **그림일기** | 그림, 일상생활 | `picture_diary.db` | 오늘 날짜·실시간 날씨 자동 입력, **파일 탐색창**(Windows 기본 파일 탐색창 + 웹 내장 폴더 탐색창)으로 로컬 저장 위치 설정(미설정 시 저장 차단). **일기별 개별 사용자 암호**(SHA-256 해시 대칭키 + HMAC-SHA256)로 `YYYY/MM/*.diary.enc` 암호화 저장 및 **동일 암호 일기만 열람·연관 검색 격리**. 문단별 임베딩 벡터 평문 저장(`*.embeddings.json`)과 작성 중 실시간 코사인 유사도 연관 일기 추천, 저장 시 그림 동시 생성, 오늘 일기 자동 수정 모드, 연관/저장 일기 클릭 시 전용 풀스크린 뷰어, `Test 일기 작성`(5건 시드) 지원 |
-| 대시보드 | **비서 챗봇** | 포털 공통 | `user_cache.db` | 로그인 시 오늘의 날씨·주요 뉴스 브리핑과 자유 대화 제공, 서비스 화면 이용 후 메인 대시보드 복귀 시 기존 대화 내역 유지 |
+|    슬롯    | 서비스명                         | 카테고리       |        독립 DB        | 주요 기능                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| :--------: | :------------------------------- | :------------- | :--------------------: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app-01` | **스토리북 스튜디오**      | 그림, 기타     |   `story_tree.db`   | 초안과 지역·시간·참고 정보를 바탕으로 3단계 자동 스토리 확장, 트리/1:1 문장 비교 편집, 영문 프롬프트 번역 및 맞춤 삽화 이미지 생성·로컬 파일 저장 지원                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `app-02` | **그림·명화 해설 도슨트** | 그림           |           -           | 세계 명화 10선 갤러리 및 사용자 업로드 그림을 멀티모달 비전(Vision) 모델로 직접 관찰·분석하고 한국어 도슨트 해설로 보강 제공                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `app-03` | **주식 정보 30초 체크**    | 주식           |   `stock_check.db`   | 리딩방·커뮤니티 주식 정보 글에서 주장을 분리해 DART 공시·주가 데이터와 대조 검증하고 투자 판단 훈련 사례 제공                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `app-04` | **기술 면접 모의 코치**    | 기타           | `interview_coach.db` | 직무별 기술 면접 질문에 답변하면 채점표 기준으로 점수·빠진 핵심 포인트를 분석하고 심화 꼬리질문 생성                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `app-05` | **스마트 일정 스케줄러**   | 일상생활       | `smart_scheduler.db` | 자연어 일정 메모를 LLM으로 분석해 **목표 시각·진행 상태(시작전/진행 중/시작 예정/완료/지연/미완료 종료)·할일**을 자동 추출해 날짜별 스케줄러에 등록하며, 메모 수정 시 스케줄도 자동 업데이트                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `app-06` | **오늘의 쉼표**            | 일상생활, 기타 |   `daily_pause.db`   | 별자리·사주 기반 오늘의 운세 및 가벼운 성향테스트로 일상 속 휴식 제공                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `app-07` | **몬스터 디펜스**          | 게임           |  `squad_defense.db`  | 총병·경화병·중화병·포병 삼각 대형 스쿼드로 진격하는 몬스터 군단과 파괴 가능한 장애물(바위·통나무)·물웅덩이·보물 상자를 상대하는 웨이브 전투 게임. 보물 상자 타격으로 아군 수 증감 변환 및 무기 즉시 적용 지원, AI 다음 스테이지 생성 시 적 수·레벨·아이템 옵션과 Comment 커스터마이징 가능                                                                                                                                                                                                                                                                                                                   |
+| `app-08` | **초원의 개구리**          | 게임           |   `aqua_quest.db`   | 20×20 이상 초원 맵에서 개구리가 물길과 3초 유지 임시 물 흔적(최대 10칸 이동 제한)을 활용해 고속 순찰 코브라를 피해 제한시간 내 모든 먹이를 사냥하는 게임. 오프라인 11개 난이도 프리셋 및 AI 다음 스테이지 생성(적 수·장애물 수/크기·먹이 수·Comment 커스터마이징) 지원                                                                                                                                                                                                                                                                                                                                           |
+| `app-09` | **그림일기**               | 그림, 일상생활 |  `picture_diary.db`  | 오늘 날짜·실시간 날씨 자동 입력, **파일 탐색창**(Windows 기본 파일 탐색창 + 웹 내장 폴더 탐색창)으로 로컬 저장 위치 설정(미설정 시 저장 차단). **일기별 개별 사용자 암호**(SHA-256 해시 대칭키 + HMAC-SHA256)로 `YYYY/MM/*.diary.enc` 암호화 저장 및 **동일 암호 일기만 열람·연관 검색 격리**. 문단별 임베딩 벡터 평문 저장(`*.embeddings.json`)과 작성 중 실시간 코사인 유사도 연관 일기 추천, 저장 시 그림 동시 생성, 오늘 일기 자동 수정 모드, 연관/저장 일기 클릭 시 전용 풀스크린 뷰어, `Test 일기 작성`(5건 시드) 지원                                                               |
+| `app-10` | **독서 토론**              | 일상생활, 기타 |  없음 (접속자 PC 로컬 전용) | **호스트 서버 미저장 · 접속자 PC 로컬 전용**(브라우저 파일 탐색창 `showDirectoryPicker`로 선택한 내 PC 폴더에 `book_meta.json`, `chapters/*.txt`, 토론 내역·임베딩 `discussions.json`을 직접 읽기/쓰기). 도서명만 입력 시 AI 지식 기반 토론, `.txt` 업로드 시 파일명 자동 제목 등록 및 순수 Python 파서로 **① 목차(Contents) → ② 본문 챕터 기호(Chapter I./CHAPTER II./제N장/Part 등) → ③ 30KB 이하 문단 단위** 3단계 자동 분리(목차·서문·삽화목록·Gutenberg 라이선스 제외). 챗봇이 4대 토론 관점을 한 번에 1가지씩 대화형으로 질문 후 추가 토론 여부 확인·자동 완료 처리. **스포일러 방지**, 이전 챕터 요약 + 필요 시 내 PC 로컬 원문 발췌 참조로 토큰 절약, **영어 기본 토론**(한국어 자동 영문 번역 전달 + `한국어 번역` 버튼) 및 **동일 도서 내 다른 챕터 토론 임베딩 기억 참조** 지원 |
+|  대시보드  | **비서 챗봇**              | 포털 공통      |   `user_cache.db`   | 로그인 시 오늘의 날씨·주요 뉴스 브리핑과 자유 대화 제공, 서비스 화면 이용 후 메인 대시보드 복귀 시 기존 대화 내역 유지                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
 ---
 
@@ -85,7 +86,7 @@ next/
 │   │   ├── models/                  # user, blocked_email, service, usage, ai_setting
 │   │   ├── schemas/                 # Pydantic 요청/응답 스키마
 │   │   ├── services/                # email_policy, tracker, recommendation, weather, rss_news, assistant
-│   │   ├── ai_modules/              # 9개 독립 서비스 패키지 및 registry.py
+│   │   ├── ai_modules/              # 10개 독립 서비스 패키지 및 registry.py
 │   │   │   ├── story_tree/          # app-01 스토리북 스튜디오
 │   │   │   ├── art_docent/          # app-02 그림·명화 해설 도슨트
 │   │   │   ├── stock_check/         # app-03 주식 정보 30초 체크
@@ -94,7 +95,8 @@ next/
 │   │   │   ├── daily_pause/         # app-06 오늘의 쉼표
 │   │   │   ├── squad_defense/       # app-07 몬스터 디펜스
 │   │   │   ├── aqua_quest/          # app-08 초원의 개구리
-│   │   │   └── picture_diary/       # app-09 그림일기 (암호화·임베딩·파일 탐색창)
+│   │   │   ├── picture_diary/       # app-09 그림일기 (암호화·임베딩·파일 탐색창)
+│   │   │   └── reading_club/        # app-10 독서 토론 (목차/챕터/30KB 분리·스포일러 방지·임베딩)
 │   │   └── routers/                 # auth, admin, services, usage, ai_settings, assistant, news, weather, ai_apps
 │   └── tests/                       # pytest 단위/통합 테스트
 ├── frontend/
@@ -107,7 +109,7 @@ next/
 │       ├── context/                 # AuthContext.jsx
 │       ├── components/              # Header, AiModelSettingsModal, AssistantChatbot, RecommendBanner, ServiceIconCard 등
 │       ├── hooks/                   # useUsageTracker.js
-│       ├── ai_apps/                 # 9개 독립 서비스 React UI 및 registry.js
+│       ├── ai_apps/                 # 10개 독립 서비스 React UI 및 registry.js
 │       │   ├── StoryTreeApp/        # app-01 스토리북 스튜디오
 │       │   ├── ArtDocentApp/        # app-02 그림·명화 해설 도슨트
 │       │   ├── StockCheckApp/       # app-03 주식 정보 30초 체크
@@ -116,7 +118,8 @@ next/
 │       │   ├── DailyPauseApp/       # app-06 오늘의 쉼표
 │       │   ├── SquadDefenseApp/     # app-07 몬스터 디펜스
 │       │   ├── AquaQuestApp/        # app-08 초원의 개구리
-│       │   └── PictureDiaryApp/     # app-09 그림일기
+│       │   ├── PictureDiaryApp/     # app-09 그림일기
+│       │   └── ReadingClubApp/      # app-10 독서 토론
 │       └── pages/                   # LoginPage, RegisterPage, DashboardPage, AdminPage, AppWorkspacePage
 └── e2e/
     ├── package.json
@@ -139,24 +142,24 @@ Copy-Item backend\.env-example backend\.env
 
 > **중요**: `OPENAI_API_KEY`, `JWT_SECRET_KEY`, `ADMIN_PASSWORD`는 `config.py`에 기본값이 없으며, 비어 있거나 `.env-example`의 예시 문자열(`change-this-...`, `sk-your-openai-api-key-here`)이 그대로 남아 있으면 서버가 기동되지 않습니다.
 
-| 구분 | 변수명 | 설명 | 기본값 / 비고 |
-| :--- | :--- | :--- | :--- |
-| **OpenAI** | `OPENAI_API_KEY` | OpenAI API 키 | 필수 (플레이스홀더 불가) |
-| | `OPENAI_DEFAULT_MODEL`, `OPENAI_MODELS` | 기본 모델 및 선택 목록 | `gpt-6-luna` / `gpt-6-luna,gpt-6.1-terra` |
-| | `OPENAI_IMAGE_MODEL`, `OPENAI_EMBEDDING_MODEL` | 이미지·임베딩 기본 모델 | `gpt-image-2.5-flare` / `text-embedding-3-small` |
-| | `OPENAI_MOCK_MODE` | API 모킹 모드 (`true`/`false`) | 로컬 테스트 시 `true` 권장 |
-| **NVIDIA** | `NVIDIA_API_KEY`, `NVIDIA_BASE_URL` | NVIDIA NIM 키 및 엔드포인트 | `https://integrate.api.nvidia.com/v1` |
-| | `NVIDIA_DEFAULT_MODEL`, `NVIDIA_VISION_MODEL` | 텍스트·비전 기본 모델 | `z-ai/glm-5.3-flash` / `qwen3-v1-32b` |
-| | `NVIDIA_IMAGE_MODEL`, `NVIDIA_EMBEDDING_MODEL` | 이미지·임베딩 기본 모델 | `Qwen-Image` / `nvidia/nemotron-3.5-embed-8b` |
-| **Custom** | `CUSTOM_AI_API_KEY`, `CUSTOM_AI_BASE_URL` | Ollama/vLLM 등 호환 서버 설정 | `http://localhost:11434/v1` |
-| | `CUSTOM_AI_STORY_MODEL`, `CUSTOM_AI_SCHEDULER_MODEL` | 스토리북·스케줄러 기본 모델 | `solar-open-100b` |
-| | `CUSTOM_AI_IMAGE_MODEL`, `CUSTOM_AI_EMBEDDING_MODEL` | 이미지·임베딩 기본 모델 | `Qwen-Image` / `qwen3-embedding-4b` |
-| **보안·DB** | `DATABASE_URL`, `SERVICE_DB_DIR` | 메인 DB 및 서비스별 DB 디렉터리 | `sqlite:///./app.db` |
-| | `JWT_SECRET_KEY`, `ACCESS_TOKEN_EXPIRE_MINUTES` | JWT 서명 비밀키 및 만료(분) | 필수 / `60` |
-| | `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_EMAIL` | 초기 관리자 자동 시딩 계정 | `ADMIN_PASSWORD` 필수 |
-| **포털·외부** | `REC_WEIGHT_CLICK`, `REC_WEIGHT_DURATION` | 추천 점수 가중치 | 각 `0.5` |
-| | `WEATHER_DEFAULT_CITY`, `RSS_FEED_URL`, `RSS_NEWS_LIMIT` | 날씨 기본 도시 및 뉴스 RSS | `수원`, Google 뉴스, `5` |
-| | `DART_API_KEY`, `DATA_GO_KR_API_KEY`, `EXTERNAL_DATA_MOCK_MODE` | 주식 정보 30초 체크 외부 API | 선택 (`false`) |
+| 구분                 | 변수명                                                                | 설명                               | 기본값 / 비고                                        |
+| :------------------- | :-------------------------------------------------------------------- | :--------------------------------- | :--------------------------------------------------- |
+| **OpenAI**     | `OPENAI_API_KEY`                                                    | OpenAI API 키                      | 필수 (플레이스홀더 불가)                             |
+|                      | `OPENAI_DEFAULT_MODEL`, `OPENAI_MODELS`                           | 기본 모델 및 선택 목록             | `gpt-6-luna` / `gpt-6-luna,gpt-6.1-terra`        |
+|                      | `OPENAI_IMAGE_MODEL`, `OPENAI_EMBEDDING_MODEL`                    | 이미지·임베딩 기본 모델           | `gpt-image-2.5-flare` / `text-embedding-3-small` |
+|                      | `OPENAI_MOCK_MODE`                                                  | API 모킹 모드 (`true`/`false`) | 로컬 테스트 시 `true` 권장                         |
+| **NVIDIA**     | `NVIDIA_API_KEY`, `NVIDIA_BASE_URL`                               | NVIDIA NIM 키 및 엔드포인트        | `https://integrate.api.nvidia.com/v1`              |
+|                      | `NVIDIA_DEFAULT_MODEL`, `NVIDIA_VISION_MODEL`                     | 텍스트·비전 기본 모델             | `z-ai/glm-5.3-flash` / `qwen3-v1-32b`            |
+|                      | `NVIDIA_IMAGE_MODEL`, `NVIDIA_EMBEDDING_MODEL`                    | 이미지·임베딩 기본 모델           | `Qwen-Image` / `nvidia/nemotron-3.5-embed-8b`    |
+| **Custom**     | `CUSTOM_AI_API_KEY`, `CUSTOM_AI_BASE_URL`                         | Ollama/vLLM 등 호환 서버 설정      | `http://localhost:11434/v1`                        |
+|                      | `CUSTOM_AI_STORY_MODEL`, `CUSTOM_AI_SCHEDULER_MODEL`              | 스토리북·스케줄러 기본 모델       | `solar-open-100b`                                  |
+|                      | `CUSTOM_AI_IMAGE_MODEL`, `CUSTOM_AI_EMBEDDING_MODEL`              | 이미지·임베딩 기본 모델           | `Qwen-Image` / `qwen3-embedding-4b`              |
+| **보안·DB**   | `DATABASE_URL`, `SERVICE_DB_DIR`                                  | 메인 DB 및 서비스별 DB 디렉터리    | `sqlite:///./app.db`                               |
+|                      | `JWT_SECRET_KEY`, `ACCESS_TOKEN_EXPIRE_MINUTES`                   | JWT 서명 비밀키 및 만료(분)        | 필수 / `60`                                        |
+|                      | `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_EMAIL`               | 초기 관리자 자동 시딩 계정         | `ADMIN_PASSWORD` 필수                              |
+| **포털·외부** | `REC_WEIGHT_CLICK`, `REC_WEIGHT_DURATION`                         | 추천 점수 가중치                   | 각 `0.5`                                           |
+|                      | `WEATHER_DEFAULT_CITY`, `RSS_FEED_URL`, `RSS_NEWS_LIMIT`        | 날씨 기본 도시 및 뉴스 RSS         | `수원`, Google 뉴스, `5`                         |
+|                      | `DART_API_KEY`, `DATA_GO_KR_API_KEY`, `EXTERNAL_DATA_MOCK_MODE` | 주식 정보 30초 체크 외부 API       | 선택 (`false`)                                     |
 
 ### 4.2 Frontend 환경변수 (`frontend/.env`)
 

@@ -237,3 +237,58 @@ def test_assistant_history_persistence_isolation_and_size_pruning(client, monkey
     del_res = client.delete("/api/assistant/history", headers=headers_a)
     assert del_res.status_code == 200 and del_res.json()["cleared"] is True
     assert client.get("/api/assistant/history", headers=headers_a).json()["messages"] == []
+
+
+def test_assistant_history_auto_resets_daily_on_new_date(client, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from app.db import user_cache_db
+
+    kst = timezone(timedelta(hours=9))
+    fake_now = [datetime(2026, 12, 10, 14, 0, 0, tzinfo=kst)]
+    monkeypatch.setattr(user_cache_db, "current_kst_now", lambda: fake_now[0])
+
+    _register(client, "daily_reset_user", "매일유저", "daily_reset@example.com")
+    weather_calls = [0]
+    news_calls = [0]
+    monkeypatch.setattr(
+        httpx, "AsyncClient", _make_unified_http_client(weather_calls, news_calls)
+    )
+    headers = _login(client, "daily_reset_user")
+
+    # Day 1 (2026-12-10 14:00 KST): greeting + chat stored
+    assert client.get("/api/assistant/greeting", headers=headers).status_code == 200
+    assert (
+        client.post(
+            "/api/assistant/chat",
+            json={"message": "어제 나누었던 대화 내용입니다", "history": []},
+            headers=headers,
+        ).status_code
+        == 200
+    )
+
+    # Later on the SAME day (2026-12-10 23:30 KST): still preserved
+    fake_now[0] = datetime(2026, 12, 10, 23, 30, 0, tzinfo=kst)
+    same_day_hist = client.get("/api/assistant/history", headers=headers).json()
+    assert len(same_day_hist["messages"]) == 3
+    assert any("어제 나누었던 대화" in m["content"] for m in same_day_hist["messages"])
+
+    # Next day (2026-12-11 08:30 KST): prior day's messages are automatically cleared!
+    fake_now[0] = datetime(2026, 12, 11, 8, 30, 0, tzinfo=kst)
+    next_day_hist = client.get("/api/assistant/history", headers=headers).json()
+    assert next_day_hist["messages"] == []
+    assert next_day_hist["total_bytes"] == 0
+
+    # New Day 2 greeting & chat contain ONLY Day 2 entries
+    assert client.get("/api/assistant/greeting", headers=headers).status_code == 200
+    assert (
+        client.post(
+            "/api/assistant/chat",
+            json={"message": "오늘 새로 시작한 대화입니다", "history": []},
+            headers=headers,
+        ).status_code
+        == 200
+    )
+    day2_hist = client.get("/api/assistant/history", headers=headers).json()
+    assert len(day2_hist["messages"]) == 3
+    assert not any("어제 나누었던 대화" in m["content"] for m in day2_hist["messages"])
+    assert any("오늘 새로 시작한 대화" in m["content"] for m in day2_hist["messages"])
