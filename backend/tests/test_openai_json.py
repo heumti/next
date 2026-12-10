@@ -168,3 +168,45 @@ def test_external_data_settings_are_optional_and_mocked_in_tests():
     assert settings.EXTERNAL_DATA_MOCK_MODE is True
     assert isinstance(settings.DART_API_KEY, str)
     assert isinstance(settings.DATA_GO_KR_API_KEY, str)
+
+
+# ---------------- core/openai-vision: 이미지 입력 ----------------
+PNG_URL = "data:image/png;base64,iVBORw0KGgo="
+
+
+@pytest.mark.asyncio
+async def test_vision_mock_mode_returns_team_shaped_dict():
+    out = await OpenAIClientWrapper().vision_completion(prompt="글자만 옮기세요", image_data_url=PNG_URL)
+    # 팀 포털 래퍼와 같은 키를 돌려줘야 서비스 코드가 두 환경에서 같게 돕니다
+    assert set(out) == {"text", "provider", "vision_model", "is_mock"}
+    assert out["is_mock"] is True and "글자만 옮기세요" in out["text"]
+
+
+@pytest.mark.asyncio
+async def test_vision_real_mode_sends_text_and_image_parts():
+    wrapper, calls = _real_wrapper("schema", ["  옮긴 글  "])
+    wrapper._vision_model = "vision-x"
+    out = await wrapper.vision_completion(prompt="옮기세요", image_data_url=PNG_URL, system_prompt="규칙")
+    assert out == {"text": "옮긴 글", "provider": "openai", "vision_model": "vision-x", "is_mock": False}
+    sent = calls[0]
+    assert sent["model"] == "vision-x" and sent["temperature"] == 0.0
+    assert sent["messages"][0] == {"role": "system", "content": "규칙"}
+    parts = sent["messages"][1]["content"]
+    assert parts[0] == {"type": "text", "text": "옮기세요"}
+    assert parts[1] == {"type": "image_url", "image_url": {"url": PNG_URL}}
+
+
+def test_vision_model_falls_back_to_default(monkeypatch):
+    monkeypatch.setenv("OPENAI_VISION_MODEL", "")
+    get_settings.cache_clear()
+    try:
+        wrapper = OpenAIClientWrapper()
+        assert wrapper.vision_model == get_settings().OPENAI_DEFAULT_MODEL
+    finally:
+        get_settings.cache_clear()
+    monkeypatch.setenv("OPENAI_VISION_MODEL", "my-vision")
+    get_settings.cache_clear()
+    try:
+        assert OpenAIClientWrapper().vision_model == "my-vision"
+    finally:
+        get_settings.cache_clear()

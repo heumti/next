@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     #   json_object : "JSON 객체로만 답하기" 모드 + 지시문에 스키마 첨부 → 코드가 검사
     #   prompt      : 형식 옵션 없이 지시문만으로 요청 → 코드가 검사 (가장 넓게 호환)
     OPENAI_JSON_STRATEGY: Literal["schema", "json_object", "prompt"] = "schema"
+    # 이미지 입력(vision_completion)에 쓸 모델. 비면 OPENAI_DEFAULT_MODEL을 씁니다 (gpt-4o-mini는 이미지도 읽음).
+    # 글 전용 모델을 기본으로 쓰는 제공자(엔비디아 등)라면 이미지를 읽는 모델 이름을 따로 넣습니다.
+    OPENAI_VISION_MODEL: str = ""
 
     # 외부 공공 데이터 (서비스 공통, 선택값)
     # 필수(OPENAI_API_KEY 등)와 달리 비어 있어도 서버가 뜨게 둡니다: 이 키를 쓰는 서비스만 필요하기 때문입니다.
