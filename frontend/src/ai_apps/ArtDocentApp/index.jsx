@@ -239,7 +239,7 @@ export default function ArtDocentApp({ service }) {
                 data-testid="art-docent-title"
                 className="text-xl font-bold text-slate-900"
               >
-                AI 그림·명화 해설 도슨트
+                그림·명화 해설 도슨트
               </h1>
             </div>
           </div>

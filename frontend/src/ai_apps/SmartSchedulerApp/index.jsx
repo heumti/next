@@ -371,7 +371,7 @@ export default function SmartSchedulerApp({ service }) {
                 data-testid="scheduler-service-title"
                 className="text-xl font-bold text-slate-900"
               >
-                AI 스마트 일정 스케줄러
+                스마트 일정 스케줄러
               </h1>
             </div>
           </div>

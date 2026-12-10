@@ -9,13 +9,35 @@ from app.models.service import AIService
 from app.models.user import User
 
 _SERVICE_NUMBER_PREFIX_RE = re.compile(r"^AI\s*Service\s*\d+\s*[·:\-]\s*", re.IGNORECASE)
+_LEADING_AI_PREFIX_RE = re.compile(r"^AI\s+", re.IGNORECASE)
+
+SERVICE_CATEGORIES: list[str] = ["그림", "게임", "주식", "일상생활", "기타"]
+
+SERVICE_CATEGORY_MAP: dict[str, list[str]] = {
+    "app-01": ["그림", "기타"],
+    "app-02": ["그림"],
+    "app-03": ["주식"],
+    "app-04": ["기타"],
+    "app-05": ["일상생활"],
+    "app-06": ["일상생활", "기타"],
+    "app-07": ["게임"],
+    "app-08": ["게임"],
+    "app-09": ["그림", "일상생활"],
+}
+
+
+def get_service_categories(slug: str) -> list[str]:
+    """Return ordered category list for a service slug (supports multi-category membership)."""
+    cats = SERVICE_CATEGORY_MAP.get(slug)
+    return list(cats) if cats else ["기타"]
 
 
 def format_service_display_name(slug: str, name: str) -> str:
-    """Strip 'AI Service NN · ' prefix when an actual AI service handler is registered."""
+    """Strip 'AI Service NN · ' and leading 'AI ' prefixes from registered service names."""
     cleaned = (name or "").strip()
     if slug in SERVICE_HANDLERS:
         stripped = _SERVICE_NUMBER_PREFIX_RE.sub("", cleaned).strip()
+        stripped = _LEADING_AI_PREFIX_RE.sub("", stripped).strip()
         if stripped:
             return stripped
     return cleaned
@@ -24,7 +46,7 @@ def format_service_display_name(slug: str, name: str) -> str:
 DEFAULT_SERVICES = [
     {
         "slug": "app-01",
-        "name": "AI 스토리북 스튜디오",
+        "name": "스토리북 스튜디오",
         "description": "초안과 지역·시간·관련 정보로 3단계 자동 스토리 확장과 맞춤 삽화를 생성·저장합니다",
         "icon_key": "BookOpen",
         "badge_color": "violet",
@@ -34,8 +56,8 @@ DEFAULT_SERVICES = [
     },
     {
         "slug": "app-02",
-        "name": "AI 그림·명화 해설 도슨트",
-        "description": "세계 명화 10선 갤러리 또는 직접 올린 그림을 AI 비전 모델이 상세히 해설해 드립니다",
+        "name": "그림·명화 해설 도슨트",
+        "description": "세계 명화 10선 갤러리 또는 직접 올린 그림을 비전 모델이 상세히 해설해 드립니다",
         "icon_key": "Image",
         "badge_color": "indigo",
         "route_path": "/apps/app-02",
@@ -64,8 +86,8 @@ DEFAULT_SERVICES = [
     },
     {
         "slug": "app-05",
-        "name": "AI 스마트 일정 스케줄러",
-        "description": "일정 메모를 AI가 분석해 목표 시각·진행 상태·할일을 자동 추출하고 날짜별 스케줄러에 등록합니다",
+        "name": "스마트 일정 스케줄러",
+        "description": "일정 메모를 분석해 목표 시각·진행 상태·할일을 자동 추출하고 날짜별 스케줄러에 등록합니다",
         "icon_key": "Calendar",
         "badge_color": "cyan",
         "route_path": "/apps/app-05",
@@ -85,7 +107,7 @@ DEFAULT_SERVICES = [
     {
         "slug": "app-07",
         "name": "몬스터 디펜스",
-        "description": "총병·경화병·중화병·포병 스쿼드로 진격하는 몬스터 군단과 장애물을 막아내고 AI가 다음 웨이브를 설계하는 전투 디펜스 게임",
+        "description": "총병·경화병·중화병·포병 스쿼드로 진격하는 몬스터 군단과 장애물을 막아내고 다음 웨이브를 설계하는 전투 디펜스 게임",
         "icon_key": "Layers",
         "badge_color": "rose",
         "route_path": "/apps/app-07",
@@ -95,12 +117,22 @@ DEFAULT_SERVICES = [
     {
         "slug": "app-08",
         "name": "초원의 개구리",
-        "description": "개구리가 초원의 물길과 3초 임시 물길을 활용해 고속 순찰 코브라를 피해 모든 먹이를 사냥하고 AI가 다음 스테이지를 생성하는 게임",
+        "description": "개구리가 초원의 물길과 3초 임시 물길을 활용해 고속 순찰 코브라를 피해 모든 먹이를 사냥하고 다음 스테이지를 생성하는 게임",
         "icon_key": "Sparkles",
         "badge_color": "cyan",
         "route_path": "/apps/app-08",
         "is_active": True,
         "default_order": 8,
+    },
+    {
+        "slug": "app-09",
+        "name": "그림일기",
+        "description": "오늘의 날짜·날씨를 자동 입력하고, 문단별 임베딩으로 과거 유사 일기를 실시간 추천하며 암호화 로컬 저장 및 그림을 생성합니다",
+        "icon_key": "BookOpen",
+        "badge_color": "amber",
+        "route_path": "/apps/app-09",
+        "is_active": True,
+        "default_order": 9,
     },
 ]
 
@@ -148,9 +180,10 @@ def seed_initial_data(db: Session) -> None:
                 "AI Service 01",
                 "AI Service 01 · 스토리 트리",
                 "AI Service 01 · AI 스토리북 스튜디오",
+                "AI 스토리북 스튜디오",
             )
         ):
-            # Upgrade previously seeded app-01 to AI 스토리북 스튜디오
+            # Upgrade previously seeded app-01 to 스토리북 스튜디오
             existing.name = svc_data["name"]
             existing.description = svc_data["description"]
             existing.icon_key = svc_data["icon_key"]
@@ -158,9 +191,13 @@ def seed_initial_data(db: Session) -> None:
             db.add(existing)
         elif svc_data["slug"] == "app-02" and (
             existing.icon_key == "Bot"
-            or existing.name in ("AI Service 02", "AI Service 02 · AI 그림·명화 해설 도슨트")
+            or existing.name in (
+                "AI Service 02",
+                "AI Service 02 · AI 그림·명화 해설 도슨트",
+                "AI 그림·명화 해설 도슨트",
+            )
         ):
-            # Upgrade previously seeded placeholder slot 02 to AI 그림·명화 해설 도슨트
+            # Upgrade previously seeded placeholder slot 02 to 그림·명화 해설 도슨트
             existing.name = svc_data["name"]
             existing.description = svc_data["description"]
             existing.icon_key = svc_data["icon_key"]
@@ -193,9 +230,13 @@ def seed_initial_data(db: Session) -> None:
             db.add(existing)
         elif svc_data["slug"] == "app-05" and (
             existing.icon_key == "Sparkles"
-            or existing.name in ("AI Service 05", "AI Service 05 · AI 스마트 일정 스케줄러")
+            or existing.name in (
+                "AI Service 05",
+                "AI Service 05 · AI 스마트 일정 스케줄러",
+                "AI 스마트 일정 스케줄러",
+            )
         ):
-            # Upgrade placeholder slot 05 to AI 스마트 일정 스케줄러
+            # Upgrade placeholder slot 05 to 스마트 일정 스케줄러
             existing.name = svc_data["name"]
             existing.description = svc_data["description"]
             existing.icon_key = svc_data["icon_key"]
@@ -243,6 +284,16 @@ def seed_initial_data(db: Session) -> None:
             existing.badge_color = svc_data["badge_color"]
             db.add(existing)
             
+        elif svc_data["slug"] == "app-09" and existing.name in (
+            "AI Service 09",
+            "AI Service 09 · AI 그림일기",
+            "AI 그림일기",
+        ):
+            existing.name = svc_data["name"]
+            existing.description = svc_data["description"]
+            existing.icon_key = svc_data["icon_key"]
+            existing.badge_color = svc_data["badge_color"]
+            db.add(existing)
         elif svc_data["slug"] in SERVICE_HANDLERS:
             cleaned_name = format_service_display_name(existing.slug, existing.name)
             if cleaned_name != existing.name:

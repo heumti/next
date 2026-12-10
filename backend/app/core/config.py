@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     OPENAI_DEFAULT_MODEL: str = "gpt-6-luna"
     OPENAI_MODELS: str = "gpt-6-luna,gpt-6.1-terra"
     OPENAI_IMAGE_MODEL: str = "gpt-image-2.5-flare"
+    OPENAI_EMBEDDING_MODEL: str = "text-embedding-3-small"
     OPENAI_VISION_MODEL: str = ""
     OPENAI_STORY_MODEL: str = ""
     OPENAI_DOCENT_TEXT_MODEL: str = ""
@@ -53,6 +54,7 @@ class Settings(BaseSettings):
         "qwen/qwen2.5-72b-instruct"
     )
     NVIDIA_IMAGE_MODEL: str = "Qwen-Image"
+    NVIDIA_EMBEDDING_MODEL: str = "nvidia/nemotron-3.5-embed-8b"
     NVIDIA_VISION_MODEL: str = "qwen3-v1-32b"
 
     # Custom user-configured OpenAI-compatible API (API key read strictly from .env)
@@ -61,6 +63,7 @@ class Settings(BaseSettings):
     CUSTOM_AI_DEFAULT_MODEL: str = "llama3.2"
     CUSTOM_AI_MODELS: str = "solar-open-100b,llama3.2,qwen2.5:14b,gemma2:9b"
     CUSTOM_AI_IMAGE_MODEL: str = "Qwen-Image"
+    CUSTOM_AI_EMBEDDING_MODEL: str = "qwen3-embedding-4b"
     CUSTOM_AI_VISION_MODEL: str = "qwen3-vl-32b"
     CUSTOM_AI_STORY_MODEL: str = "solar-open-100b"
     CUSTOM_AI_SCHEDULER_MODEL: str = "solar-open-100b"
@@ -139,6 +142,7 @@ class Settings(BaseSettings):
                 "default_base_url": self.OPENAI_BASE_URL.strip() or "https://api.openai.com/v1",
                 "default_model": self.OPENAI_DEFAULT_MODEL.strip(),
                 "image_model": self.OPENAI_IMAGE_MODEL.strip() or "gpt-image-2.5-flare",
+                "embedding_model": self.OPENAI_EMBEDDING_MODEL.strip() or "text-embedding-3-small",
                 "vision_model": self.OPENAI_VISION_MODEL.strip() or self.OPENAI_DEFAULT_MODEL.strip(),
                 "models": self._parse_models(self.OPENAI_MODELS, self.OPENAI_DEFAULT_MODEL.strip()),
                 "allows_custom_base_url": False,
@@ -152,6 +156,7 @@ class Settings(BaseSettings):
                 "default_base_url": self.NVIDIA_BASE_URL.strip() or "https://integrate.api.nvidia.com/v1",
                 "default_model": self.NVIDIA_DEFAULT_MODEL.strip(),
                 "image_model": self.NVIDIA_IMAGE_MODEL.strip() or "Qwen-Image",
+                "embedding_model": self.NVIDIA_EMBEDDING_MODEL.strip() or "nvidia/nemotron-3.5-embed-8b",
                 "vision_model": self.NVIDIA_VISION_MODEL.strip() or "qwen3-v1-32b",
                 "models": self._parse_models(self.NVIDIA_MODELS, self.NVIDIA_DEFAULT_MODEL.strip()),
                 "allows_custom_base_url": False,
@@ -165,6 +170,7 @@ class Settings(BaseSettings):
                 "default_base_url": self.CUSTOM_AI_BASE_URL.strip() or "http://localhost:11434/v1",
                 "default_model": self.CUSTOM_AI_DEFAULT_MODEL.strip(),
                 "image_model": self.CUSTOM_AI_IMAGE_MODEL.strip() or "Qwen-Image",
+                "embedding_model": self.CUSTOM_AI_EMBEDDING_MODEL.strip() or "qwen3-embedding-4b",
                 "vision_model": self.CUSTOM_AI_VISION_MODEL.strip() or "qwen3-vl-32b",
                 "models": self._parse_models(self.CUSTOM_AI_MODELS, self.CUSTOM_AI_DEFAULT_MODEL.strip()),
                 "allows_custom_base_url": True,

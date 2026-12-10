@@ -11,6 +11,7 @@ export const APP_REGISTRY = {
   'app-06': lazy(() => import('./DailyPauseApp')),
   'app-07': lazy(() => import('./SquadDefenseApp')),  
   'app-08': lazy(() => import('./AquaQuestApp')),
+  'app-09': lazy(() => import('./PictureDiaryApp')),
 };
 
 export function resolveAppComponent(slug) {

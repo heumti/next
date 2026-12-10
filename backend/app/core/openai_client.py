@@ -1,4 +1,7 @@
 import base64
+import hashlib
+import math
+import re
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -8,6 +11,44 @@ from typing import Any, Optional
 from openai import AsyncOpenAI
 
 from app.core.config import get_settings
+
+
+def _build_local_semantic_embedding(text: str, dims: int = 128) -> list[float]:
+    """Deterministic local n-gram + token semantic hash embedding (L2-normalized) for mock/fallback."""
+    cleaned = re.sub(r"\s+", " ", (text or "").strip().lower())
+    vec = [0.0] * dims
+    if not cleaned:
+        return vec
+
+    tokens = re.findall(r"[0-9a-zA-Z가-힣]+", cleaned)
+    features: list[tuple[str, float]] = []
+    for tok in tokens:
+        features.append((f"w:{tok}", 2.2))
+        if len(tok) >= 2:
+            for i in range(len(tok) - 1):
+                features.append((f"b:{tok[i:i+2]}", 1.1))
+        if len(tok) >= 3:
+            for i in range(len(tok) - 2):
+                features.append((f"t:{tok[i:i+3]}", 1.4))
+    for i in range(len(tokens) - 1):
+        features.append((f"p:{tokens[i]}_{tokens[i+1]}", 1.8))
+
+    if not features:
+        features.append((f"raw:{cleaned[:32]}", 1.0))
+
+    for feat, weight in features:
+        digest = hashlib.sha256(feat.encode("utf-8")).digest()
+        idx = int.from_bytes(digest[:2], "big") % dims
+        sign = 1.0 if (digest[2] & 1) == 0 else -1.0
+        vec[idx] += sign * weight
+        idx2 = int.from_bytes(digest[3:5], "big") % dims
+        sign2 = 1.0 if (digest[5] & 1) == 0 else -1.0
+        vec[idx2] += sign2 * (weight * 0.5)
+
+    norm = math.sqrt(sum(v * v for v in vec))
+    if norm > 1e-12:
+        return [round(v / norm, 6) for v in vec]
+    return vec
 
 
 def _build_storyboard_svg_data_uri(
@@ -290,6 +331,35 @@ class OpenAIClientWrapper:
                 global_model=global_model if same_vis_prov else None,
             )
 
+        # 4) Embedding slot (create_embeddings)
+        emb_ov = slot_overrides.get("embedding") or {}
+        emb_prov_raw = (emb_ov.get("provider") or global_provider).lower()
+        emb_custom_url = emb_ov.get("custom_base_url") or global_custom_url
+        if emb_prov_raw == self._provider and emb_custom_url == text_custom_url:
+            self._embedding_provider = self._provider
+            self._embedding_client = self._client
+        else:
+            (
+                self._embedding_provider,
+                _,
+                _,
+                _,
+                self._embedding_client,
+            ) = self._resolve_provider_connection(emb_prov_raw, emb_custom_url)
+
+        explicit_emb_model = (emb_ov.get("model") or "").strip()
+        if explicit_emb_model:
+            self._embedding_model = explicit_emb_model
+        else:
+            from app.core.service_model_specs import resolve_default_slot_model
+
+            self._embedding_model = resolve_default_slot_model(
+                service_key=self._service_key,
+                slot_key="embedding",
+                provider=self._embedding_provider,
+                global_model=None,
+            )
+
     @property
     def provider(self) -> str:
         return self._provider
@@ -313,6 +383,94 @@ class OpenAIClientWrapper:
     @property
     def vision_model(self) -> str:
         return self._vision_model
+
+    @property
+    def embedding_provider(self) -> str:
+        return self._embedding_provider
+
+    @property
+    def embedding_model(self) -> str:
+        return self._embedding_model
+
+    async def create_embeddings(
+        self,
+        texts: list[str],
+        model: Optional[str] = None,
+        input_type: str = "passage",
+    ) -> dict[str, Any]:
+        """Compute embedding vectors for one or more text paragraphs.
+
+        Provider defaults:
+        - openai -> text-embedding-3-small
+        - nvidia -> nvidia/nemotron-3.5-embed-8b
+        - custom -> qwen3-embedding-4b
+        """
+        cleaned = [str(t or "").strip() for t in texts if str(t or "").strip()]
+        target_model = (model or self._embedding_model).strip()
+        emb_prov = self._embedding_provider
+
+        if not cleaned:
+            return {
+                "vectors": [],
+                "provider": emb_prov,
+                "embedding_model": target_model,
+                "is_fallback": False,
+                "fallback_notice": None,
+            }
+
+        if self._mock_mode or self._embedding_client is None:
+            is_fb = not self._mock_mode
+            return {
+                "vectors": [_build_local_semantic_embedding(t) for t in cleaned],
+                "provider": emb_prov,
+                "embedding_model": target_model,
+                "is_fallback": is_fb,
+                "fallback_notice": (
+                    f"선택한 공급자({emb_prov.upper()}) API Key가 미설정되어 로컬 시맨틱 임베딩으로 계산했습니다."
+                    if is_fb
+                    else None
+                ),
+            }
+
+        try:
+            create_kwargs: dict[str, Any] = {
+                "model": target_model,
+                "input": cleaned,
+            }
+            if emb_prov == "nvidia":
+                create_kwargs["extra_body"] = {
+                    "input_type": "query" if input_type == "query" else "passage",
+                    "truncate": "END",
+                }
+            try:
+                response = await self._embedding_client.embeddings.create(**create_kwargs)
+            except Exception:
+                if "extra_body" not in create_kwargs:
+                    raise
+                create_kwargs.pop("extra_body", None)
+                response = await self._embedding_client.embeddings.create(**create_kwargs)
+
+            items = sorted(list(response.data or []), key=lambda x: getattr(x, "index", 0))
+            vectors = [[float(v) for v in item.embedding] for item in items]
+            if len(vectors) != len(cleaned):
+                raise RuntimeError("임베딩 응답 벡터 개수가 입력 문단 수와 일치하지 않습니다.")
+            return {
+                "vectors": vectors,
+                "provider": emb_prov,
+                "embedding_model": target_model,
+                "is_fallback": False,
+                "fallback_notice": None,
+            }
+        except Exception as exc:
+            return {
+                "vectors": [_build_local_semantic_embedding(t) for t in cleaned],
+                "provider": emb_prov,
+                "embedding_model": target_model,
+                "is_fallback": True,
+                "fallback_notice": (
+                    f"임베딩 모델({target_model}) 호출 실패로 로컬 시맨틱 임베딩을 대신 사용했습니다: {str(exc)[:160]}"
+                ),
+            }
 
     async def vision_completion(
         self,

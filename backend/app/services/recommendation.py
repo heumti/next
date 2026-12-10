@@ -4,7 +4,11 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.db.seed import format_service_display_name
+from app.db.seed import (
+    SERVICE_CATEGORIES,
+    format_service_display_name,
+    get_service_categories,
+)
 from app.models.service import AIService
 from app.models.usage import UserServiceStat
 from app.schemas.service import (
@@ -199,7 +203,10 @@ def get_dashboard_data(db: Session, user_id: int) -> DashboardResponse:
 
     all_services = [
         AIServiceItem.model_validate(svc).model_copy(
-            update={"name": format_service_display_name(svc.slug, svc.name)}
+            update={
+                "name": format_service_display_name(svc.slug, svc.name),
+                "categories": get_service_categories(svc.slug),
+            }
         )
         for svc in active_services
     ]
@@ -208,4 +215,5 @@ def get_dashboard_data(db: Session, user_id: int) -> DashboardResponse:
         personal_top3=personal_top3,
         global_top3=global_top3,
         all_services=all_services,
+        category_order=list(SERVICE_CATEGORIES),
     )

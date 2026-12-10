@@ -212,8 +212,8 @@ async def generate_secretary_chat_reply(
         elif any(k in q for k in ("서비스", "기능", "스토리", "도움", "할 수")):
             svc_str = ", ".join(service_names[:4]) if service_names else "AI 스토리 확장 및 트리 편집기"
             reply = (
-                f"{user_name}님, 현재 포털에서는 {svc_str} 등의 AI 서비스를 이용하실 수 있습니다. "
-                f"특히 AI 스토리북 스튜디오에서는 자동 3단계 스토리 확장과 삽화 생성도 지원합니다. 어떤 작업부터 시작해 볼까요?"
+                f"{user_name}님, 현재 포털에서는 {svc_str} 등의 서비스를 이용하실 수 있습니다. "
+                f"특히 스토리북 스튜디오에서는 자동 3단계 스토리 확장과 삽화 생성도 지원합니다. 어떤 작업부터 시작해 볼까요?"
             )
         else:
             reply = (
@@ -227,7 +227,7 @@ async def generate_secretary_chat_reply(
         )
 
     news_block = "\n".join(f"- {t}" for t in news_highlights) if news_highlights else "- 없음"
-    services_block = ", ".join(service_names) if service_names else "AI 스토리북 스튜디오 (AI 스토리 확장 및 트리 편집기)"
+    services_block = ", ".join(service_names) if service_names else "스토리북 스튜디오 (스토리 확장 및 트리 편집기)"
 
     messages: list[dict[str, str]] = [
         {

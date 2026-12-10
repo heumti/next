@@ -23,11 +23,11 @@ test.describe('Standalone AI Storybook Studio Spec (app-01)', () => {
     await registerUserViaApi(request, user);
     await loginViaUI(page, { username: user.username, password: user.password });
 
-    // Dashboard displays renamed service "AI 스토리북 스튜디오"
-    await expect(page.getByTestId('service-icon-app-01')).toContainText('AI 스토리북 스튜디오');
+    // Dashboard displays service "스토리북 스튜디오"
+    await expect(page.getByTestId('service-icon-app-01')).toContainText('스토리북 스튜디오');
     await page.getByTestId('service-icon-app-01').click();
     await expect(page).toHaveURL(/\/apps\/app-01/);
-    await expect(page.getByTestId('storybook-service-title')).toHaveText('AI 스토리북 스튜디오');
+    await expect(page.getByTestId('storybook-service-title')).toHaveText('스토리북 스튜디오');
 
     // "내용별 자동 분리" button is completely removed; only "자동 확장 및 삽화 생성" remains
     await expect(page.getByTestId('story-split-btn')).toHaveCount(0);

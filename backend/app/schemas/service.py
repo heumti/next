@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class AIServiceItem(BaseModel):
@@ -13,6 +13,7 @@ class AIServiceItem(BaseModel):
     route_path: str
     is_active: bool
     default_order: int
+    categories: list[str] = Field(default_factory=lambda: ["기타"])
 
 
 class PersonalRecommendationItem(BaseModel):
@@ -47,3 +48,6 @@ class DashboardResponse(BaseModel):
     personal_top3: list[PersonalRecommendationItem]
     global_top3: list[GlobalRecommendationItem]
     all_services: list[AIServiceItem]
+    category_order: list[str] = Field(
+        default_factory=lambda: ["그림", "게임", "주식", "일상생활", "기타"]
+    )
