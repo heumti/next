@@ -86,7 +86,17 @@ class Price:
     low: float
     close: float
     volume: float
-    market_cap: float = 0.0  # 시가총액(원). 전환사채 규모를 비율로 볼 때만 씀 (없으면 0)
+    market_cap: float = 0.0  # 시가총액(원). 전환사채 규모 비율, 소형주 거래 이상 신호에 씀 (없으면 0)
+
+
+@dataclass(frozen=True)
+class InsiderReport:
+    """임원·주요주주 소유 보고 1건 (DART elestock). 보고자 이름은 쓰지 않고 직위만 둡니다."""
+
+    date: str  # YYYYMMDD (접수일)
+    role: str  # 예: "대표이사", "10%이상주주"
+    change: float  # 소유 증감 주식 수. 음수 = 감소
+    url: str
 
 
 class DataProvider(Protocol):
@@ -97,6 +107,7 @@ class DataProvider(Protocol):
     async def quiz_candidates(self) -> list[DisclosureHit]: ...
     async def disclosure_text(self, rcept_no: str) -> Optional[str]: ...
     async def major_report(self, api: str, corp_code: str, yyyymmdd: str, rcept_no: str) -> Optional[dict]: ...
+    async def insider_reports(self, corp_code: str) -> list[InsiderReport]: ...
     def today(self) -> date: ...
 
 
@@ -167,21 +178,33 @@ def _fake_trading_days(count: int) -> list[date]:
     return list(reversed(days))
 
 
-def _fake_series(closes: list[float], surge: range = range(0)) -> list[Price]:
+def _fake_series(closes: list[float], surge: range = range(0), shares: float = 0, busy: range = range(0)) -> list[Price]:
+    """surge 구간은 거래량 50만, busy 구간은 40만, 나머지는 10만. shares를 주면 시가총액 = 종가 × 주식 수."""
     days = _fake_trading_days(len(closes))
     out, prev = [], closes[0]
     for i, (d, close) in enumerate(zip(days, closes)):
-        out.append(Price(d, prev, max(prev, close) * 1.01, min(prev, close) * 0.99, close, 500_000 if i in surge else 100_000))
+        volume = 500_000 if i in surge else 400_000 if i in busy else 100_000
+        out.append(Price(d, prev, max(prev, close) * 1.01, min(prev, close) * 0.99, close, volume, close * shares))
         prev = close
     return out
 
 
 # 한빛전자 60거래일: 40일 보합(10,000) → 5일 급등(13,500, 시작 전날 대비 +35%) → 15일 완만한 하락(12,000)
 # 마지막 5거래일 등락률 = 12,000 / 12,500 - 1 = -4.0%  (테스트 기대값의 근거)
+# 시가총액 2,400억(2천만 주): 소형주지만 최근 5일 거래량은 평소와 같아 거래 이상 신호는 없음
 _HANBIT = [10_000.0] * 40 + [10_500.0, 11_200.0, 12_000.0, 12_800.0, 13_500.0] + [13_500.0 - 100 * k for k in range(1, 16)]
 FAKE_PRICES = {
-    "900001": _fake_series(_HANBIT, surge=range(40, 45)),
-    "900002": _fake_series([5_000.0] * 60),  # 보합 → 급등 신호 없음
+    "900001": _fake_series(_HANBIT, surge=range(40, 45), shares=20_000_000),
+    # 푸른바이오: 보합(급등 없음), 시가총액 500억(1천만 주), 최근 5일 거래량이 그 전의 4배 → 소형주 거래 이상
+    "900002": _fake_series([5_000.0] * 60, shares=10_000_000, busy=range(55, 60)),
+}
+
+# 임원·주요주주 소유 보고 (최신순). 한빛전자는 급등 시작(2026-11-02) 나흘 뒤 대표이사 지분 감소 → 급등 전후 내부자 매도
+FAKE_INSIDER = {
+    "00900001": [
+        InsiderReport("20261106", "대표이사", -50_000, DART_VIEW_URL.format(rcept_no="20261106000009")),
+        InsiderReport("20260302", "이사", 10_000, DART_VIEW_URL.format(rcept_no="20260302000009")),  # 증가·90일 밖
+    ],
 }
 
 
@@ -315,6 +338,9 @@ class FakeDartProvider:
 
     async def major_report(self, api: str, corp_code: str, yyyymmdd: str, rcept_no: str) -> Optional[dict]:
         return FAKE_MAJOR.get((api, rcept_no))
+
+    async def insider_reports(self, corp_code: str) -> list[InsiderReport]:
+        return list(FAKE_INSIDER.get(corp_code, []))
 
     def today(self) -> date:
         return FAKE_TODAY
@@ -457,6 +483,29 @@ class DartProvider:
         ).json()
         later = [r for r in wide.get("list", []) if r.get("rcept_no", "") > rcept_no]
         return {**later[0], "_corrected": True} if len(later) == 1 else None
+
+    async def insider_reports(self, corp_code: str) -> list[InsiderReport]:
+        """임원ㆍ주요주주 소유보고(elestock). 기간 조건이 없어 회사의 전체 이력이 오므로 거르기는 rules.py가 합니다.
+
+        증감 수(sp_stock_lmp_irds_cnt)는 가이드에 부호·형식 설명이 없어(2026-12-10 확인) 쉼표와 '-'를 모두 처리합니다.
+        실제 응답으로 감소가 음수로 오는지 확인해야 합니다 (설계서 §16-9).
+        """
+        data = (await self._get("elestock.json", corp_code=corp_code)).json()
+        if data.get("status") != "000":  # 013 = 보고 없음
+            return []
+        out = []
+        for row in data.get("list", []):
+            change = _to_number(row.get("sp_stock_lmp_irds_cnt"))
+            if change is None:
+                continue
+            role = (row.get("isu_exctv_ofcps") or row.get("isu_main_shrholdr") or "").strip() or "임원·주요주주"
+            out.append(
+                InsiderReport(
+                    (row.get("rcept_dt") or "").replace("-", ""), role, change,
+                    DART_VIEW_URL.format(rcept_no=row.get("rcept_no", "")),
+                )
+            )
+        return sorted(out, key=lambda r: r.date, reverse=True)
 
     def today(self) -> date:
         return date.today()

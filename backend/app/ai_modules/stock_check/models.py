@@ -43,6 +43,21 @@ class StockCheckPrice(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
+class StockCheckMarketCap(Base):
+    """종목별 가장 최근 시가총액 (소형주 거래 이상 신호, §16-6).
+
+    왜 시세 테이블에 칸을 더하지 않나: 이미 만들어진 테이블의 칸 변경은 마이그레이션 도구가 없어 코어 확장 대상입니다.
+    그래서 새 테이블에 종목당 한 줄만 두고, 시세를 새로 받을 때마다 덮어씁니다.
+    """
+
+    __tablename__ = "app_stock_check_market_cap"
+
+    stock_code: Mapped[str] = mapped_column(String(6), primary_key=True)
+    bas_dt: Mapped[date] = mapped_column(Date)
+    market_cap: Mapped[float] = mapped_column(Float)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
 class StockCheckResult(Base):
     """체크 결과 저장. 같은 글을 다시 넣으면 AI를 다시 부르지 않고 이 결과를 돌려줍니다 (월 1만 원 이하 목표)."""
 

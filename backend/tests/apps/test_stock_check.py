@@ -207,7 +207,9 @@ def test_full_check_grades_each_claim(client):
     assert mismatch["evidence"]["url"].startswith("https://dart.fss.or.kr/")  # 불일치면 원문 링크 필수
     assert mismatch["evidence"]["value"] == "연간 400억 원"
     assert all(c["explanation"] for c in result["claims"])  # AI(Mock) 설명이 붙음
-    assert [s["code"] for s in result["risk_signals"]] == ["scam_phrase", "surge", "market_warning", "funding"]
+    assert [s["code"] for s in result["risk_signals"]] == [
+        "scam_phrase", "surge", "market_warning", "funding", "insider_sell"
+    ]
     assert "매수·매도를 추천하지 않습니다" in result["disclaimer"]
 
 
@@ -235,6 +237,7 @@ def test_chart_has_day_week_month_series_and_markers(client):
         "surge_start": day["candles"][40]["time"],  # 60일 중 41번째 날
         "market_warning": "2026-11-10",
         "funding": "2026-11-03",  # 전환사채 발행결정 (정정 공시 제외). 10-15 유상증자는 일봉 범위(60일) 안이라 함께 표시
+        "insider_sell": "2026-11-06",  # 대표이사 지분 감소 보고 (90일 안의 감소만)
         "received": "2026-11-27",
     } | {"funding": "2026-11-03"}  # 딕셔너리는 같은 종류의 마지막 값만 남으므로, 조달 두 건은 아래에서 따로 확인
     assert [m["time"] for m in day["markers"] if m["type"] == "funding"] == ["2026-10-15", "2026-11-03"]
@@ -246,7 +249,7 @@ def test_chart_has_day_week_month_series_and_markers(client):
     # 월봉: 9~11월 세 개, 표시 지점은 그 날이 속한 달의 첫 거래일에 붙음
     month = series["month"]
     assert [c["time"][:7] for c in month["candles"]] == ["2026-09", "2026-10", "2026-11"]
-    assert {m["type"] for m in month["markers"]} == {"surge_start", "market_warning", "funding", "received"}
+    assert {m["type"] for m in month["markers"]} == {"surge_start", "market_warning", "funding", "insider_sell", "received"}
 
     db = SessionLocal()
     try:
@@ -366,7 +369,10 @@ def test_company_without_disclosure_raises_signal(client):
     result = _check(client, "푸른바이오 공급계약 공시 나옴")
     assert result["stock"]["name"] == "푸른바이오"
     assert result["claims"][0]["grade"] == "확인 불가"
-    assert [s["code"] for s in result["risk_signals"]] == ["no_disclosure"]
+    # 푸른바이오는 시가총액 500억 소형주에 최근 5일 거래량이 4배 → 소형주 거래 이상도 함께
+    assert [s["code"] for s in result["risk_signals"]] == ["no_disclosure", "thin_volume"]
+    thin = result["risk_signals"][1]["label"]
+    assert "500억 원" in thin and "4.0배" in thin
 
 
 def test_unknown_stock_cannot_be_verified(client):
@@ -374,6 +380,124 @@ def test_unknown_stock_cannot_be_verified(client):
     assert result["stock"] is None
     assert result["claims"][0]["grade"] == "확인 불가"
     assert result["risk_signals"] == []  # 종목을 모르면 공시 여부는 신호로 쓰지 않음
+
+
+# === 8차: 30초 요약 카드 · 수법/내부자/거래 이상 신호 (§16) ===
+
+
+def test_lure_paid_and_unlisted_rules():
+    text = "VIP 리딩방 입장 open.kakao.com/o/abc 문의 010-1234-5678, bit.ly/xyz 가입비 선입금"
+    assert rules.find_lures(text) == ["오픈채팅 링크", "단축 링크", "전화번호"]
+    assert rules.find_lures("텔레그램 t.me/room 으로 오세요") == ["텔레그램"]
+    assert rules.find_lures("카톡방 들어오세요") == ["메신저방 유도"]
+    assert rules.find_lures("삼성전자 2025년 매출 300조") == []  # 숫자만 있는 글은 전화번호로 보지 않음
+    assert rules.find_paid_words(text) == ["VIP", "가입비", "선입금"]
+    assert rules.find_paid_words("vip 회원 전용") == ["VIP", "회원전용"]  # 대소문자·띄어쓰기 무시
+    assert "비상장" in rules.unlisted_offer("비상장 주식 상장 예정", stock_found=False)
+    assert rules.unlisted_offer("이 종목 지금 담으세요", stock_found=False).startswith("상장 종목 목록에서")
+    assert rules.unlisted_offer("이 종목 지금 담으세요", stock_found=True) is None  # 상장 종목 권유는 이 신호 아님
+    assert rules.unlisted_offer("어떤회사 매출 1조", stock_found=False) is None
+
+
+def test_insider_owner_change_and_thin_volume_rules():
+    from datetime import date
+
+    from app.ai_modules.stock_check.providers import InsiderReport
+
+    today = date(2026, 11, 30)
+    reports = [
+        InsiderReport("20261106", "대표이사", -50_000, "u1"),
+        InsiderReport("20261020", "10%이상주주", 30_000, "u2"),  # 증가는 제외
+        InsiderReport("20260801", "이사", -1_000, "u3"),  # 90일 밖
+    ]
+    sells = rules.recent_insider_sells(reports, today)
+    assert [r.url for r in sells] == ["u1"]
+    assert rules.near_surge(["20261106"], "2026-11-02") is True
+    assert rules.near_surge(["20261106"], "2026-08-01") is False
+    assert rules.near_surge(["20261106"], None) is False
+    titles = ["최대주주변경", "[기재정정]최대주주변경", "최대주주등소유주식변동신고서"]
+    assert rules.owner_change_titles(titles) == ["최대주주변경"]  # 정정·소유 변동 신고는 제외
+
+    calm, busy = [100.0] * 55, [400.0] * 5
+    assert rules.thin_volume(500 * 10**8, calm + busy) == 4.0
+    assert rules.thin_volume(5_000 * 10**8, calm + busy) is None  # 소형주 아님
+    assert rules.thin_volume(0, calm + busy) is None  # 시가총액 자료 없음
+    assert rules.thin_volume(500 * 10**8, calm + [250.0] * 5) is None  # 2.5배 < 3배
+    assert rules.thin_volume(500 * 10**8, busy) is None  # 60거래일 미만
+
+
+def _claim(grade: str, url: str | None = None):
+    from app.ai_modules.stock_check.schema import ClaimResult, Evidence
+
+    return ClaimResult(text="x", kind="기타", grade=grade, evidence=Evidence(source="s", url=url) if url else None)
+
+
+def test_summary_level_and_checklist_rules():
+    from app.ai_modules.stock_check.schema import RiskSignal
+
+    low = rules.summarize([_claim("일치"), _claim("판단 제외")], [])
+    assert (low.level, low.signal_count, low.checklist) == ("low", 0, [])
+    assert low.grade_counts == {"일치": 1, "불일치": 0, "맥락 누락": 0, "확인 불가": 0, "판단 제외": 1}
+
+    # 판단 대상 2개 중 1개가 확인 불가(절반) → caution, 약한 신호만 있어도 caution
+    assert rules.summarize([_claim("일치"), _claim("확인 불가")], []).level == "caution"
+    assert rules.summarize([_claim("일치")], [RiskSignal(code="funding", label="")]).level == "caution"
+    # 불일치 하나 또는 강한 신호 하나면 high
+    mismatch = rules.summarize([_claim("불일치", "https://dart/x")], [])
+    assert mismatch.level == "high" and mismatch.checklist[0].url == "https://dart/x"
+
+    signals = [
+        RiskSignal(code=c, label="", url="https://dart/insider" if c == "insider_sell" else None)
+        for c in ("surge", "insider_sell", "paid_room", "lure_channel", "scam_phrase")
+    ]
+    s = rules.summarize([_claim("불일치")], signals)
+    assert s.level == "high" and s.signal_count == 5
+    # 우선순위 순 최대 3개, 유도·유료방은 한 항목으로 묶고 파인 조회 링크
+    assert [c.code for c in s.checklist] == ["lure_channel", "insider_sell", "surge"]
+    assert s.checklist[0].url == rules.FINE_URL and s.checklist[1].url == "https://dart/insider"
+    for item in s.checklist:  # 확인 행동만 말하고 매매를 권하지 않음 (원칙 2)
+        assert not any(w in item.text for w in ("매수하", "매도하", "사세요", "파세요"))
+
+
+def test_check_summary_and_insider_signal(client):
+    result = _check(client, "한빛전자 2025년 매출 5,000억 달성. 지금 안 사면 늦습니다")
+    summary = result["summary"]
+    assert summary["level"] == "high" and summary["headline"].startswith("확인할 것이 많습니다")
+    assert summary["signal_count"] == len(result["risk_signals"])
+    assert summary["grade_counts"]["일치"] == 1
+    assert [c["code"] for c in summary["checklist"]] == ["insider_sell", "market_warning", "scam_phrase"]
+    insider = next(s for s in result["risk_signals"] if s["code"] == "insider_sell")
+    assert insider["label"] == "최근 90일 임원·주요주주 지분 감소 보고 1건 (급등 전후)"
+    assert insider["url"] == "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20261106000009"
+
+
+def test_check_lure_signals_do_not_echo_contact_values(client):
+    headers = _headers(client)
+    text = "어떤코인 지금 담으세요 VIP방 open.kakao.com/o/secret123 문의 010-9876-5432"
+    r = client.post(RUN_URL, headers=headers, json={"action": "check", "text": text})
+    assert r.status_code == 200
+    result = r.json()["result"]
+    assert [s["code"] for s in result["risk_signals"]] == ["lure_channel", "paid_room", "unlisted_offer"]
+    assert result["summary"]["checklist"][0]["url"] == rules.FINE_URL
+    # 개인정보: 신호·요약에는 입력한 전화번호·링크 값을 다시 싣지 않음 (종류만 표시).
+    # 주장 카드는 이용자가 넣은 글을 그대로 보여 주는 곳이라 여기서 보지 않음.
+    import json as _json
+
+    shown = _json.dumps([result["risk_signals"], result["summary"]], ensure_ascii=False)
+    assert "9876" not in shown and "secret123" not in shown and "오픈채팅 링크" in shown
+
+
+def test_insider_fetch_failure_skips_only_that_signal(client, monkeypatch):
+    from app.ai_modules.stock_check.providers import FakeDartProvider
+
+    async def failing(self, *args):
+        _fail()
+
+    monkeypatch.setattr(FakeDartProvider, "insider_reports", failing)
+    result = _check(client, "한빛전자 2025년 매출 5,000억 달성")
+    codes = {s["code"] for s in result["risk_signals"]}
+    assert "insider_sell" not in codes and {"surge", "market_warning", "funding"} <= codes
+    assert any("임원·주요주주 소유보고" in n for n in result["notices"])
 
 
 def test_same_input_reuses_saved_result(client):
