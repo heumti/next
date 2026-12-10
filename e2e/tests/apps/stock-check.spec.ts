@@ -46,18 +46,40 @@ test.describe('주식 정보 30초 체크 (stock-check)', () => {
       'href',
       /^https:\/\/dart\.fss\.or\.kr\//
     );
-    await expect(page.getByTestId(`${ID}-signal`)).toContainText(['과장·사기성 문구', '급등', '시장경보', '전환사채·유상증자']);
+    await expect(page.getByTestId(`${ID}-signal`)).toContainText([
+      '과장·사기성 문구',
+      '급등',
+      '시장경보',
+      '전환사채·유상증자',
+      '임원·주요주주 지분 감소 보고 1건 (급등 전후)',
+    ]);
 
-    // 캔들 차트: 캔버스가 그려지고, 표시 지점(급등 시작·시장경보·글 받은 날)이 글로도 보임
+    // 30초 요약 카드: 불일치·강한 신호가 있어 '확인 필요 많음', 먼저 확인할 것 3개 (§16-3)
+    await expect(page.getByTestId(`${ID}-summary-level`)).toHaveAttribute('data-level', 'high');
+    await expect(page.getByTestId(`${ID}-summary`)).toContainText('위험 신호 5');
+    await expect(page.getByTestId(`${ID}-checklist-item`)).toContainText([
+      '임원·주요주주 지분 변동',
+      '시장경보',
+      'DART 원문을 열어',
+    ]);
+
+    // 캔들 차트: 캔버스가 그려지고, 표시 지점(급등 시작·시장경보·내부자 지분 감소·글 받은 날)이 글로도 보임
     await expect(page.getByTestId(`${ID}-chart`).locator('canvas').first()).toBeVisible();
     const markers = page.getByTestId(`${ID}-chart-marker`);
-    await expect(markers).toHaveCount(5);
-    await expect(markers).toContainText(['유상증자결정', '급등 시작', '전환사채권발행결정', '투자주의', '글 받은 날']);
+    await expect(markers).toHaveCount(6);
+    await expect(markers).toContainText([
+      '유상증자결정',
+      '급등 시작',
+      '전환사채권발행결정',
+      '대표이사 지분 감소 보고',
+      '투자주의',
+      '글 받은 날',
+    ]);
 
     // 주봉으로 바꾸면 같은 차트가 주 단위로 다시 그려짐 (표시 지점도 주봉에 붙음)
     await page.getByTestId(`${ID}-chart-unit-week`).click();
     await expect(page.getByTestId(`${ID}-chart`).locator('canvas').first()).toBeVisible();
-    await expect(markers).toHaveCount(5);
+    await expect(markers).toHaveCount(6);
   });
 
   test('주가 주장을 실제 종가 등락률과 대조한다', async ({ page }) => {

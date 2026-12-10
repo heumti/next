@@ -20,6 +20,8 @@ const MARKER_STYLE = {
   market_warning: { color: '#dc2626', shape: 'circle', position: 'aboveBar', text: '경보' },
   // 전환사채·유상증자 결정: 새 주식이 풀릴 수 있는 날이라 위험 신호와 같은 계열(보라)로 구분
   funding: { color: '#7c3aed', shape: 'square', position: 'aboveBar', text: '조달' },
+  // 임원·주요주주 지분 감소 보고: 파는 쪽이라 아래 방향 화살표
+  insider_sell: { color: '#be123c', shape: 'arrowDown', position: 'aboveBar', text: '내부자' },
   received: { color: '#334155', shape: 'arrowDown', position: 'aboveBar', text: '체크' },
   // 판단 훈련 정답 공개용
   event: { color: '#0f172a', shape: 'arrowDown', position: 'aboveBar', text: '공시' },

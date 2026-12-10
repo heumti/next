@@ -126,6 +126,23 @@ class ClaimResult(BaseModel):
 class RiskSignal(BaseModel):
     code: str  # 예: "no_disclosure", "scam_phrase"
     label: str
+    url: Optional[str] = None  # 근거 원문 (예: 내부자 지분 감소 보고의 DART 링크)
+
+
+class ChecklistItem(BaseModel):
+    code: str  # 어떤 신호·등급에서 나온 항목인지 (예: "lure_channel", "불일치")
+    text: str  # 이용자가 할 확인 행동 한 문장 (코드에 고정된 문구)
+    url: Optional[str] = None
+
+
+class Summary(BaseModel):
+    """30초 결론 카드 (§16-3). 단계·문구·확인 목록은 모두 rules.summarize가 정합니다 (AI 없음)."""
+
+    level: Literal["high", "caution", "low"]
+    headline: str
+    grade_counts: dict[str, int]  # 등급별 주장 수 (Grade 다섯 가지 전부, 0 포함)
+    signal_count: int
+    checklist: list[ChecklistItem]  # 최대 3개, 우선순위 순
 
 
 class Candle(BaseModel):
@@ -139,7 +156,7 @@ class Candle(BaseModel):
 
 
 MarkerType = Literal[
-    "surge_start", "market_warning", "funding", "received",  # 실전 체크
+    "surge_start", "market_warning", "funding", "insider_sell", "received",  # 실전 체크
     "event", "entry", "high", "low", "exit",  # 훈련 정답 공개 (공시일, 판단 실행, 최고, 최저, 20거래일 뒤)
     "ma20_cross", "stop_loss", "trailing",  # 기술적 대응 지점 (20일선, 손실 제한선, 고점 대비 하락)
     "sim_buy", "sim_sell",  # 모의 투자 대응 체결 지점
@@ -163,6 +180,7 @@ class Chart(BaseModel):
 
 
 class StockCheckResponse(BaseModel):
+    summary: Optional[Summary] = None  # 결과 맨 위 요약. 8차 이전에 저장된 결과에는 없음
     stock: Optional[Stock]
     claims: list[ClaimResult]
     risk_signals: list[RiskSignal]

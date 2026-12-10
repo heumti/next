@@ -4,6 +4,7 @@
    → [코드] 위험 신호 → [AI] 설명 (등급은 바꿀 수 없음) → 결과 저장·응답
 """
 
+import dataclasses
 import hashlib
 import importlib
 import logging
@@ -17,7 +18,7 @@ from . import rules
 from ._compat import ServiceContext, with_json_chat
 from .charting import build_chart
 from .mock import fake_explain, fake_split
-from .models import StockCheckCorp, StockCheckPrice, StockCheckResult
+from .models import StockCheckCorp, StockCheckMarketCap, StockCheckPrice, StockCheckResult
 from .prompt import explain_messages, split_messages
 from .providers import Corp, DataProvider, Disclosure, Price, get_provider
 from .schema import (
@@ -67,7 +68,7 @@ def _as_utc(dt: datetime) -> datetime:
 
 
 # 응답 형식이나 판정 규칙이 바뀌면 올립니다. 해시에 섞여 있어서 예전 형식의 저장 결과를 재사용하지 않게 됩니다.
-RESULT_VERSION = "5"  # 2: 차트·주가 대조·급등/시장경보, 3: 분기 실적·공시 1년·자금 조달, 4: 일·주·월봉, 5: 종목 인식(단어 경계·줄임말)
+RESULT_VERSION = "6"  # 2: 차트·주가 대조·급등/시장경보, 3: 분기 실적·공시 1년·자금 조달, 4: 일·주·월봉, 5: 종목 인식(단어 경계·줄임말), 6: 요약 카드·수법/내부자/거래 이상 신호
 
 
 def _input_hash(text: str) -> str:
@@ -112,7 +113,14 @@ async def _load_prices(
         known = {r.bas_dt for r in rows}
         fetched = await _fetch("주식시세 조회", lambda: provider.daily_prices(stock_code, start, today), notices)
         if fetched is _FAILED:
-            return [Price(r.bas_dt, r.open, r.high, r.low, r.close, r.volume) for r in rows]
+            return _with_market_cap(ctx, stock_code, rows)
+        capped = [p for p in fetched if p.market_cap > 0]
+        if capped:  # 가장 최근 시가총액만 종목당 한 줄로 덮어씀
+            ctx.db.merge(
+                StockCheckMarketCap(
+                    stock_code=stock_code, bas_dt=capped[-1].day, market_cap=capped[-1].market_cap, updated_at=now
+                )
+            )
         for p in fetched:
             if p.day not in known:
                 ctx.db.add(
@@ -125,7 +133,16 @@ async def _load_prices(
             r.updated_at = now
         ctx.db.flush()
         rows = query.order_by(StockCheckPrice.bas_dt).all()
-    return [Price(r.bas_dt, r.open, r.high, r.low, r.close, r.volume) for r in rows]
+    return _with_market_cap(ctx, stock_code, rows)
+
+
+def _with_market_cap(ctx: ServiceContext, stock_code: str, rows: list[StockCheckPrice]) -> list[Price]:
+    """저장된 시세를 Price로 바꾸고, 저장해 둔 최근 시가총액을 마지막 날에만 붙입니다 (없으면 0 = 판단 안 함)."""
+    prices = [Price(r.bas_dt, r.open, r.high, r.low, r.close, r.volume) for r in rows]
+    cap = ctx.db.get(StockCheckMarketCap, stock_code)
+    if prices and cap:
+        prices[-1] = dataclasses.replace(prices[-1], market_cap=cap.market_cap)
+    return prices
 
 
 def _day(yyyymmdd: str) -> date:
@@ -141,7 +158,11 @@ def _snap(day: date, prices: list[Price]) -> Optional[str]:
 
 
 def _build_chart(
-    prices: list[Price], surge_idx: Optional[int], warnings: list[Disclosure], funding: list[Disclosure]
+    prices: list[Price],
+    surge_idx: Optional[int],
+    warnings: list[Disclosure],
+    funding: list[Disclosure],
+    insider_sells: Optional[list] = None,
 ) -> Optional[Chart]:
     """실전 체크 차트: 실제 날짜·가격 그대로 (가리지 않음). 표시 지점은 봉 단위마다 그 날이 속한 봉에 붙습니다."""
     if not prices:
@@ -151,6 +172,7 @@ def _build_chart(
         markers.append((prices[surge_idx].day, "surge_start", "급등 시작"))
     markers += [(_day(d.date), "market_warning", d.title) for d in warnings]
     markers += [(_day(d.date), "funding", d.title) for d in funding]
+    markers += [(_day(r.date), "insider_sell", f"{r.role} 지분 감소 보고") for r in insider_sells or []]
     # '글 받은 날' = 체크한 날. 시세는 전일 종가 기준이라 마지막 거래일에 표시합니다.
     markers.append((prices[-1].day, "received", "글 받은 날(체크 시점)"))
     return build_chart(prices, markers)
@@ -354,6 +376,10 @@ async def _check(req: CheckRequest, ctx: ServiceContext) -> StockCheckResponse:
         )
         disclosures = None if fetched is _FAILED else fetched
     prices = await _load_prices(ctx, provider, corp.stock_code, notices) if corp else []
+    insiders: list = []
+    if corp:  # 실패하면 이 신호만 건너뜀 (다른 판정은 그대로)
+        fetched = await _fetch("임원·주요주주 소유보고 조회", lambda: provider.insider_reports(corp.corp_code), notices)
+        insiders = [] if fetched is _FAILED else fetched
 
     # 3) [코드] 주장별 대조·등급
     financials: dict = {}
@@ -383,19 +409,26 @@ async def _check(req: CheckRequest, ctx: ServiceContext) -> StockCheckResponse:
     warnings = [d for d in recent if d.title in warning_titles]
     funding_set = set(rules.funding_titles([d.title for d in disclosure_list]))
     funding = [d for d in disclosure_list if d.title in funding_set]
+    insider_sells = rules.recent_insider_sells(insiders, today)
+    ratio = rules.thin_volume(prices[-1].market_cap, [p.volume for p in prices]) if prices else None
     signals = rules.risk_signals(
         text,
         bool(recent) if (corp and disclosures is not None) else None,
         surge_day=prices[surge_idx].day.isoformat() if surge_idx is not None else None,
         warnings=[d.title for d in warnings],
         funding=[d.title for d in funding],
+        stock_found=corp is not None,
+        insider_sells=insider_sells,
+        owner_changes=rules.owner_change_titles([d.title for d in disclosure_list]),
+        thin=(prices[-1].market_cap, ratio) if ratio else None,
     )
 
     response = StockCheckResponse(
+        summary=rules.summarize(claims, signals),
         stock=Stock(code=corp.stock_code, name=corp.corp_name) if corp else None,
         claims=claims,
         risk_signals=signals,
-        chart=_build_chart(prices, surge_idx, warnings, funding),
+        chart=_build_chart(prices, surge_idx, warnings, funding, insider_sells),
         notices=notices,
     )
     # 일부 조회가 실패한 결과는 저장하지 않습니다. 저장하면 24시간 동안 '빠진 결과'가 계속 재사용되기 때문.
