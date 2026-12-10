@@ -7,6 +7,7 @@
 
 import io
 import logging
+import math
 import random
 import re
 import zipfile
@@ -216,18 +217,44 @@ def _linear(start: float, end: float, n: int) -> list[float]:
     return [round(start + (end - start) * (k + 1) / n, 2) for k in range(n)]
 
 
+QUIZ_CALM_DAYS = 25  # 공시 직전 이 기간은 등락 없이 둡니다 (아래 _wavy 설명)
+
+
+def _wavy(base: float, n: int, amp: float, phase: float = 0.0) -> list[float]:
+    """공시 전 n거래일 동안 base 근처를 오르내리다 직전 25거래일은 base로 멈추는 가짜 종가.
+
+    왜 넣나: 1년 내내 같은 값이면 Mock 미리보기 차트가 평평한 줄로만 보여 그래프가 안 온 것처럼 보입니다.
+    왜 사인파인가: 난수와 달리 늘 같은 값이 나와 테스트 결과가 바뀌지 않습니다.
+    직전 25거래일을 base로 두는 이유: 20일 평균·대응 지점·D-1 종가(=지수 100)가 예전과 같게 유지됩니다.
+    amp는 0.07 이하로 둡니다. 1년 고점/저점 비율이 1.2를 넘으면 52주 위치 신호가 새로 생깁니다.
+    """
+    moving = n - QUIZ_CALM_DAYS
+    out = []
+    for i in range(n):
+        fade = min(1.0, max(0, moving - i) / 20)  # 멈추기 전 20거래일 동안 서서히 base로 돌아옴
+        wave = 0.6 * math.sin(2 * math.pi * i / 47 + phase) + 0.4 * math.sin(2 * math.pi * i / 13 + 2 * phase)
+        out.append(round(base * (1 + amp * fade * wave)))
+    return out
+
+
+def _wavy_volume(base: float, n: int) -> list[float]:
+    """거래량도 ±30% 안에서 오르내리게 합니다. 직전 25거래일은 base 그대로."""
+    return [base if i >= n - QUIZ_CALM_DAYS else round(base * (1 + 0.3 * math.sin(2 * math.pi * i / 9))) for i in range(n)]
+
+
 # A 가온테크: 공급계약 뒤 20거래일 +25% → 정답 상승
 _A_EVENT = date(2023, 3, 15)
-_A = _quiz_series(_A_EVENT, [1000.0] * 260, 1000.0, _linear(1000, 1250, 20) + [1250.0] * 10, [100_000.0] * 291)
+_A_BEFORE = _wavy(1000.0, 260, 0.06)
+_A = _quiz_series(_A_EVENT, _A_BEFORE, 1000.0, _linear(1000, 1250, 20) + [1250.0] * 10, _wavy_volume(100_000.0, 260) + [100_000.0] * 31)
 # B 누리소재: 공시 2~3주 전 급등(+40%)과 직전 거래량 급증 뒤 전환사채 발행 → 20거래일 -20% → 정답 하락
 _B_EVENT = date(2023, 6, 14)
-_B_BEFORE = [2000.0] * 245 + [2160.0, 2340.0, 2520.0, 2680.0, 2800.0] + [2800.0] * 10
+_B_BEFORE = _wavy(2000.0, 245 + QUIZ_CALM_DAYS, 0.05, phase=1.0)[:245] + [2160.0, 2340.0, 2520.0, 2680.0, 2800.0] + [2800.0] * 10
 _B_VOL = [100_000.0] * 245 + [500_000.0] * 5 + [100_000.0] * 5 + [450_000.0] * 5 + [100_000.0] * 31
 _B = _quiz_series(_B_EVENT, _B_BEFORE, 2800.0, _linear(2800, 2240, 20) + [2240.0] * 10, _B_VOL)
 # C 다솜푸드: 잠정 실적(매출 +2%, 영업이익 -3%) 뒤 ±3% 안에서 움직임 → 정답 보합
 _C_EVENT = date(2023, 9, 13)
 _C_AFTER = [3030.0, 2990.0, 3050.0, 2980.0, 3020.0] * 3 + [3010.0, 2970.0, 3040.0, 3000.0, 3060.0] + [3060.0] * 10
-_C = _quiz_series(_C_EVENT, [3000.0] * 260, 3000.0, _C_AFTER, [100_000.0] * 291)
+_C = _quiz_series(_C_EVENT, _wavy(3000.0, 260, 0.05, phase=2.0), 3000.0, _C_AFTER, _wavy_volume(100_000.0, 260) + [100_000.0] * 31)
 
 FAKE_QUIZ_HITS = [
     DisclosureHit("00900101", "900101", "가온테크", "단일판매ㆍ공급계약체결", "20230315", "20230315000101",

@@ -135,4 +135,53 @@ test.describe('주식 정보 30초 체크 (stock-check)', () => {
     await expect(page.getByTestId(`${ID}-quiz-result`)).toHaveCount(0);
     await expect(page.getByTestId(`${ID}-quiz-choice-up`)).toBeEnabled();
   });
+
+  // === 모의 투자 대응 ===
+  test('모의 투자 대응: 금액으로 주문하고, 진행 중에는 실제 수량·가격 대신 가상 수량으로 진행하다 끝나면 결과를 공개한다', async ({ page }) => {
+    await page.getByTestId(`service-icon-${SLUG}`).first().click();
+    await page.getByTestId(`${ID}-tab-quiz`).click();
+    await page.getByTestId(`${ID}-mode-sim`).click();
+    await page.getByTestId(`${ID}-sim-start`).click();
+    await expect(page.getByTestId(`${ID}-sim-weight`)).toHaveText('0.0%');
+    // 처음에는 보유분이 없어 매도 버튼이 꺼져 있음
+    await expect(page.getByTestId(`${ID}-sim-side-sell`)).toBeDisabled();
+
+    await page.getByTestId(`${ID}-sim-side-buy`).click();
+    await page.getByTestId(`${ID}-sim-amount`).fill('5000000');
+    await expect(page.getByTestId(`${ID}-sim-amount`)).toHaveValue('5,000,000');
+    await expect(page.getByTestId(`${ID}-sim-preview`)).toContainText('50%');
+    const [first] = await Promise.all([
+      page.waitForResponse((r) => r.url().includes(`/api/ai-apps/${SLUG}/run`) && r.request().method() === 'POST'),
+      page.getByTestId(`${ID}-sim-submit`).click(),
+    ]);
+    // 진행 중 응답에는 주식 수·체결가·회사명이 없어야 함 (가림)
+    const body = await first.text();
+    for (const secret of ['"qty"', '"price"', '가온테크', '900101']) expect(body).not.toContain(secret);
+    await expect(page.getByTestId(`${ID}-sim-fill`)).toContainText('체결 4,999,000원');
+    await expect(page.getByTestId(`${ID}-sim-weight`)).toHaveText('51.5%');
+    // 실제 수량 대신 가상 수량(공시 전날 종가 = 1주 10,000원 기준)과 시점별 표
+    await expect(page.getByTestId(`${ID}-sim-holding`)).toContainText('약 500주');
+    await expect(page.getByTestId(`${ID}-sim-history-row`)).toHaveCount(2);
+    await expect(page.getByTestId(`${ID}-sim-history-row`).first()).toContainText('매수 500만 → 체결 499.9만');
+
+    await page.getByTestId(`${ID}-sim-side-sell`).click();
+    await page.getByTestId(`${ID}-sim-quick-50`).click();
+    await page.getByTestId(`${ID}-sim-submit`).click();
+    await expect(page.getByTestId(`${ID}-sim-fill`)).toHaveCount(2);
+
+    await page.getByTestId(`${ID}-sim-side-hold`).click();
+    await page.getByTestId(`${ID}-sim-submit`).click();
+    await expect(page.getByTestId(`${ID}-sim-final`)).toBeVisible();
+    await expect(page.getByTestId(`${ID}-sim-reveal`)).toContainText('가온테크');
+    await expect(page.getByTestId(`${ID}-sim-fill-detail`)).toHaveCount(2);
+    await expect(page.getByTestId(`${ID}-sim-fill-detail`).first()).toContainText('4,999주');
+    await expect(page.getByTestId(`${ID}-sim-benchmark`)).toHaveCount(4);
+    await expect(page.getByTestId(`${ID}-sim-history-row`)).toHaveCount(4); // D-1·D+5·D+10·D+20
+    await expect(page.getByTestId(`${ID}-sim-explanation`)).toContainText('모의 투자 대응 해설');
+    // 결과 예상 탭으로 바꿔도 같은 사례(가온테크)는 다시 나오지 않음: 결과를 이미 알기 때문
+    await page.getByTestId(`${ID}-mode-quiz`).click();
+    await page.getByTestId(`${ID}-quiz-next`).click();
+    await page.getByTestId(`${ID}-quiz-choice-flat`).click();
+    await expect(page.getByTestId(`${ID}-quiz-reveal`)).toContainText('누리소재');
+  });
 });
