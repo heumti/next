@@ -50,7 +50,7 @@ function SeedPicker({ catalog, busy, onPlant }) {
   return (
     <div data-testid={`${T}-seed-picker`} className="space-y-4">
       <p className="text-sm text-slate-600">
-        무작위 씨앗은 피기 전까지 어떤 꽃인지 몰라요. 무작위 꽃 10종을 모두 피우면 가장 큰 뱃지를 받아요.
+        무작위 씨앗은 피기 전까지 이름을 몰라요. 잎과 몽우리를 보고 어떤 꽃일지 맞혀 보세요. 무작위 꽃 10종을 모두 피우면 가장 큰 뱃지를 받아요.
       </p>
       <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
         <button
@@ -237,7 +237,7 @@ export default function GardenTab({ garden, run, onGarden, active }) {
   const bloomed = pot && pot.stage === 6;
   const limitReached = garden.today_waters >= garden.daily_limit;
   const waiting = left > 0;
-  const name = pot && (pot.flower_name || (pot.seed_kind === 'random' ? '무작위 씨앗' : ''));
+  const name = pot && (pot.flower_name || (pot.seed_kind === 'random' ? '무작위 씨앗 · 어떤 꽃일까요?' : ''));
 
   let waterLabel = '💧 물 주기';
   if (limitReached) waterLabel = '오늘 물은 충분해요';

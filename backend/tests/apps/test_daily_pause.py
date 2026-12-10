@@ -784,19 +784,22 @@ def test_garden_plant_chosen_flower_and_only_one_pot(client, clock):
     assert again["garden"]["pot"]["flower"] == "tulip"
 
 
-def test_garden_random_seed_is_hidden_until_bloom(client, clock):
+def test_garden_random_seed_name_is_hidden_until_bloom(client, clock):
+    """무작위 씨앗: 그림용 꽃 id는 처음부터 오고, 이름만 만개 때 밝힌다."""
     from app.ai_modules.daily_pause.db import GardenPot, service_session
 
     h = _headers(client)
     pot = _garden(client, h, "garden_plant", seed="random")["garden"]["pot"]
-    assert pot["seed_kind"] == "random" and pot["flower"] is None and pot["flower_name"] is None
+    assert pot["seed_kind"] == "random" and pot["flower_name"] is None
     with service_session() as s:
         row = s.query(GardenPot).one()
         uid, saved = row.user_id, row.flower
-    assert saved == gd.pick_random_flower(uid, 1, set())
-    assert _grow(client, h, clock, 29)["garden"]["pot"]["flower"] is None  # 꽃(5단계)이어도 아직 비밀
+    assert saved == gd.pick_random_flower(uid, 1, set()) and pot["flower"] == saved
+    almost = _grow(client, h, clock, 29)
+    assert almost["garden"]["pot"]["flower_name"] is None  # 꽃(5단계)이어도 이름은 아직 비밀
+    assert gd.FLOWERS[saved].name not in almost["garden"]["message"]
     bloomed = _grow(client, h, clock, 1)["garden"]["pot"]
-    assert bloomed["stage_name"] == "만개" and bloomed["flower"] == saved
+    assert bloomed["stage_name"] == "만개" and bloomed["flower_name"] == gd.FLOWERS[saved].name
 
 
 def test_garden_water_cooldown(client, clock):

@@ -22,7 +22,9 @@ from .db import GardenPot, GardenWater, service_session
 class PotState:
     pot_no: int
     seed_kind: str
-    flower: Optional[str]  # 무작위 씨앗은 만개 전까지 None (정체를 숨김)
+    # 꽃 id는 늘 보낸다: 화면이 자라는 모습을 꽃마다 다르게 그려야 해서다(잎 모양을 보고 추측하는 재미).
+    # 무작위 씨앗은 만개 전까지 이름만 None으로 숨긴다.
+    flower: str
     flower_name: Optional[str]
     drops: int
     stage: g.Stage
@@ -122,14 +124,14 @@ def _snapshot(session: Session, user_id: int, now: datetime, message: Optional[s
     if pot_row is not None:
         drops = _drops(session, pot_row)
         stage = g.stage_of(drops)
-        hidden = pot_row.seed_kind == "random" and stage.index < g.BLOOM_STAGE
+        name_hidden = pot_row.seed_kind == "random" and stage.index < g.BLOOM_STAGE
         bloomed_now = stage.index == g.BLOOM_STAGE
         flower = g.FLOWERS[pot_row.flower]
         pot = PotState(
             pot_no=pot_row.pot_no,
             seed_kind=pot_row.seed_kind,
-            flower=None if hidden else pot_row.flower,
-            flower_name=None if hidden else g.FLOWERS[pot_row.flower].name,
+            flower=pot_row.flower,
+            flower_name=None if name_hidden else flower.name,
             drops=drops,
             stage=stage,
             cheer=g.cheer_for(user_id, pot_row.pot_no, drops),

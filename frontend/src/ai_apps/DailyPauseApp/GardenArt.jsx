@@ -27,7 +27,7 @@ export const FLOWER_STYLES = {
   lavender: { shape: 'spike', color: '#a78bfa' },
 };
 
-// 무작위 씨앗은 만개 전까지 정체를 숨긴다: 흰 꽃에 '?' (§13-2)
+// 씨앗 고르기의 「무작위 씨앗」 칸에만 쓰는 비밀 꽃: 흰 꽃에 '?'
 const HIDDEN_STYLE = { shape: 'round', count: 6, color: '#ffffff', center: '#e9d5ff', stroke: '#d8b4fe', hidden: true };
 const LEAF = '#4ade80';
 const STEM = '#16a34a';
@@ -115,49 +115,270 @@ export function Bloom({ style, r = 18 }) {
   }
 }
 
-function Leaf({ x, y, flip, size = 12 }) {
+// 꽃마다 자라는 모습 (§13-3). 무작위 씨앗도 이 표대로 그린다 → 이름은 숨겨도 잎·몽우리 색을 보고
+// "어떤 꽃일까?" 추측하는 재미가 생긴다(20종이 만개 전까지 똑같아 보이면 키우는 재미가 줄어서 바꿨다).
+// habit: upright 줄기 하나 / basal 밑동에서 잎이 나고 꽃대가 따로 / bushy 여러 줄기 덤불
+// seed: 0단계에 흙 위에 보이는 것(bulb 알뿌리, bark 난초 바크), leaf: 잎 모양, height: 다 자란 키(1 = 보통)
+// heads: 꽃송이 수(bushy는 줄기 수), arch: 꽃대가 휘어 꽃이 줄지어 달림, fan: 밑동 잎 각도
+export const GROWTH = {
+  phalaenopsis: { habit: 'basal', seed: 'bark', leaf: 'broad', leafColor: '#15803d', height: 0.95, heads: 3, arch: true, fan: [-78, 74, -58] },
+  lily_of_the_valley: { habit: 'basal', seed: 'bulb', leaf: 'broad', height: 0.75, fan: [-26, 24] },
+  kalanchoe: { habit: 'bushy', seed: 'tiny', leaf: 'round', leafColor: '#15803d', height: 0.6 },
+  cornflower: { habit: 'upright', seed: 'long', leaf: 'narrow', leafColor: '#7fa889', height: 1.05 },
+  babys_breath: { habit: 'bushy', seed: 'tiny', leaf: 'narrow', leafColor: '#86a789', height: 0.95 },
+  campanula: { habit: 'bushy', seed: 'tiny', leaf: 'heart', height: 0.6 },
+  daffodil: { habit: 'basal', seed: 'bulb', leaf: 'sword', leafColor: '#4d7c0f', height: 0.95 },
+  statice: { habit: 'basal', seed: 'long', leaf: 'spoon', height: 0.9, heads: 3 },
+  rosemary: { habit: 'bushy', seed: 'tiny', leaf: 'needle', leafColor: '#5f7f63', height: 0.8 },
+  iris: { habit: 'basal', seed: 'bulb', leaf: 'sword', leafColor: '#4d7c0f', height: 1.1 },
+  marigold: { habit: 'bushy', seed: 'long', leaf: 'feather', leafColor: '#166534', height: 0.65 },
+  petunia: { habit: 'bushy', seed: 'tiny', leaf: 'oval', height: 0.5, spread: 1.5 },
+  freesia: { habit: 'basal', seed: 'bulb', leaf: 'sword', height: 0.9, heads: 3, arch: true },
+  daisy: { habit: 'basal', seed: 'tiny', leaf: 'spoon', height: 0.7 },
+  gerbera: { habit: 'basal', seed: 'long', leaf: 'feather', height: 0.85 },
+  geranium: { habit: 'bushy', seed: 'round', leaf: 'round', height: 0.65 },
+  sunflower: { habit: 'upright', seed: 'striped', leaf: 'heart', height: 1.2, thick: true },
+  tulip: { habit: 'basal', seed: 'bulb', leaf: 'broad', leafColor: '#65a30d', height: 0.85, fan: [-30, 28] },
+  carnation: { habit: 'upright', seed: 'round', leaf: 'narrow', leafColor: '#7c9a92', height: 0.9, paired: true },
+  lavender: { habit: 'bushy', seed: 'tiny', leaf: 'needle', leafColor: '#7c9a7f', height: 0.9 },
+};
+const DEFAULT_GROWTH = { habit: 'upright', seed: 'round', leaf: 'oval', height: 1 };
+// 흙 높이: 화분 테두리(y 101~111)보다 위여야 씨앗·새싹이 테두리에 가려지지 않는다.
+const SOIL_Y = 103;
+const STAGE_GROWTH = [0, 0, 0.32, 0.6, 0.85, 1, 1]; // 단계별로 다 자란 키의 몇 배인지
+const LEAF_LEN = { oval: 13, narrow: 14, heart: 15, round: 10, feather: 16, needle: 7, spoon: 18 };
+const FAN = { sword: [-22, -8, 9, 23], broad: [-40, 40], spoon: [-72, -38, 36, 70], feather: [-70, -35, 34, 68] };
+
+// 2차 베지어 곡선 위의 점: 줄기를 곡선으로 그리고, 잎·꽃을 그 위 알맞은 자리에 붙이려고 쓴다.
+function qpt(st, t) {
+  const u = 1 - t;
+  return {
+    x: u * u * st.base.x + 2 * u * t * st.ctrl.x + t * t * st.tip.x,
+    y: u * u * st.base.y + 2 * u * t * st.ctrl.y + t * t * st.tip.y,
+  };
+}
+function stem(base, tip, ctrl) {
+  return { base, tip, ctrl: ctrl || { x: base.x + (tip.x - base.x) * 0.15, y: base.y - (base.y - tip.y) * 0.55 } };
+}
+
+// 잎 한 장: (0,0)이 붙는 곳, 위쪽(-y)으로 길이 L만큼 뻗는다.
+function LeafShape({ kind, L, color }) {
+  switch (kind) {
+    case 'narrow': {
+      const w = L * 0.2;
+      return <path d={`M0 0 Q ${w} ${-L / 2} 0 ${-L} Q ${-w} ${-L / 2} 0 0Z`} fill={color} />;
+    }
+    case 'sword': {
+      const w = L * 0.12;
+      return <path d={`M${-w} 0 Q ${w} ${-L * 0.5} ${w * 2.5} ${-L} Q ${-w * 0.2} ${-L * 0.5} ${w} 0Z`} fill={color} />;
+    }
+    case 'broad':
+      return <ellipse cx="0" cy={-L / 2} rx={L * 0.3} ry={L / 2} fill={color} />;
+    case 'round': // 칼랑코에·제라늄: 도톰하고 둥근 잎
+      return <ellipse cx="0" cy={-L * 0.45} rx={L * 0.45} ry={L * 0.45} fill={color} stroke="rgba(0,0,0,0.18)" strokeWidth="0.8" />;
+    case 'needle': // 로즈마리·라벤더: 바늘처럼 가는 잎
+      return <path d={`M0 0 L0 ${-L}`} stroke={color} strokeWidth="1.6" strokeLinecap="round" />;
+    case 'feather': // 메리골드·거베라: 갈라진 잎
+      return (
+        <g>
+          <path d={`M0 0 L0 ${-L}`} stroke={color} strokeWidth="1.2" />
+          {[0.3, 0.55, 0.8].flatMap((t) =>
+            [-1, 1].map((sd) => (
+              <ellipse key={`${t}${sd}`} cx={sd * L * 0.13} cy={-L * t} rx={L * 0.14} ry={L * 0.08} transform={`rotate(${sd * -30} ${sd * L * 0.13} ${-L * t})`} fill={color} />
+            )),
+          )}
+          <ellipse cx="0" cy={-L * 0.95} rx={L * 0.09} ry={L * 0.1} fill={color} />
+        </g>
+      );
+    case 'heart': {
+      const w = L * 0.6;
+      return <path d={`M0 0 C ${w} ${-L * 0.1} ${w} ${-L * 0.7} 0 ${-L} C ${-w} ${-L * 0.7} ${-w} ${-L * 0.1} 0 0Z`} fill={color} />;
+    }
+    case 'spoon': { // 데이지·스타티스: 밑동에 둥글게 퍼지는 주걱 모양 잎
+      const w = L * 0.28;
+      return <path d={`M0 0 Q ${w * 0.3} ${-L * 0.5} ${w} ${-L * 0.78} Q 0 ${-L * 1.08} ${-w} ${-L * 0.78} Q ${-w * 0.3} ${-L * 0.5} 0 0Z`} fill={color} />;
+    }
+    default: {
+      const w = L * 0.42;
+      return <path d={`M0 0 Q ${w} ${-L / 2} 0 ${-L} Q ${-w} ${-L / 2} 0 0Z`} fill={color} />;
+    }
+  }
+}
+
+// 0단계에 흙 위에 보이는 씨앗 (알뿌리 꽃은 알뿌리, 난초는 바크 조각)
+function Seed({ kind }) {
+  const y = SOIL_Y;
+  switch (kind) {
+    case 'bulb':
+      return <path d={`M53 ${y + 1} Q 52 ${y - 7} 60 ${y - 12} Q 68 ${y - 7} 67 ${y + 1}Z`} fill="#e2b77a" stroke="#a16207" strokeWidth="0.8" />;
+    case 'striped': // 해바라기 씨: 줄무늬
+      return (
+        <g transform={`translate(60 ${y - 2}) rotate(70)`}>
+          <ellipse rx="3.2" ry="6" fill="#44403c" />
+          <path d="M0 -5.5 V5.5 M-1.6 -4.5 V4.5 M1.6 -4.5 V4.5" stroke="#f5f5f4" strokeWidth="0.6" />
+        </g>
+      );
+    case 'long':
+      return <ellipse cx="60" cy={y - 2} rx="5.5" ry="1.7" transform={`rotate(-18 60 ${y - 2})`} fill="#57534e" />;
+    case 'tiny':
+      return (
+        <g fill="#44403c">
+          {[[54, -1.5], [59, -2.5], [64, -1.2], [61, 0]].map(([x, d]) => (
+            <circle key={x} cx={x} cy={y + d} r="1.1" />
+          ))}
+        </g>
+      );
+    case 'bark':
+      return (
+        <g fill="#92400e" stroke="#78350f" strokeWidth="0.5">
+          <rect x="47" y={y - 4} width="8" height="4" rx="1" transform={`rotate(-12 51 ${y - 2})`} />
+          <rect x="57" y={y - 5} width="9" height="4.5" rx="1" transform={`rotate(8 61 ${y - 3})`} />
+          <rect x="66" y={y - 3} width="7" height="3.5" rx="1" />
+        </g>
+      );
+    default:
+      return <ellipse cx="60" cy={y - 2} rx="4" ry="2.6" fill="#a16207" />;
+  }
+}
+
+// 1단계(발아): 알뿌리에서 촉이 나오거나, 떡잎 두 장이 올라온다.
+function Sprout({ gr, color }) {
+  const y = SOIL_Y;
+  if (gr.seed === 'bulb') {
+    return (
+      <g>
+        <Seed kind="bulb" />
+        <path d={`M58 ${y - 10} Q 60 ${y - (gr.leaf === 'sword' ? 26 : 20)} 62 ${y - 10}Z`} fill={color} />
+      </g>
+    );
+  }
+  if (gr.seed === 'bark') {
+    return (
+      <g>
+        <Seed kind="bark" />
+        <ellipse cx="55" cy={y - 7} rx="6" ry="2.6" transform={`rotate(-15 55 ${y - 7})`} fill={color} />
+        <ellipse cx="65" cy={y - 8} rx="6" ry="2.6" transform={`rotate(12 65 ${y - 8})`} fill={color} />
+      </g>
+    );
+  }
+  const xs = gr.seed === 'tiny' ? [54, 66] : [60];
+  const small = xs.length > 1 ? 0.75 : 1;
   return (
-    <path
-      d={`M${x} ${y} q ${flip ? -size : size} ${-size * 0.2} ${flip ? -size * 1.3 : size * 1.3} ${-size * 0.9} q ${flip ? size * 0.2 : -size * 0.2} ${size * 0.9} ${flip ? size * 1.3 : -size * 1.3} ${size * 0.9}Z`}
-      fill={LEAF}
-    />
+    <g>
+      {xs.map((x) => (
+        <g key={x} transform={`translate(${x} ${y}) scale(${small})`}>
+          <path d="M0 0 q -1 -6 0 -10" stroke={STEM} strokeWidth="2" fill="none" strokeLinecap="round" />
+          <ellipse cx="-4" cy="-11" rx="4" ry="2" transform="rotate(-25 -4 -11)" fill={color} />
+          <ellipse cx="4" cy="-11" rx="4" ry="2" transform="rotate(25 4 -11)" fill={color} />
+          {gr.seed === 'striped' && <ellipse cx="0" cy="-13" rx="2.2" ry="3.4" fill="#44403c" />}
+        </g>
+      ))}
+    </g>
   );
 }
 
-// 화분 한 개. stage 0 씨앗 ~ 6 만개, flower는 꽃 id(무작위 씨앗이 만개 전이면 null).
+// 2단계 이상: 줄기·잎·꽃이 달릴 자리를 꽃의 성장 표대로 계산한다.
+function layout(gr, stage) {
+  const g = STAGE_GROWTH[stage];
+  const full = Math.min(72, 62 * gr.height);
+  const H = full * g;
+  const base = { x: 60, y: SOIL_Y };
+  const stems = [];
+  const leaves = [];
+  let heads = [];
+  const leafLen = LEAF_LEN[gr.leaf] || 13;
+
+  if (gr.habit === 'upright') {
+    const st = stem(base, { x: 61, y: base.y - H });
+    stems.push({ ...st, width: gr.thick ? 4 : 3 });
+    const ts = stage === 2 ? [0.92] : stage === 3 ? [0.25, 0.5, 0.75] : [0.2, 0.4, 0.6, 0.78];
+    ts.forEach((t, i) => {
+      const p = qpt(st, t);
+      const L = leafLen * (stage === 2 ? 0.7 : 1) * (1.1 - t * 0.4) * (gr.thick ? 1.3 : 1);
+      const sides = gr.paired || stage === 2 ? [-1, 1] : [i % 2 ? -1 : 1];
+      sides.forEach((sd) => leaves.push({ ...p, angle: sd * 55, L }));
+    });
+    heads = [{ ...st.tip, single: true }];
+  } else if (gr.habit === 'basal') {
+    const fan = gr.fan || FAN[gr.leaf] || [-60, -25, 25, 60];
+    const gl = Math.max(0.5, Math.min(1, g * 1.15)); // 밑동 잎은 새싹 때부터 어느 정도 보이게
+    const L = gr.leaf === 'sword' ? full * 0.72 * gl : gr.leaf === 'broad' ? full * 0.6 * gl : (LEAF_LEN[gr.leaf] || 18) * 1.3 * gl;
+    (stage === 2 ? fan.slice(0, 2) : fan).forEach((a) => leaves.push({ x: 60, y: SOIL_Y - 1, angle: a, L }));
+    if (stage >= 3) {
+      if (gr.arch) {
+        // 호접란·프리지아: 꽃대가 휘어지며 꽃이 줄지어 달린다
+        const st = stem(base, { x: 60 + 24 * g, y: base.y - H * 0.85 }, { x: 57, y: base.y - H * 1.2 });
+        stems.push({ ...st, width: 2 });
+        heads = [0.62, 0.81, 1].map((t) => qpt(st, t));
+      } else {
+        const n = gr.heads || 1;
+        const offs = n === 1 ? [0] : [-1, 0, 1];
+        offs.forEach((d) => {
+          const st = stem({ x: 60 + d * 2, y: base.y }, { x: 60 + d * 15 * g, y: base.y - H * (d === 0 ? 1 : 0.85) });
+          stems.push({ ...st, width: n === 1 ? 2.5 : 1.8 });
+          heads.push({ ...st.tip, single: n === 1 });
+        });
+      }
+    }
+  } else {
+    // bushy: 여러 줄기가 덤불처럼 퍼진다 (페튜니아는 옆으로 낮게)
+    const sp = gr.spread || 1;
+    const offs = stage === 2 ? [-1, 1] : [-1, 0, 1];
+    offs.forEach((d) => {
+      const st = stem({ x: 60 + d * 3, y: base.y }, { x: 60 + d * 20 * sp * g, y: base.y - H * (d === 0 ? 1 : 0.82) });
+      stems.push({ ...st, width: 1.8 });
+      const ts = gr.leaf === 'needle' ? [0.2, 0.34, 0.48, 0.62, 0.76, 0.9] : [0.35, 0.65];
+      ts.forEach((t, i) => {
+        const p = qpt(st, t);
+        const sides = gr.leaf === 'needle' ? [-1, 1] : [(i + d) % 2 ? -1 : 1];
+        sides.forEach((sd) => leaves.push({ ...p, angle: sd * (gr.leaf === 'needle' ? 40 : 60), L: leafLen * (gr.leaf === 'needle' ? 1 : 0.8) }));
+      });
+      heads.push(st.tip);
+    });
+  }
+  return { stems, leaves, heads };
+}
+
+// 화분 한 개. stage 0 씨앗 ~ 6 만개. flower는 꽃 id (무작위 씨앗도 받는다: 이름만 화면에서 숨긴다).
 export function PotArt({ stage = 0, flower = null, size = 160, className = '' }) {
   const style = flower ? FLOWER_STYLES[flower] : null;
-  const soilY = 108;
-  const stemTop = { 3: 62, 4: 46, 5: 42, 6: 38 }[stage] ?? soilY;
+  const gr = { ...DEFAULT_GROWTH, ...(GROWTH[flower] || {}) };
+  const leafColor = gr.leafColor || LEAF;
+  const plant = stage >= 2 ? layout(gr, stage) : null;
+  const multi = plant && plant.heads.length > 1;
   return (
     <svg viewBox="0 0 120 150" width={size} height={(size * 150) / 120} className={className} aria-hidden="true">
-      {/* 줄기·잎·꽃 (화분보다 먼저 그려 흙 위로 올라오는 것처럼 보이게) */}
-      {stage >= 3 && <path d={`M60 ${soilY} C 58 ${soilY - 20}, 62 ${stemTop + 20}, 60 ${stemTop}`} stroke={STEM} strokeWidth="3" fill="none" strokeLinecap="round" />}
-      {stage === 1 && <path d={`M60 ${soilY} q -2 -6 3 -9`} stroke={STEM} strokeWidth="2.2" fill="none" strokeLinecap="round" />}
-      {stage === 2 && (
+      {/* 화분 → 흙 → 씨앗·새싹 순서: 흙과 씨앗이 테두리 위에 보이게 */}
+      <path d="M28 106 h64 l-7 38 h-50Z" fill="#ea8a5b" />
+      <rect x="25" y="101" width="70" height="10" rx="3" fill="#f59e6b" />
+      <ellipse cx="60" cy={SOIL_Y + 1} rx="31" ry="4.5" fill="#78350f" />
+      {stage === 0 && <Seed kind={gr.seed} />}
+      {stage === 1 && <Sprout gr={gr} color={leafColor} />}
+      {/* 줄기·잎·꽃: 흙 위에서 자라 보이도록 화분·흙 다음에 그린다 */}
+      {plant && (
         <g>
-          <path d={`M60 ${soilY} v -14`} stroke={STEM} strokeWidth="2.5" strokeLinecap="round" />
-          <Leaf x={60} y={soilY - 14} size={9} />
-          <Leaf x={60} y={soilY - 14} size={9} flip />
-        </g>
-      )}
-      {stage >= 3 && (
-        <g>
-          <Leaf x={60} y={soilY - 14} size={13} />
-          <Leaf x={60} y={soilY - 26} size={12} flip />
-          {stage >= 4 && <Leaf x={60} y={soilY - 40} size={10} />}
-        </g>
-      )}
-      {stage === 4 && (
-        // 꽃몽우리: 초록 꽃받침 사이로 꽃 색이 살짝 비친다 (무작위 씨앗은 흰색)
-        <g transform={`translate(60 ${stemTop - 6})`}>
-          <ellipse rx="7" ry="10" fill={style ? style.color : '#ffffff'} stroke={style?.stroke || '#d8b4fe'} strokeWidth="0.8" />
-          <path d="M-7 2 Q 0 14 7 2 Q 3 8 0 3 Q -3 8 -7 2Z" fill={STEM} />
-        </g>
-      )}
-      {stage >= 5 && (
-        <g transform={`translate(60 ${stemTop - 6})`}>
-          <Bloom style={style} r={stage === 6 ? 24 : 15} />
+          {plant.stems.map((st, i) => (
+            <path key={`s${i}`} d={`M${st.base.x} ${st.base.y} Q ${st.ctrl.x} ${st.ctrl.y} ${st.tip.x} ${st.tip.y}`} stroke={STEM} strokeWidth={st.width} fill="none" strokeLinecap="round" />
+          ))}
+          {plant.leaves.map((lf, i) => (
+            <g key={`l${i}`} transform={`translate(${lf.x} ${lf.y}) rotate(${lf.angle})`}>
+              <LeafShape kind={gr.leaf} L={lf.L} color={leafColor} />
+            </g>
+          ))}
+          {stage === 4 &&
+            plant.heads.map((h, i) => (
+              // 꽃몽우리: 초록 꽃받침 사이로 그 꽃의 색이 살짝 비친다
+              <g key={`b${i}`} transform={`translate(${h.x} ${h.y - (multi ? 3 : 6)}) scale(${multi ? 0.6 : 1})`}>
+                <ellipse rx="7" ry="10" fill={style ? style.color : '#ffffff'} stroke={style?.stroke || 'rgba(0,0,0,0.12)'} strokeWidth="0.8" />
+                <path d="M-7 2 Q 0 14 7 2 Q 3 8 0 3 Q -3 8 -7 2Z" fill={STEM} />
+              </g>
+            ))}
+          {stage >= 5 &&
+            plant.heads.map((h, i) => (
+              <g key={`f${i}`} transform={`translate(${h.x} ${h.y - (multi ? 3 : 6)})`}>
+                <Bloom style={style} r={multi ? (stage === 6 ? 13 : 9) : stage === 6 ? 24 : 15} />
+              </g>
+            ))}
         </g>
       )}
       {stage === 6 && (
@@ -167,12 +388,6 @@ export function PotArt({ stage = 0, flower = null, size = 160, className = '' })
         </g>
       )}
 
-      {/* 흙과 화분 */}
-      <ellipse cx="60" cy={soilY} rx="30" ry="6" fill="#78350f" />
-      {stage === 0 && <ellipse cx="60" cy={soilY - 2} rx="4" ry="2.6" fill="#a16207" />}
-      {stage === 1 && <ellipse cx="58" cy={soilY - 1} rx="3.6" ry="2.4" fill="#a16207" />}
-      <path d="M28 106 h64 l-7 38 h-50Z" fill="#ea8a5b" />
-      <rect x="25" y="101" width="70" height="10" rx="3" fill="#f59e6b" />
     </svg>
   );
 }

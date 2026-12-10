@@ -323,8 +323,8 @@ class FlowerInfo(BaseModel):
 class PotOut(BaseModel):
     pot_no: int
     seed_kind: Literal["random", "chosen"]
-    flower: Optional[str]  # 무작위 씨앗은 만개 전까지 null
-    flower_name: Optional[str]
+    flower: str  # 그림용 꽃 id (무작위 씨앗도 보냄)
+    flower_name: Optional[str]  # 무작위 씨앗은 만개 전까지 null: 화면에 이름만 숨긴다
     drops: int
     stage: int  # 0 씨앗 ~ 6 만개
     stage_name: str
