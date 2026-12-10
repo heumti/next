@@ -121,6 +121,59 @@ function ItemCard({ item, kind, onPractice }) {
   );
 }
 
+// 입력 화면의 '보는 것 / 보지 않는 것' 안내 (설계서 §15-A).
+// 화면에 들어올 때 API를 부르지 않는 팀 규칙 때문에 서버 규칙 목록 대신 묶음 설명을 고정 문구로 둡니다.
+// 실제로 확인한 항목 목록은 결과 화면에서 서버가 준 checks로 보여 줍니다.
+function ScopeGuide() {
+  return (
+    <details data-testid="interview-coach-review-scope" className="rounded-lg border border-slate-200 p-3 text-sm">
+      <summary className="cursor-pointer text-slate-700">이 점검이 보는 것 / 보지 않는 것</summary>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <div>
+          <p className="mb-1 font-medium text-emerald-700">보는 것</p>
+          <ul className="list-disc space-y-1 pl-5 text-slate-600">
+            <li>자동 검사: 입력이 코드로 실행될 위험, 비밀 값 노출, 오류 처리, 외부 호출 시간 제한, 자주 하는 버그 패턴</li>
+            <li>AI 의견: 그 밖에 고치면 좋을 점을 확실한 것만 최대 5개</li>
+          </ul>
+        </div>
+        <div>
+          <p className="mb-1 font-medium text-slate-700">보지 않는 것</p>
+          <ul className="list-disc space-y-1 pl-5 text-slate-600">
+            <li>코드를 실제로 실행한 결과 (논리 오류, 경계값)</li>
+            <li>붙여 넣지 않은 다른 파일과 import 맥락</li>
+            <li>전체 설계·아키텍처 평가</li>
+            <li>코드 스타일 취향</li>
+          </ul>
+        </div>
+      </div>
+    </details>
+  );
+}
+
+// 결과 화면의 자동 검사 범위 요약 (설계서 §15-B). '0개 발견'을 '6가지를 확인했고 걸린 게 없다'로 읽히게 합니다.
+function CheckSummary({ checks }) {
+  if (!checks?.length) return null;
+  const passed = checks.filter((c) => c.found === 0);
+  return (
+    <details data-testid="interview-coach-review-checks" className="mt-3 text-sm">
+      <summary className="cursor-pointer text-slate-500">
+        자동 검사 {checks.length}개 항목 확인 · 문제 {checks.length - passed.length}개 · 통과 {passed.length}개
+      </summary>
+      <ul className="mt-2 space-y-1 pl-1">
+        {checks.map((c) => (
+          <li
+            key={c.rule_id}
+            data-testid={`interview-coach-review-check-${c.rule_id}`}
+            className={c.found ? 'text-rose-700' : 'text-slate-600'}
+          >
+            {c.found ? `! ${c.label} — ${c.found}곳` : `✓ ${c.label} — 발견 안 됨`}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function Comparison({ result, titleOf }) {
   const matched = result.self_review.filter((s) => s.status === 'matched');
   const observed = result.self_review.filter((s) => s.status === 'observation');
@@ -268,8 +321,10 @@ export default function ReviewPanel({ call, loading, onPractice }) {
     return (
       <div data-testid="interview-coach-review" className="space-y-4">
         <p className="text-sm text-slate-600">
-          내 코드를 붙여 넣으면 점수 없이 함께 살펴봅니다. 입력한 코드는 외부 AI 서비스로 전송되며, 원문은 저장되지 않아요.
+          면접 준비를 돕는 <strong>학습용 점검</strong>이에요. 점수는 매기지 않아요. 입력한 코드는 외부 AI 서비스로 전송되며,
+          원문은 저장되지 않아요.
         </p>
+        <ScopeGuide />
         <div className="flex gap-2">
           {[
             ['python', 'Python'],
@@ -477,8 +532,18 @@ export default function ReviewPanel({ call, loading, onPractice }) {
             </ul>
           </details>
         )}
-        <p className="mt-2 text-xs text-slate-400">자동 검사로 확인한 항목 기준이에요.</p>
+        <CheckSummary checks={result.checks} />
       </section>
+
+      {/* AI가 정상인데 의견이 없을 때도 영역을 남겨, 'AI가 안 봤다'가 아니라 '찾지 못했다'로 읽히게 합니다. */}
+      {result.ai_available && result.ai_opinions.length === 0 && (
+        <section>
+          <p className="mb-2 text-sm font-semibold text-slate-700">AI 의견</p>
+          <p data-testid="interview-coach-review-no-opinions" className="text-sm text-slate-500">
+            AI가 추가로 짚을 점을 찾지 못했어요. 확실한 것만 보여 드려요.
+          </p>
+        </section>
+      )}
 
       {result.ai_opinions.length > 0 && (
         <section>

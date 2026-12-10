@@ -395,6 +395,13 @@ class SyntaxErrorView(BaseModel):
     message: str
 
 
+class CheckView(BaseModel):
+    """자동 검사가 확인한 항목 하나 (설계서 §15). found가 0이면 '발견 안 됨'으로 표시합니다."""
+    rule_id: str
+    label: str
+    found: int  # 걸린 곳 수
+
+
 class ReviewResult(BaseModel):
     action: Literal["review"] = "review"
     review_id: Optional[str] = None  # 하루 제한에 걸렸거나 문법 오류면 None (기록을 만들지 않음)
@@ -402,6 +409,9 @@ class ReviewResult(BaseModel):
     limited: Optional[Literal["user", "global"]] = None
     syntax_error: Optional[SyntaxErrorView] = None
     findings: list[FindingView] = []
+    # 그 언어의 자동 검사 항목 전체. '찾은 게 없다'가 '아무것도 안 봤다'로 읽히지 않게 확인 범위를 함께 보여 줍니다.
+    # 문법 오류나 하루 제한으로 검사를 못 했으면 빈 목록입니다.
+    checks: list[CheckView] = []
     ai_opinions: list[OpinionView] = []
     ai_available: bool = False  # AI 의견을 받았는지. False면 화면이 "AI 의견을 불러오지 못했어요"
     self_review_used: bool = False
