@@ -9,8 +9,9 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Optional
 
-COOLDOWN_SEC = 180  # 한 번 물을 주면 3분 뒤에 다시
-DAILY_LIMIT = 10  # 하루(한국 날짜) 최대 10번
+# 물은 기다려서 충전하지 않고 '기본 물 + 미션으로 받은 물'로 얻는다 (§13-11, 2026-12-10 합의).
+BASE_WATER = 3  # 미션 없이도 매일 받는 물: 미션이 숙제가 되지 않게, 화분만 쓰는 사람도 꽃을 피울 수 있게
+DAILY_LIMIT = 10  # 하루(한국 날짜) 최대 10번 = 기본 3 + 미션 최대 7
 BLOOM_DROPS = 30  # 30방울이면 만개
 WELCOME_BACK_DAYS = 3  # 이만큼 안 왔으면 "기다렸어요" 인사
 
@@ -143,7 +144,8 @@ MESSAGES: dict[str, tuple[str, ...]] = {
     "no_pot": ("어떤 씨앗을 심어 볼까요?", "새 화분이 기다리고 있어요. 씨앗을 골라 주세요."),
     "welcome_back": ("기다렸어요. 하나도 시들지 않았어요.", "오랜만이에요. 화분은 그대로 잘 있었어요."),
     "first_today": ("오늘도 들러 줘서 고마워요.", "반가워요. 오늘도 물 한 모금 줄까요?"),
-    "cooldown": ("물이 스며드는 중이에요. 그동안 다른 탭을 둘러보고 와요.", "흙이 물을 머금는 중이에요. 잠깐 쉬었다 와요."),
+    "no_water": ("물조리개가 비었어요. 오늘의 미션으로 물을 받아 볼까요?", "물을 다 줬어요. 미션을 하나 하면 물을 더 받을 수 있어요."),
+    "claimed": ("물을 한 번 받았어요. 화분에 부어 줄까요?", "물조리개에 물이 찼어요. 한 모금 줄까요?"),
     "daily_limit": ("오늘 물은 충분해요. 푹 쉬어요.", "오늘 몫의 물을 다 줬어요. 내일 또 만나요."),
     "growing": ("조금씩 자라는 중이에요.", "천천히 자라도 괜찮아요.", "오늘도 한 뼘 가까워졌어요."),
 }
@@ -224,3 +226,27 @@ def pick_message(today: date, situation: str) -> str:
 
 def bloom_message(flower_name: str) -> str:
     return f"{subject(flower_name)} 활짝 피었어요! 도감에 담아 주세요."
+
+
+# ---------- 오늘의 미션 (§13-11-2) ----------
+EXPLORE_MIN_SEC = 180  # 다른 서비스를 '써 봤다'로 치는 그날 이용 시간 합계: 열었다 바로 닫기로는 받을 수 없게
+
+
+@dataclass(frozen=True)
+class Mission:
+    id: str
+    title: str
+    per_day: int  # 하루에 받을 수 있는 횟수
+    source: str  # "own"(쉼표 안 기록으로 판정) / "portal"(포털 이용 기록으로 판정)
+    tab: Optional[str] = None  # 쉼표 안 미션이면 그 일을 하는 탭 (화면 이동용)
+
+
+MISSIONS: tuple[Mission, ...] = (
+    Mission("fortune", "오늘의 운세 보기", 1, "own", "zodiac"),
+    Mission("tarot", "오늘의 카드 뽑기", 1, "own", "tarot"),
+    Mission("test", "일하는 스타일 테스트 끝내기", 1, "own", "test"),
+    Mission("explore", "다른 AI 서비스 3분 이상 써 보기", 3, "portal"),
+    Mission("first_visit", "처음 써 보는 AI 서비스 열어 보기", 1, "portal"),
+)
+MISSION_IDS: tuple[str, ...] = tuple(m.id for m in MISSIONS)
+MISSION_BY_ID: dict[str, Mission] = {m.id: m for m in MISSIONS}

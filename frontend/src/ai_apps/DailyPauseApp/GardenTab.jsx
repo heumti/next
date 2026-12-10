@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { BadgeArt, FlowerIcon, PotArt, WateringCan } from './GardenArt';
 
 const T = 'daily-pause-garden';
@@ -14,8 +15,11 @@ const GARDEN_CSS = `
 @keyframes dp-pop { 0% { transform: scale(0.6); opacity: 0 } 60% { transform: scale(1.08); opacity: 1 } 100% { transform: scale(1) } }
 `;
 
+// duplicate(동시에 두 번 누름)는 다른 쪽 요청이 이미 처리했으므로 따로 안내하지 않는다.
 const REASON_TEXT = {
-  cooldown: '물이 아직 스며드는 중이에요.',
+  no_water: '물조리개가 비었어요. 아래 미션을 하면 물을 받을 수 있어요.',
+  not_done: '아직 완료되지 않은 미션이에요.',
+  claimed: '이미 받은 미션이에요.',
   daily_limit: '오늘 물은 다 줬어요. 내일 또 만나요.',
   bloomed: '이미 활짝 피었어요. 도감에 담아 주세요.',
   no_pot: '먼저 씨앗을 심어 주세요.',
@@ -23,24 +27,72 @@ const REASON_TEXT = {
   not_bloomed: '아직 만개하지 않았어요.',
 };
 
-function mmss(sec) {
-  const m = Math.floor(sec / 60);
-  const s = String(sec % 60).padStart(2, '0');
-  return `${m}:${s}`;
-}
-
-// 서버가 알려 준 '남은 초'를 1초마다 줄여 보여 준다. 판정은 서버가 하므로 화면 시계가 조금 틀려도 방울은 늘지 않는다.
-function useCountdown(garden) {
-  const [left, setLeft] = useState(0);
-  useEffect(() => {
-    if (!garden) return undefined;
-    const until = Date.now() + garden.retry_after_sec * 1000;
-    const tick = () => setLeft(Math.max(0, Math.ceil((until - Date.now()) / 1000)));
-    tick();
-    const id = setInterval(tick, 1000);
-    return () => clearInterval(id);
-  }, [garden]);
-  return left;
+// 오늘의 미션 (§13-11). 완료 여부는 서버가 판정해 보내 주고, 화면은 '받기'와 '하러 가기'만 보여 준다.
+function Missions({ missions, busy, onClaim, onGoTab }) {
+  const got = missions.filter((m) => m.claimed).length;
+  return (
+    <div data-testid={`${T}-missions`} className="rounded-xl border border-sky-100 bg-sky-50/50 p-4">
+      <p className="mb-3 text-sm font-semibold text-slate-800">
+        오늘의 미션 <span className="font-normal text-slate-500">· 하나 할 때마다 물 1번 ({got}/{missions.length})</span>
+      </p>
+      <ul className="space-y-2">
+        {missions.map((m) => {
+          const key = `${m.id}-${m.slot}`;
+          let action;
+          if (m.claimed) {
+            action = <span className="text-xs font-medium text-sky-700">✓ 받았어요</span>;
+          } else if (m.done) {
+            action = (
+              <button
+                type="button"
+                data-testid={`${T}-claim-${key}`}
+                disabled={busy}
+                onClick={() => onClaim(m)}
+                className="rounded-lg bg-sky-500 px-3 py-1 text-xs font-semibold text-white transition hover:bg-sky-600 disabled:opacity-50"
+              >
+                💧 물 받기
+              </button>
+            );
+          } else if (!m.available) {
+            action = <span className="text-xs text-slate-400">지금은 확인할 수 없어요</span>;
+          } else if (m.tab) {
+            action = (
+              <button
+                type="button"
+                data-testid={`${T}-go-${key}`}
+                onClick={() => onGoTab(m.tab)}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs text-slate-600 hover:border-violet-300"
+              >
+                하러 가기
+              </button>
+            );
+          } else if (m.route) {
+            // 다른 서비스로 가면 포털이 이용 시간을 기록하고, 돌아오면 서버가 그 기록으로 완료를 판정한다.
+            action = (
+              <Link
+                to={m.route}
+                data-testid={`${T}-go-${key}`}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs text-slate-600 hover:border-violet-300"
+              >
+                써 보러 가기
+              </Link>
+            );
+          } else {
+            action = <span className="text-xs text-slate-400">권할 서비스가 없어요</span>;
+          }
+          return (
+            <li key={key} data-testid={`${T}-mission-${key}`} data-done={m.done ? 'true' : 'false'} className="flex items-center justify-between gap-3 text-sm">
+              <span className={m.claimed ? 'text-slate-400' : 'text-slate-700'}>
+                {m.title}
+                {m.service_name && <span className="text-slate-500"> · {m.service_name}</span>}
+              </span>
+              {action}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
 }
 
 function SeedPicker({ catalog, busy, onPlant }) {
@@ -169,26 +221,24 @@ function Badges({ badges }) {
   );
 }
 
-export default function GardenTab({ garden, run, onGarden, active }) {
+export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
   const [busy, setBusy] = useState(false);
   const [pouring, setPouring] = useState(false);
   const [notice, setNotice] = useState(null);
   const [newBadges, setNewBadges] = useState([]);
   const [error, setError] = useState(null);
-  const left = useCountdown(garden);
   const timer = useRef(null);
 
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  // 머리말 화분이 불러오기에 실패했을 때를 대비해, 탭을 열 때 상태가 없으면 다시 불러온다.
+  // 탭을 열 때마다 다시 불러온다: 다른 탭에서 운세를 보거나 카드를 뽑으면 미션 완료가 바뀌어 있기 때문이다.
   useEffect(() => {
-    if (active && !garden) {
-      run({ mode: 'garden' }).then(({ result, error: err }) => {
-        if (result) onGarden(result.garden);
-        if (err) setError(err);
-      });
-    }
-  }, [active, garden, run, onGarden]);
+    if (!active) return;
+    run({ mode: 'garden' }).then(({ result, error: err }) => {
+      if (result) onGarden(result.garden);
+      if (err) setError(err);
+    });
+  }, [active, run, onGarden]);
 
   const act = async (payload) => {
     setBusy(true);
@@ -202,7 +252,7 @@ export default function GardenTab({ garden, run, onGarden, active }) {
     }
     if (!result) return null;
     onGarden(result.garden);
-    if (!result.ok && result.reason) setNotice(REASON_TEXT[result.reason]);
+    if (!result.ok && REASON_TEXT[result.reason]) setNotice(REASON_TEXT[result.reason]);
     return result;
   };
 
@@ -221,6 +271,11 @@ export default function GardenTab({ garden, run, onGarden, active }) {
   const plant = (choice) =>
     act(choice === 'random' ? { mode: 'garden_plant', seed: 'random' } : { mode: 'garden_plant', seed: 'chosen', flower: choice });
 
+  const claim = async (m) => {
+    const result = await act({ mode: 'garden_claim', mission_id: m.id, target: m.target || null });
+    if (result?.ok) setNotice('💧 물을 한 번 받았어요!');
+  };
+
   const collect = async () => {
     const result = await act({ mode: 'garden_collect' });
     if (result?.ok) setNewBadges(result.new_badges);
@@ -236,12 +291,12 @@ export default function GardenTab({ garden, run, onGarden, active }) {
   const { pot } = garden;
   const bloomed = pot && pot.stage === 6;
   const limitReached = garden.today_waters >= garden.daily_limit;
-  const waiting = left > 0;
+  const empty = garden.water_left <= 0;
   const name = pot && (pot.flower_name || (pot.seed_kind === 'random' ? '무작위 씨앗 · 어떤 꽃일까요?' : ''));
 
-  let waterLabel = '💧 물 주기';
+  let waterLabel = `💧 물 주기 (남은 물 ${garden.water_left})`;
   if (limitReached) waterLabel = '오늘 물은 충분해요';
-  else if (waiting) waterLabel = `${mmss(left)} 뒤에 다시`;
+  else if (empty) waterLabel = '미션을 하면 물을 받을 수 있어요';
 
   return (
     <div data-testid={`${T}-tab`} className="space-y-6">
@@ -327,7 +382,7 @@ export default function GardenTab({ garden, run, onGarden, active }) {
               </p>
             </div>
             <p data-testid={`${T}-today`} className="text-xs text-slate-500">
-              오늘 준 물 {garden.today_waters}/{garden.daily_limit} · 한 번 주면 {garden.cooldown_sec / 60}분 뒤에 다시 줄 수 있어요
+              오늘 준 물 {garden.today_waters}/{garden.daily_limit} · 매일 기본 물 {garden.base_water}번, 미션마다 1번 더
             </p>
 
             {bloomed ? (
@@ -344,7 +399,7 @@ export default function GardenTab({ garden, run, onGarden, active }) {
               <button
                 type="button"
                 data-testid={`${T}-water`}
-                disabled={busy || pouring || waiting || limitReached}
+                disabled={busy || pouring || empty || limitReached}
                 onClick={water}
                 className="w-full rounded-xl bg-sky-500 py-3 text-sm font-semibold text-white transition hover:bg-sky-600 disabled:opacity-50"
               >
@@ -356,14 +411,13 @@ export default function GardenTab({ garden, run, onGarden, active }) {
                 {notice}
               </p>
             )}
-            {waiting && !limitReached && !bloomed && (
-              <p className="text-xs text-slate-400">기다리는 동안 오늘의 카드를 뽑거나 운세를 둘러보고 와요.</p>
-            )}
           </div>
         </div>
       ) : (
         <SeedPicker catalog={garden.catalog} busy={busy} onPlant={plant} />
       )}
+
+      <Missions missions={garden.missions} busy={busy} onClaim={claim} onGoTab={onGoTab} />
 
       <section className="space-y-3 border-t border-slate-100 pt-5">
         <h3 className="text-sm font-semibold text-slate-800">꽃 도감</h3>
