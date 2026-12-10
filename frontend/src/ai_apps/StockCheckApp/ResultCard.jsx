@@ -1,4 +1,5 @@
 import CandleChart from './CandleChart';
+import SummaryCard from './SummaryCard';
 
 // 체크 결과 카드. 서버가 정한 등급(grade)을 그대로 보여 줄 뿐, 화면에서 판정을 바꾸지 않습니다.
 
@@ -74,6 +75,9 @@ export default function ResultCard({ result }) {
         {result.cached && <span className="text-xs text-slate-400">· 최근 같은 글의 저장된 결과</span>}
       </div>
 
+      {/* 30초 결론: 맨 위. 예전에 저장된 결과에는 summary가 없을 수 있음 */}
+      {result.summary && <SummaryCard summary={result.summary} />}
+
       {/* 외부 조회 일부가 실패해 건너뛴 판정 안내 (실패해도 나머지 결과는 보여 줌) */}
       {result.notices?.length > 0 && (
         <ul className="space-y-1 rounded-xl border border-slate-200 bg-slate-50 p-3">
@@ -92,6 +96,14 @@ export default function ResultCard({ result }) {
           {result.risk_signals.map((s) => (
             <li key={s.code} data-testid="stock-check-signal" className="text-sm text-rose-700">
               ⚠ {s.label}
+              {s.url && (
+                <>
+                  {' · '}
+                  <a href={s.url} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline">
+                    DART 원문
+                  </a>
+                </>
+              )}
             </li>
           ))}
         </ul>

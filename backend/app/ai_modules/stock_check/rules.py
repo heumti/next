@@ -9,7 +9,7 @@ import re
 from datetime import date
 from typing import Optional
 
-from .schema import Grade, RiskSignal
+from .schema import ChecklistItem, ClaimResult, Grade, RiskSignal, Summary
 
 # "일치"로 인정할 오차: 단위를 맞춘 뒤 5% 이내 (사람이 나중에 조정)
 MATCH_TOLERANCE = 0.05
@@ -196,18 +196,127 @@ def find_scam_phrases(text: str) -> list[str]:
     return [p for p in SCAM_PHRASES if p in squashed]
 
 
+# ---------- 유도 수법 (§16-4) ----------
+# 과장 문구(SCAM_PHRASES)와 달리 '어디로 옮겨라, 돈을 내라, 상장 안 된 것을 사라'처럼 행동을 요구하는 수법입니다.
+# 링크·전화번호는 찾았다는 사실(종류)만 돌려줍니다. 값 자체는 응답·로그에 다시 싣지 않습니다 (개인정보).
+LURE_PATTERNS = (
+    ("오픈채팅 링크", re.compile(r"open\.kakao\.com", re.I)),
+    ("텔레그램", re.compile(r"t\.me/|텔레그램|텔레방", re.I)),
+    ("메신저방 유도", re.compile(r"오픈채팅|오픈톡|카톡방|단톡방|밴드방")),
+    ("단축 링크", re.compile(r"\b(?:bit\.ly|han\.gl|me2\.kr|url\.kr|vo\.la|tinyurl\.com|buly\.kr)/", re.I)),
+    ("전화번호", re.compile(r"01[016789][-.\s]?\d{3,4}[-.\s]?\d{4}")),
+)
+PAID_WORDS = ("VIP", "유료방", "가입비", "선입금", "입금확인", "수익인증", "수익보장방", "회원전용", "프리미엄방")
+UNLISTED_WORDS = ("비상장", "장외주식", "상장예정", "코인", "토큰", "해외선물")
+# 종목을 못 찾았을 때 '사라'는 권유로 보는 말. 상장 목록에 없는 상품을 권하는 글일 수 있습니다.
+BUY_WORDS = ("매수", "담으세요", "담아", "들어가세요", "탑승", "줍줍", "사세요", "사두세요")
+
+
+def find_lures(text: str) -> list[str]:
+    return [kind for kind, pattern in LURE_PATTERNS if pattern.search(text)]
+
+
+def _squash_upper(text: str) -> str:
+    return re.sub(r"\s+", "", text).upper()
+
+
+def find_paid_words(text: str) -> list[str]:
+    squashed = _squash_upper(text)
+    return [w for w in PAID_WORDS if w.upper() in squashed]
+
+
+def unlisted_offer(text: str, stock_found: bool) -> Optional[str]:
+    """비상장·코인 권유로 보이면 이유 한 줄, 아니면 None.
+    (a) 비상장·코인 같은 말이 있거나 (b) 종목을 못 찾았는데 '사라'는 권유가 있을 때."""
+    squashed = _squash_upper(text)
+    words = [w for w in UNLISTED_WORDS if w in squashed]
+    if words:
+        return f"{', '.join(words)} 같은 말이 있습니다"
+    if not stock_found and any(w in squashed for w in BUY_WORDS):
+        return "상장 종목 목록에서 찾지 못한 상품을 사라고 권합니다"
+    return None
+
+
+# ---------- 내부자 매도 · 최대주주 변경 (§16-5) ----------
+INSIDER_DAYS = 90  # 이 기간 안의 임원·주요주주 지분 감소 보고를 봅니다
+INSIDER_NEAR_DAYS = 30  # 급등 시작일 앞뒤 이 기간 안이면 '급등 전후'로 표시
+OWNER_CHANGE_WORDS = ("최대주주변경",)
+
+
+def recent_insider_sells(reports: list, today: date) -> list:
+    """최근 90일 안의 지분 감소 보고 (최신순). reports는 providers.InsiderReport 목록."""
+    out = []
+    for r in reports:
+        try:
+            day = date(int(r.date[:4]), int(r.date[4:6]), int(r.date[6:8]))
+        except (ValueError, IndexError):
+            continue
+        if r.change < 0 and 0 <= (today - day).days <= INSIDER_DAYS:
+            out.append(r)
+    return sorted(out, key=lambda r: r.date, reverse=True)
+
+
+def near_surge(report_dates: list[str], surge_day: Optional[str]) -> bool:
+    """보고일 중 하나라도 급등 시작일(YYYY-MM-DD) 앞뒤 30일 안인지."""
+    if not surge_day:
+        return False
+    start = date.fromisoformat(surge_day)
+    for d in report_dates:
+        day = date(int(d[:4]), int(d[4:6]), int(d[6:8]))
+        if abs((day - start).days) <= INSIDER_NEAR_DAYS:
+            return True
+    return False
+
+
+def owner_change_titles(titles: list[str]) -> list[str]:
+    squashed = [(t, re.sub(r"[\sㆍ·]", "", t)) for t in titles if not is_correction(t)]
+    return [t for t, s in squashed if any(w in s for w in OWNER_CHANGE_WORDS)]
+
+
+# ---------- 소형주 거래 이상 (§16-6) ----------
+SMALL_CAP_KRW = 3_000 * 10**8  # 시가총액 3,000억 원 미만을 소형주로 봅니다 (임시 기본값)
+
+
+def thin_volume(market_cap: float, volumes: list[float]) -> Optional[float]:
+    """소형주인데 최근 5거래일 평균 거래량이 그 전 55거래일 평균의 3배 이상이면 그 배수, 아니면 None.
+    시가총액 자료가 없으면(0) 판단하지 않습니다. 기준 배수는 판단 훈련의 VOLUME_SPIKE_RATIO와 같습니다."""
+    if not market_cap or market_cap >= SMALL_CAP_KRW or len(volumes) < 60:
+        return None
+    recent = sum(volumes[-5:]) / 5
+    before = sum(volumes[-60:-5]) / 55
+    if not before:
+        return None
+    ratio = recent / before
+    return ratio if ratio >= VOLUME_SPIKE_RATIO else None
+
+
 def risk_signals(
     text: str,
     has_recent_disclosure: Optional[bool],
     surge_day: Optional[str] = None,
     warnings: Optional[list[str]] = None,
     funding: Optional[list[str]] = None,
+    stock_found: bool = True,
+    insider_sells: Optional[list] = None,
+    owner_changes: Optional[list[str]] = None,
+    thin: Optional[tuple[float, float]] = None,
 ) -> list[RiskSignal]:
-    """위험 신호: 사기 문구, 관련 공시 없음, 급등, 시장경보, 자금 조달. has_recent_disclosure None은 '판단 못 함'."""
+    """위험 신호: 글 속 수법(과장 문구·유도·유료방·비상장 권유), 공시 없음, 급등, 시장경보, 자금 조달,
+    내부자 매도, 최대주주 변경, 소형주 거래 이상. has_recent_disclosure None은 '판단 못 함'.
+    thin은 (시가총액, 거래량 배수)."""
     signals: list[RiskSignal] = []
     phrases = find_scam_phrases(text)
     if phrases:
         signals.append(RiskSignal(code="scam_phrase", label=f"과장·사기성 문구: {', '.join(phrases)}"))
+    lures = find_lures(text)
+    if lures:
+        signals.append(RiskSignal(code="lure_channel", label=f"메신저방·외부 링크로 옮기도록 유도합니다 ({', '.join(lures)})"))
+    paid = find_paid_words(text)
+    if paid:
+        signals.append(RiskSignal(code="paid_room", label=f"입금·가입을 요구하는 문구가 있습니다: {', '.join(paid)}"))
+    unlisted = unlisted_offer(text, stock_found)
+    if unlisted:
+        signals.append(RiskSignal(code="unlisted_offer", label=f"상장 목록에 없는 상품을 권하는 글일 수 있습니다: {unlisted}"))
     if has_recent_disclosure is False:
         signals.append(RiskSignal(code="no_disclosure", label="최근 90일 동안 이 회사의 DART 주요사항·거래소 공시가 없습니다"))
     if surge_day:
@@ -228,7 +337,87 @@ def risk_signals(
                 "자금 조달 자체가 나쁜 것은 아니지만, 급등 직후라면 새 주식이 시장에 풀릴 수 있는지 확인해 보세요",
             )
         )
+    if insider_sells:
+        # 지분 감소도 세금·대출 상환 같은 개인 사정일 수 있어, 단정하지 않고 '보고가 있었다'는 사실만 적습니다.
+        when = " (급등 전후)" if near_surge([r.date for r in insider_sells], surge_day) else ""
+        signals.append(
+            RiskSignal(
+                code="insider_sell",
+                label=f"최근 {INSIDER_DAYS}일 임원·주요주주 지분 감소 보고 {len(insider_sells)}건{when}",
+                url=insider_sells[0].url,
+            )
+        )
+    if owner_changes:
+        signals.append(RiskSignal(code="owner_change", label=f"최근 1년 최대주주 변경 공시 {len(owner_changes)}건"))
+    if thin:
+        cap, ratio = thin
+        signals.append(
+            RiskSignal(
+                code="thin_volume",
+                label=f"시가총액 {format_krw(cap)} 소형주에 최근 5거래일 거래량이 평소의 {ratio:.1f}배로 늘었습니다",
+            )
+        )
     return signals
+
+
+# ---------- 30초 요약 카드 (§16-3) ----------
+# 판정은 모두 여기 코드가 합니다. 문구는 '확인 행동'만 말하고 매수·매도를 권하지 않습니다 (원칙 2).
+STRONG_SIGNALS = (
+    "scam_phrase", "lure_channel", "paid_room", "unlisted_offer", "market_warning", "insider_sell", "thin_volume",
+)
+HEADLINES = {
+    "high": "확인할 것이 많습니다. 아래 항목을 먼저 확인하세요",
+    "caution": "근거가 부족한 부분이 있습니다",
+    "low": "공개 자료와 크게 어긋난 점은 찾지 못했습니다. 그래도 투자 판단은 따로 하세요",
+}
+# 유사투자자문업자(리딩방 운영자가 흔히 내세우는 신고 업종) 조회 화면. 2026-12-10 접속 확인
+FINE_URL = "https://fine.fss.or.kr/fine/fncco/invsmCnsut/list.do?menuNo=900520"
+# 우선순위 순: (이 항목을 띄우는 신호·등급 코드들, 확인 행동 문장, 고정 링크)
+CHECKLIST_RULES = (
+    (("lure_channel", "paid_room"),
+     "메신저방 이동이나 입금을 요구하면 금융감독원 '파인'에서 제도권 금융회사·신고된 유사투자자문업자인지 먼저 조회하세요",
+     FINE_URL),
+    (("unlisted_offer",), "상장 종목 목록에서 확인되지 않은 상품입니다. 비상장 주식·코인 권유는 피해 사례가 많습니다", None),
+    (("insider_sell",), "임원·주요주주 지분 변동 보고를 DART 원문에서 확인하세요", None),
+    (("market_warning", "thin_volume", "surge"), "거래소 시장경보 여부와 최근 거래량 변화를 확인하세요", None),
+    (("불일치",), "글의 숫자가 공시와 다릅니다. 근거의 DART 원문을 열어 보세요", None),
+    (("scam_phrase",), "'확정 수익'·'원금 보장' 같은 말은 주식에서 성립하지 않습니다. 그 근거를 직접 물어보세요", None),
+    (("funding", "owner_change"), "최근 전환사채·유상증자·최대주주 변경으로 주식 수나 회사 주인이 바뀌는지 확인하세요", None),
+    (("맥락 누락", "확인 불가"), "기간·출처가 빠진 주장은 글쓴이에게 출처를 직접 물어보세요", None),
+)
+CHECKLIST_MAX = 3
+
+
+def summarize(claims: list[ClaimResult], signals: list[RiskSignal]) -> Summary:
+    counts = {g: 0 for g in ("일치", "불일치", "맥락 누락", "확인 불가", "판단 제외")}
+    for c in claims:
+        counts[c.grade] += 1
+    codes = {s.code for s in signals}
+    judged = len(claims) - counts["판단 제외"]  # 전망·목표가는 판단 대상에서 뺌
+    weak = counts["맥락 누락"] + counts["확인 불가"]
+
+    if codes & set(STRONG_SIGNALS) or counts["불일치"]:
+        level = "high"
+    elif signals or (judged and weak * 2 >= judged):
+        level = "caution"
+    else:
+        level = "low"
+
+    present = codes | {g for g, n in counts.items() if n}
+    first_url = {s.code: s.url for s in signals if s.url}
+    mismatch_url = next((c.evidence.url for c in claims if c.grade == "불일치" and c.evidence and c.evidence.url), None)
+    checklist: list[ChecklistItem] = []
+    for triggers, text, url in CHECKLIST_RULES:
+        hit = next((t for t in triggers if t in present), None)
+        if hit is None:
+            continue
+        link = url or first_url.get(hit) or (mismatch_url if hit == "불일치" else None)
+        checklist.append(ChecklistItem(code=hit, text=text, url=link))
+        if len(checklist) == CHECKLIST_MAX:
+            break
+    return Summary(
+        level=level, headline=HEADLINES[level], grade_counts=counts, signal_count=len(signals), checklist=checklist
+    )
 
 
 # 사람들이 흔히 쓰는 줄임말 → 정식 상장 이름. 정식 이름이 상장사 목록에 있을 때만 씁니다.
