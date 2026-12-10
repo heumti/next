@@ -8,11 +8,15 @@ from app.ai_modules.base import ServiceHandler, ServiceModule
 
 # --- SERVICE MODULE IMPORTS (서비스당 1줄) ---
 from app.ai_modules.stock_check import MODULE as stock_check_module
+from app.ai_modules.interview_coach import MODULE as interview_coach_module
+from app.ai_modules.daily_pause import MODULE as daily_pause_module
 # --- END SERVICE MODULE IMPORTS ---
 
 SERVICE_MODULES: list[ServiceModule] = [
     # --- SERVICE MODULES (서비스당 1줄) ---
     stock_check_module,
+    interview_coach_module,
+    daily_pause_module,
     # --- END SERVICE MODULES ---
 ]
 

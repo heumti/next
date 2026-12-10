@@ -35,6 +35,7 @@ class OpenAIClientWrapper:
         self._mock_mode = settings.OPENAI_MOCK_MODE
         self._default_model = settings.OPENAI_DEFAULT_MODEL
         self._json_strategy = settings.OPENAI_JSON_STRATEGY
+        self._vision_model = settings.OPENAI_VISION_MODEL.strip() or self._default_model
         self._client: Optional[AsyncOpenAI] = None
         if not self._mock_mode:
             # base_url이 비어 있으면 OpenAI 기본 주소를 직접 넘깁니다.
@@ -66,6 +67,63 @@ class OpenAIClientWrapper:
             **kwargs,
         )
         return response.choices[0].message.content or ""
+
+    @property
+    def vision_model(self) -> str:
+        return self._vision_model
+
+    async def vision_completion(
+        self,
+        *,
+        prompt: str,
+        image_data_url: str,
+        system_prompt: Optional[str] = None,
+        model: Optional[str] = None,
+        temperature: Optional[float] = None,
+        max_tokens: int = 1200,
+    ) -> dict[str, Any]:
+        """이미지 한 장과 지시문을 보내 글 답을 받습니다.
+
+        이름·인자·돌려주는 dict 모양을 팀 포털 래퍼와 똑같이 맞췄습니다.
+        그래야 서비스 코드가 두 환경에서 분기 없이 같은 줄로 돌아갑니다.
+        - image_data_url: "data:image/png;base64,..." 형식. 형식·크기 검사는 서비스의 요청 스키마가 맡습니다.
+        - Mock 모드: 실제 API를 부르지 않고 지시문을 되돌려 줍니다 (팀과 같은 모양).
+          테스트에서 정해진 결과가 필요하면 서비스가 Mock 모드일 때 자기 샘플을 쓰면 됩니다.
+        """
+        target_model = (model or self._vision_model).strip()
+        if self._mock_mode or self._client is None:
+            return {
+                "text": f"[MockVision:openai:{target_model}] {prompt}",
+                "provider": "openai",
+                "vision_model": target_model,
+                "is_mock": True,
+            }
+
+        messages: list[dict[str, Any]] = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        # OpenAI 호환 API의 이미지 입력 방식: 한 메시지의 content를 [글, 이미지] 조각 목록으로 보냅니다.
+        messages.append(
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt},
+                    {"type": "image_url", "image_url": {"url": image_data_url}},
+                ],
+            }
+        )
+        response = await self._client.chat.completions.create(
+            model=target_model,
+            messages=messages,
+            temperature=0.0 if temperature is None else temperature,
+            max_tokens=max_tokens,
+        )
+        return {
+            "text": (response.choices[0].message.content or "").strip(),
+            "provider": "openai",
+            "vision_model": target_model,
+            "is_mock": False,
+        }
 
     async def chat_json(
         self,

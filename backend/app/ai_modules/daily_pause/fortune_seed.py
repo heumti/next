@@ -1,0 +1,49 @@
+"""오늘의 점수·행운 항목을 '날짜 + 대상'으로 결정적으로 뽑는다.
+
+random 모듈 대신 해시(sha256)를 쓰는 이유: 같은 날 같은 별자리면 서버를 다시 켜도,
+여러 서버가 나눠 처리해도 언제나 같은 결과가 나와야 하기 때문이다 (새로고침할 때마다
+운세가 바뀌면 신뢰가 깨지고, 테스트도 결정적으로 쓸 수 없다).
+"""
+
+import hashlib
+from datetime import date
+from typing import Optional
+
+from .schema import Lucky, Scores
+
+# 점수 후보: 1점은 빼고 2~5점 중심으로 둔다. 기분 환기용 서비스라 "최악의 날"을 만들지 않으려는 선택.
+_SCORE_POOL = (2, 3, 3, 4, 4, 5)
+
+LUCKY_COLORS = (
+    "라벤더", "민트", "코랄", "하늘색", "레몬색", "올리브", "아이보리", "버건디",
+    "네이비", "피치", "세이지 그린", "모카",
+)
+LUCKY_KEYWORDS = (
+    "산책", "정리", "따뜻한 차", "한 줄 메모", "스트레칭", "고마움 표현", "작은 완성",
+    "새로운 길", "깊은 호흡", "칭찬 한마디", "물 한 잔", "가벼운 대화", "창밖 보기", "일찍 자기",
+)
+
+
+def _digest(*parts: str) -> bytes:
+    return hashlib.sha256("|".join(parts).encode("utf-8")).digest()
+
+
+def daily_scores(day: date, mode: str, key: str, overall: Optional[int] = None) -> Scores:
+    """overall을 넘기면 총운은 그 값을 쓴다 (사주는 오행 관계로 총운을 먼저 정하기 때문)."""
+    d = _digest(day.isoformat(), mode, key, "scores")
+    pick = lambda b: _SCORE_POOL[b % len(_SCORE_POOL)]  # noqa: E731
+    return Scores(
+        overall=overall if overall is not None else pick(d[0]),
+        work=pick(d[1]),
+        relation=pick(d[2]),
+        rest=pick(d[3]),
+    )
+
+
+def daily_lucky(day: date, mode: str, key: str) -> Lucky:
+    d = _digest(day.isoformat(), mode, key, "lucky")
+    return Lucky(
+        color=LUCKY_COLORS[d[0] % len(LUCKY_COLORS)],
+        number=d[1] % 99 + 1,  # 1~99
+        keyword=LUCKY_KEYWORDS[d[2] % len(LUCKY_KEYWORDS)],
+    )
