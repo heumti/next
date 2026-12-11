@@ -8,7 +8,12 @@ from typing import Any
 
 from .schema import Explanation
 
-GAME_LABELS = {"nback": "기억 짝 찾기", "rule": "규칙 찾기(도형 수열)"}
+GAME_LABELS = {
+    "nback": "기억 짝 찾기",
+    "rule": "규칙 찾기(도형 수열)",
+    "stroop": "색 글자 집중",
+    "rotation": "도형 회전 판단",
+}
 CATEGORY_LABELS = {
     "target": "같은 칸 알아채기",
     "non_target": "다른 칸에서 참기",
@@ -16,6 +21,10 @@ CATEGORY_LABELS = {
     "color": "색 규칙",
     "rotate": "회전 규칙",
     "combo": "두 규칙 조합",
+    "congruent": "뜻과 색이 같은 글자",
+    "incongruent": "뜻과 색이 다른 글자",
+    "rot_small": "0·90·270° 회전",
+    "rot_180": "180° 회전",
 }
 
 SYSTEM_PROMPT = """당신은 인지 게임 연습을 돕는 코치입니다. 사용자가 방금 끝낸 게임 기록을 보고 해설을 씁니다.
@@ -24,6 +33,8 @@ SYSTEM_PROMPT = """당신은 인지 게임 연습을 돕는 코치입니다. 사
 - 반드시 JSON 객체 하나로만 답합니다: {"summary": 문자열, "strengths": [문자열], "improvements": [문자열], "practice_tip": 문자열}
 - summary는 3~5문장, strengths와 improvements는 각각 1~3개, practice_tip은 다음 판에 바로 해 볼 수 있는 방법 1개입니다.
 - 기억 짝 찾기의 level은 "몇 칸 전과 비교했는지"(N-back 단계, 1~6)입니다. next_level이 있으면 다음 판 추천 단계로 한 번 언급합니다.
+- 색 글자 집중의 interference_ms는 "뜻과 색이 다른 글자"에서 더 걸린 시간(간섭 비용)입니다. 작을수록 글자 뜻에 덜 흔들린 것입니다.
+- 도형 회전 판단의 rt_by_angle_ms는 회전 각도별 평균 반응 시간입니다. 각도가 클수록 오래 걸리는 것은 자연스러운 현상입니다.
 - 기록에 있는 숫자만 쓰고, 새로운 숫자나 백분위·순위를 지어내지 않습니다.
 - "합격", "불합격", "적성이 없다", 지능·성격을 단정하는 표현은 쓰지 않습니다. 이 결과는 연습용 참고 자료입니다.
 - 따뜻하지만 과장하지 않는 존댓말로 씁니다.
@@ -47,6 +58,12 @@ def build_facts(game: str, result: dict[str, Any], recent_scores: list[int]) -> 
         # 같은 단계끼리만 모은 점수입니다(handler._load_for_explain). 단계가 다르면 견줄 수 없어서.
         "recent_scores_old_to_new": recent_scores,
     }
+    extra = result.get("extra") or {}
+    if game == "stroop" and extra.get("interference_ms") is not None:
+        facts["interference_ms"] = extra["interference_ms"]
+    if game == "rotation" and extra.get("rt_by_angle"):
+        # 맞힌 문항이 없는 각도(None)는 빼서 AI가 빈 값을 해석하지 않게 합니다.
+        facts["rt_by_angle_ms"] = {f"{k}°": v for k, v in extra["rt_by_angle"].items() if v is not None}
     if result.get("level"):
         facts["level"] = result["level"]
         facts["next_level"] = result.get("next_level")
@@ -90,11 +107,22 @@ def mock_explanation(game: str, result: dict[str, Any], recent_scores: list[int]
     if facts["too_fast_count"]:
         improvements.append(f"너무 빨리 누른 응답 {facts['too_fast_count']}개는 오답으로 처리했습니다.")
 
-    tip = (
-        f"도형이 나올 때마다 최근 {facts.get('level') or 2}개 도형 이름을 순서대로 마음속으로 불러 보세요."
-        if game == "nback"
-        else "보기를 보기 전에 개수·색·방향 중 무엇이 바뀌는지 먼저 말로 정리해 보세요."
-    )
+    if facts.get("interference_ms") is not None:
+        cost = facts["interference_ms"]
+        # 운이나 순서 효과로 간섭 문항이 더 빠를 수도 있어(음수), 그때는 "더 걸렸다"고 쓰지 않습니다.
+        summary.insert(
+            -1,
+            f"뜻과 색이 다른 글자에서 {cost}ms 더 걸렸습니다."
+            if cost > 0
+            else "뜻과 색이 다른 글자에서도 속도가 늦어지지 않았습니다.",
+        )
+    tips = {
+        "nback": f"도형이 나올 때마다 최근 {facts.get('level') or 2}개 도형 이름을 순서대로 마음속으로 불러 보세요.",
+        "rule": "보기를 보기 전에 개수·색·방향 중 무엇이 바뀌는지 먼저 말로 정리해 보세요.",
+        "stroop": "글자를 읽지 말고 글자의 테두리 색만 본다고 생각하며 눈의 초점을 살짝 흐려 보세요.",
+        "rotation": "도형의 튀어나온 끝 한 곳을 정해 두고, 그 끝이 돌린 뒤 어디로 갔는지부터 찾아보세요.",
+    }
+    tip = tips[game]
     return Explanation(
         summary=" ".join(summary),
         strengths=[f"{best_name}에서 {best_val}를 맞혔습니다."],

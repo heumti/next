@@ -160,7 +160,7 @@ DEFAULT_SERVICES = [
     {
         "slug": "app-12",
         "name": "역량 게임 연습장",
-        "description": "기억 짝 찾기(N-back 1~6단계)와 규칙 찾기 게임으로 작업기억·규칙 추론을 연습하고 AI 해설을 받아요",
+        "description": "기억 짝 찾기(N-back 1~6단계)·규칙 찾기·색 글자 집중·도형 회전 판단으로 작업기억·추론·주의력·공간지각을 연습하고 AI 해설을 받아요",
         "icon_key": "Brain",
         "badge_color": "indigo",
         "route_path": "/apps/app-12",

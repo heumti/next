@@ -59,8 +59,24 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     await expect(page).toHaveURL(new RegExp(`/apps/${SLUG}`));
     await expect(page.getByTestId(`app-workspace-${SLUG}`)).toBeVisible();
 
+    // 홈에는 게임 4개가 있습니다.
+    for (const key of ['nback', 'rule', 'stroop', 'rotation']) {
+      await expect(page.getByTestId(`brain-check-game-${key}`)).toBeVisible();
+    }
     await page.getByTestId('brain-check-game-rule').click();
     await page.getByTestId('brain-check-start').click();
+
+    // 연습 2문항: 답하면 바로 맞음·틀림이 나오고 「다음」을 눌러야 넘어갑니다(채점하지 않음).
+    await expect(page.getByTestId('brain-check-practice')).toBeVisible();
+    for (let i = 1; i <= 2; i += 1) {
+      await expect(page.getByTestId('brain-check-progress')).toHaveText(`${i} / 2`);
+      await page.getByTestId('brain-check-rule-option-0').click();
+      await expect(page.getByTestId('brain-check-practice-feedback')).toBeVisible();
+      await page.getByTestId('brain-check-practice-next').click();
+    }
+    await expect(page.getByTestId('brain-check-practice-done')).toContainText('연습 2개 중');
+    await page.getByTestId('brain-check-main-start').click();
+
     for (let i = 1; i <= 10; i += 1) {
       await expect(page.getByTestId('brain-check-progress')).toHaveText(`${i} / 10`);
       await page.getByTestId('brain-check-rule-option-0').click();
@@ -86,6 +102,9 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     await page.getByTestId('brain-check-level-4').click();
     await expect(page.getByTestId('brain-check-intro')).toContainText('4칸 전');
     await page.getByTestId('brain-check-start').click();
+    // 연습은 건너뛸 수 있습니다.
+    await page.getByTestId('brain-check-practice-skip').click();
+    await expect(page.getByTestId('brain-check-practice')).toHaveCount(0);
     await expect(page.getByTestId('brain-check-nback')).toContainText('4단계');
     await expect(page.getByTestId('brain-check-progress')).toContainText('/ 24');
 
@@ -100,6 +119,38 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     // 점수가 판마다 달라 추천 단계 숫자는 보지 않고, 추천 문구와 「N단계로 한 판 더」가 나오는지만 봅니다.
     await expect(page.getByTestId('brain-check-next-level')).toBeVisible();
     await expect(page.getByTestId('brain-check-retry')).toHaveText(/[3-5]단계로 한 판 더/);
+  });
+
+  test('색 글자 집중: 연습을 건너뛰고 24문항을 끝내면 간섭 비용과 해설을 본다', async ({ page }) => {
+    await page.goto(`/apps/${SLUG}`);
+    await page.getByTestId('brain-check-game-stroop').click();
+    await page.getByTestId('brain-check-start').click();
+    await page.getByTestId('brain-check-practice-skip').click();
+    for (let i = 1; i <= 24; i += 1) {
+      await expect(page.getByTestId('brain-check-progress')).toHaveText(`${i} / 24`);
+      // 잉크 색 버튼을 고릅니다. 화면에 표시된 잉크(data-ink)로 버튼 번호를 찾아 모두 맞히게 합니다.
+      const ink = await page.getByTestId('brain-check-stroop-word').getAttribute('data-ink');
+      await page.getByTestId(`brain-check-stroop-option-${['red', 'blue', 'green', 'yellow'].indexOf(ink ?? '')}`).click();
+    }
+    await expect(page.getByTestId('brain-check-result')).toBeVisible();
+    await expect(page.getByTestId('brain-check-interference')).toBeVisible();
+    await page.getByTestId('brain-check-explain').click();
+    await expect(page.getByTestId('brain-check-explanation')).toContainText('색 글자 집중');
+  });
+
+  test('도형 회전 판단: 20문항을 키보드로 답하고 각도별 반응 시간을 본다', async ({ page }) => {
+    await page.goto(`/apps/${SLUG}`);
+    await page.getByTestId('brain-check-game-rotation').click();
+    await page.getByTestId('brain-check-start').click();
+    await page.getByTestId('brain-check-practice-skip').click();
+    await expect(page.getByTestId('brain-check-rotation-base')).toBeVisible();
+    for (let i = 1; i <= 20; i += 1) {
+      await expect(page.getByTestId('brain-check-progress')).toHaveText(`${i} / 20`);
+      await page.keyboard.press(i % 2 ? 'f' : 'j');
+    }
+    await expect(page.getByTestId('brain-check-result')).toBeVisible();
+    await expect(page.getByTestId('brain-check-result')).toContainText('도형 회전 판단');
+    await expect(page.getByTestId('brain-check-angle-times')).toBeVisible();
   });
 
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {
