@@ -29,8 +29,10 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
   });
 
   test('별자리 운세를 보여 준다 (백엔드 Mock 모드)', async ({ page }) => {
-    await page.getByTestId(`${ID}-zodiac-month`).selectOption('3');
-    await page.getByTestId(`${ID}-zodiac-day`).selectOption('14');
+    await page.getByTestId(`${ID}-zodiac-month-3`).click();
+    await page.getByTestId(`${ID}-zodiac-day-14`).click();
+    // 고르는 즉시 별자리를 미리 보여 준다
+    await expect(page.getByTestId(`${ID}-zodiac-preview`)).toContainText('물고기자리');
     await page.getByTestId(`${ID}-zodiac-submit`).click();
 
     const result = page.getByTestId(`${ID}-fortune-result`);
@@ -41,8 +43,11 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
 
   test('사주 일주와 시주를 보여 준다', async ({ page }) => {
     await page.getByTestId(`${ID}-tab-saju`).click();
-    await page.getByTestId(`${ID}-saju-date`).fill('2000-01-01');
-    await page.getByTestId(`${ID}-saju-hour`).selectOption('12');
+    await page.getByTestId(`${ID}-saju-year`).selectOption('2000');
+    await page.getByTestId(`${ID}-saju-month`).selectOption('1');
+    await page.getByTestId(`${ID}-saju-day`).selectOption('1');
+    await page.getByTestId(`${ID}-saju-sijin-6`).click(); // 오시(11~13시) → 서버에는 12시로 보낸다
+    await expect(page.getByTestId(`${ID}-saju-preview`)).toContainText('2000년 1월 1일, 오시');
     await page.getByTestId(`${ID}-saju-submit`).click();
 
     const result = page.getByTestId(`${ID}-fortune-result`).filter({ hasText: '일주' });
@@ -113,7 +118,7 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await expect(page.getByTestId(`${ID}-tarot-message`)).toHaveText(first ?? '');
   });
 
-  test('쉼 화분: 씨앗 심기 → 물 주기 → 3분 대기, 머리말 화분과 새로고침 뒤에도 유지', async ({ page }) => {
+  test('쉼 화분: 씨앗 심기 → 기본 물 3번 → 미션(운세)으로 물 받기, 머리말 화분과 새로고침 뒤에도 유지', async ({ page }) => {
     const G = `${ID}-garden`;
     // 처음에는 씨앗이 없어 머리말 화분이 '씨앗 심기'를 안내한다
     await expect(page.getByTestId(`${ID}-minipot`)).toContainText('씨앗 심기');
@@ -129,22 +134,43 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     // 화분 아래에는 응원 글귀: 씨앗 단계 글귀로 시작해 물을 줄 때마다 바뀐다
     await expect(page.getByTestId(`${G}-cheer`)).toContainText('시작은 늘 작아요');
 
+    // 기다리지 않고 기본 물 3번을 바로 줄 수 있다
     const water = page.getByTestId(`${G}-water`);
+    await expect(water).toContainText('남은 물 3');
     await water.click();
     await expect(page.getByTestId(`${G}-drops`)).toContainText('1 / 30방울');
     await expect(page.getByTestId(`${G}-notice`)).toContainText('한 방울');
     await expect(page.getByTestId(`${G}-cheer`)).not.toContainText('시작은 늘 작아요');
     await expect(page.getByTestId(`${G}-meaning`)).toHaveCount(0); // 꽃말은 만개 때만
-    // 한 번 주면 3분 동안 버튼이 잠기고 남은 시간을 보여 준다
+    for (const n of [2, 3]) {
+      await expect(water).toBeEnabled(); // 물 주는 애니메이션이 끝나면 다시 누를 수 있다
+      await water.click();
+      await expect(page.getByTestId(`${G}-drops`)).toContainText(`${n} / 30방울`);
+    }
     await expect(water).toBeDisabled();
-    await expect(water).toContainText('뒤에 다시');
-    await expect(page.getByTestId(`${ID}-minipot-today`)).toHaveText('오늘 1/10');
+    await expect(water).toContainText('미션을 하면');
+    await expect(page.getByTestId(`${ID}-minipot-today`)).toHaveText('💧 0');
 
-    // 새로고침해도 방울과 대기 시간은 서버 기록을 따른다
+    // 미션: 「하러 가기」 → 운세 보기 → 화분으로 돌아와 「물 받기」 → 한 방울 더
+    await expect(page.getByTestId(`${G}-mission-fortune-1`)).toHaveAttribute('data-done', 'false');
+    await page.getByTestId(`${G}-go-fortune-1`).click();
+    await page.getByTestId(`${ID}-zodiac-month-3`).click();
+    await page.getByTestId(`${ID}-zodiac-day-14`).click();
+    await page.getByTestId(`${ID}-zodiac-submit`).click();
+    await expect(page.getByTestId(`${ID}-fortune-result`)).toBeVisible();
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await page.getByTestId(`${G}-claim-fortune-1`).click();
+    await expect(page.getByTestId(`${G}-notice`)).toContainText('물을 한 번 받았어요');
+    await expect(page.getByTestId(`${ID}-minipot-today`)).toHaveText('💧 1');
+    await water.click();
+    await expect(page.getByTestId(`${G}-drops`)).toContainText('4 / 30방울');
+
+    // 새로고침해도 방울·받은 미션은 서버 기록을 따른다
     await page.reload();
     await page.getByTestId(`${ID}-tab-garden`).click();
-    await expect(page.getByTestId(`${G}-drops`)).toContainText('1 / 30방울');
+    await expect(page.getByTestId(`${G}-drops`)).toContainText('4 / 30방울');
     await expect(page.getByTestId(`${G}-water`)).toBeDisabled();
+    await expect(page.getByTestId(`${G}-mission-fortune-1`)).toContainText('받았어요');
     await expect(page.getByTestId(`${G}-book-tulip`)).toHaveAttribute('data-collected', 'false');
   });
 
@@ -156,8 +182,8 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
         body: JSON.stringify({ detail: 'injected' }),
       })
     );
-    await page.getByTestId(`${ID}-zodiac-month`).selectOption('7');
-    await page.getByTestId(`${ID}-zodiac-day`).selectOption('1');
+    await page.getByTestId(`${ID}-zodiac-month-7`).click();
+    await page.getByTestId(`${ID}-zodiac-day-1`).click();
     await page.getByTestId(`${ID}-zodiac-submit`).click();
     await expect(page.getByTestId('service-error-fallback')).toBeVisible();
     await expect(page.getByTestId('back-to-dashboard-btn')).toBeVisible();
