@@ -25,6 +25,7 @@ SERVICE_CATEGORY_MAP: dict[str, list[str]] = {
     "app-09": ["그림", "일상생활"],
     "app-10": ["일상생활", "기타"],
     "app-11": ["일상생활", "기타"],
+    "app-12": ["게임"],
 }
 
 
@@ -155,6 +156,16 @@ DEFAULT_SERVICES = [
         "route_path": "/apps/app-11",
         "is_active": True,
         "default_order": 11,
+    },
+    {
+        "slug": "app-12",
+        "name": "역량 게임 연습장",
+        "description": "기억 짝 찾기(N-back 1~6단계)와 규칙 찾기 게임으로 작업기억·규칙 추론을 연습하고 AI 해설을 받아요",
+        "icon_key": "Brain",
+        "badge_color": "indigo",
+        "route_path": "/apps/app-12",
+        "is_active": True,
+        "default_order": 12,
     },
 ]
 

@@ -249,6 +249,7 @@ def test_registered_services_hide_service_number_while_placeholders_keep_it(clie
     assert by_slug["app-08"] == "초원의 개구리"
     assert by_slug["app-09"] == "그림일기"
     assert by_slug["app-10"] == "독서 토론"
+    assert by_slug["app-12"] == "역량 게임 연습장"
     assert dash["category_order"] == ["그림", "게임", "주식", "일상생활", "기타"]
     assert "그림" in cats_by_slug["app-09"] and "일상생활" in cats_by_slug["app-09"]
     assert "일상생활" in cats_by_slug["app-10"] and "기타" in cats_by_slug["app-10"]
@@ -256,6 +257,7 @@ def test_registered_services_hide_service_number_while_placeholders_keep_it(clie
     assert "그림" in cats_by_slug["app-02"]
     assert "주식" in cats_by_slug["app-03"]
     assert "게임" in cats_by_slug["app-07"] and "게임" in cats_by_slug["app-08"]
+    assert cats_by_slug["app-12"] == ["게임"]
     assert "일상생활" in cats_by_slug["app-05"]
     for slug in ("app-01", "app-02", "app-03", "app-04", "app-05", "app-06", "app-07", "app-08", "app-09"):
         assert "AI" not in by_slug[slug]
