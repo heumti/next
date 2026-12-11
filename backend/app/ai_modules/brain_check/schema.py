@@ -2,7 +2,7 @@ from typing import Annotated, Literal, Optional, Union
 
 from pydantic import BaseModel, Field, RootModel, model_validator
 
-Game = Literal["nback", "rule"]
+Game = Literal["nback", "rule", "stroop", "rotation"]
 SessionId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
 
 
@@ -21,7 +21,8 @@ class StartRequest(BaseModel):
 
 class Answer(BaseModel):
     index: int = Field(ge=0, le=99)
-    # nback: 1=같아요 0=넘김 / rule: 보기 번호 0~3, -1=시간 초과. 게임별 범위는 핸들러가 한 번 더 확인합니다.
+    # nback: 1=같아요 0=넘김 / rule: 보기 0~3 / stroop: 색 0~3 / rotation: 0=같음 1=뒤집힘. -1=시간 초과.
+    # 게임별 범위는 핸들러가 games.CHOICE_RANGE로 한 번 더 확인합니다.
     choice: int = Field(ge=-1, le=3)
     rt_ms: int = Field(ge=0, le=60000)
 

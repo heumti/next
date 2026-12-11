@@ -62,6 +62,8 @@ def _start(db, body: StartRequest, user_id: int) -> dict[str, Any]:
         "game": body.game,
         "config": config,
         "items": games.public_items(body.game, items),
+        # 연습 문항은 채점하지 않으므로 정답을 포함해 보냅니다(본 문제와 다른 seed라 본 문제 정답은 새지 않음).
+        "practice": games.make_practice(body.game, seed, body.level),
     }
 
 
@@ -85,9 +87,9 @@ def _submit(db, body: SubmitRequest, user_id: int) -> dict[str, Any]:
         return _result_payload(existing)
 
     last = games.max_index(session.game, session.config)
-    allowed = {0, 1} if session.game == "nback" else {-1, 0, 1, 2, 3}
+    low, high = games.CHOICE_RANGE[session.game]
     for a in body.answers:
-        if a.index > last or a.choice not in allowed:
+        if a.index > last or not low <= a.choice <= high:
             raise HTTPException(status_code=422, detail="이 게임에 맞지 않는 답이 들어 있습니다.")
 
     answers = {a.index: {"choice": a.choice, "rt_ms": a.rt_ms} for a in body.answers}
@@ -103,6 +105,8 @@ def _submit(db, body: SubmitRequest, user_id: int) -> dict[str, Any]:
         details={
             "items": scored["items"],
             "by_category": scored["by_category"],
+            # 게임마다 다른 추가 지표(스트룹 간섭 비용, 회전 각도별 시간). 없으면 빈 dict.
+            "extra": scored.get("extra", {}),
             # 단계 정보는 컬럼을 늘리지 않고 details(JSON)에 둡니다. 기록·해설·추천이 함께 씁니다.
             **_level_info(session, scored["score"]),
         },
@@ -124,6 +128,7 @@ def _result_payload(row: GameResult) -> dict[str, Any]:
         "items": row.details["items"],
         "by_category": row.details["by_category"],
         "flags": row.flags,
+        "extra": row.details.get("extra", {}),
         "has_explanation": row.explanation is not None,
         "level": row.details.get("level"),
         "next_level": row.details.get("next_level"),
@@ -190,6 +195,7 @@ def _load_for_explain(db, session_id: str, user_id: int) -> tuple[dict[str, Any]
             "avg_rt_ms": row.avg_rt_ms,
             "by_category": row.details["by_category"],
             "flags": row.flags,
+            "extra": row.details.get("extra", {}),
             "level": level,
             "next_level": row.details.get("next_level"),
         },
