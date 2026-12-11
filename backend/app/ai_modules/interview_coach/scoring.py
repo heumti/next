@@ -28,7 +28,29 @@ def _norm(text: str) -> str:
 FUZZY_MIN_RATIO = 0.85  # 인용문 글자의 85% 이상이 같은 순서로 답변 한 구간에 있으면 같은 문장으로 봅니다
 
 
+# 문장 끝(. ? ! 。) 뒤 공백, 또는 AI가 생략 표시로 쓰는 '…'·'...'에서 근거를 나눕니다.
+_QUOTE_SPLIT = re.compile(r"(?<=[.!?。])\s+|\s*(?:…|\.{3})\s*")
+QUOTE_JOIN = " … "  # 여러 문장을 찾았을 때 화면에 이어 보이는 구분 표시
+
+
 def find_quote(quote: str, answer_text: str) -> Optional[str]:
+    """AI 인용문을 답변에서 찾습니다. 통째로 못 찾으면 문장마다 따로 찾습니다 (설계서 §20).
+
+    왜 문장별로도 보나: 실제 AI가 답변의 1번째와 3번째 문장을 이어 붙여 근거 하나로 보낸 일이 있었습니다.
+    두 문장 모두 답변에 있는데도 한 구간으로는 맞지 않아 '근거 없음'으로 깎였고, 같은 답이 회차마다 75점·62점을 오갔습니다.
+    나눈 문장이 '모두' 답변에 있어야 인정하므로, 지어낸 문장이 하나라도 섞이면 지금처럼 내려갑니다.
+    """
+    found = _find_span(quote, answer_text)
+    if found:
+        return found
+    pieces = [x for x in (part.strip(" \"'“”‘’") for part in _QUOTE_SPLIT.split(quote or "")) if x]
+    if len(pieces) < 2:
+        return None
+    spans = [_find_span(piece, answer_text) for piece in pieces]
+    return QUOTE_JOIN.join(spans) if all(spans) else None
+
+
+def _find_span(quote: str, answer_text: str) -> Optional[str]:
     """AI가 준 인용문이 답변 속 어느 구간인지 찾아 그 구간(답변 쪽 글자)을 돌려줍니다. 없으면 None.
 
     왜 '거의 같음'까지 인정하나: 실제 AI는 인용할 때 조사·띄어쓰기를 살짝 바꾸는 일이 잦습니다.
