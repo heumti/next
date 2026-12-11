@@ -614,6 +614,79 @@ def test_json_chat_retries_once_and_reads_fenced_json():
         asyncio.run(JsonChat(FakeBase([echoed, echoed]), settings).chat_json([], ModelAnswer))
 
 
+# === 9차: 캡처 업로드 (§17) ===
+# 1x1 PNG. Mock 모드에서는 AI가 이미지를 보지 않고 capture.FAKE_CAPTURE_TEXT를 돌려줍니다.
+PNG_URL = (
+    "data:image/png;base64,"
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+)
+
+
+def _extract(client, headers, image_data_url):
+    return client.post(RUN_URL, headers=headers, json={"action": "extract_text", "image_data_url": image_data_url})
+
+
+def test_extract_text_fills_text_and_saves_nothing(client):
+    headers = _headers(client)
+    r = _extract(client, headers, PNG_URL)
+    assert r.status_code == 200, r.text
+    result = r.json()["result"]
+    assert result["empty"] is False and result["truncated"] is False
+    assert "한빛전자" in result["text"] and "open.kakao.com" in result["text"]
+    with SessionLocal() as db:
+        assert db.query(StockCheckResult).count() == 0  # 이미지·옮긴 글은 저장하지 않음
+
+    # 옮긴 글을 그대로 체크하면(B안) 기존 판정과 오픈채팅 유도 신호가 함께 나옴
+    checked = _check(client, result["text"])
+    assert [c["grade"] for c in checked["claims"]][:2] == ["일치", "불일치"]
+    assert "lure_channel" in {s["code"] for s in checked["risk_signals"]}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "data:image/gif;base64,R0lGODlhAQABAAAAACw=",  # 지원하지 않는 형식
+        "한빛전자 매출 5,000억",  # 이미지가 아닌 글
+        "data:image/png;base64,abc def",  # base64가 아닌 글자
+        "data:image/png;base64," + "A" * 8_000_000,  # 상한 초과
+    ],
+    ids=["gif", "plain-text", "not-base64", "too-large"],  # 값이 길어 이름표를 따로 붙임
+)
+def test_extract_text_rejects_bad_images_before_ai(client, bad):
+    assert _extract(client, _headers(client), bad).status_code == 422
+
+
+def test_clean_text_strips_fence_and_truncates():
+    from app.ai_modules.stock_check import capture
+
+    out = capture.clean_text("```text\n  한빛전자 매출\n\n\n\n급등  \n```")
+    assert out.text == "한빛전자 매출\n\n급등" and not out.empty and not out.truncated
+    long = capture.clean_text("가" * 4100)
+    assert long.truncated and len(long.text) == 4000
+    assert capture.clean_text("   ").empty
+
+
+def test_extract_text_sends_image_to_vision_in_real_mode(monkeypatch):
+    """실제 모드: 래퍼의 vision_completion에 이미지·지시문을 넘기고, 답 글만 꺼내 씀."""
+    from app.ai_modules.stock_check import capture
+    from app.ai_modules.stock_check._compat import JsonChat
+    from app.ai_modules.stock_check.schema import ExtractTextRequest
+
+    calls = {}
+
+    class FakeWrapper:
+        async def vision_completion(self, **kwargs):
+            calls.update(kwargs)
+            return {"text": "```\n옮긴 글\n```", "provider": "openai", "vision_model": "v", "is_mock": False}
+
+    chat = JsonChat(FakeWrapper(), SimpleNamespace(OPENAI_MOCK_MODE=False))
+    ctx = SimpleNamespace(openai=chat)
+    out = asyncio.run(capture.extract_text(ExtractTextRequest(action="extract_text", image_data_url=PNG_URL), ctx))
+    assert out.text == "옮긴 글"
+    assert calls["image_data_url"] == PNG_URL and calls["temperature"] == 0.0
+    assert "그대로 옮겨" in calls["prompt"] and "보낸 사람 이름" in calls["prompt"]
+
+
 # === 결과 예상 ===
 
 

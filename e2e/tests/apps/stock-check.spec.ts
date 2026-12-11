@@ -116,6 +116,28 @@ test.describe('주식 정보 30초 체크 (stock-check)', () => {
     await expect(page.getByTestId('back-to-dashboard-btn')).toBeVisible();
   });
 
+  // === 캡처 업로드 (§17) ===
+  test('캡처를 올리면 글자를 옮겨 입력 칸에 채우고, 고친 뒤 체크할 수 있다', async ({ page }) => {
+    await page.getByTestId(`service-icon-${SLUG}`).first().click();
+    await expect(page.getByTestId(`app-workspace-${SLUG}`)).toBeVisible();
+
+    // 1x1 PNG. 백엔드 Mock 모드는 이미지를 보지 않고 고정 샘플 글(한빛전자 + 오픈채팅 링크)을 돌려줍니다.
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64'
+    );
+    await page.getByTestId(`${ID}-image-input`).setInputFiles({ name: 'capture.png', mimeType: 'image/png', buffer: png });
+
+    // B안: 옮긴 글은 입력 칸에만 채워지고, 체크는 이용자가 확인한 뒤 누름
+    await expect(page.getByTestId(`${ID}-input`)).toHaveValue(/한빛전자 2025년 매출 5,000억/);
+    await expect(page.getByTestId(`${ID}-image-notice`)).toHaveAttribute('data-kind', 'ok');
+    await expect(page.getByTestId(`${ID}-result`)).toHaveCount(0);
+
+    await page.getByTestId(`${ID}-submit`).click();
+    await expect(page.getByTestId(`${ID}-summary-level`)).toHaveAttribute('data-level', 'high');
+    await expect(page.getByTestId(`${ID}-signal`)).toContainText(['메신저']);
+  });
+
   // === 결과 예상 ===
   test('판단 훈련: 가린 문제에 답하면 정답과 실제 회사가 공개된다', async ({ page }) => {
     await page.getByTestId(`service-icon-${SLUG}`).first().click();

@@ -147,6 +147,24 @@ class JsonChat:
             f"chat_json({schema.__name__}): {self._strategy} 방식으로 올바른 JSON을 받지 못했습니다 ({last_error})."
         )
 
+    async def read_image_text(self, image_data_url: str, *, prompt: str, system_prompt: str, mock: str) -> str:
+        """이미지 한 장을 AI(Vision)에 보내 글 답을 받습니다.
+
+        두 환경의 래퍼 모두 같은 이름·인자의 vision_completion을 가지고 있어 분기 없이 부릅니다.
+        Mock 모드에서는 래퍼의 가짜 답(지시문을 되돌려 줌) 대신 서비스가 정한 샘플 글을 돌려줍니다.
+        그래야 테스트가 늘 같은 글로 다음 단계(30초 체크)까지 확인할 수 있습니다.
+        """
+        if self._mock_mode:
+            return mock
+        out = await self._base.vision_completion(
+            prompt=prompt,
+            image_data_url=image_data_url,
+            system_prompt=system_prompt,
+            temperature=0.0,  # 옮겨 적기는 창의성이 필요 없어 0 (같은 이미지에 같은 글)
+            max_tokens=2000,
+        )
+        return str(out.get("text") or "")
+
 
 def with_json_chat(ctx: ServiceContext) -> ServiceContext:
     """ctx.openai를 JsonChat으로 감싼 ctx를 돌려줍니다 (이미 감쌌으면 그대로)."""
