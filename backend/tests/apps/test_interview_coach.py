@@ -131,6 +131,17 @@ def test_joined_quote_with_one_invented_sentence_is_rejected():
     assert scoring.find_quote(short, PROCESS_ANSWER) is None
 
 
+def test_evaluate_prompt_keeps_partial_strict():
+    # 설계서 §21: 같은 답변이 '동기화' 포인트를 회차마다 missing·partial로 오가 75점·88점이 섞였습니다.
+    # 관련 낱말만 나온 경우를 partial로 주지 않게 하는 기준이 프롬프트에서 빠지지 않도록 지킵니다.
+    from app.ai_modules.interview_coach import prompt
+
+    system = prompt.EVALUATE_SYSTEM
+    assert "핵심 개념을 직접 말했지만" in system
+    assert "partial이 아니라 missing" in system
+    assert "한 문장이 여러 포인트의 근거가 될 수는 있다" in system  # 엄격하게 하되 정당한 공유 근거는 막지 않음
+
+
 def test_joined_quote_keeps_the_point_covered():
     q = next(x for x in bank.QUESTIONS if x.id == "be-process-thread")
     joined = ("크롬은 탭마다 별도 프로세스를 써서 한 탭이 멈추거나 죽어도 다른 탭은 그대로 동작합니다. "
