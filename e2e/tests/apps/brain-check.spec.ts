@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import {
   loginViaUI,
   registerUserViaApi,
@@ -46,6 +46,49 @@ conn.close()
     );
 }
 
+// 원판 옮기기 최단 풀이(테스트 전용). 서버는 풀이를 보내지 않으므로, 화면이 받은 시작·목표 모양으로 직접 찾습니다.
+// 막대 표현: [[아래→위 원판 크기], [...], [...]]
+type Pegs = number[][];
+function solveHanoi(start: Pegs, goal: Pegs): [number, number][] {
+  const key = (p: Pegs) => JSON.stringify(p);
+  const target = key(goal);
+  const prev = new Map<string, { from: string; move: [number, number] } | null>([[key(start), null]]);
+  const queue: Pegs[] = [start];
+  while (queue.length) {
+    const cur = queue.shift()!;
+    if (key(cur) === target) break;
+    for (let s = 0; s < 3; s += 1) {
+      for (let d = 0; d < 3; d += 1) {
+        const disc = cur[s][cur[s].length - 1];
+        const top = cur[d][cur[d].length - 1];
+        if (s === d || disc === undefined || (top !== undefined && top < disc)) continue;
+        const next = cur.map((p) => [...p]);
+        next[s].pop();
+        next[d].push(disc);
+        if (!prev.has(key(next))) {
+          prev.set(key(next), { from: key(cur), move: [s, d] });
+          queue.push(next);
+        }
+      }
+    }
+  }
+  const moves: [number, number][] = [];
+  let k = target;
+  while (prev.get(k)) {
+    const step = prev.get(k)!;
+    moves.unshift(step.move);
+    k = step.from;
+  }
+  return moves;
+}
+
+async function playHanoi(page: Page, puzzle: { start: Pegs; goal: Pegs }) {
+  for (const [s, d] of solveHanoi(puzzle.start, puzzle.goal)) {
+    await page.getByTestId(`brain-check-hanoi-peg-${s}`).click();
+    await page.getByTestId(`brain-check-hanoi-peg-${d}`).click();
+  }
+}
+
 test.describe('역량 게임 연습장 (brain-check)', () => {
   test.beforeEach(async ({ page, request }) => {
     resetTestDb();
@@ -59,8 +102,8 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     await expect(page).toHaveURL(new RegExp(`/apps/${SLUG}`));
     await expect(page.getByTestId(`app-workspace-${SLUG}`)).toBeVisible();
 
-    // 홈에는 게임 4개가 있습니다.
-    for (const key of ['nback', 'rule', 'stroop', 'rotation']) {
+    // 홈에는 게임 6개가 있습니다.
+    for (const key of ['nback', 'rule', 'stroop', 'rotation', 'hanoi', 'digits']) {
       await expect(page.getByTestId(`brain-check-game-${key}`)).toBeVisible();
     }
     await page.getByTestId('brain-check-game-rule').click();
@@ -151,6 +194,62 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     await expect(page.getByTestId('brain-check-result')).toBeVisible();
     await expect(page.getByTestId('brain-check-result')).toContainText('도형 회전 판단');
     await expect(page.getByTestId('brain-check-angle-times')).toBeVisible();
+  });
+
+  test('원판 옮기기: 연습을 풀고 본 게임 6문제를 최소 이동으로 푼다', async ({ page }) => {
+    await page.goto(`/apps/${SLUG}`);
+    await page.getByTestId('brain-check-game-hanoi').click();
+    // 시작 응답에서 문제(시작·목표 모양)를 읽습니다. 화면 DOM에 풀이를 심지 않기 위해서입니다.
+    const startRes = page.waitForResponse((r) => r.url().includes(`/api/ai-apps/${SLUG}/run`) && r.request().postData()?.includes('"start"') === true);
+    await page.getByTestId('brain-check-start').click();
+    const game = (await (await startRes).json()).result;
+
+    await expect(page.getByTestId('brain-check-practice')).toBeVisible();
+    await playHanoi(page, game.practice[0]);
+    await expect(page.getByTestId('brain-check-practice-feedback')).toContainText('최소 이동으로 풀었어요');
+    await page.getByTestId('brain-check-practice-next').click();
+    await page.getByTestId('brain-check-main-start').click();
+
+    for (let i = 0; i < 6; i += 1) {
+      await expect(page.getByTestId('brain-check-progress')).toHaveText(`${i + 1} / 6`);
+      await expect(page.getByTestId('brain-check-hanoi-moves')).toHaveText('0');
+      await playHanoi(page, game.items[i]);
+    }
+    await expect(page.getByTestId('brain-check-result')).toBeVisible();
+    await expect(page.getByTestId('brain-check-score')).toHaveText('100');
+    await expect(page.getByTestId('brain-check-hanoi-summary')).toContainText('6문제를 풀었어요');
+  });
+
+  test('숫자 순서 기억: 두 번 모두 틀리면 그 단계를 마치고 기억폭을 본다', async ({ page }) => {
+    // ?speed=fast: 숫자를 0.3초 간격으로 보여 줍니다(채점 방식은 같음).
+    await page.goto(`/apps/${SLUG}?speed=fast`);
+    await page.getByTestId('brain-check-game-digits').click();
+    const startRes = page.waitForResponse((r) => r.url().includes(`/api/ai-apps/${SLUG}/run`) && r.request().postData()?.includes('"start"') === true);
+    await page.getByTestId('brain-check-start').click();
+    const game = (await (await startRes).json()).result;
+    await page.getByTestId('brain-check-practice-skip').click();
+
+    const answer = (it: { direction: string; digits: string }) =>
+      it.direction === 'forward' ? it.digits : [...it.digits].reverse().join('');
+    // 바로: 3자리 2번 맞힘 → 4자리 2번 틀림(멈춤) / 거꾸로: 2자리 2번 맞힘 → 3자리 2번 틀림(멈춤)
+    const plan: [number, boolean][] = [];
+    for (const it of game.items) {
+      if ((it.direction === 'forward' && it.length <= 4) || (it.direction === 'backward' && it.length <= 3)) {
+        plan.push([it.index, it.direction === 'forward' ? it.length === 3 : it.length === 2]);
+      }
+    }
+    expect(plan).toHaveLength(8);
+    for (const [index, correct] of plan) {
+      const display = page.getByTestId('brain-check-digits-display');
+      await expect(display).toHaveAttribute('data-index', String(index));
+      await expect(display).toHaveAttribute('data-phase', 'input', { timeout: 10_000 });
+      await page.keyboard.type(correct ? answer(game.items[index]) : '0');
+      await page.keyboard.press('Enter');
+    }
+    await expect(page.getByTestId('brain-check-result')).toBeVisible();
+    await expect(page.getByTestId('brain-check-spans')).toContainText('3자리');
+    await expect(page.getByTestId('brain-check-spans')).toContainText('2자리');
+    await expect(page.getByTestId('brain-check-score')).toHaveText(String(Math.round((5 / 17) * 100)));
   });
 
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {

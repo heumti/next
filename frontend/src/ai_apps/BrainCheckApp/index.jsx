@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import apiClient from '../../api/client';
 import { ServiceBadgeIcon } from '../../components/ServiceIconCard';
+import DigitsGame from './DigitsGame';
+import HanoiGame from './HanoiGame';
 import NbackGame from './NbackGame';
 import { PracticeBanner, PracticeDone } from './PracticeParts';
 import RotationGame, { CellShape } from './RotationGame';
@@ -15,7 +17,7 @@ import { ShapeMark, Tile } from './Shapes';
 //          → play(본 게임) → result(점수·AI 해설)
 
 // 문항형 게임 화면. 세 게임 모두 같은 props(game, practice, onFinish)를 받습니다.
-const QUESTION_GAMES = { rule: RuleGame, stroop: StroopGame, rotation: RotationGame };
+const QUESTION_GAMES = { rule: RuleGame, stroop: StroopGame, rotation: RotationGame, hanoi: HanoiGame };
 
 // 주소에 ?speed=fast 가 있으면 도형을 빨리 넘깁니다. E2E 테스트가 한 판을 몇 초 안에 끝내려고 쓰는 장치이며,
 // 점수 계산은 서버가 하므로 이 값을 바꿔도 채점 방식은 같습니다.
@@ -110,6 +112,7 @@ export default function BrainCheckApp({ service }) {
       onFinish: practice ? finishPractice : finish,
     };
     if (game.game === 'nback') return <NbackGame key={key} {...props} showMs={readShowMs(game.config.show_ms)} />;
+    if (game.game === 'digits') return <DigitsGame key={key} {...props} showMs={readShowMs(game.config.show_ms)} />;
     const Comp = QUESTION_GAMES[game.game];
     return <Comp key={key} {...props} />;
   };
@@ -188,7 +191,7 @@ export default function BrainCheckApp({ service }) {
 function Home({ history, onPick }) {
   return (
     <div data-testid="brain-check-home-view" className="space-y-8">
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {Object.entries(GAME_INFO).map(([key, info]) => (
           <button
             key={key}
@@ -247,6 +250,20 @@ function GamePreview({ gameKey }) {
         파랑
       </span>
     );
+  }
+  if (gameKey === 'hanoi') {
+    return (
+      <div className="flex items-end gap-1">
+        {[3, 2, 1].map((s) => (
+          <span key={s} className="block rounded bg-indigo-400" style={{ width: 14 + s * 12, height: 10}} />
+        ))}
+        <span className="ml-2 text-2xl text-slate-300">→</span>
+        <span className="block h-10 w-1.5 rounded bg-slate-300" />
+      </div>
+    );
+  }
+  if (gameKey === 'digits') {
+    return <span className="rounded-xl bg-slate-900 px-4 py-2 font-mono text-2xl font-black tracking-widest text-white">3 8 1</span>;
   }
   const L = [[0, 0], [0, 1], [0, 2], [1, 2], [2, 2], [1, 1]];
   return (
