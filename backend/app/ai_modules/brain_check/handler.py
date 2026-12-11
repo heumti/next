@@ -7,9 +7,8 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from app.ai_modules.base import ServiceContext
-
 from . import games
+from ._compat import ServiceContext, with_json_chat
 from .db import GameResult, GameSession, service_session, utcnow
 from .prompt import build_facts, build_messages, mock_explanation
 from .schema import BrainCheckRequest, ExplainRequest, Explanation, HistoryRequest, StartRequest, SubmitRequest
@@ -21,6 +20,8 @@ NOT_FOUND = "게임 기록을 찾을 수 없습니다."
 
 async def run(req: BrainCheckRequest, ctx: ServiceContext) -> dict[str, Any]:
     body = req.root
+    # 팀 포털 AI 래퍼에는 chat_json이 없어서, 두 환경 모두 같은 JsonChat 경로로 AI를 부르게 감쌉니다(_compat.py).
+    ctx = with_json_chat(ctx)
     core_db_url = getattr(ctx.settings, "DATABASE_URL", None)
     user_id = ctx.user.id
 

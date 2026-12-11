@@ -87,3 +87,11 @@
 - [ ] 2단계(전체 회귀) 통과
 - [ ] Mock 모드(`OPENAI_MOCK_MODE=true`)에서 결정적으로 동작
 - [ ] E2E: 고정 seed 응답을 모킹하지 않고 실제 백엔드로 한 판씩 진행(화면 표시 시간은 `?speed=fast` 쿼리로 짧게)
+
+## 8. 팀 포털 연결 (2026-12-11)
+interview-coach §8, stock-check §15와 같은 방식입니다. 서비스 코드는 한 벌이고, 팀용 입구와 호환 코드를 서비스 폴더 안에 둡니다.
+- 팀 레포는 이미 `app-01`~`app-11`을 쓰고 있어 **`app-12`**에 연결합니다(개발 포털은 슬롯 1).
+- `_compat.py`: interview-coach 파일 복사본. `ServiceContext`·`redact`·`ServiceSettings`·`JsonChat`(팀 래퍼의 `chat_completion` 위에 `chat_json`). 핸들러는 두 환경 모두 `with_json_chat(ctx)`로 같은 AI 경로를 씁니다.
+- `team_entry.py`: `run_team(payload, user_id)` → 입력 검사 422 → ctx 생성 → `run(req, ctx)` → 내부 오류는 내용 없는 502. `TEAM_SLUG = "app-12"`.
+- 팀 코어 변경은 등록부 2곳(`registry.py`, `registry.js`), `seed.py`의 `app-12` 행과 분류, `service_model_specs.py` 해설 모델 항목, 아이콘(`ServiceIconCard.jsx`의 이미지 맵 한 줄 + `app-12.svg`)만.
+- 팀 브랜치는 `upstream/main`(팀 레포 최신)에서 만든 `team/brain-check`이며, 하네스 파일은 넣지 않습니다.

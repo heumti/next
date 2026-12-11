@@ -9,10 +9,12 @@
 import pytest
 from sqlalchemy import inspect
 
-from app.ai_modules.brain_check import db as bc_db, games
+from app.ai_modules.brain_check import MODULE, _compat, db as bc_db, games
 from app.ai_modules.brain_check.prompt import mock_explanation
+from app.ai_modules.brain_check.team_entry import TEAM_SLUG
 
-SLUG = "brain-check"
+# 개발 포털은 서비스 정의(MODULE)의 slug, 팀 포털은 자리 번호(app-12)로 등록됩니다. 같은 파일을 두 곳에서 씁니다.
+SLUG = MODULE.slug if MODULE is not None else TEAM_SLUG
 RUN_URL = f"/api/ai-apps/{SLUG}/run"
 
 
@@ -149,6 +151,27 @@ def test_mock_explanation_is_deterministic_and_uses_given_numbers():
 
 
 # ---------- 2. API 흐름 ----------
+def test_team_entry_validates_and_hides_internal_errors(monkeypatch):
+    """팀 포털 입구: 형식 오류는 422, 내부 오류는 내용 없는 502로 바꿉니다(팀 라우터가 str(exc)를 화면에 싣기 때문)."""
+    import asyncio
+
+    from fastapi import HTTPException
+
+    from app.ai_modules.brain_check import team_entry
+
+    with pytest.raises(HTTPException) as bad:
+        asyncio.run(team_entry.run_team({"mode": "start", "game": "nope"}, 1))
+    assert bad.value.status_code == 422
+
+    async def explode(req, ctx):
+        raise RuntimeError("sk-secret-in-message")
+
+    monkeypatch.setattr(team_entry, "run", explode)
+    with pytest.raises(HTTPException) as err:
+        asyncio.run(team_entry.run_team({"mode": "history"}, 1))
+    assert err.value.status_code == 502 and "sk-secret" not in str(err.value.detail)
+
+
 def test_brain_check_is_listed_on_dashboard(client):
     dash = client.get("/api/services/dashboard", headers=_headers(client)).json()
     assert SLUG in {s["slug"] for s in dash["all_services"]}
@@ -277,12 +300,11 @@ def test_answer_outside_game_range_is_rejected(client):
 
 def test_explain_falls_back_when_ai_fails(client, monkeypatch):
     """AI 호출이 실패해도 502가 아니라 코드가 만든 기본 해설을 주고, 저장하지 않습니다."""
-    from app.core import openai_client
-
     async def boom(self, *args, **kwargs):
         raise RuntimeError("secret-ish detail")
 
-    monkeypatch.setattr(openai_client.OpenAIClientWrapper, "chat_json", boom)
+    # 두 환경 모두 _compat.JsonChat을 거쳐 AI를 부르므로 여기를 실패시킵니다.
+    monkeypatch.setattr(_compat.JsonChat, "chat_json", boom)
     h = _headers(client)
     sid = _post(client, h, {"mode": "start", "game": "rule"}).json()["result"]["session_id"]
     _post(client, h, {"mode": "submit", "session_id": sid, "answers": []})
