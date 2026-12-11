@@ -9,7 +9,7 @@
 import pytest
 from sqlalchemy import inspect
 
-from app.ai_modules.brain_check import MODULE, _compat, db as bc_db, games
+from app.ai_modules.brain_check import MODULE, _compat, db as bc_db, games, rotation, stroop
 from app.ai_modules.brain_check.prompt import mock_explanation
 from app.ai_modules.brain_check.team_entry import TEAM_SLUG
 
@@ -274,7 +274,8 @@ def test_other_users_session_looks_missing(client):
     "payload",
     [
         {},
-        {"mode": "start", "game": "stroop"},  # 2차 게임은 아직 없음
+        {"mode": "start", "game": "hanoi"},  # 아직 없는 게임
+        {"mode": "start", "game": "stroop", "level": 2},  # 단계는 기억 짝 찾기에만
         {"mode": "submit", "session_id": "not-hex", "answers": []},
         {"mode": "submit", "session_id": "a" * 32, "answers": [{"index": 0, "choice": 9, "rt_ms": 1}]},
         {"mode": "submit", "session_id": "a" * 32,
@@ -339,3 +340,124 @@ def test_resolve_db_url_follows_core_test_db(monkeypatch):
     monkeypatch.delenv("SERVICE_DB_DIR", raising=False)
     url = bc_db.resolve_db_url("sqlite:///D:/x/test_app.db")
     assert url == "sqlite:///D:/x/service_dbs/brain_check.test_app.db"
+
+
+# ---------- 2차: 색 글자 집중 · 도형 회전 판단 · 연습 라운드 (설계서 §9) ----------
+def test_stroop_generation_rules():
+    for seed in range(100):
+        config, items = stroop.make(seed)
+        assert config["questions"] == len(items) == 24
+        # 절반은 간섭 문항, 정답은 언제나 잉크 색 번호
+        assert sum(it["category"] == "incongruent" for it in items) == 12
+        for it in items:
+            assert it["answer"] == stroop.COLORS.index(it["ink"])
+            same = it["word"] == stroop.COLOR_WORDS[it["ink"]]
+            assert same == (it["category"] == "congruent")
+        # 같은 잉크 색이 세 번 연달아 나오지 않음
+        inks = [it["ink"] for it in items]
+        assert all(not (inks[i] == inks[i - 1] == inks[i - 2]) for i in range(2, len(inks)))
+    assert stroop.make(5) == stroop.make(5)
+
+
+def test_stroop_score_and_interference():
+    _, items = stroop.make(11)
+    # 일치 문항은 500ms, 간섭 문항은 700ms에 모두 맞힘 → 간섭 비용 200ms
+    answers = {
+        it["index"]: {"choice": it["answer"], "rt_ms": 500 if it["category"] == "congruent" else 700}
+        for it in items
+    }
+    res = stroop.score(items, answers, games.MIN_HUMAN_RT_MS)
+    assert res["score"] == 100 and res["extra"]["interference_ms"] == 200
+    # 답이 없는 문항은 시간 초과(오답), 너무 빠른 답은 오답 + 표시
+    first = items[0]["index"]
+    res2 = stroop.score(items, {first: {"choice": items[0]["answer"], "rt_ms": 100}}, games.MIN_HUMAN_RT_MS)
+    assert res2["score"] == 0 and res2["flags"] == [{"index": first, "reason": "too_fast"}]
+    assert res2["extra"]["interference_ms"] is None
+
+
+def test_rotation_shapes_are_chiral_and_answers_match():
+    for seed in range(60):
+        config, items = rotation.make(seed)
+        assert config["questions"] == len(items) == 20
+        assert sum(it["mirrored"] for it in items) == 10
+        assert sorted({it["angle"] for it in items}) == [0, 90, 180, 270]
+        for it in items:
+            base = [tuple(c) for c in it["base"]]
+            compare = [tuple(c) for c in it["compare"]]
+            assert 6 <= len(base) <= 7 and rotation.is_chiral(base)
+            # 비교 도형이 기준 도형의 어떤 회전과 겹치면 "같음", 아니면 "뒤집힘"이어야 정답이 하나뿐입니다.
+            same = any(rotation.rotate(base, a) == compare for a in rotation.ANGLES)
+            assert same == (not it["mirrored"]) == (it["answer"] == 0)
+
+
+def test_rotation_symmetric_shape_is_not_chiral():
+    # 막대 모양은 거울로 뒤집어도 같은 모양이라 문제로 쓸 수 없습니다.
+    assert not rotation.is_chiral([(0, 0), (1, 0), (2, 0), (3, 0)])
+    assert rotation.is_chiral([(0, 0), (0, 1), (0, 2), (1, 2)])  # L자
+
+
+def test_rotation_score_tracks_angle_times():
+    _, items = rotation.make(4)
+    answers = {it["index"]: {"choice": it["answer"], "rt_ms": 1000 + it["angle"] * 10} for it in items}
+    res = rotation.score(items, answers, games.MIN_HUMAN_RT_MS)
+    assert res["score"] == 100
+    assert res["extra"]["rt_by_angle"] == {"0": 1000, "90": 1900, "180": 2800, "270": 3700}
+
+
+def test_practice_differs_from_main_and_has_answers():
+    for game in games.GAME_NAMES:
+        _, main = games.make_game(game, 123, 3 if game == "nback" else None)
+        practice = games.make_practice(game, 123, 3 if game == "nback" else None)
+        assert practice and practice != main[: len(practice)]
+        # 연습은 바로 맞음·틀림을 보여 주므로 정답을 포함합니다.
+        key = "is_target" if game == "nback" else "answer"
+        assert all(key in it for it in practice)
+    nback_practice = games.make_practice("nback", 9, 4)
+    assert sum(it["judged"] for it in nback_practice) == 8
+    assert 2 <= sum(it["is_target"] for it in nback_practice) <= 4
+
+
+@pytest.mark.parametrize("game,count", [("stroop", 24), ("rotation", 20)])
+def test_new_game_flow(client, game, count):
+    h = _headers(client, f"bc_{game}")
+    start = _post(client, h, {"mode": "start", "game": game})
+    assert start.status_code == 200, start.text
+    body = start.json()["result"]
+    assert len(body["items"]) == count and body["practice"]
+    # 본 문제에는 정답·유형이 없습니다.
+    assert not {"answer", "category", "mirrored", "angle"} & set(body["items"][0])
+
+    items = _stored_items(body["session_id"])
+    answers = [{"index": it["index"], "choice": it["answer"], "rt_ms": 800} for it in items]
+    res = _post(client, h, {"mode": "submit", "session_id": body["session_id"], "answers": answers}).json()["result"]
+    assert res["score"] == 100 and res["level"] is None
+    assert res["extra"]  # 간섭 비용 / 각도별 시간
+
+    hist = _post(client, h, {"mode": "history", "game": game}).json()["result"]["items"]
+    assert [x["game"] for x in hist] == [game]
+    ex = _post(client, h, {"mode": "explain", "session_id": body["session_id"]}).json()["result"]
+    assert ex["source"] == "ai" and ex["practice_tip"]
+
+
+def test_new_game_choice_range_is_checked(client):
+    h = _headers(client)
+    sid = _post(client, h, {"mode": "start", "game": "rotation"}).json()["result"]["session_id"]
+    # 도형 회전은 0(같음)·1(뒤집힘)만 있습니다.
+    r = _post(client, h, {"mode": "submit", "session_id": sid, "answers": [{"index": 0, "choice": 2, "rt_ms": 900}]})
+    assert r.status_code == 422
+    sid2 = _post(client, h, {"mode": "start", "game": "stroop"}).json()["result"]["session_id"]
+    r2 = _post(client, h, {"mode": "submit", "session_id": sid2, "answers": [{"index": 24, "choice": 0, "rt_ms": 900}]})
+    assert r2.status_code == 422  # 24문항이라 index 24는 없음
+
+
+def test_stroop_mock_explanation_mentions_interference():
+    result = {
+        "score": 92, "accuracy": 0.917, "avg_rt_ms": 640, "flags": [],
+        "by_category": {"congruent": {"correct": 12, "total": 12}, "incongruent": {"correct": 10, "total": 12}},
+        "extra": {"interference_ms": 180, "congruent_rt_ms": 560, "incongruent_rt_ms": 740},
+    }
+    ex = mock_explanation("stroop", result, [92])
+    assert "180ms" in ex.summary and "색 글자 집중" in ex.summary
+    # 간섭 문항이 오히려 빨랐으면 "더 걸렸다"고 쓰지 않습니다.
+    faster = mock_explanation("stroop", {**result, "extra": {**result["extra"], "interference_ms": -30}}, [92])
+    assert "-30ms" not in faster.summary and "늦어지지 않았습니다" in faster.summary

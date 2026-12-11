@@ -6,11 +6,13 @@ import { nbackTarget } from './gameInfo';
 // 판정은 서버가 하므로 여기서는 "언제 무엇을 보여 줬고, 언제 눌렀는지"만 정확히 기록합니다.
 const GAP_RATIO = 0.18; // 도형 사이에 잠깐 빈 화면을 둡니다. 같은 도형이 연달아 나와도 바뀐 것을 알아보게.
 
-export default function NbackGame({ game, showMs, onFinish }) {
+// practice(연습)일 때는 칸마다 정답(is_target)이 들어 있어, 누르거나 놓친 순간 바로 맞음·틀림을 알려 줍니다.
+export default function NbackGame({ game, showMs, practice = false, onFinish }) {
   const { items, config } = game;
   const [index, setIndex] = useState(-1); // -1: 준비 중
   const [visible, setVisible] = useState(false);
   const [pressed, setPressed] = useState({}); // { index: rt_ms }
+  const [feedback, setFeedback] = useState(null); // 연습 전용 { at, correct, text }
   // 타이머 콜백 안에서도 최신 값을 읽어야 해서 state 대신 ref에 둡니다(state는 렌더가 끝나야 바뀜).
   const shownAt = useRef(0);
   const pressedRef = useRef({});
@@ -29,7 +31,13 @@ export default function NbackGame({ game, showMs, onFinish }) {
           setVisible(true);
           shownAt.current = performance.now(); // Date.now()보다 정밀하고, 시계를 바꿔도 흔들리지 않음
         }, start + i * showMs),
-        setTimeout(() => setVisible(false), start + i * showMs + (showMs - gap))
+        setTimeout(() => {
+          setVisible(false);
+          // 연습에서 같은 칸인데 누르지 않고 지나가면 "놓쳤어요"를 알려 줍니다.
+          if (practice && it.is_target && pressedRef.current[i] === undefined) {
+            setFeedback({ at: i, correct: false, text: `놓쳤어요. ${nbackTarget(config.n)} 도형과 같은 칸이었어요.` });
+          }
+        }, start + i * showMs + (showMs - gap))
       );
     });
     timers.push(
@@ -39,7 +47,10 @@ export default function NbackGame({ game, showMs, onFinish }) {
           choice: 1,
           rt_ms: rt,
         }));
-        onFinish(answers);
+        // 연습 요약: 판단 칸 중 "누름 여부 == 같은 칸 여부"인 칸 수
+        const judged = items.filter((it) => it.judged);
+        const correct = judged.filter((it) => (pressedRef.current[it.index] !== undefined) === it.is_target).length;
+        onFinish(answers, { correct, total: judged.length });
       }, start + items.length * showMs)
     );
     return () => timers.forEach(clearTimeout);
@@ -54,7 +65,15 @@ export default function NbackGame({ game, showMs, onFinish }) {
     const rt = Math.min(60000, Math.round(performance.now() - shownAt.current));
     pressedRef.current = { ...pressedRef.current, [i]: rt };
     setPressed(pressedRef.current);
-  }, [config.n]);
+    if (practice) {
+      const hit = items[i].is_target;
+      setFeedback({
+        at: i,
+        correct: hit,
+        text: hit ? `${nbackTarget(config.n)} 도형과 같았어요.` : `${nbackTarget(config.n)} 도형과 달라요. 이럴 땐 기다리면 돼요.`,
+      });
+    }
+  }, [config.n, items, practice]);
 
   useEffect(() => {
     const onKey = (e) => {
@@ -68,6 +87,8 @@ export default function NbackGame({ game, showMs, onFinish }) {
   }, [press]);
 
   const current = index >= 0 ? items[index] : null;
+  // 피드백은 그 칸과 다음 칸까지만 보여 줍니다. 오래 남아 있으면 지금 칸에 대한 말로 오해하기 쉬워서.
+  const showFeedback = practice && feedback && index <= feedback.at + 1;
   const canPress = index >= config.n && pressed[index] === undefined;
 
   return (
@@ -106,6 +127,16 @@ export default function NbackGame({ game, showMs, onFinish }) {
       >
         {pressed[index] !== undefined ? '눌렀어요' : '같아요 (Space)'}
       </button>
+      {practice && (
+        <p
+          data-testid="brain-check-practice-feedback"
+          className={`h-10 w-full max-w-md rounded-xl px-3 py-2 text-center text-sm ${
+            showFeedback ? (feedback.correct ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-700') : 'invisible'
+          }`}
+        >
+          {showFeedback ? `${feedback.correct ? '맞았어요!' : '아쉬워요.'} ${feedback.text}` : '.'}
+        </p>
+      )}
     </div>
   );
 }

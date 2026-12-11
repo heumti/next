@@ -9,7 +9,59 @@ const CATEGORY_LABELS = {
   color: '색 규칙',
   rotate: '회전 규칙',
   combo: '두 규칙 조합',
+  congruent: '뜻과 색이 같은 글자',
+  incongruent: '뜻과 색이 다른 글자',
+  rot_small: '0·90·270° 회전',
+  rot_180: '180° 회전',
 };
+
+// 게임마다 다른 추가 지표. 숫자는 모두 서버(코드)가 계산한 값입니다.
+function ExtraStats({ result }) {
+  const extra = result.extra || {};
+  if (result.game === 'stroop') {
+    const cost = extra.interference_ms;
+    return (
+      <section data-testid="brain-check-interference" className="rounded-2xl border border-slate-200 p-5">
+        <h3 className="text-sm font-semibold text-slate-700">간섭 비용</h3>
+        <p className="mt-1 text-xs text-slate-500">뜻과 색이 다른 글자에서 더 걸린 시간이에요. 작을수록 글자 뜻에 덜 흔들린 거예요.</p>
+        {cost == null ? (
+          <p className="mt-3 text-sm text-slate-400">맞힌 문항이 부족해 계산하지 못했어요.</p>
+        ) : (
+          <div className="mt-3 flex items-end gap-6 text-sm text-slate-600">
+            <p className="text-3xl font-extrabold text-slate-900">
+              {cost > 0 ? '+' : ''}
+              {(cost / 1000).toFixed(2)}
+              <span className="text-base font-semibold text-slate-400">초</span>
+            </p>
+            <p>같은 글자 {(extra.congruent_rt_ms / 1000).toFixed(2)}초 · 다른 글자 {(extra.incongruent_rt_ms / 1000).toFixed(2)}초</p>
+          </div>
+        )}
+      </section>
+    );
+  }
+  if (result.game === 'rotation' && extra.rt_by_angle) {
+    const rows = Object.entries(extra.rt_by_angle);
+    const max = Math.max(1, ...rows.map(([, v]) => v || 0));
+    return (
+      <section data-testid="brain-check-angle-times" className="rounded-2xl border border-slate-200 p-5">
+        <h3 className="text-sm font-semibold text-slate-700">회전 각도별 평균 반응 시간</h3>
+        <p className="mt-1 text-xs text-slate-500">맞힌 문항만 셌어요. 많이 돌아갈수록 오래 걸리는 건 자연스러운 일이에요.</p>
+        <div className="mt-3 space-y-2">
+          {rows.map(([angle, ms]) => (
+            <div key={angle} className="flex items-center gap-3 text-sm">
+              <span className="w-12 shrink-0 tabular-nums text-slate-600">{angle}°</span>
+              <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
+                <div className="h-full bg-indigo-400" style={{ width: `${((ms || 0) / max) * 100}%` }} />
+              </div>
+              <span className="w-14 text-right tabular-nums text-slate-500">{ms != null ? `${(ms / 1000).toFixed(2)}초` : '—'}</span>
+            </div>
+          ))}
+        </div>
+      </section>
+    );
+  }
+  return null;
+}
 
 export default function ResultView({ result, run, onRetry, onHome }) {
   const [explanation, setExplanation] = useState(null);
@@ -56,6 +108,8 @@ export default function ResultView({ result, run, onRetry, onHome }) {
               : `${result.level}단계를 한 번 더 연습해 보세요. 85점을 넘으면 다음 단계를 추천해요.`}
         </p>
       )}
+
+      <ExtraStats result={result} />
 
       <section>
         <h3 className="mb-2 text-sm font-semibold text-slate-700">유형별 정답</h3>

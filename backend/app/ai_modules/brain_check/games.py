@@ -166,21 +166,79 @@ def public_rule(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{"index": it["index"], "sequence": it["sequence"], "options": it["options"]} for it in items]
 
 
+# ---------- 연습 문항 (설계서 §9-3) ----------
+NBACK_PRACTICE_JUDGED = 8
+RULE_PRACTICE_KINDS = ["count", "color"]
+
+
+def make_nback_practice(seed: int, level: int) -> list[dict[str, Any]]:
+    """채점하지 않는 짧은 연습(판단 칸 8개). 정답(is_target)을 포함해 보내 화면이 바로 맞음·틀림을 알려 줍니다."""
+    rng = random.Random(seed)
+    length = level + NBACK_PRACTICE_JUDGED
+    while True:
+        seq: list[str] = []
+        targets: list[bool] = []
+        for i in range(length):
+            if i >= level and rng.random() < 0.35:
+                seq.append(seq[i - level])
+                targets.append(True)
+            else:
+                banned = seq[i - level] if i >= level else None
+                seq.append(rng.choice([s for s in NBACK_SHAPES if s != banned]))
+                targets.append(False)
+        # 연습인데 일치 칸이 하나도 없으면 "언제 누르는지"를 못 익히므로 2~4개가 될 때까지 다시 뽑습니다.
+        if 2 <= sum(targets) <= 4:
+            break
+    return [
+        {"index": i, "shape": s, "is_target": t, "judged": i >= level}
+        for i, (s, t) in enumerate(zip(seq, targets))
+    ]
+
+
+def make_rule_practice(seed: int) -> list[dict[str, Any]]:
+    rng = random.Random(seed)
+    return [{"index": i, **_rule_question(rng, k)} for i, k in enumerate(RULE_PRACTICE_KINDS)]
+
+
 # ---------- 공통 진입점 ----------
-GAMES = {
-    "nback": (make_nback, public_nback),
-    "rule": (make_rule, public_rule),
+# 순환 import를 피하려고 새 게임 모듈은 여기서 불러옵니다(두 모듈은 games.py를 import하지 않습니다).
+from . import rotation, stroop  # noqa: E402
+
+GAME_NAMES = ["nback", "rule", "stroop", "rotation"]
+PUBLIC = {
+    "nback": public_nback,
+    "rule": public_rule,
+    "stroop": stroop.public,
+    "rotation": rotation.public,
 }
+# 게임별 답(choice)으로 받을 수 있는 값. 범위를 벗어난 답은 핸들러가 422로 거릅니다.
+CHOICE_RANGE = {"nback": (0, 1), "rule": (-1, 3), "stroop": (-1, 3), "rotation": (-1, 1)}
 
 
 def make_game(game: str, seed: int, level: Optional[int] = None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     if game == "nback":
         return make_nback(seed, level or NBACK_DEFAULT_LEVEL)
+    if game == "stroop":
+        return stroop.make(seed)
+    if game == "rotation":
+        return rotation.make(seed)
     return make_rule(seed)
 
 
+def make_practice(game: str, seed: int, level: Optional[int] = None) -> list[dict[str, Any]]:
+    """연습 문항은 본 문제와 다른 seed(seed + 1)로 만듭니다. 같은 seed면 연습이 본 문제의 앞부분과 똑같아지기 때문."""
+    practice_seed = seed + 1
+    if game == "nback":
+        return make_nback_practice(practice_seed, level or NBACK_DEFAULT_LEVEL)
+    if game == "stroop":
+        return stroop.make_practice(practice_seed)
+    if game == "rotation":
+        return rotation.make_practice(practice_seed)
+    return make_rule_practice(practice_seed)
+
+
 def public_items(game: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return GAMES[game][1](items)
+    return PUBLIC[game](items)
 
 
 def _avg(values: list[int]) -> Optional[int]:
@@ -271,8 +329,18 @@ def score_rule(items: list[dict[str, Any]], answers: dict[int, dict[str, Any]]) 
 
 
 def score_game(game: str, items: list[dict[str, Any]], answers: dict[int, dict[str, Any]]) -> dict[str, Any]:
-    return score_nback(items, answers) if game == "nback" else score_rule(items, answers)
+    if game == "nback":
+        return score_nback(items, answers)
+    if game == "stroop":
+        return stroop.score(items, answers, MIN_HUMAN_RT_MS)
+    if game == "rotation":
+        return rotation.score(items, answers, MIN_HUMAN_RT_MS)
+    return score_rule(items, answers)
 
 
 def max_index(game: str, config: dict[str, Any]) -> int:
-    return config["length"] - 1 if game == "nback" else RULE_QUESTIONS - 1
+    if game == "nback":
+        return config["length"] - 1
+    if game in ("stroop", "rotation"):
+        return config["questions"] - 1
+    return RULE_QUESTIONS - 1

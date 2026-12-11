@@ -2,13 +2,20 @@ import { useCallback, useEffect, useState } from 'react';
 import apiClient from '../../api/client';
 import { ServiceBadgeIcon } from '../../components/ServiceIconCard';
 import NbackGame from './NbackGame';
+import { PracticeBanner, PracticeDone } from './PracticeParts';
+import RotationGame, { CellShape } from './RotationGame';
 import RuleGame from './RuleGame';
 import ResultView from './ResultView';
+import StroopGame, { STROOP_COLORS } from './StroopGame';
 import { GAME_INFO, NBACK_DEFAULT_LEVEL, NBACK_LEVELS, nbackTarget } from './gameInfo';
 import { ShapeMark, Tile } from './Shapes';
 
 // 역량 게임 연습장 전용 UI. 이 폴더 밖의 다른 AI 앱, pages/, context/ 는 참조하지 않습니다.
-// 화면 흐름: home(게임 고르기·기록) → intro(규칙 안내) → play(게임) → result(점수·AI 해설)
+// 화면 흐름: home(게임 고르기·기록) → intro(규칙 안내) → practice(연습, 건너뛰기 가능) → practice-done
+//          → play(본 게임) → result(점수·AI 해설)
+
+// 문항형 게임 화면. 세 게임 모두 같은 props(game, practice, onFinish)를 받습니다.
+const QUESTION_GAMES = { rule: RuleGame, stroop: StroopGame, rotation: RotationGame };
 
 // 주소에 ?speed=fast 가 있으면 도형을 빨리 넘깁니다. E2E 테스트가 한 판을 몇 초 안에 끝내려고 쓰는 장치이며,
 // 점수 계산은 서버가 하므로 이 값을 바꿔도 채점 방식은 같습니다.
@@ -23,6 +30,7 @@ export default function BrainCheckApp({ service }) {
   const [level, setLevel] = useState(NBACK_DEFAULT_LEVEL); // 기억 짝 찾기 단계(N)
   const [game, setGame] = useState(null); // start 응답
   const [result, setResult] = useState(null);
+  const [practiceSummary, setPracticeSummary] = useState(null);
   const [history, setHistory] = useState([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -81,8 +89,29 @@ export default function BrainCheckApp({ service }) {
     setBusy(false);
     if (r) {
       setGame(r);
-      setView('play');
+      setPracticeSummary(null);
+      // 연습 문항이 있으면 연습부터 합니다. 연습 결과는 서버에 보내지 않습니다.
+      setView(r.practice?.length ? 'practice' : 'play');
     } else if (err) setError(err);
+  };
+
+  const finishPractice = useCallback((_answers, summary) => {
+    setPracticeSummary(summary ?? null);
+    setView('practice-done');
+  }, []);
+
+  // 연습과 본 게임은 같은 화면 부품을 쓰고 문항만 바꿉니다. key를 다르게 줘서
+  // 「연습 건너뛰기」로 바로 넘어갈 때도 연습 중이던 진행 상태(몇 번째 문항 등)가 본 게임으로 이어지지 않게 합니다.
+  const renderGame = (practice) => {
+    const key = practice ? 'practice' : 'main';
+    const props = {
+      game: practice ? { ...game, items: game.practice } : game,
+      practice,
+      onFinish: practice ? finishPractice : finish,
+    };
+    if (game.game === 'nback') return <NbackGame key={key} {...props} showMs={readShowMs(game.config.show_ms)} />;
+    const Comp = QUESTION_GAMES[game.game];
+    return <Comp key={key} {...props} />;
   };
 
   const finish = useCallback(
@@ -129,10 +158,14 @@ export default function BrainCheckApp({ service }) {
         />
       )}
 
-      {view === 'play' && game?.game === 'nback' && (
-        <NbackGame game={game} showMs={readShowMs(game.config.show_ms)} onFinish={finish} />
+      {view === 'practice' && game && (
+        <>
+          <PracticeBanner onSkip={() => setView('play')} />
+          {renderGame(true)}
+        </>
       )}
-      {view === 'play' && game?.game === 'rule' && <RuleGame game={game} onFinish={finish} />}
+      {view === 'practice-done' && <PracticeDone summary={practiceSummary} onStart={() => setView('play')} />}
+      {view === 'play' && game && renderGame(false)}
 
       {view === 'submitting' && (
         <p data-testid="brain-check-submitting" className="py-16 text-center text-slate-500">
@@ -165,7 +198,7 @@ function Home({ history, onPick }) {
             className="group flex flex-col gap-3 rounded-2xl border-2 border-slate-200 p-5 text-left transition hover:border-indigo-400 hover:shadow-md"
           >
             <div className="flex h-16 items-center gap-2">
-              {key === 'nback' ? <NbackPreview /> : <RulePreview />}
+              <GamePreview gameKey={key} />
             </div>
             <div>
               <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-600">
@@ -202,6 +235,25 @@ function Home({ history, onPick }) {
         )}
       </section>
     </div>
+  );
+}
+
+function GamePreview({ gameKey }) {
+  if (gameKey === 'nback') return <NbackPreview />;
+  if (gameKey === 'rule') return <RulePreview />;
+  if (gameKey === 'stroop') {
+    return (
+      <span className="rounded-xl bg-slate-900 px-4 py-2 text-2xl font-black" style={{ color: STROOP_COLORS[0].hex }}>
+        파랑
+      </span>
+    );
+  }
+  const L = [[0, 0], [0, 1], [0, 2], [1, 2], [2, 2], [1, 1]];
+  return (
+    <>
+      <CellShape cells={L} size={56} />
+      <CellShape cells={L.map(([x, y]) => [2 - x, y])} size={56} color="#4f46e5" />
+    </>
   );
 }
 
