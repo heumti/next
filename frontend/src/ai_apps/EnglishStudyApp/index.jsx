@@ -527,7 +527,7 @@ export default function EnglishStudyApp({ service }) {
                   </span>
                 </h2>
                 <span className="text-xs sm:text-sm text-slate-500">
-                  기본 5개 상황 · AI 추가 선정 · 직접 입력 가능
+                  기본 6개 상황 (데이트 포함) · AI 추가 선정 · 직접 입력 가능
                 </span>
               </div>
 

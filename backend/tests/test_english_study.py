@@ -32,7 +32,7 @@ def test_english_study_default_models_match_reading_club_and_picture_diary_acros
         )
 
 
-def test_english_study_init_has_13_locations_and_5_situations_each(client):
+def test_english_study_init_has_18_locations_and_6_situations_with_date_each(client):
     headers = _register_and_login(client, "eng_init_user")
     res = client.post("/api/ai-apps/app-11/run", json={"action": "init"}, headers=headers)
     assert res.status_code == 200
@@ -51,11 +51,20 @@ def test_english_study_init_has_13_locations_and_5_situations_each(client):
         "택시",
         "비행기",
         "놀이동산",
+        "영화관",
+        "체육관",
+        "공원",
+        "마트",
+        "백화점",
         "사용자 지정",
     ]
     locations = data["locations"]
     assert [loc["name_ko"] for loc in locations] == expected_locations
-    assert all(len(loc["situations"]) == 5 for loc in locations)
+    assert all(len(loc["situations"]) == 6 for loc in locations)
+    assert all(
+        any("데이트" in s["title_ko"] for s in loc["situations"])
+        for loc in locations
+    )
     assert data["learner_name"] == "영어학습자"
 
     # Active default text model matches app-10 (독서 토론) and default image model matches app-09 (그림일기)
@@ -163,6 +172,100 @@ def test_english_study_generate_situations_and_roleplay_with_natural_examples(cl
     )
     assert pub_pay.status_code == 200
     assert pub_pay.json()["result"]["preset_scene_url"] == "/english-scenes/pub_bar_payment.jpg"
+
+    # Check movie_theater scenes (tickets, snacks, auditorium)
+    mv_snack = client.post(
+        "/api/ai-apps/app-11/run",
+        json={
+            "action": "start_conversation",
+            "location_id": "movie_theater",
+            "situation": {
+                "id": "movie_theater_2",
+                "title_ko": "매점에서 팝콘·음료 콤보 주문 및 사이즈·버터·리필 문의하기",
+                "title_en": "Ordering a popcorn and drink combo",
+                "partner_role": "Concession Stand Staff",
+            },
+            "difficulty": "intermediate",
+        },
+        headers=headers,
+    )
+    assert mv_snack.status_code == 200
+    assert mv_snack.json()["result"]["preset_scene_url"] == "/english-scenes/movie_theater_snacks.jpg"
+
+    # Check gym scenes (frontdesk, workout, studio)
+    gym_studio = client.post(
+        "/api/ai-apps/app-11/run",
+        json={
+            "action": "start_conversation",
+            "location_id": "gym",
+            "situation": {
+                "id": "gym_4",
+                "title_ko": "그룹 수업(요가·필라테스·스피닝) 시간표 확인 및 체험 예약하기",
+                "title_en": "Checking group fitness class schedules and booking a trial session",
+                "partner_role": "Fitness Class Instructor",
+            },
+            "difficulty": "intermediate",
+        },
+        headers=headers,
+    )
+    assert gym_studio.status_code == 200
+    assert gym_studio.json()["result"]["preset_scene_url"] == "/english-scenes/gym_studio.jpg"
+
+    # Check park & supermarket scenes
+    park_rent = client.post(
+        "/api/ai-apps/app-11/run",
+        json={
+            "action": "start_conversation",
+            "location_id": "park",
+            "situation": {
+                "id": "park_2",
+                "title_ko": "자전거·피크닉 돗자리 대여소에서 요금과 반납 시간 문의하기",
+                "title_en": "Renting a bike or picnic mat",
+                "partner_role": "Park Rental Shop Staff",
+            },
+            "difficulty": "intermediate",
+        },
+        headers=headers,
+    )
+    assert park_rent.status_code == 200
+    assert park_rent.json()["result"]["preset_scene_url"] == "/english-scenes/park_rental.jpg"
+
+    mart_pay = client.post(
+        "/api/ai-apps/app-11/run",
+        json={
+            "action": "start_conversation",
+            "location_id": "supermarket",
+            "situation": {
+                "id": "supermarket_4",
+                "title_ko": "계산대·셀프 계산대에서 봉투 요청, 결제 및 영수증 확인하기",
+                "title_en": "Checking out and paying by card",
+                "partner_role": "Supermarket Cashier",
+            },
+            "difficulty": "intermediate",
+        },
+        headers=headers,
+    )
+    assert mart_pay.status_code == 200
+    assert mart_pay.json()["result"]["preset_scene_url"] == "/english-scenes/supermarket_checkout.jpg"
+
+    # Check department_store date scene
+    dept_date = client.post(
+        "/api/ai-apps/app-11/run",
+        json={
+            "action": "start_conversation",
+            "location_id": "department_store",
+            "situation": {
+                "id": "department_store_6",
+                "title_ko": "💕 이성친구와 백화점 데이트: 서로 어울리는 옷·선물 골라주며 쇼핑하기",
+                "title_en": "Shopping date at the department store",
+                "partner_role": "Date Partner",
+            },
+            "difficulty": "intermediate",
+        },
+        headers=headers,
+    )
+    assert dept_date.status_code == 200
+    assert dept_date.json()["result"]["preset_scene_url"] == "/english-scenes/department_store_date.svg"
     assert len(s_data["recommended_expressions"]) >= 3
     assert all(
         expr.get("en") and expr.get("ko") and expr.get("nuance")
