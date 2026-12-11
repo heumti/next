@@ -1,0 +1,228 @@
+"""요청 흐름 연결: 화면 → (라우터가 schema로 검사) → run() → games.py 채점 / prompt.py 해설 → 전용 DB."""
+
+import logging
+import secrets
+import uuid
+from typing import Any
+
+from fastapi import HTTPException
+
+from . import games
+from ._compat import ServiceContext, with_json_chat
+from .db import GameResult, GameSession, service_session, utcnow
+from .prompt import build_facts, build_messages, mock_explanation
+from .schema import BrainCheckRequest, ExplainRequest, Explanation, HistoryRequest, StartRequest, SubmitRequest
+
+logger = logging.getLogger(__name__)
+
+NOT_FOUND = "게임 기록을 찾을 수 없습니다."
+
+
+async def run(req: BrainCheckRequest, ctx: ServiceContext) -> dict[str, Any]:
+    body = req.root
+    # 팀 포털 AI 래퍼에는 chat_json이 없어서, 두 환경 모두 같은 JsonChat 경로로 AI를 부르게 감쌉니다(_compat.py).
+    ctx = with_json_chat(ctx)
+    core_db_url = getattr(ctx.settings, "DATABASE_URL", None)
+    user_id = ctx.user.id
+
+    if isinstance(body, ExplainRequest):
+        # AI 호출은 시간이 걸리므로 DB 연결을 잡은 채로 기다리지 않게 세 단계로 나눕니다:
+        # 읽기 → (DB 밖에서) AI 호출 → 저장.
+        with service_session(core_db_url) as db:
+            saved, todo = _load_for_explain(db, body.session_id, user_id)
+        if saved is not None:
+            return {**saved, "cached": True, "source": "ai"}
+        explanation, from_ai = await _explain(ctx, todo["game"], todo["result"], todo["recent"])
+        if from_ai:  # 코드로 만든 대체 해설은 저장하지 않습니다. 다음에 AI가 살아나면 다시 시도하게.
+            with service_session(core_db_url) as db:
+                row = db.query(GameResult).filter(GameResult.session_id == body.session_id).one()
+                row.explanation = explanation.model_dump()
+        return {**explanation.model_dump(), "cached": False, "source": "ai" if from_ai else "basic"}
+
+    with service_session(core_db_url) as db:
+        if isinstance(body, StartRequest):
+            return _start(db, body, user_id)
+        if isinstance(body, SubmitRequest):
+            return _submit(db, body, user_id)
+        if isinstance(body, HistoryRequest):
+            return _history(db, body, user_id)
+    raise HTTPException(status_code=422, detail="알 수 없는 mode입니다.")  # 스키마가 막아 실제로는 오지 않음
+
+
+def _start(db, body: StartRequest, user_id: int) -> dict[str, Any]:
+    # seed는 예측하기 어려운 값으로 정합니다(secrets). 사용자가 seed를 알아내 미리 정답을 계산하지 못하게.
+    seed = secrets.randbits(31)
+    config, items = games.make_game(body.game, seed, body.level)
+    session = GameSession(
+        id=uuid.uuid4().hex, user_id=user_id, game=body.game, seed=seed, config=config, items=items
+    )
+    db.add(session)
+    return {
+        "session_id": session.id,
+        "game": body.game,
+        "config": config,
+        "items": games.public_items(body.game, items),
+    }
+
+
+def _get_session(db, session_id: str, user_id: int) -> GameSession:
+    # 남의 세션도 "없음"과 똑같이 답합니다. 다르게 답하면 그 번호의 세션이 있다는 사실이 새어 나가기 때문.
+    session = (
+        db.query(GameSession)
+        .filter(GameSession.id == session_id, GameSession.user_id == user_id)
+        .one_or_none()
+    )
+    if session is None:
+        raise HTTPException(status_code=404, detail=NOT_FOUND)
+    return session
+
+
+def _submit(db, body: SubmitRequest, user_id: int) -> dict[str, Any]:
+    session = _get_session(db, body.session_id, user_id)
+    existing = db.query(GameResult).filter(GameResult.session_id == session.id).one_or_none()
+    if existing is not None:
+        # 두 번째 제출은 다시 채점하지 않고 첫 결과를 돌려줍니다(다시 내서 점수를 고치지 못하게).
+        return _result_payload(existing)
+
+    last = games.max_index(session.game, session.config)
+    allowed = {0, 1} if session.game == "nback" else {-1, 0, 1, 2, 3}
+    for a in body.answers:
+        if a.index > last or a.choice not in allowed:
+            raise HTTPException(status_code=422, detail="이 게임에 맞지 않는 답이 들어 있습니다.")
+
+    answers = {a.index: {"choice": a.choice, "rt_ms": a.rt_ms} for a in body.answers}
+    scored = games.score_game(session.game, session.items, answers)
+    result = GameResult(
+        session_id=session.id,
+        user_id=user_id,
+        game=session.game,
+        score=scored["score"],
+        accuracy=scored["accuracy"],
+        avg_rt_ms=scored["avg_rt_ms"],
+        answers=[a.model_dump() for a in body.answers],
+        details={
+            "items": scored["items"],
+            "by_category": scored["by_category"],
+            # 단계 정보는 컬럼을 늘리지 않고 details(JSON)에 둡니다. 기록·해설·추천이 함께 씁니다.
+            **_level_info(session, scored["score"]),
+        },
+        flags=scored["flags"],
+    )
+    db.add(result)
+    session.submitted = True
+    session.submitted_at = utcnow()
+    return _result_payload(result)
+
+
+def _result_payload(row: GameResult) -> dict[str, Any]:
+    return {
+        "session_id": row.session_id,
+        "game": row.game,
+        "score": row.score,
+        "accuracy": row.accuracy,
+        "avg_rt_ms": row.avg_rt_ms,
+        "items": row.details["items"],
+        "by_category": row.details["by_category"],
+        "flags": row.flags,
+        "has_explanation": row.explanation is not None,
+        "level": row.details.get("level"),
+        "next_level": row.details.get("next_level"),
+    }
+
+
+def _level_info(session: GameSession, score: int) -> dict[str, Any]:
+    if session.game != "nback":
+        return {}
+    level = session.config["n"]
+    return {"level": level, "next_level": games.recommend_level(level, score)}
+
+
+def _history(db, body: HistoryRequest, user_id: int) -> dict[str, Any]:
+    q = db.query(GameResult).filter(GameResult.user_id == user_id)
+    if body.game:
+        q = q.filter(GameResult.game == body.game)
+    rows = q.order_by(GameResult.created_at.desc(), GameResult.id.desc()).limit(body.limit).all()
+    return {
+        "items": [
+            {
+                "session_id": r.session_id,
+                "game": r.game,
+                "score": r.score,
+                "accuracy": r.accuracy,
+                "avg_rt_ms": r.avg_rt_ms,
+                "level": r.details.get("level"),
+                "created_at": r.created_at.isoformat(),
+            }
+            for r in rows
+        ]
+    }
+
+
+def _load_for_explain(db, session_id: str, user_id: int) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """(저장된 해설 또는 None, 새로 만들 때 필요한 재료)."""
+    session = _get_session(db, session_id, user_id)
+    row = db.query(GameResult).filter(GameResult.session_id == session.id).one_or_none()
+    if row is None:
+        raise HTTPException(status_code=409, detail="게임을 제출한 뒤에 해설을 볼 수 있습니다.")
+    if row.explanation is not None:
+        return row.explanation, {}
+    # 같은 게임·같은 단계 최근 5판 점수(이번 판 포함, 오래된 순). 해설이 "지난번보다 올랐다"를 말할 수 있게.
+    # 단계가 다르면 점수를 견줄 수 없어서(6단계 50점이 2단계 90점보다 어려운 일) 같은 단계만 고릅니다.
+    # 단계는 details(JSON) 안에 있어 SQL로 거르기 번거로우므로, 최근 30판을 읽어 파이썬에서 거릅니다.
+    level = row.details.get("level")
+    candidates = (
+        db.query(GameResult.score, GameResult.details)
+        .filter(
+            GameResult.user_id == user_id,
+            GameResult.game == row.game,
+            GameResult.created_at <= row.created_at,
+        )
+        .order_by(GameResult.created_at.desc(), GameResult.id.desc())
+        .limit(30)
+        .all()
+    )
+    recent = [score for score, details in candidates if details.get("level") == level][:5]
+    return None, {
+        "game": row.game,
+        "result": {
+            "score": row.score,
+            "accuracy": row.accuracy,
+            "avg_rt_ms": row.avg_rt_ms,
+            "by_category": row.details["by_category"],
+            "flags": row.flags,
+            "level": level,
+            "next_level": row.details.get("next_level"),
+        },
+        "recent": list(reversed(recent)),
+    }
+
+
+async def _explain(ctx: ServiceContext, game: str, result: dict[str, Any], recent: list[int]) -> tuple[Explanation, bool]:
+    """(해설, AI가 만들었는지). AI가 실패해도 점수 화면은 이미 있으므로 코드로 만든 기본 해설로 대신합니다."""
+    fallback = mock_explanation(game, result, recent)
+    try:
+        out = await ctx.openai.chat_json(
+            build_messages(build_facts(game, result, recent)),
+            Explanation,
+            mock=lambda _messages: fallback,
+        )
+    except Exception as exc:  # noqa: BLE001 - 외부 API 실패는 이 기능 안에서 처리합니다
+        # str(exc)에는 요청 내용이나 키 일부가 섞일 수 있어 예외 종류만 남깁니다(CLAUDE.md §4).
+        logger.warning("brain-check explain failed: %s", type(exc).__name__)
+        return fallback, False
+    cleaned = _clean(out)
+    return (cleaned, True) if cleaned else (fallback, False)
+
+
+def _clean(out: Explanation) -> Explanation | None:
+    """AI가 개수 규칙(각 1~3개)을 어기거나 빈 글을 주면 잘라 내거나 버립니다."""
+    strengths = [s.strip() for s in out.strengths if s.strip()][:3]
+    improvements = [s.strip() for s in out.improvements if s.strip()][:3]
+    if not out.summary.strip() or not out.practice_tip.strip() or not strengths or not improvements:
+        return None
+    return Explanation(
+        summary=out.summary.strip(),
+        strengths=strengths,
+        improvements=improvements,
+        practice_tip=out.practice_tip.strip(),
+    )

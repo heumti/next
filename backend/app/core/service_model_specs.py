@@ -191,6 +191,19 @@ SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
         ],
     },
     {
+        "service_key": "app-12",
+        "service_name": "역량 게임 연습장",
+        "description": "게임 결과(점수는 코드가 계산)를 읽기 쉬운 해설로 풀어 주는 모델을 설정할 수 있습니다.",
+        "slots": [
+            {
+                "slot_key": "text",
+                "label": "게임 결과 해설 모델",
+                "kind": "text",
+                "description": "기억 짝 찾기·규칙 찾기 결과의 요약, 잘한 점, 더 연습할 점, 연습 팁을 만드는 데 사용됩니다.",
+            },
+        ],
+    },
+    {
         "service_key": "assistant",
         "service_name": "비서 챗봇",
         "description": "로그인 브리핑 인사와 비서 대화에 사용할 모델을 설정합니다.",

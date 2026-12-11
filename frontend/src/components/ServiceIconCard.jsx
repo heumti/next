@@ -2,6 +2,7 @@ import {
   BarChart,
   BookOpen,
   Bot,
+  Brain,
   Calendar,
   Code,
   FileText,
@@ -26,6 +27,7 @@ export const ICON_MAP = {
   BarChart,
   Mic,
   GitBranch,
+  Brain,
 };
 
 const COLOR_MAP = {
@@ -64,6 +66,7 @@ export const SERVICE_IMAGE_MAP = {
   'app-09': '/service-icons/app-09.svg',
   'app-10': '/service-icons/app-10.svg',
   'app-11': '/service-icons/app-11.svg',
+  'app-12': '/service-icons/app-12.svg',
 };
 
 export function getServiceImageUrl(slug) {
