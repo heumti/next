@@ -1,6 +1,7 @@
 import {
   BarChart,
   Bot,
+  Brain,
   Code,
   FileText,
   Image,
@@ -20,6 +21,7 @@ export const ICON_MAP = {
   Image,
   BarChart,
   Mic,
+  Brain,
 };
 
 const COLOR_MAP = {

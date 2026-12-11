@@ -8,6 +8,7 @@ export const APP_REGISTRY = {
   'stock-check': lazy(() => import('./StockCheckApp')),
   'interview-coach': lazy(() => import('./InterviewCoachApp')),
   'daily-pause': lazy(() => import('./DailyPauseApp')),
+  'brain-check': lazy(() => import('./BrainCheckApp')),
   // --- END SERVICE APPS ---
 };
 

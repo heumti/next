@@ -10,6 +10,7 @@ from app.ai_modules.base import ServiceHandler, ServiceModule
 from app.ai_modules.stock_check import MODULE as stock_check_module
 from app.ai_modules.interview_coach import MODULE as interview_coach_module
 from app.ai_modules.daily_pause import MODULE as daily_pause_module
+from app.ai_modules.brain_check import MODULE as brain_check_module
 # --- END SERVICE MODULE IMPORTS ---
 
 SERVICE_MODULES: list[ServiceModule] = [
@@ -17,6 +18,7 @@ SERVICE_MODULES: list[ServiceModule] = [
     stock_check_module,
     interview_coach_module,
     daily_pause_module,
+    brain_check_module,
     # --- END SERVICE MODULES ---
 ]
 
