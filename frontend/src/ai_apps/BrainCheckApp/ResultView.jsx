@@ -113,7 +113,8 @@ function ExtraStats({ result }) {
   return null;
 }
 
-export default function ResultView({ result, run, onRetry, onHome }) {
+// footer: 종합 세트 안의 게임이면 「다음 게임 / 잠깐 쉬기」 버튼으로 바꿔 끼웁니다(SetViews.jsx).
+export default function ResultView({ result, run, onRetry, onHome, footer }) {
   const [explanation, setExplanation] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -242,6 +243,7 @@ export default function ResultView({ result, run, onRetry, onHome }) {
         이 결과는 연습용 참고 자료이며 실제 채용 평가 결과를 예측하지 않습니다.
       </p>
 
+      {footer ?? (
       <div className="flex gap-3">
         <button
           type="button"
@@ -260,6 +262,7 @@ export default function ResultView({ result, run, onRetry, onHome }) {
           처음으로
         </button>
       </div>
+      )}
     </div>
   );
 }

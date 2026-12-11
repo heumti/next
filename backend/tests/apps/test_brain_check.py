@@ -9,7 +9,10 @@
 import pytest
 from sqlalchemy import inspect
 
-from app.ai_modules.brain_check import MODULE, _compat, db as bc_db, digits, games, hanoi, rotation, stroop
+from datetime import timedelta
+
+from app.ai_modules.brain_check import MODULE, _compat, db as bc_db, digits, games, hanoi, rotation, sets, stroop
+from app.ai_modules.brain_check.prompt import mock_set_report
 from app.ai_modules.brain_check.prompt import mock_explanation
 from app.ai_modules.brain_check.team_entry import TEAM_SLUG
 
@@ -320,7 +323,7 @@ def test_explain_falls_back_when_ai_fails(client, monkeypatch):
 def test_service_db_is_separate_file(client, isolated_service_db):
     _post(client, _headers(client), {"mode": "start", "game": "rule"})
     tables = inspect(bc_db._engine).get_table_names()
-    assert set(tables) == {"app_brain_check_sessions", "app_brain_check_results"}
+    assert set(tables) == {"app_brain_check_sessions", "app_brain_check_results", "app_brain_check_sets"}
     assert isolated_service_db.exists()
 
 
@@ -606,3 +609,155 @@ def test_answer_fields_must_match_game(client, game, answer):
     sid = _post(client, h, {"mode": "start", "game": game}).json()["result"]["session_id"]
     r = _post(client, h, {"mode": "submit", "session_id": sid, "answers": [answer]})
     assert r.status_code == 422
+
+
+# ---------- 4차: 종합 모의 세트 · 역량 리포트 · 성장 그래프 (설계서 §11) ----------
+def _perfect_answers(game, items):
+    """테스트용: DB의 원본 문제로 모두 맞히는 답안을 만듭니다."""
+    if game == "nback":
+        return [{"index": it["index"], "choice": 1, "rt_ms": 600} for it in items if it["judged"] and it["is_target"]]
+    if game == "hanoi":
+        return [{"index": it["index"], "moves": _solve(it), "plan_ms": 1200, "rt_ms": 7000} for it in items]
+    if game == "digits":
+        return [{"index": it["index"], "digits": digits.expected(it), "rt_ms": 3000} for it in items]
+    return [{"index": it["index"], "choice": it["answer"], "rt_ms": 900} for it in items]
+
+
+def _play(client, h, game, set_id=None, wrong=False):
+    payload = {"mode": "start", "game": game}
+    if set_id:
+        payload["set_id"] = set_id
+    start = _post(client, h, payload)
+    assert start.status_code == 200, start.text
+    body = start.json()["result"]
+    answers = [] if wrong else _perfect_answers(game, _stored_items(body["session_id"]))
+    sub = _post(client, h, {"mode": "submit", "session_id": body["session_id"], "answers": answers})
+    assert sub.status_code == 200, sub.text
+    return body, sub.json()["result"]
+
+
+def test_set_flow_report_and_cache(client):
+    h = _headers(client, "bc_set")
+    st = _post(client, h, {"mode": "set_start", "nback_level": 3}).json()["result"]
+    assert st["order"] == sets.SET_ORDER and st["next_game"] == "nback" and st["nback_level"] == 3
+    sid = st["set_id"]
+
+    # 세트 안에서는 연습이 없고, 기억 짝 찾기 단계는 세트 값(3)을 씁니다.
+    body, res = _play(client, h, "nback", sid)
+    assert body["practice"] == [] and body["config"]["n"] == 3 and res["set_id"] == sid
+    # 리포트는 6개를 다 끝내야 볼 수 있습니다.
+    assert _post(client, h, {"mode": "set_report", "set_id": sid}).status_code == 409
+    for game in sets.SET_ORDER[1:]:
+        _play(client, h, game, sid)
+
+    status = _post(client, h, {"mode": "set_status"}).json()["result"]
+    assert status["current"] is None and status["finished"][0]["set_id"] == sid
+
+    rep = _post(client, h, {"mode": "set_report", "set_id": sid}).json()["result"]
+    assert [x["competency"] for x in rep["scores"]] == list(sets.COMPETENCY.values())
+    assert all(x["score"] == 100 for x in rep["scores"]) and rep["previous"] is None
+    assert rep["source"] == "ai" and rep["cached"] is False and "평균 점수는 100점" in rep["explanation"]["summary"]
+    again = _post(client, h, {"mode": "set_report", "set_id": sid}).json()["result"]
+    assert again["cached"] is True and again["explanation"] == rep["explanation"]
+
+    # 세트 안 게임도 평소 기록에 그대로 남습니다.
+    hist = _post(client, h, {"mode": "history", "limit": 30}).json()["result"]["items"]
+    assert len(hist) == 6
+
+
+def test_set_order_and_replay_are_blocked(client):
+    h = _headers(client, "bc_set_order")
+    sid = _post(client, h, {"mode": "set_start"}).json()["result"]["set_id"]
+    # 순서 건너뛰기 409
+    r = _post(client, h, {"mode": "start", "game": "rule", "set_id": sid})
+    assert r.status_code == 409
+    _play(client, h, "nback", sid, wrong=True)
+    # 끝낸 게임 다시 하기 409 (점수를 골라 담지 못하게)
+    r2 = _post(client, h, {"mode": "start", "game": "nback", "set_id": sid})
+    assert r2.status_code == 409
+    st = _post(client, h, {"mode": "set_status"}).json()["result"]["current"]
+    assert st["done"] == ["nback"] and st["next_game"] == "rule"
+    # 남의 세트는 없음과 똑같이 404
+    other = _headers(client, "bc_set_other")
+    assert _post(client, other, {"mode": "start", "game": "rule", "set_id": sid}).status_code == 404
+    assert _post(client, other, {"mode": "set_report", "set_id": sid}).status_code == 404
+
+
+def test_set_default_level_and_restart_expires_old(client):
+    h = _headers(client, "bc_set_level")
+    _post(client, h, {"mode": "start", "game": "nback", "level": 5})  # 시작만 한 판은 기록이 아님
+    _play(client, h, "nback")  # 2단계 기록 하나
+    body = _post(client, h, {"mode": "start", "game": "nback", "level": 4}).json()["result"]
+    _post(client, h, {"mode": "submit", "session_id": body["session_id"], "answers": []})
+    first = _post(client, h, {"mode": "set_start"}).json()["result"]
+    assert first["nback_level"] == 4  # 가장 최근 기록의 단계
+    second = _post(client, h, {"mode": "set_start"}).json()["result"]
+    assert _post(client, h, {"mode": "set_status"}).json()["result"]["current"]["set_id"] == second["set_id"]
+    r = _post(client, h, {"mode": "start", "game": "nback", "set_id": first["set_id"]})
+    assert r.status_code == 409  # 새 세트를 시작하면 이전 세트는 만료
+
+
+def test_set_expires_after_ttl(client):
+    h = _headers(client, "bc_set_ttl")
+    sid = _post(client, h, {"mode": "set_start"}).json()["result"]["set_id"]
+    with bc_db.service_session(None) as s:
+        row = s.get(bc_db.GameSet, sid)
+        row.created_at = row.created_at - sets.SET_TTL - timedelta(minutes=1)
+    assert _post(client, h, {"mode": "set_status"}).json()["result"]["current"] is None
+    assert _post(client, h, {"mode": "start", "game": "nback", "set_id": sid}).status_code == 409
+
+
+def test_set_report_compares_previous_set(client):
+    h = _headers(client, "bc_set_prev")
+    first = _post(client, h, {"mode": "set_start", "nback_level": 2}).json()["result"]["set_id"]
+    for game in sets.SET_ORDER:
+        _play(client, h, game, first, wrong=True)
+    second = _post(client, h, {"mode": "set_start", "nback_level": 3}).json()["result"]["set_id"]
+    for game in sets.SET_ORDER:
+        _play(client, h, game, second)
+    rep = _post(client, h, {"mode": "set_report", "set_id": second}).json()["result"]
+    assert rep["previous"]["set_id"] == first and rep["level_changed"] is True
+    assert rep["previous"]["scores"]["rule"] == 0
+    assert "단계가 달라" in rep["explanation"]["summary"]
+
+
+def test_mock_set_report_is_deterministic():
+    payload = {
+        "nback_level": 2,
+        "level_changed": False,
+        "previous": None,
+        "scores": [
+            {"game": g, "competency": sets.COMPETENCY[g], "score": v}
+            for g, v in zip(sets.SET_ORDER, [80, 60, 90, 60, 40, 70])
+        ],
+    }
+    a, b = mock_set_report(payload), mock_set_report(payload)
+    assert a == b
+    assert "주의력" in a.strengths[0] and "계획(40점)" in a.improvements[0]
+    assert "원판 옮기기" in a.practice_tip and "평균 점수는 67점" in a.summary
+
+
+def test_growth_points_by_game_and_level(client):
+    h = _headers(client, "bc_growth")
+    for level in (2, 3, 3):
+        body = _post(client, h, {"mode": "start", "game": "nback", "level": level}).json()["result"]
+        _post(client, h, {"mode": "submit", "session_id": body["session_id"], "answers": []})
+    _play(client, h, "rule")
+    g = _post(client, h, {"mode": "growth", "game": "nback"}).json()["result"]
+    assert g["levels"] == [2, 3] and g["level"] == 3 and len(g["points"]) == 2  # 가장 최근 단계(3) 기본
+    assert g["points"][0]["created_at"] <= g["points"][1]["created_at"]  # 오래된 순
+    g2 = _post(client, h, {"mode": "growth", "game": "nback", "level": 2}).json()["result"]
+    assert len(g2["points"]) == 1 and g2["points"][0]["score"] == 50
+    r = _post(client, h, {"mode": "growth", "game": "rule"}).json()["result"]
+    assert [p["score"] for p in r["points"]] == [100] and r["level"] is None
+    assert _post(client, h, {"mode": "growth", "game": "rule", "level": 2}).status_code == 422
+
+
+def test_purge_removes_sets(client):
+    h = _headers(client, "bc_set_purge")
+    _post(client, h, {"mode": "set_start"})
+    with bc_db.service_session(None) as s:
+        user_id = s.query(bc_db.GameSet.user_id).first()[0]
+    bc_db.purge_user_data(user_id)
+    with bc_db.service_session(None) as s:
+        assert s.query(bc_db.GameSet).count() == 0

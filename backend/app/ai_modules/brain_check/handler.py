@@ -7,11 +7,22 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from . import games
+from . import games, sets
 from ._compat import ServiceContext, with_json_chat
-from .db import GameResult, GameSession, service_session, utcnow
-from .prompt import build_facts, build_messages, mock_explanation
-from .schema import BrainCheckRequest, ExplainRequest, Explanation, HistoryRequest, StartRequest, SubmitRequest
+from .db import GameResult, GameSession, GameSet, service_session, utcnow
+from .prompt import build_facts, build_messages, build_set_messages, mock_explanation, mock_set_report
+from .schema import (
+    BrainCheckRequest,
+    ExplainRequest,
+    Explanation,
+    GrowthRequest,
+    HistoryRequest,
+    SetReportRequest,
+    SetStartRequest,
+    SetStatusRequest,
+    StartRequest,
+    SubmitRequest,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +50,27 @@ async def run(req: BrainCheckRequest, ctx: ServiceContext) -> dict[str, Any]:
                 row.explanation = explanation.model_dump()
         return {**explanation.model_dump(), "cached": False, "source": "ai" if from_ai else "basic"}
 
+    if isinstance(body, SetReportRequest):
+        # 해설과 같은 세 단계: 읽기 → (DB 밖에서) AI 호출 → 저장
+        with service_session(core_db_url) as db:
+            material = sets.report_material(db, body.set_id, user_id)
+            saved = material["set"].report
+            payload = material["payload"]
+        if saved is not None:
+            return {**payload, "explanation": saved, "cached": True, "source": "ai"}
+        report, from_ai = await _set_report(ctx, payload)
+        if from_ai:
+            with service_session(core_db_url) as db:
+                db.query(GameSet).filter(GameSet.id == body.set_id).one().report = report.model_dump()
+        return {**payload, "explanation": report.model_dump(), "cached": False, "source": "ai" if from_ai else "basic"}
+
     with service_session(core_db_url) as db:
+        if isinstance(body, SetStartRequest):
+            return sets.start_set(db, user_id, body.nback_level)
+        if isinstance(body, SetStatusRequest):
+            return sets.status(db, user_id)
+        if isinstance(body, GrowthRequest):
+            return sets.growth(db, user_id, body.game, body.level)
         if isinstance(body, StartRequest):
             return _start(db, body, user_id)
         if isinstance(body, SubmitRequest):
@@ -52,7 +83,15 @@ async def run(req: BrainCheckRequest, ctx: ServiceContext) -> dict[str, Any]:
 def _start(db, body: StartRequest, user_id: int) -> dict[str, Any]:
     # seed는 예측하기 어려운 값으로 정합니다(secrets). 사용자가 seed를 알아내 미리 정답을 계산하지 못하게.
     seed = secrets.randbits(31)
-    config, items = games.make_game(body.game, seed, body.level)
+    level = body.level
+    game_set = None
+    if body.set_id:
+        game_set = sets.check_start(db, body.set_id, body.game, user_id)
+        if body.game == "nback":
+            level = game_set.nback_level  # 세트에서는 세트를 시작할 때 고른 단계를 씁니다
+    config, items = games.make_game(body.game, seed, level)
+    if game_set is not None:
+        config = {**config, "set_id": game_set.id}
     session = GameSession(
         id=uuid.uuid4().hex, user_id=user_id, game=body.game, seed=seed, config=config, items=items
     )
@@ -63,7 +102,8 @@ def _start(db, body: StartRequest, user_id: int) -> dict[str, Any]:
         "config": config,
         "items": games.public_items(body.game, items),
         # 연습 문항은 채점하지 않으므로 정답을 포함해 보냅니다(본 문제와 다른 seed라 본 문제 정답은 새지 않음).
-        "practice": games.make_practice(body.game, seed, body.level),
+        # 세트 안에서는 연습을 건너뜁니다(설계서 §11-1).
+        "practice": [] if game_set is not None else games.make_practice(body.game, seed, level),
     }
 
 
@@ -84,7 +124,7 @@ def _submit(db, body: SubmitRequest, user_id: int) -> dict[str, Any]:
     existing = db.query(GameResult).filter(GameResult.session_id == session.id).one_or_none()
     if existing is not None:
         # 두 번째 제출은 다시 채점하지 않고 첫 결과를 돌려줍니다(다시 내서 점수를 고치지 못하게).
-        return _result_payload(existing)
+        return _result_payload(existing, session)
 
     last = games.max_index(session.game, session.config)
     for a in body.answers:
@@ -115,7 +155,8 @@ def _submit(db, body: SubmitRequest, user_id: int) -> dict[str, Any]:
     db.add(result)
     session.submitted = True
     session.submitted_at = utcnow()
-    return _result_payload(result)
+    sets.on_submit(db, session)
+    return _result_payload(result, session)
 
 
 def _fits_game(game: str, a) -> bool:
@@ -130,8 +171,9 @@ def _fits_game(game: str, a) -> bool:
     return True
 
 
-def _result_payload(row: GameResult) -> dict[str, Any]:
+def _result_payload(row: GameResult, session: GameSession) -> dict[str, Any]:
     return {
+        "set_id": session.config.get("set_id"),
         "session_id": row.session_id,
         "game": row.game,
         "score": row.score,
@@ -227,6 +269,18 @@ async def _explain(ctx: ServiceContext, game: str, result: dict[str, Any], recen
     except Exception as exc:  # noqa: BLE001 - 외부 API 실패는 이 기능 안에서 처리합니다
         # str(exc)에는 요청 내용이나 키 일부가 섞일 수 있어 예외 종류만 남깁니다(CLAUDE.md §4).
         logger.warning("brain-check explain failed: %s", type(exc).__name__)
+        return fallback, False
+    cleaned = _clean(out)
+    return (cleaned, True) if cleaned else (fallback, False)
+
+
+async def _set_report(ctx: ServiceContext, payload: dict[str, Any]) -> tuple[Explanation, bool]:
+    """세트 종합 해설. 게임 해설과 같은 형식(Explanation)을 쓰고, practice_tip 자리에 다음 주 연습 계획을 담습니다."""
+    fallback = mock_set_report(payload)
+    try:
+        out = await ctx.openai.chat_json(build_set_messages(payload), Explanation, mock=lambda _messages: fallback)
+    except Exception as exc:  # noqa: BLE001 - 외부 API 실패는 이 기능 안에서 처리합니다
+        logger.warning("brain-check set report failed: %s", type(exc).__name__)
         return fallback, False
     cleaned = _clean(out)
     return (cleaned, True) if cleaned else (fallback, False)

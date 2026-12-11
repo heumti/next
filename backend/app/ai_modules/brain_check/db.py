@@ -71,6 +71,24 @@ class GameResult(BrainCheckBase):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True, nullable=False)
 
 
+class GameSet(BrainCheckBase):
+    """종합 모의 세트(설계서 §11). 세트에 속한 게임은 GameSession.config["set_id"]로 묶습니다.
+
+    기존 표에 set_id 컬럼을 더하지 않고 새 표를 만든 이유: create_all은 이미 있는 표에 컬럼을 더해 주지 않지만,
+    없는 표는 새로 만들어 주기 때문입니다(마이그레이션 도구 없이도 안전하게 늘릴 수 있는 방법).
+    """
+
+    __tablename__ = "app_brain_check_sets"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    nback_level: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="in_progress")  # in_progress/done/expired
+    report: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)  # AI 종합 해설. 한 번 만들면 저장
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True, nullable=False)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 def resolve_db_url(core_database_url: Optional[str]) -> str:
     url = os.getenv("BRAIN_CHECK_DATABASE_URL")
     if url:
@@ -138,4 +156,5 @@ def purge_user_data(user_id: int, core_database_url: Optional[str] = None) -> in
     """
     with service_session(core_database_url) as session:
         session.query(GameResult).filter(GameResult.user_id == user_id).delete()
+        session.query(GameSet).filter(GameSet.user_id == user_id).delete()
         return session.query(GameSession).filter(GameSession.user_id == user_id).delete()
