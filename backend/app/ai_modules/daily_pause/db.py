@@ -1,4 +1,4 @@
-"""서비스 전용 DB: 타로 '오늘 고른 자리'(설계서 §12-3)와 쉼 화분(§13) 저장 (팀 restriction.md Database-per-Service).
+"""서비스 전용 DB: 타로 '오늘 고른 자리'(설계서 §12-3), 쉼 화분(§13)과 오늘의 미션(§13-11) 저장 (팀 restriction.md Database-per-Service).
 
 왜 포털 DB(app.db)를 안 쓰나: 회원 정보 테이블과 섞이지 않게, 그리고 이 서비스 기록만 따로 지우거나
 옮길 수 있게 파일 자체를 나눈다. 그래서 포털의 Base·engine·get_db를 쓰지 않고 여기서 따로 만든다.
@@ -82,6 +82,40 @@ class GardenWater(DailyPauseBase):
     day: Mapped[date] = mapped_column(Date, nullable=False)  # 한국 날짜
     seq: Mapped[int] = mapped_column(Integer, nullable=False)  # 그날 1~10번째
     watered_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class GardenMission(DailyPauseBase):
+    """받은 미션 한 개 = 한 줄 (§13-11-4). 받은 기록을 남겨 두면 나중에 이용 기록이 바뀌어도 이미 준 물은 그대로다."""
+
+    __tablename__ = "app_daily_pause_garden_missions"
+    __table_args__ = (
+        # slot: 그 미션을 그날 몇 번째로 받았는지(1~하루 횟수). 동시에 두 번 눌러 같은 slot을 쓰려 하면 DB가 하나를 막는다.
+        UniqueConstraint("user_id", "day", "mission_id", "slot"),
+        # 같은 서비스로 '다른 서비스 써 보기'를 두 번 받지 못하게 한다.
+        UniqueConstraint("user_id", "day", "mission_id", "target"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    day: Mapped[date] = mapped_column(Date, nullable=False)  # 한국 날짜
+    mission_id: Mapped[str] = mapped_column(String(16), nullable=False)
+    slot: Mapped[int] = mapped_column(Integer, nullable=False)
+    # 포털 미션이면 서비스 slug만 적는다(그 서비스에서 한 일의 내용은 저장하지 않음). 쉼표 안 미션은 빈 문자열.
+    target: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    claimed_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class Activity(DailyPauseBase):
+    """오늘 운세를 봤는지·테스트를 끝냈는지만 남긴다. 미션 판정용이라 생년월일·답변은 적지 않는다."""
+
+    __tablename__ = "app_daily_pause_activity"
+    __table_args__ = (UniqueConstraint("user_id", "day", "kind"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # "fortune" / "test"
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
 def resolve_db_url(core_database_url: Optional[str]) -> str:
@@ -193,4 +227,22 @@ def purge_user_data(user_id: int, core_database_url: Optional[str] = None) -> in
         # 물 기록이 화분을 가리키므로 물을 먼저 지운다.
         removed += session.query(GardenWater).filter(GardenWater.user_id == user_id).delete()
         removed += session.query(GardenPot).filter(GardenPot.user_id == user_id).delete()
+        removed += session.query(GardenMission).filter(GardenMission.user_id == user_id).delete()
+        removed += session.query(Activity).filter(Activity.user_id == user_id).delete()
         return removed
+
+
+def mark_activity(user_id: int, day: date, kind: str, core_database_url: Optional[str] = None) -> None:
+    """'오늘 운세를 봤다'처럼 미션 판정에 쓸 사실을 남긴다. 이미 있으면 그대로 둔다(하루 한 줄)."""
+    try:
+        with service_session(core_database_url) as session:
+            exists = session.query(Activity.id).filter_by(user_id=user_id, day=day, kind=kind).first()
+            if exists:
+                return
+            # 미션 기록은 '오늘'에만 쓰이므로 오래된 줄을 함께 정리한다.
+            old = day - timedelta(days=KEEP_DAYS)
+            session.query(Activity).filter(Activity.day < old).delete()
+            session.query(GardenMission).filter(GardenMission.day < old).delete()
+            session.add(Activity(user_id=user_id, day=day, kind=kind))
+    except IntegrityError:
+        pass  # 거의 동시에 두 번 기록하려 한 경우: 이미 남았으니 됐다

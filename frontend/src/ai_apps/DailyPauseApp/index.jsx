@@ -72,7 +72,7 @@ export default function DailyPauseApp({ service }) {
           >
             <PotArt stage={garden.pot?.stage ?? 0} flower={garden.pot?.flower ?? null} size={40} />
             <span data-testid="daily-pause-minipot-today">
-              {garden.pot ? `오늘 ${garden.today_waters}/${garden.daily_limit}` : '씨앗 심기'}
+              {garden.pot ? `💧 ${garden.water_left}` : '씨앗 심기'}
             </span>
           </button>
         )}
@@ -110,7 +110,7 @@ export default function DailyPauseApp({ service }) {
         <WorkStyleTab run={run} active={tab === 'test'} />
       </div>
       <div hidden={tab !== 'garden'}>
-        <GardenTab garden={garden} run={run} onGarden={setGarden} active={tab === 'garden'} />
+        <GardenTab garden={garden} run={run} onGarden={setGarden} active={tab === 'garden'} onGoTab={setTab} />
       </div>
     </div>
   );
