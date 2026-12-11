@@ -11,6 +11,7 @@
 | **모듈 의존성** | 각 서비스 코드는 `backend/app/ai_modules/{slug}/` 및 `frontend/src/ai_apps/{AppName}/` 내부에 자기완결적으로 작성 | 다른 AI 서비스 폴더의 코드를 직접 `import` 하거나 공유 상태를 참조하는 행위 |
 | **공통 래퍼/트래킹** | 상단 헤더, 뒤로가기, 연결시간 측정, 에러 격리는 부모 컨테이너(`AppWorkspacePage.jsx`)에 위임 | 개별 앱 컴포넌트 내부에서 `<Header />` 또는 `useUsageTracker`를 중복 호출하는 행위 **(클릭 수 2중 집계 발생)** |
 | **DB 물리적 완전 분리**<br>*(Database-per-Service)* | 서비스 고유 데이터 저장이 필요한 경우 **포털 User 관리 DB(`app.db`)와 완전히 분리된 전용 DB 파일(`backend/service_dbs/{slug}.db`)** 및 전용 `DeclarativeBase`·`Engine`을 생성하여 사용 | 1) 포털 코어 DB(`app.db` / `app.db.database.Base`)에 서비스 테이블을 생성하거나 접근하는 행위<br>2) 서로 다른 AI 서비스끼리 동일한 DB 파일을 공유하는 행위 |
+| **포털 이용 기록 읽기** | 서비스가 "이 사용자가 어떤 서비스를 언제·얼마나 썼는지"가 필요하면 코어의 읽기 전용 함수 `app.core.usage_summary.get_user_service_usage(user_id, start, end)`만 사용 (값만 돌려주며 DB 세션을 넘기지 않음, §2.4) | `service_usage_logs`·`user_service_stats` 등 코어 표를 직접 조회하거나 `SessionLocal`로 코어 세션을 여는 행위 |
 | **OpenAI & 보안** | 백엔드에서 `get_openai_client()` 공통 래퍼를 통해 `.env`의 `OPENAI_API_KEY` 및 `OPENAI_MOCK_MODE`를 상속받아 호출 | 프론트엔드 코드나 `frontend/.env`(`VITE_*`)에 API Key를 노출하거나, 백엔드 모듈에서 `AsyncOpenAI`를 임의 하드코딩 키로 직접 생성하는 행위 |
 | **런타임 안정성** | 초기 화면 진입(Mount) 시에는 사용자 입력 폼을 먼저 렌더링하고, 실행 버튼 클릭 시 AI API 호출 | 화면 진입 즉시 무거운 호출이나 미입력 에러(500)를 발생시켜 `ServiceErrorBoundary`를 트리거하는 행위 |
 | **환경 격리** | 추가 Python 패키지는 반드시 가상환경(`.venv`) 내에서 설치 후 `backend/requirements.txt`에 반영 | 호스트 글로벌 Python에 설치하거나 코어 패키지(`fastapi`, `sqlalchemy`, `pydantic`) 메이저 버전을 임의 변경하는 행위 |
@@ -129,6 +130,25 @@ def get_doc_summary_session():
 ```
 
 ---
+
+### 2.4 포털 이용 기록이 필요한 서비스 (읽기 전용 요약 함수)
+서비스는 코어 DB에 접근할 수 없으므로, 포털 이용 기록(클릭·연결시간)이 필요하면 코어가 제공하는 함수 하나만 씁니다.
+
+```python
+from app.core.usage_summary import get_user_service_usage
+
+items = get_user_service_usage(user_id, start, end)  # start·end: 시간대 있는 datetime, [start, end)
+for u in items:  # 켜져 있는 서비스마다 하나, 포털 진열 순서
+    u.slug, u.name, u.route_path      # 서비스 정보
+    u.first_used_at                   # 이 사용자가 처음 연 시각(UTC) 또는 None
+    u.seconds_in_range                # 기간 안에 시작된 이용의 시간 합(초)
+    u.opened_in_range                 # 기간 안에 한 번이라도 열었는지
+```
+
+- 요청한 사용자 본인의 기록만 돌려줍니다. 서비스는 다른 사용자의 기록을 볼 수 없습니다.
+- 돌려주는 값은 고정된 값(frozen dataclass)이라 서비스가 코어 표를 바꿀 수 없습니다.
+- 이용 시간은 클라이언트의 heartbeat로 쌓이므로(`useUsageTracker`), 판정 기준은 "대략 몇 분 이상"처럼 넉넉하게 잡습니다.
+- 코어 DB를 읽지 못하면 예외가 납니다. 서비스는 이 부분을 감싸서, 이용 기록 없이도 나머지 기능이 동작하게 합니다.
 
 ### 2.3 포털 아이콘 카탈로그 시딩(`seed.py`) 주의사항
 > **구분 유의**: 서비스 **실행 데이터**는 위의 `service_dbs/{slug}.db`에 분리 저장하지만, 대시보드에 아이콘 버튼을 노출하기 위한 **최소 메타데이터 1행(`slug`, `name`, `icon_key`, `route_path`)**은 포털 카탈로그(`app.db`의 `ai_services`)에 등록되어야 대시보드 및 추천 엔진이 인식합니다.
