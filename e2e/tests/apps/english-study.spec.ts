@@ -35,12 +35,18 @@ test.describe('Standalone English Study App Spec (app-11)', () => {
     // 1) Verify key locations & 5 default situations at Restaurant
     await expect(page.getByTestId('english-location-airport')).toBeVisible();
     await expect(page.getByTestId('english-location-amusement_park')).toBeVisible();
+    await expect(page.getByTestId('english-location-movie_theater')).toBeVisible();
+    await expect(page.getByTestId('english-location-gym')).toBeVisible();
+    await expect(page.getByTestId('english-location-park')).toBeVisible();
+    await expect(page.getByTestId('english-location-supermarket')).toBeVisible();
+    await expect(page.getByTestId('english-location-department_store')).toBeVisible();
     await expect(page.getByTestId('english-location-custom')).toBeVisible();
 
     await page.getByTestId('english-location-restaurant').click();
     await expect(
       page.locator('[data-testid^="english-situation-restaurant_"]')
-    ).toHaveCount(5);
+    ).toHaveCount(6);
+    await expect(page.getByTestId('english-situation-restaurant_6')).toContainText('데이트');
 
     // 2) Generate AI additional situations -> adds >= 3 new AI-recommended cards
     await page.getByTestId('english-ai-hint-input').fill('채식 메뉴');
