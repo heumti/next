@@ -13,6 +13,7 @@ export const APP_REGISTRY = {
   'app-08': lazy(() => import('./AquaQuestApp')),
   'app-09': lazy(() => import('./PictureDiaryApp')),
   'app-10': lazy(() => import('./ReadingClubApp')),
+  'app-11': lazy(() => import('./EnglishStudyApp')),
 };
 
 export function resolveAppComponent(slug) {

@@ -10,7 +10,7 @@
 
 ## 1. 제공 서비스 목록 및 카테고리 분류
 
-전체 10개 서비스(`app-01` ~ `app-10`)와 대시보드 내 **비서 챗봇**이 등록되어 있습니다. 하나의 서비스는 성격에 따라 **여러 카테고리에 중복 포함**될 수 있습니다.
+전체 11개 서비스(`app-01` ~ `app-11`)와 대시보드 내 **비서 챗봇**이 등록되어 있습니다. 하나의 서비스는 성격에 따라 **여러 카테고리에 중복 포함**될 수 있습니다.
 
 ### 1.1 카테고리별 서비스 한눈에 보기
 
@@ -19,8 +19,8 @@
 | **그림**     | 스토리북 스튜디오 (`app-01`), 그림·명화 해설 도슨트 (`app-02`), 그림일기 (`app-09`)                         |
 | **게임**     | 몬스터 디펜스 (`app-07`), 초원의 개구리 (`app-08`)                                                             |
 | **주식**     | 주식 정보 30초 체크 (`app-03`)                                                                                   |
-| **일상생활** | 스마트 일정 스케줄러 (`app-05`), 오늘의 쉼표 (`app-06`), 그림일기 (`app-09`), 독서 토론 (`app-10`)         |
-| **기타**     | 기술 면접 모의 코치 (`app-04`), 스토리북 스튜디오 (`app-01`), 오늘의 쉼표 (`app-06`), 독서 토론 (`app-10`) |
+| **일상생활** | 스마트 일정 스케줄러 (`app-05`), 오늘의 쉼표 (`app-06`), 그림일기 (`app-09`), 독서 토론 (`app-10`), 영어 공부 (`app-11`) |
+| **기타**     | 기술 면접 모의 코치 (`app-04`), 스토리북 스튜디오 (`app-01`), 오늘의 쉼표 (`app-06`), 독서 토론 (`app-10`), 영어 공부 (`app-11`) |
 
 ### 1.2 개별 서비스 상세 내용
 
@@ -36,6 +36,7 @@
 | `app-08` | **초원의 개구리**          | 게임           |     `aqua_quest.db`     | 20×20 이상 초원 맵에서 개구리가 물길과 3초 유지 임시 물 흔적(최대 10칸 이동 제한)을 활용해 고속 순찰 코브라를 피해 제한시간 내 모든 먹이를 사냥하는 게임. 오프라인 11개 난이도 프리셋 및 AI 다음 스테이지 생성(적 수·장애물 수/크기·먹이 수·Comment 커스터마이징) 지원                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `app-09` | **그림일기**               | 그림, 일상생활 |    `picture_diary.db`    | 오늘 날짜·실시간 날씨 자동 입력, **파일 탐색창**(Windows 기본 파일 탐색창 + 웹 내장 폴더 탐색창)으로 로컬 저장 위치 설정(미설정 시 저장 차단). **일기별 개별 사용자 암호**(SHA-256 해시 대칭키 + HMAC-SHA256)로 `YYYY/MM/*.diary.enc` 암호화 저장 및 **동일 암호 일기만 열람·연관 검색 격리**. 문단별 임베딩 벡터 평문 저장(`*.embeddings.json`)과 작성 중 실시간 코사인 유사도 연관 일기 추천, 저장 시 그림 동시 생성, 오늘 일기 자동 수정 모드, 연관/저장 일기 클릭 시 전용 풀스크린 뷰어, `Test 일기 작성`(5건 시드) 지원                                                                                                                                                                                                                                                                                          |
 | `app-10` | **독서 토론**              | 일상생활, 기타 | 없음 (접속자 PC 로컬 전용) | **호스트 서버 미저장 · 접속자 PC 로컬 전용**(브라우저 파일 탐색창 `showDirectoryPicker`로 선택한 내 PC 폴더에 `book_meta.json`, `chapters/*.txt`, 토론 내역·임베딩 `discussions.json`을 직접 읽기/쓰기). 도서명만 입력 시 AI 지식 기반 토론, `.txt` 업로드 시 파일명 자동 제목 등록 및 순수 Python 파서로 **① 목차(Contents) → ② 본문 챕터 기호(Chapter I./CHAPTER II./제N장/Part 등) → ③ 30KB 이하 문단 단위** 3단계 자동 분리(목차·서문·삽화목록·Gutenberg 라이선스 제외). 챗봇이 4대 토론 관점을 한 번에 1가지씩 대화형으로 질문 후 추가 토론 여부 확인·자동 완료 처리. **스포일러 방지**, 이전 챕터 요약 + 필요 시 내 PC 로컬 원문 발췌 참조로 토큰 절약, **영어 기본 토론**(한국어 자동 영문 번역 전달 + `한국어 번역` 버튼) 및 **동일 도서 내 다른 챕터 토론 임베딩 기억 참조** 지원 |
+| `app-11` | **영어 공부**              | 일상생활, 기타 |           -           | 공항·버스정류장·택시정류장·길 물어보기·관광지·식당·술집·호텔·버스·택시·비행기·놀이동산·사용자 지정 등 **13개 장소**와 각 장소별 **기본 5개 상황 + AI 추가 상황 선정 + 사용자 직접 상황 입력** 지원. 대화 시작 시 상단에 **장소·상황 맞춤 장면 그림 배너**(기본 12개 장소 전용 일러스트 + **사용자 지정 장소는 AI 이미지 모델로 자동 생성**, 그림일기와 동일한 기본 이미지 모델) 표시, **1.5배 확대 대화 글자**, **부자연스러운 영어 문장 감지 시 별도의 자연스러운 영어 예시문 교정 카드 제시**, **대화 중 추천할 만한 다른 표현 패널(뉘앙스·해석·원클릭 입력)** 및 한국어 번역 토글 제공(텍스트 기본 모델은 독서 토론과 동일) |
 |  대시보드  | **비서 챗봇**              | 포털 공통      |     `user_cache.db`     | 로그인 시 오늘의 날씨·주요 뉴스 브리핑과 자유 대화 제공, 서비스 화면 이용 후 메인 대시보드 복귀 시 기존 대화 내역 유지                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 
 ---
@@ -86,7 +87,7 @@ next/
 │   │   ├── models/                  # user, blocked_email, service, usage, ai_setting
 │   │   ├── schemas/                 # Pydantic 요청/응답 스키마
 │   │   ├── services/                # email_policy, tracker, recommendation, weather, rss_news, assistant
-│   │   ├── ai_modules/              # 10개 독립 서비스 패키지 및 registry.py
+│   │   ├── ai_modules/              # 11개 독립 서비스 패키지 및 registry.py
 │   │   │   ├── story_tree/          # app-01 스토리북 스튜디오
 │   │   │   ├── art_docent/          # app-02 그림·명화 해설 도슨트
 │   │   │   ├── stock_check/         # app-03 주식 정보 30초 체크
@@ -96,7 +97,8 @@ next/
 │   │   │   ├── squad_defense/       # app-07 몬스터 디펜스
 │   │   │   ├── aqua_quest/          # app-08 초원의 개구리
 │   │   │   ├── picture_diary/       # app-09 그림일기 (암호화·임베딩·파일 탐색창)
-│   │   │   └── reading_club/        # app-10 독서 토론 (목차/챕터/30KB 분리·스포일러 방지·임베딩)
+│   │   │   ├── reading_club/        # app-10 독서 토론 (목차/챕터/30KB 분리·접속자 PC 로컬 전용)
+│   │   │   └── english_study/       # app-11 영어 공부 (13개 장소·상황별 실전 회화·예시문 교정)
 │   │   └── routers/                 # auth, admin, services, usage, ai_settings, assistant, news, weather, ai_apps
 │   └── tests/                       # pytest 단위/통합 테스트
 ├── frontend/
@@ -109,7 +111,7 @@ next/
 │       ├── context/                 # AuthContext.jsx
 │       ├── components/              # Header, AiModelSettingsModal, AssistantChatbot, RecommendBanner, ServiceIconCard 등
 │       ├── hooks/                   # useUsageTracker.js
-│       ├── ai_apps/                 # 10개 독립 서비스 React UI 및 registry.js
+│       ├── ai_apps/                 # 11개 독립 서비스 React UI 및 registry.js
 │       │   ├── StoryTreeApp/        # app-01 스토리북 스튜디오
 │       │   ├── ArtDocentApp/        # app-02 그림·명화 해설 도슨트
 │       │   ├── StockCheckApp/       # app-03 주식 정보 30초 체크
@@ -119,7 +121,8 @@ next/
 │       │   ├── SquadDefenseApp/     # app-07 몬스터 디펜스
 │       │   ├── AquaQuestApp/        # app-08 초원의 개구리
 │       │   ├── PictureDiaryApp/     # app-09 그림일기
-│       │   └── ReadingClubApp/      # app-10 독서 토론
+│       │   ├── ReadingClubApp/      # app-10 독서 토론
+│       │   └── EnglishStudyApp/     # app-11 영어 공부
 │       └── pages/                   # LoginPage, RegisterPage, DashboardPage, AdminPage, AppWorkspacePage
 └── e2e/
     ├── package.json

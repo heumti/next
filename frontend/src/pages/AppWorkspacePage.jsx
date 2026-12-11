@@ -84,7 +84,11 @@ export default function AppWorkspacePage() {
 
       <div
         className={`${
-          slug === 'app-07' || slug === 'app-08' || slug === 'app-09' || slug === 'app-10'
+          slug === 'app-07' ||
+          slug === 'app-08' ||
+          slug === 'app-09' ||
+          slug === 'app-10' ||
+          slug === 'app-11'
             ? 'max-w-7xl'
             : 'max-w-5xl'
         } mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6`}

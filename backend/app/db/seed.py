@@ -24,6 +24,7 @@ SERVICE_CATEGORY_MAP: dict[str, list[str]] = {
     "app-08": ["게임"],
     "app-09": ["그림", "일상생활"],
     "app-10": ["일상생활", "기타"],
+    "app-11": ["일상생활", "기타"],
 }
 
 
@@ -144,6 +145,16 @@ DEFAULT_SERVICES = [
         "route_path": "/apps/app-10",
         "is_active": True,
         "default_order": 10,
+    },
+    {
+        "slug": "app-11",
+        "name": "영어 공부",
+        "description": "공항·식당·호텔·놀이동산 등 13개 장소와 상황별(기본 5개·AI 추가 선정·직접 입력) 실전 영어 회화를 연습하고 부자연스러운 영어 문장은 자연스러운 예시문으로 교정해 드립니다",
+        "icon_key": "Languages",
+        "badge_color": "blue",
+        "route_path": "/apps/app-11",
+        "is_active": True,
+        "default_order": 11,
     },
 ]
 
