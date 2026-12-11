@@ -2,7 +2,7 @@ from typing import Annotated, Literal, Optional, Union
 
 from pydantic import BaseModel, Field, RootModel, model_validator
 
-Game = Literal["nback", "rule", "stroop", "rotation"]
+Game = Literal["nback", "rule", "stroop", "rotation", "hanoi", "digits"]
 SessionId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
 
 
@@ -19,12 +19,23 @@ class StartRequest(BaseModel):
         return self
 
 
+Peg = Annotated[int, Field(ge=0, le=2)]
+
+
 class Answer(BaseModel):
+    """게임마다 쓰는 칸이 다릅니다. 어느 칸이 꼭 있어야 하는지는 핸들러가 games.ANSWER_FIELD로 확인합니다(없거나 남는 칸이면 422)."""
+
     index: int = Field(ge=0, le=99)
-    # nback: 1=같아요 0=넘김 / rule: 보기 0~3 / stroop: 색 0~3 / rotation: 0=같음 1=뒤집힘. -1=시간 초과.
+    # 보기형 게임: nback 1=같아요 0=넘김 / rule 보기 0~3 / stroop 색 0~3 / rotation 0=같음 1=뒤집힘. -1=시간 초과.
     # 게임별 범위는 핸들러가 games.CHOICE_RANGE로 한 번 더 확인합니다.
-    choice: int = Field(ge=-1, le=3)
-    rt_ms: int = Field(ge=0, le=60000)
+    choice: Optional[int] = Field(default=None, ge=-1, le=3)
+    # 원판 옮기기: [출발 막대, 도착 막대] 목록과 첫 이동까지 걸린 시간
+    moves: Optional[list[tuple[Peg, Peg]]] = Field(default=None, max_length=60)
+    plan_ms: Optional[int] = Field(default=None, ge=0, le=600000)
+    # 숫자 순서 기억: 입력한 숫자
+    digits: Optional[str] = Field(default=None, pattern=r"^[0-9]{0,12}$")
+    # 원판 옮기기는 문제당 90초라 60초 한도를 넘을 수 있어 넉넉히 둡니다.
+    rt_ms: int = Field(ge=0, le=120000)
 
 
 class SubmitRequest(BaseModel):

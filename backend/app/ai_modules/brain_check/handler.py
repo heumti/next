@@ -87,12 +87,12 @@ def _submit(db, body: SubmitRequest, user_id: int) -> dict[str, Any]:
         return _result_payload(existing)
 
     last = games.max_index(session.game, session.config)
-    low, high = games.CHOICE_RANGE[session.game]
     for a in body.answers:
-        if a.index > last or not low <= a.choice <= high:
+        if a.index > last or not _fits_game(session.game, a):
             raise HTTPException(status_code=422, detail="이 게임에 맞지 않는 답이 들어 있습니다.")
 
-    answers = {a.index: {"choice": a.choice, "rt_ms": a.rt_ms} for a in body.answers}
+    # exclude_none: 게임마다 쓰는 칸만 남깁니다(보기형 게임은 choice, 원판은 moves 등).
+    answers = {a.index: a.model_dump(exclude_none=True) for a in body.answers}
     scored = games.score_game(session.game, session.items, answers)
     result = GameResult(
         session_id=session.id,
@@ -101,7 +101,7 @@ def _submit(db, body: SubmitRequest, user_id: int) -> dict[str, Any]:
         score=scored["score"],
         accuracy=scored["accuracy"],
         avg_rt_ms=scored["avg_rt_ms"],
-        answers=[a.model_dump() for a in body.answers],
+        answers=[a.model_dump(exclude_none=True) for a in body.answers],
         details={
             "items": scored["items"],
             "by_category": scored["by_category"],
@@ -116,6 +116,18 @@ def _submit(db, body: SubmitRequest, user_id: int) -> dict[str, Any]:
     session.submitted = True
     session.submitted_at = utcnow()
     return _result_payload(result)
+
+
+def _fits_game(game: str, a) -> bool:
+    """그 게임이 쓰는 칸만 있는지 확인합니다. 다른 게임의 칸이 섞여 오면 잘못 만든 요청이라 거절합니다."""
+    field = games.ANSWER_FIELD[game]
+    used = {name for name in ("choice", "moves", "digits") if getattr(a, name) is not None}
+    if used != {field} or (a.plan_ms is not None and field != "moves"):  # plan_ms는 원판 옮기기 전용
+        return False
+    if field == "choice":
+        low, high = games.CHOICE_RANGE[game]
+        return low <= a.choice <= high
+    return True
 
 
 def _result_payload(row: GameResult) -> dict[str, Any]:

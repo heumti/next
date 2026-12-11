@@ -202,17 +202,21 @@ def make_rule_practice(seed: int) -> list[dict[str, Any]]:
 
 # ---------- 공통 진입점 ----------
 # 순환 import를 피하려고 새 게임 모듈은 여기서 불러옵니다(두 모듈은 games.py를 import하지 않습니다).
-from . import rotation, stroop  # noqa: E402
+from . import digits, hanoi, rotation, stroop  # noqa: E402
 
-GAME_NAMES = ["nback", "rule", "stroop", "rotation"]
+GAME_NAMES = ["nback", "rule", "stroop", "rotation", "hanoi", "digits"]
 PUBLIC = {
     "nback": public_nback,
     "rule": public_rule,
     "stroop": stroop.public,
     "rotation": rotation.public,
+    "hanoi": hanoi.public,
+    "digits": digits.public,
 }
 # 게임별 답(choice)으로 받을 수 있는 값. 범위를 벗어난 답은 핸들러가 422로 거릅니다.
 CHOICE_RANGE = {"nback": (0, 1), "rule": (-1, 3), "stroop": (-1, 3), "rotation": (-1, 1)}
+# 게임마다 답안에서 쓰는 칸. 보기형 게임은 choice, 원판 옮기기는 이동 목록(moves), 숫자 기억은 입력한 숫자(digits).
+ANSWER_FIELD = {**{g: "choice" for g in CHOICE_RANGE}, "hanoi": "moves", "digits": "digits"}
 
 
 def make_game(game: str, seed: int, level: Optional[int] = None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -222,6 +226,10 @@ def make_game(game: str, seed: int, level: Optional[int] = None) -> tuple[dict[s
         return stroop.make(seed)
     if game == "rotation":
         return rotation.make(seed)
+    if game == "hanoi":
+        return hanoi.make(seed)
+    if game == "digits":
+        return digits.make(seed)
     return make_rule(seed)
 
 
@@ -234,6 +242,10 @@ def make_practice(game: str, seed: int, level: Optional[int] = None) -> list[dic
         return stroop.make_practice(practice_seed)
     if game == "rotation":
         return rotation.make_practice(practice_seed)
+    if game == "hanoi":
+        return hanoi.make_practice(practice_seed)
+    if game == "digits":
+        return digits.make_practice(practice_seed)
     return make_rule_practice(practice_seed)
 
 
@@ -335,12 +347,16 @@ def score_game(game: str, items: list[dict[str, Any]], answers: dict[int, dict[s
         return stroop.score(items, answers, MIN_HUMAN_RT_MS)
     if game == "rotation":
         return rotation.score(items, answers, MIN_HUMAN_RT_MS)
+    if game == "hanoi":
+        return hanoi.score(items, answers)
+    if game == "digits":
+        return digits.score(items, answers)
     return score_rule(items, answers)
 
 
 def max_index(game: str, config: dict[str, Any]) -> int:
     if game == "nback":
         return config["length"] - 1
-    if game in ("stroop", "rotation"):
+    if game in ("stroop", "rotation", "hanoi", "digits"):
         return config["questions"] - 1
     return RULE_QUESTIONS - 1

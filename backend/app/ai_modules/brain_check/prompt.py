@@ -13,6 +13,8 @@ GAME_LABELS = {
     "rule": "규칙 찾기(도형 수열)",
     "stroop": "색 글자 집중",
     "rotation": "도형 회전 판단",
+    "hanoi": "원판 옮기기",
+    "digits": "숫자 순서 기억",
 }
 CATEGORY_LABELS = {
     "target": "같은 칸 알아채기",
@@ -25,6 +27,11 @@ CATEGORY_LABELS = {
     "incongruent": "뜻과 색이 다른 글자",
     "rot_small": "0·90·270° 회전",
     "rot_180": "180° 회전",
+    "easy": "쉬운 문제",
+    "mid": "보통 문제",
+    "hard": "어려운 문제",
+    "forward": "바로 따라 하기",
+    "backward": "거꾸로 따라 하기",
 }
 
 SYSTEM_PROMPT = """당신은 인지 게임 연습을 돕는 코치입니다. 사용자가 방금 끝낸 게임 기록을 보고 해설을 씁니다.
@@ -35,6 +42,8 @@ SYSTEM_PROMPT = """당신은 인지 게임 연습을 돕는 코치입니다. 사
 - 기억 짝 찾기의 level은 "몇 칸 전과 비교했는지"(N-back 단계, 1~6)입니다. next_level이 있으면 다음 판 추천 단계로 한 번 언급합니다.
 - 색 글자 집중의 interference_ms는 "뜻과 색이 다른 글자"에서 더 걸린 시간(간섭 비용)입니다. 작을수록 글자 뜻에 덜 흔들린 것입니다.
 - 도형 회전 판단의 rt_by_angle_ms는 회전 각도별 평균 반응 시간입니다. 각도가 클수록 오래 걸리는 것은 자연스러운 현상입니다.
+- 원판 옮기기의 avg_plan_ms는 문제가 나온 뒤 첫 이동까지 걸린 평균 시간(계획 시간), avg_efficiency_percent는 최소 이동 수 대비 효율입니다.
+- 숫자 순서 기억의 forward_span·backward_span은 바로·거꾸로 따라 하기에서 맞힌 가장 긴 자리 수(기억폭)입니다.
 - 기록에 있는 숫자만 쓰고, 새로운 숫자나 백분위·순위를 지어내지 않습니다.
 - "합격", "불합격", "적성이 없다", 지능·성격을 단정하는 표현은 쓰지 않습니다. 이 결과는 연습용 참고 자료입니다.
 - 따뜻하지만 과장하지 않는 존댓말로 씁니다.
@@ -64,6 +73,14 @@ def build_facts(game: str, result: dict[str, Any], recent_scores: list[int]) -> 
     if game == "rotation" and extra.get("rt_by_angle"):
         # 맞힌 문항이 없는 각도(None)는 빼서 AI가 빈 값을 해석하지 않게 합니다.
         facts["rt_by_angle_ms"] = {f"{k}°": v for k, v in extra["rt_by_angle"].items() if v is not None}
+    if game == "hanoi":
+        facts["solved"] = extra.get("solved")
+        for key in ("avg_plan_ms", "avg_efficiency_percent"):
+            if extra.get(key) is not None:
+                facts[key] = extra[key]
+    if game == "digits":
+        facts["forward_span"] = extra.get("forward_span")
+        facts["backward_span"] = extra.get("backward_span")
     if result.get("level"):
         facts["level"] = result["level"]
         facts["next_level"] = result.get("next_level")
@@ -88,8 +105,9 @@ def mock_explanation(game: str, result: dict[str, Any], recent_scores: list[int]
     cats = facts["by_category"]
     # 정답률이 같으면 이름순으로 정해 결과가 흔들리지 않게 합니다.
     ranked = sorted(cats.items(), key=lambda kv: (-_rate(kv[1]), kv[0]))
-    best_name, best_val = ranked[0]
-    worst_name, worst_val = ranked[-1]
+    # 숫자 순서 기억에서 아무 답도 없으면 유형별 기록이 비어 있을 수 있습니다.
+    best_name, best_val = ranked[0] if ranked else ("이번 판", "0/0")
+    worst_name, worst_val = ranked[-1] if ranked else ("이번 판", "0/0")
 
     stage = f" {facts['level']}단계" if facts.get("level") else ""
     summary = [f"{facts['game']}{stage}에서 {facts['score']}점, 정확도 {facts['accuracy_percent']}%를 기록했습니다."]
@@ -107,6 +125,10 @@ def mock_explanation(game: str, result: dict[str, Any], recent_scores: list[int]
     if facts["too_fast_count"]:
         improvements.append(f"너무 빨리 누른 응답 {facts['too_fast_count']}개는 오답으로 처리했습니다.")
 
+    if game == "hanoi" and facts.get("avg_plan_ms") is not None:
+        summary.insert(-1, f"{facts['solved']}문제를 풀었고, 첫 이동까지 평균 {facts['avg_plan_ms']}ms 생각했습니다.")
+    if game == "digits":
+        summary.insert(-1, f"바로 따라 하기 {facts['forward_span']}자리, 거꾸로 따라 하기 {facts['backward_span']}자리까지 기억했습니다.")
     if facts.get("interference_ms") is not None:
         cost = facts["interference_ms"]
         # 운이나 순서 효과로 간섭 문항이 더 빠를 수도 있어(음수), 그때는 "더 걸렸다"고 쓰지 않습니다.
@@ -121,6 +143,8 @@ def mock_explanation(game: str, result: dict[str, Any], recent_scores: list[int]
         "rule": "보기를 보기 전에 개수·색·방향 중 무엇이 바뀌는지 먼저 말로 정리해 보세요.",
         "stroop": "글자를 읽지 말고 글자의 테두리 색만 본다고 생각하며 눈의 초점을 살짝 흐려 보세요.",
         "rotation": "도형의 튀어나온 끝 한 곳을 정해 두고, 그 끝이 돌린 뒤 어디로 갔는지부터 찾아보세요.",
+        "hanoi": "첫 수를 두기 전에 가장 큰 원판이 갈 자리부터 정하고, 그 위를 비우는 순서를 거꾸로 따져 보세요.",
+        "digits": "숫자를 2~3개씩 묶어 전화번호처럼 리듬을 붙여 기억해 보세요.",
     }
     tip = tips[game]
     return Explanation(
