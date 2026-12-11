@@ -105,6 +105,41 @@ def test_quote_match_tolerates_small_paraphrase_but_not_invention():
     assert scoring.find_quote("격리 수준을 조정해 동시성 문제를 막습니다", answer) is None
 
 
+PROCESS_ANSWER = (
+    "크롬은 탭마다 별도 프로세스를 써서 한 탭이 멈추거나 죽어도 다른 탭은 그대로 동작합니다. "
+    "프로세스는 메모리 공간을 각자 따로 가져서 서로 침범하지 못해 안전합니다. "
+    "스레드는 한 프로세스 안에서 메모리를 공유해 가볍지만, 하나가 잘못되면 같은 프로세스 전체가 영향을 받습니다."
+)
+
+
+def test_quote_joining_separate_sentences_is_found_sentence_by_sentence():
+    # 설계서 §20: 실제 AI가 1번째와 3번째 문장을 이어 붙여 보내 '근거 없음'으로 깎인 일이 있었습니다.
+    joined = ("크롬은 탭마다 별도 프로세스를 써서 한 탭이 멈추거나 죽어도 다른 탭은 그대로 동작합니다. "
+              "스레드는 한 프로세스 안에서 메모리를 공유해 가볍지만, 하나가 잘못되면 같은 프로세스 전체가 영향을 받습니다.")
+    found = scoring.find_quote(joined, PROCESS_ANSWER)
+    assert found and found.count(scoring.QUOTE_JOIN) == 1
+    # AI가 생략 표시(…)로 이어 붙인 경우도 같음
+    assert scoring.find_quote("다른 탭은 그대로 동작합니다 … 같은 프로세스 전체가 영향을 받습니다", PROCESS_ANSWER)
+
+
+def test_joined_quote_with_one_invented_sentence_is_rejected():
+    # 문장 하나라도 답변에 없으면 전체를 인정하지 않습니다 (환각 방지는 그대로).
+    mixed = "한 탭이 멈추거나 죽어도 다른 탭은 그대로 동작합니다. 그래서 락으로 경쟁 상태를 막아야 합니다."
+    assert scoring.find_quote(mixed, PROCESS_ANSWER) is None
+    # 너무 짧은 조각("네.")이 섞여도 인정하지 않습니다
+    short = "크롬은 탭마다 별도 프로세스를 써서 한 탭이 멈추거나 죽어도 다른 탭은 그대로 동작합니다. 네. 스레드는 한 프로세스 안에서 메모리를 공유해 가볍지만"
+    assert scoring.find_quote(short, PROCESS_ANSWER) is None
+
+
+def test_joined_quote_keeps_the_point_covered():
+    q = next(x for x in bank.QUESTIONS if x.id == "be-process-thread")
+    joined = ("크롬은 탭마다 별도 프로세스를 써서 한 탭이 멈추거나 죽어도 다른 탭은 그대로 동작합니다. "
+              "스레드는 한 프로세스 안에서 메모리를 공유해 가볍지만, 하나가 잘못되면 같은 프로세스 전체가 영향을 받습니다.")
+    results = scoring.verify(q, [PointJudgment(point_id="isolation", status="covered", quote=joined)], PROCESS_ANSWER)
+    iso = next(r for r in results if r["id"] == "isolation")
+    assert iso["status"] == "covered" and not iso["downgraded"]
+
+
 def test_candidates_and_choice():
     results = _results("be-transaction", {"atomic": "missing", "example": "partial"})
     assert scoring.followup_candidates(results) == ["atomic", "acid"]
