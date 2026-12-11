@@ -172,6 +172,25 @@ SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
         ],
     },
     {
+        "service_key": "app-11",
+        "service_name": "영어 공부",
+        "description": "장소·상황별 실전 영어 회화 모델(기본값: 독서 토론과 동일)과 사용자 지정 장소·상황 그림 생성 모델(기본값: 그림일기와 동일)을 각각 설정할 수 있습니다.",
+        "slots": [
+            {
+                "slot_key": "text",
+                "label": "영어 회화 · 상황 생성 · 문장 교정 모델",
+                "kind": "text",
+                "description": "실전 영어 롤플레이 대화, AI 상황 추천, 부자연스러운 영어 문장 교정, 추천 표현 제안 및 번역에 사용됩니다.",
+            },
+            {
+                "slot_key": "image",
+                "label": "장소·상황 장면 그림 생성 모델",
+                "kind": "image",
+                "description": "사용자 지정 장소 및 상황 맞춤 대화 배경 그림을 생성합니다. 기본값은 그림일기와 동일하며 개별 변경할 수 있습니다.",
+            },
+        ],
+    },
+    {
         "service_key": "assistant",
         "service_name": "비서 챗봇",
         "description": "로그인 브리핑 인사와 비서 대화에 사용할 모델을 설정합니다.",
