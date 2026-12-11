@@ -492,7 +492,7 @@
 | `fortune` | 오늘의 운세 보기 (별자리 또는 사주) | 1 | 쉼표 기록 (새로 남김) |
 | `tarot` | 오늘의 카드 뽑기 | 1 | 쉼표 타로 기록 (`app_daily_pause_tarot_draws`) |
 | `test` | 성향 테스트 하나 끝내기 | 1 | 쉼표 기록 (새로 남김) |
-| `explore` | 다른 AI 서비스를 **3분 이상** 쓰기 | 3 (서비스마다 1) | 포털 이용 기록 `service_usage_logs` |
+| `explore` | 다른 AI 서비스를 **3분 이상** 쓰기 | 3 (서비스마다 1) | 포털 이용 기록 (코어 `usage_summary`) |
 | `first_visit` | **처음 써 보는** AI 서비스 열기 | 1 | 포털 이용 기록 (그 서비스 기록이 오늘 것뿐) |
 
 - 합계: 쉼표 안 3 + 포털 4 = 최대 7 → 기본 3과 합쳐 하루 10.
@@ -513,8 +513,8 @@
 - `purge_user_data`가 새 표 2개도 지운다. 30일 지난 미션·활동 기록은 요청 때 정리한다(성장 기록인 물 기록과 달리 오래 둘 이유가 없음).
 
 #### 13-11-5. 포털 이용 기록 읽기 (팀 포털 영향)
-- `app.models.usage.ServiceUsageLog`, `app.models.service.AIService`를 **읽기만** 한다(하네스 §4 "`app.models.*` 읽기" 허용 범위). 다른 서비스 코드는 import하지 않고 고치지도 않는다.
-- 개발 포털은 `ctx.db`(포털 DB 세션)로 읽는다. 팀 포털은 `run_team`이 `db=None`을 넘기므로 `_compat.py`에서 `app.db.database.SessionLocal()`로 읽기 전용 세션을 열고 바로 닫는다.
+- 포털 표를 직접 읽지 않고 코어의 읽기 전용 함수 `app.core.usage_summary.get_user_service_usage(user_id, start, end)`만 부른다. 팀 `restriction.md` §1·§2.4가 서비스의 코어 DB 접근을 금지하기 때문이다(코어 함수는 팀 PR #22로 추가, 2026-12-11 병합). DB 세션을 받거나 열지 않으므로 개발 포털·팀 포털이 같은 코드로 동작한다.
+- '오늘'은 한국 날짜 하루(한국 자정~다음 자정)를 기간으로 넘긴다. 처음 쓴 날은 코어가 준 UTC 시각을 한국 날짜로 바꿔 본다.
 - 팀 포털 화면은 서비스를 열면 `/api/usage/start`, 쓰는 동안 `/api/usage/heartbeat`로 시간을 쌓는다(`useUsageTracker.js`). 이 기록 방식이 바뀌면 `explore`·`first_visit` 판정도 바뀌므로 **PR 본문에 "포털 이용 기록 표를 읽는다"고 밝힌다.**
 - 이용 기록을 못 읽으면(표 없음·오류) 포털 미션만 "지금은 확인할 수 없어요"로 두고 기본 물과 쉼표 미션은 그대로 동작한다(부분 결과).
 
@@ -553,7 +553,7 @@
 - 백엔드: `garden.py`(`BASE_WATER`, `MISSIONS`, `EXPLORE_MIN_SEC`), `portal_usage.py`(포털 이용 기록 읽기), `garden_db.py`(`_missions`·`claim`, 남은 물 계산), `db.py`(표 2개, `mark_activity`), `handler.py`(운세·테스트 뒤 `_mark`, mode `garden_claim`)
   - 동시에 두 번 누른 물은 `reason: "duplicate"`로 답한다(화면은 따로 안내하지 않음).
   - 운세·테스트 기록 날짜는 화분과 같은 시계(`now_kst`)로 정해, 테스트에서 시계를 돌려도 하루가 어긋나지 않는다.
-  - '권하는 서비스'는 포털 서비스 수가 칸 수보다 적으면 남는 칸을 비워 둔다. placeholder(`app-`)·테스트 전용(`fx-`) 서비스는 권하지 않는다.
+  - '권하는 서비스'는 포털 서비스 수가 칸 수보다 적으면 남는 칸을 비워 둔다. 빈 자리(이름이 `AI Service NN`)·테스트 전용(`fx-`) 서비스는 권하지 않는다. 팀 포털은 실제 서비스도 주소가 `app-0N`이라 주소가 아니라 이름으로 구분한다.
 - 화면: `GardenTab.jsx`의 「오늘의 미션」 카드(받았어요 / 💧 물 받기 / 하러 가기·써 보러 가기 / 확인할 수 없어요), 물 주기 버튼에 남은 물, 탭을 열 때마다 화분 상태를 다시 불러옴. 머리말 화분은 "💧 남은 물".
   - 포털 서비스로 가는 링크는 `react-router-dom`의 `Link`(패키지라 경계 규칙에 걸리지 않음)와 서버가 준 `route_path`를 쓴다.
 

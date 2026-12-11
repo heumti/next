@@ -1,5 +1,7 @@
 """daily-pause 단독 테스트: pytest tests/apps/test_daily_pause.py"""
 
+import re
+from pathlib import Path
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
@@ -1004,8 +1006,16 @@ def _portal_services(n=2):
     from app.models.service import AIService
 
     with SessionLocal() as s:
-        rows = s.query(AIService.id, AIService.slug).filter(AIService.is_active.is_(True)).order_by(AIService.id).all()
-    picked = [(i, slug) for i, slug in rows if slug != SLUG and not slug.startswith(("app-", "fx-"))]
+        rows = (
+            s.query(AIService.id, AIService.slug, AIService.name)
+            .filter(AIService.is_active.is_(True))
+            .order_by(AIService.id)
+            .all()
+        )
+    picked = [
+        (i, slug) for i, slug, name in rows
+        if slug != SLUG and not slug.startswith("fx-") and not re.match(r"^AI Service \d+$", name)
+    ]
     assert len(picked) >= n, "테스트에 쓸 포털 서비스가 부족합니다"
     return picked[:n]
 
@@ -1115,6 +1125,41 @@ def test_garden_first_visit_mission_only_for_new_service(client, day_clock):
     assert got["ok"] and _mission(got["garden"], "first_visit")[0]["claimed"]
 
 
+def test_portal_usage_reads_through_core_and_skips_placeholders(monkeypatch):
+    """포털 기록은 코어 함수로만 읽고, 빈 자리는 이름으로 뺀다 (팀 포털은 실제 서비스도 주소가 app-0N)."""
+    from app.ai_modules.daily_pause import portal_usage
+    from app.core.usage_summary import ServiceUsage
+
+    today = date(2026, 12, 10)
+    seen = {}
+
+    def fake(user_id, start, end):
+        seen.update(user_id=user_id, start=start, end=end)
+        first = datetime(2026, 12, 9, 15, 30, tzinfo=timezone.utc)  # 한국 시각 12월 10일 0시 30분
+        return [
+            ServiceUsage("app-03", "주식 정보 30초 체크", "/apps/app-03", first, 200, True),
+            ServiceUsage("app-06", "오늘의 쉼표", "/apps/app-06", None, 0, False),
+            ServiceUsage("app-09", "AI Service 09", "/apps/app-09", None, 0, False),
+            ServiceUsage("fx-01", "Fixture 01", "/apps/fx-01", None, 0, False),
+        ]
+
+    monkeypatch.setattr(portal_usage, "get_user_service_usage", fake)
+    got = portal_usage.read_services(7, today, own_slug="app-06")
+    assert [s.slug for s in got] == ["app-03"]  # 자기 자신·빈 자리·테스트 전용은 빠진다
+    assert got[0].first_used_on == today and got[0].today_sec == 200 and got[0].used_today
+    # '오늘'은 한국 날짜 하루: 한국 자정부터 다음 자정까지
+    assert seen["user_id"] == 7
+    assert seen["start"].astimezone(timezone.utc) == datetime(2026, 12, 9, 15, 0, tzinfo=timezone.utc)
+    assert seen["end"] - seen["start"] == timedelta(days=1)
+
+
+def test_portal_usage_module_does_not_touch_core_db():
+    """팀 규칙(restriction.md): 서비스는 코어 DB 세션·표를 직접 다루지 않는다."""
+    src = (Path(__file__).resolve().parents[2] / "app/ai_modules/daily_pause/portal_usage.py").read_text(encoding="utf-8")
+    for banned in ("SessionLocal", "app.models", "app.db"):
+        assert banned not in src, banned
+
+
 def test_garden_without_portal_usage_still_works(client, day_clock, monkeypatch):
     """포털 이용 기록을 못 읽어도 기본 물과 쉼표 안 미션은 그대로 동작한다 (부분 결과)."""
     from app.ai_modules.daily_pause import portal_usage
@@ -1122,7 +1167,7 @@ def test_garden_without_portal_usage_still_works(client, day_clock, monkeypatch)
     def broken(*args, **kwargs):
         raise RuntimeError("no table")
 
-    monkeypatch.setattr(portal_usage, "_query", broken)
+    monkeypatch.setattr(portal_usage, "get_user_service_usage", broken)
     h = _headers(client)
     g = _garden(client, h)["garden"]
     assert g["water_left"] == 3
