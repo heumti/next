@@ -31,6 +31,17 @@ class CheckRequest(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
 
 
+class ExtractTextRequest(BaseModel):
+    """캡처 이미지에서 글자 옮기기 (§17). 형식·크기 검사를 여기서 끝내, 틀린 요청은 AI를 부르기 전에 422로 막습니다."""
+
+    action: Literal["extract_text"]
+    # 화면이 1600px로 줄여 보내므로 보통 1MB 아래지만, 상한은 팀 도슨트와 같은 8,000,000자(원본 약 6MB)
+    image_data_url: str = Field(
+        max_length=8_000_000,
+        pattern=r"^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$",
+    )
+
+
 class QuizNextRequest(BaseModel):
     action: Literal["quiz_next"]
 
@@ -68,7 +79,9 @@ class SimDecideRequest(BaseModel):
 
 
 class StockCheckRequest(
-    RootModel[Union[CheckRequest, QuizNextRequest, QuizAnswerRequest, SimStartRequest, SimDecideRequest]]
+    RootModel[
+        Union[CheckRequest, ExtractTextRequest, QuizNextRequest, QuizAnswerRequest, SimStartRequest, SimDecideRequest]
+    ]
 ):
     """포털은 서비스마다 요청 모델을 하나만 받으므로, action 값에 따라 세 형식 중 하나로 검사합니다.
     어느 형식에도 맞지 않으면 라우터가 422로 돌려보냅니다. 핸들러에서는 req.root로 실제 요청을 꺼냅니다."""
@@ -188,6 +201,12 @@ class StockCheckResponse(BaseModel):
     notices: list[str] = []  # 외부 조회 실패로 건너뛴 판정 안내 (예: "주식시세 조회에 실패해 ...")
     disclaimer: str = DISCLAIMER
     cached: bool = False  # 같은 입력을 저장된 결과로 돌려줬는지 (비용 절감 확인용)
+
+
+class ExtractTextResponse(BaseModel):
+    text: str  # 이미지에서 옮긴 글 (최대 4,000자). 이용자가 고친 뒤 check로 보냅니다
+    truncated: bool  # 4,000자를 넘어 잘랐는지
+    empty: bool  # 글자를 찾지 못했는지
 
 
 # ---------- 4. 판단 훈련 ----------

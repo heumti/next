@@ -32,7 +32,10 @@ async def run_team(payload: dict[str, Any], user_id: int) -> Any:
     try:
         req = StockCheckRequest.model_validate(payload or {})
     except ValidationError as exc:
-        raise HTTPException(status_code=422, detail=exc.errors(include_url=False, include_context=False)) from None
+        # include_input=False: 틀린 입력(캡처 이미지 최대 8MB, 글 원문)을 응답에 되돌려 싣지 않음 (전송량·개인정보)
+        raise HTTPException(
+            status_code=422, detail=exc.errors(include_url=False, include_context=False, include_input=False)
+        ) from None
 
     settings = load_settings()
     db = SessionLocal()  # 팀 라우터가 세션을 넘겨주지 않아 직접 열고, 끝나면 반드시 닫습니다
