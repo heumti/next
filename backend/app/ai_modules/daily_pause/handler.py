@@ -382,7 +382,7 @@ def _garden_state(snap: garden_db.GardenSnapshot) -> GardenState:
 def _garden(req, ctx: ServiceContext) -> GardenResult:
     now, url, uid = now_kst(), _core_db_url(ctx), ctx.user.id
     # 포털 미션 판정용 이용 기록. 못 읽으면 None → 포털 미션만 '확인할 수 없음', 나머지는 그대로 동작한다.
-    portal = portal_usage.read_services(ctx.db, uid, now.date(), ctx.slug)
+    portal = portal_usage.read_services(uid, now.date(), ctx.slug)
     if isinstance(req, GardenPlantRequest):
         out = garden_db.plant(uid, now, req.seed, req.flower, portal, url)
     elif isinstance(req, GardenWaterRequest):
