@@ -126,6 +126,15 @@ def test_notes_without_real_quote_are_dropped():
     assert kept == [{"quote": "모든 컬럼에 걸면 좋습니다", "note": "쓰기 비용이 늘어 오히려 손해입니다."}]
 
 
+def test_notes_are_capped_at_two():
+    from app.ai_modules.interview_coach.schema import Note
+
+    # 설계서 §19: 채점표 밖 언급·틀린 설명은 2개까지만 보여 줍니다 (AI가 더 보내도 코드가 자름).
+    answer = "첫째 문장입니다 확실히. 둘째 문장입니다 확실히. 셋째 문장입니다 확실히."
+    notes = [Note(quote=q, note="설명") for q in ("첫째 문장입니다", "둘째 문장입니다", "셋째 문장입니다")]
+    assert len(scoring.verify_notes(notes, answer)) == 2
+
+
 def test_probes_never_reveal_the_answer():
     # 꼬리질문 기본 문장(probe)에 채점표 문구나 판정 키워드가 들어가면 정답을 알려 주는 셈입니다.
     for q in bank.QUESTIONS:
@@ -918,7 +927,7 @@ def test_ai_opinions_are_verified_by_code():
     kept = code_review.verify_opinions(ops, lines, findings, limit=5)
     assert [(o.category, o.span) for o in kept] == [("performance", (3, 4)), ("readability", (1, 1))]
     assert kept[0].severity == "should"  # AI는 '꼭 고치기'를 쓸 수 없음
-    assert kept[1].example == "a\nb\nc"  # 예시는 3줄까지
+    assert kept[1].example == "a\nb"  # 예시는 2줄까지 (§19)
     assert code_review.verify_opinions(ops, lines, findings, limit=0) == []
 
 
@@ -1348,7 +1357,7 @@ FIVE_RULES_CODE = (
 
 
 def test_opinion_limit_keeps_room_for_ai_even_when_findings_fill_the_list():
-    assert [code_review.opinion_limit(n) for n in (0, 3, 4, 5, 9)] == [5, 2, 2, 2, 2]
+    assert [code_review.opinion_limit(n) for n in (0, 2, 3, 4, 5, 9)] == [3, 3, 2, 2, 2, 2]
 
 
 def test_many_findings_do_not_drop_ai_opinions(client, monkeypatch):

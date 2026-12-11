@@ -53,6 +53,9 @@ MAX_ITEMS = 5  # 화면에 펼쳐 보이는 지적 수 (확정 지적 먼저)
 # 확정 지적이 칸을 다 채워도 AI 의견은 이만큼 싣습니다 (설계서 §18). 문제가 많은 코드일수록 규칙이 못 잡는
 # N+1 같은 의견이 더 필요한데, 칸 규칙 때문에 AI가 만든 의견을 버리는 일이 실제 측정에서 있었습니다.
 MIN_OPINIONS = 2
+# AI 의견은 많아도 이만큼만 싣습니다 (설계서 §19). 비전공자가 한 번에 읽기 좋은 양이고, 출력이 짧아지는 만큼 응답도 조금 빨라집니다.
+MAX_OPINIONS = 3
+EXAMPLE_LINES = 2  # AI 의견의 고친 모습 예시 줄 수 (프롬프트와 같은 값)
 KST = timezone(timedelta(hours=9))
 
 SELF_VERDICTS = {True: ("reason_ok", "reason_differs"), False: ("valid", "fine")}
@@ -152,7 +155,7 @@ def verify_opinions(
         title, impact, direction = _clip(op.title, 80), _clip(op.impact, 200), _clip(op.direction, 240)
         if not title:
             continue
-        example = "\n".join(op.example.strip("\n").split("\n")[:3])[:300]
+        example = "\n".join(op.example.strip("\n").split("\n")[:EXAMPLE_LINES])[:300]
         kept.append(OpinionView(
             category=op.category, category_label=rules.AI_CATEGORIES[op.category][0], severity=severity,
             severity_label=rules.SEVERITY_LABELS[severity], span=(s, e), title=title, impact=impact,
@@ -166,8 +169,8 @@ def verify_opinions(
 
 
 def opinion_limit(finding_count: int) -> int:
-    """AI 의견을 몇 개까지 받을지. 화면 칸(5개)에서 확정 지적을 뺀 수, 단 최소 MIN_OPINIONS개."""
-    return max(MIN_OPINIONS, MAX_ITEMS - finding_count)
+    """AI 의견을 몇 개까지 받을지. 화면 칸(5개)에서 확정 지적을 뺀 수, 단 MIN_OPINIONS~MAX_OPINIONS개."""
+    return min(MAX_OPINIONS, max(MIN_OPINIONS, MAX_ITEMS - finding_count))
 
 
 # ---------- review ----------

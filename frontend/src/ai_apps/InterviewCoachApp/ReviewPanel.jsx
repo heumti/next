@@ -137,7 +137,7 @@ function ScopeGuide() {
           <p className="mb-1 font-medium text-emerald-700">보는 것</p>
           <ul className="list-disc space-y-1 pl-5 text-slate-600">
             <li>자동 검사: 입력이 코드로 실행될 위험, 비밀 값 노출, 오류 처리, 외부 호출 시간 제한, 자주 하는 버그 패턴</li>
-            <li>AI 의견: 그 밖에 고치면 좋을 점을 확실한 것만 최대 5개 (200줄이 넘는 코드는 고른 부분만)</li>
+            <li>AI 의견: 그 밖에 고치면 좋을 점을 확실한 것만 2~3개 (200줄이 넘는 코드는 고른 부분만)</li>
           </ul>
         </div>
         <div>

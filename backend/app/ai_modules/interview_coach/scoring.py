@@ -142,7 +142,7 @@ def choose_target(candidates: list[str], ai_choice: Optional[str]) -> Optional[s
     return ai_choice if ai_choice in candidates else candidates[0]
 
 
-MAX_NOTES = 3
+MAX_NOTES = 2  # 프롬프트의 '최대 2개'와 같은 값 (설계서 §19)
 
 
 def verify_notes(items: Iterable[Any], answer_text: str, limit: int = MAX_NOTES) -> list[dict]:
