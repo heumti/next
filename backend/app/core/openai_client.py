@@ -441,6 +441,9 @@ class OpenAIClientWrapper:
     ) -> tuple[str, Optional[str], str, bool, Optional[AsyncOpenAI]]:
         settings = get_settings()
         prov = (provider or "openai").lower()
+        if prov == "kokoro":
+            # Local kokoro-onnx TTS (speech slot only): no HTTP client, no API key
+            return "kokoro", None, "", True, None
         if prov == "nvidia":
             base_url: Optional[str] = settings.NVIDIA_BASE_URL.strip() or "https://integrate.api.nvidia.com/v1"
             api_key = settings.NVIDIA_API_KEY.strip()
@@ -601,7 +604,8 @@ class OpenAIClientWrapper:
         speech_ov = slot_overrides.get("speech") or {}
         from app.core.service_model_specs import resolve_default_slot_provider
 
-        # Language-study apps speak through NVIDIA Magpie TTS unless the user picked a speech provider
+        # Reading club / language-study apps speak through local Kokoro TTS (or NVIDIA Magpie when the
+        # Kokoro model files are missing) unless the user picked a speech provider
         default_speech_prov = resolve_default_slot_provider(self._service_key, "speech", global_provider)
         speech_prov_raw = (speech_ov.get("provider") or default_speech_prov).lower()
         speech_custom_url = speech_ov.get("custom_base_url") or global_custom_url
@@ -759,6 +763,11 @@ class OpenAIClientWrapper:
                 "fallback_notice": None,
             }
 
+        if speech_prov == "kokoro":
+            return await self._synthesize_kokoro(
+                cleaned, language=language, gender=norm_gender, tone=norm_tone, voice=voice
+            )
+
         if self._speech_client is None:
             return {
                 "audio_url": None,
@@ -845,6 +854,74 @@ class OpenAIClientWrapper:
                     f"음성 모델({speech_prov.upper()} · {target_model}) 호출 실패로 브라우저 기본 음성으로 재생합니다: {str(exc)[:160]}"
                 ),
             }
+
+    async def _synthesize_kokoro(
+        self,
+        text: str,
+        language: Optional[str],
+        gender: str,
+        tone: str,
+        voice: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Synthesize speech locally with kokoro-onnx (no API key, no network call)."""
+        from app.core import kokoro_tts
+
+        settings = get_settings()
+        lang_key = (language or "en").strip().lower()
+        base = {
+            "speech_provider": "kokoro",
+            "speech_model": self._speech_model,
+            "language": lang_key,
+            "gender": gender,
+            "tone": tone,
+            "base_url": None,
+            "is_mock": False,
+        }
+        resolved = kokoro_tts.resolve_kokoro_voice(lang_key, gender, voice)
+        if resolved is None:
+            # e.g. Korean: Kokoro has no voice for it -> the browser's own voice reads it
+            return {
+                **base,
+                "audio_url": None,
+                "mime_type": None,
+                "voice": None,
+                "is_fallback": True,
+                "fallback_notice": f"Kokoro TTS에 '{lang_key}' 언어 음성이 없어 브라우저 기본 음성으로 읽어 드립니다.",
+            }
+        kokoro_lang, target_voice = resolved
+        if not kokoro_tts.kokoro_available():
+            model_path, voices_path = kokoro_tts.kokoro_model_paths()
+            return {
+                **base,
+                "audio_url": None,
+                "mime_type": None,
+                "voice": target_voice,
+                "is_fallback": True,
+                "fallback_notice": (
+                    "Kokoro 모델 파일이 없어 브라우저 기본 음성으로 재생합니다 "
+                    f"({model_path.name}, {voices_path.name} 필요 · backend/.env-example 참고)."
+                ),
+            }
+        speed = float(settings.KOKORO_SPEED or 1.0) * (0.95 if tone == "date" else 1.0)
+        try:
+            wav_bytes = await kokoro_tts.synthesize_kokoro_wav(text, target_voice, kokoro_lang, speed)
+        except Exception as exc:  # noqa: BLE001 - surface as browser fallback with a notice
+            return {
+                **base,
+                "audio_url": None,
+                "mime_type": None,
+                "voice": target_voice,
+                "is_fallback": True,
+                "fallback_notice": f"Kokoro 음성 생성 실패로 브라우저 기본 음성으로 재생합니다: {str(exc)[:160]}",
+            }
+        return {
+            **base,
+            "audio_url": "data:audio/wav;base64," + base64.b64encode(wav_bytes).decode("ascii"),
+            "mime_type": "audio/wav",
+            "voice": target_voice,
+            "is_fallback": False,
+            "fallback_notice": None,
+        }
 
     async def _synthesize_magpie(
         self,

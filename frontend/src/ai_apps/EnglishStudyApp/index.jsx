@@ -17,16 +17,33 @@ import {
   Sparkles,
   Square,
   Trash2,
+  UserPlus,
+  Users,
   Volume2,
   VolumeX,
-  UserRound,
   Wand2,
   X,
   Zap,
 } from 'lucide-react';
 import { callEnglishStudy } from './api';
 import { useAuth } from '../../context/AuthContext';
-import { getStudyLanguage } from './languages';
+import { STUDY_LANGUAGES, getStudyLanguage } from './languages';
+
+// 남성 대화 상대는 모든 언어에서 같은 기본 실루엣 아이콘을 사용합니다.
+const MALE_PARTNER_AVATAR = '/study-partners/partner-male.jpg';
+// 끼어든 두 번째 상대가 여성이면 원래 상대와 다른 얼굴이 보이도록 다른 언어의 아이콘을 사용합니다.
+const SECOND_FEMALE_AVATAR_LANG = { en: 'fr', fr: 'es', es: 'ja', ja: 'en' };
+
+function resolvePartnerAvatar(L, speaker, mainGender) {
+  const isSecond = speaker?.key === 'second';
+  const gender = isSecond ? speaker?.gender : mainGender;
+  if (gender === 'male') return MALE_PARTNER_AVATAR;
+  if (isSecond) {
+    const other = STUDY_LANGUAGES[SECOND_FEMALE_AVATAR_LANG[L.code] || 'fr'];
+    return other?.partnerAvatar || MALE_PARTNER_AVATAR;
+  }
+  return L.partnerAvatar || MALE_PARTNER_AVATAR;
+}
 
 // Curated scene illustrations where the depicted learner ("대화당사자") is female; all other preset scenes depict a male learner.
 const FEMALE_LEARNER_SCENE_URLS = new Set([
@@ -127,6 +144,16 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
   const [showSpecialPanel, setShowSpecialPanel] = useState(false);
   const [applyingSpecial, setApplyingSpecial] = useState(false);
 
+  // 3인 대화: 대화 중 다른 사람이 끼어들면 챗봇이 두 명의 상대를 함께 연기합니다.
+  const [interruptionPresets, setInterruptionPresets] = useState([]);
+  const [secondPartner, setSecondPartner] = useState(null); // { key:'second', role, role_ko, gender, interruption }
+  const [showInterruptPanel, setShowInterruptPanel] = useState(false);
+  const [interruptDraft, setInterruptDraft] = useState('');
+  const [interruptGender, setInterruptGender] = useState('male');
+  const [addingSecond, setAddingSecond] = useState(false);
+  const speechEpochRef = useRef(0);
+  const speechDoneRef = useRef(null);
+
   const messagesEndRef = useRef(null);
 
   const applyModelInfo = useCallback((res) => {
@@ -142,6 +169,11 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
   }, []);
 
   const stopSpeech = useCallback(() => {
+    speechEpochRef.current += 1;
+    if (speechDoneRef.current) {
+      speechDoneRef.current();
+      speechDoneRef.current = null;
+    }
     if (audioRef.current) {
       try {
         audioRef.current.pause();
@@ -198,21 +230,23 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
           const audio = new Audio(res.audio_url);
           audioRef.current = audio;
           setSpeakingKey(key);
-          audio.onended = () => {
-            if (audioRef.current === audio) {
-              audioRef.current = null;
-            }
-            setSpeakingKey('');
-          };
-          audio.onerror = () => {
-            if (audioRef.current === audio) {
-              audioRef.current = null;
-            }
-            setSpeakingKey('');
-          };
-          await audio.play().catch(() => {
-            setSpeakingKey('');
+          const finished = new Promise((resolve) => {
+            speechDoneRef.current = resolve;
           });
+          const finish = () => {
+            if (audioRef.current === audio) {
+              audioRef.current = null;
+            }
+            setSpeakingKey('');
+            if (speechDoneRef.current) {
+              speechDoneRef.current();
+              speechDoneRef.current = null;
+            }
+          };
+          audio.onended = finish;
+          audio.onerror = finish;
+          await audio.play().catch(finish);
+          await finished;
           return;
         }
 
@@ -240,9 +274,20 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
             }
           }
           setSpeakingKey(key);
-          utter.onend = () => setSpeakingKey('');
-          utter.onerror = () => setSpeakingKey('');
+          const finished = new Promise((resolve) => {
+            speechDoneRef.current = resolve;
+          });
+          const finish = () => {
+            setSpeakingKey('');
+            if (speechDoneRef.current) {
+              speechDoneRef.current();
+              speechDoneRef.current = null;
+            }
+          };
+          utter.onend = finish;
+          utter.onerror = finish;
           window.speechSynthesis.speak(utter);
+          await finished;
         }
       } catch (err) {
         setLoadingSpeakKey('');
@@ -252,6 +297,35 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
     },
     [slug, L, voiceGender, voiceTone, speakingKey, loadingSpeakKey, stopSpeech, applyModelInfo]
   );
+
+  const speakerGenderOf = useCallback(
+    (msg) => (msg?.speaker?.key === 'second' ? msg.speaker.gender || 'male' : voiceGender),
+    [voiceGender]
+  );
+
+  // 상대방 메시지 여러 개(원래 상대 + 끼어든 사람)를 각자의 목소리로 순서대로 읽어 줍니다.
+  const speakAssistantMessages = useCallback(
+    async (msgs) => {
+      const list = (msgs || []).filter((m) => m?.text);
+      if (!list.length) return;
+      stopSpeech();
+      const epoch = speechEpochRef.current;
+      for (const m of list) {
+        if (speechEpochRef.current !== epoch) return;
+        await handleSpeakText(m.text, `msg-${m.message_id}`, speakerGenderOf(m));
+        if (speechEpochRef.current !== epoch + 1) return; // handleSpeakText calls stopSpeech once itself
+        speechEpochRef.current = epoch;
+      }
+    },
+    [handleSpeakText, speakerGenderOf, stopSpeech]
+  );
+
+  const buildHistoryPayload = (limit) =>
+    messages.slice(-limit).map((m) => ({
+      role: m.role,
+      text: m.text,
+      speaker: m.speaker?.key || undefined,
+    }));
 
   const fetchInit = useCallback(async () => {
     setLoadingInit(true);
@@ -497,6 +571,12 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
       setActiveSpecialCondition('');
       setSpecialConditionDraft('');
       setShowSpecialPanel(false);
+      setInterruptionPresets(
+        Array.isArray(res?.interruption_presets) ? res.interruption_presets : []
+      );
+      setSecondPartner(null);
+      setShowInterruptPanel(false);
+      setInterruptDraft('');
       setMode('chat');
 
       if (res?.requires_ai_scene_image || !res?.preset_scene_url) {
@@ -522,10 +602,7 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
     setErrorMsg('');
     setSendingMsg(true);
     try {
-      const historyPayload = messages.slice(-12).map((m) => ({
-        role: m.role,
-        text: m.text,
-      }));
+      const historyPayload = buildHistoryPayload(12);
       const res = await callEnglishStudy(slug, 'send_message', {
         location: activeSession.location,
         situation: activeSession.situation,
@@ -533,20 +610,23 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
         history: historyPayload,
         message: trimmed,
         special_condition: activeSpecialCondition || undefined,
+        second_partner: secondPartner || undefined,
         learner_name: learnerName || undefined,
       });
       applyModelInfo(res);
+      const replyMsgs = Array.isArray(res?.assistant_messages)
+        ? res.assistant_messages
+        : res?.assistant_message
+          ? [res.assistant_message]
+          : [];
       setMessages((prev) => {
         const next = [...prev];
         if (res?.user_message) next.push(res.user_message);
-        if (res?.assistant_message) next.push(res.assistant_message);
+        next.push(...replyMsgs);
         return next;
       });
-      if (autoSpeak && res?.assistant_message?.text) {
-        handleSpeakText(
-          res.assistant_message.text,
-          `msg-${res.assistant_message.message_id || 'reply'}`
-        );
+      if (autoSpeak && replyMsgs.length) {
+        speakAssistantMessages(replyMsgs);
       }
       if (Array.isArray(res?.recommended_expressions)) {
         setRecommendedExpressions(res.recommended_expressions);
@@ -580,10 +660,7 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
     }
     setApplyingSpecial(true);
     try {
-      const historyPayload = messages.slice(-10).map((m) => ({
-        role: m.role,
-        text: m.text,
-      }));
+      const historyPayload = buildHistoryPayload(10);
       const res = await callEnglishStudy(slug, 'apply_special_condition', {
         location: activeSession.location,
         situation: activeSession.situation,
@@ -620,6 +697,54 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
     setActiveSpecialCondition('');
     setSpecialConditionDraft('');
     setNoticeMsg('특별 상황이 해제되어 일반 상황으로 돌아갑니다.');
+  };
+
+  const handleAddSecondPartner = async () => {
+    const text = interruptDraft.trim();
+    if (!text || !activeSession || addingSecond) {
+      setErrorMsg('끼어드는 상황을 입력하거나 추천 항목에서 선택해 주세요.');
+      return;
+    }
+    setErrorMsg('');
+    setAddingSecond(true);
+    try {
+      const preset = interruptionPresets.find((p) => p.label_ko === text);
+      const res = await callEnglishStudy(slug, 'add_second_partner', {
+        location: activeSession.location,
+        situation: activeSession.situation,
+        difficulty: activeSession.difficulty,
+        history: buildHistoryPayload(10),
+        interruption: text,
+        second_gender: preset ? undefined : interruptGender,
+        learner_name: learnerName || undefined,
+      });
+      applyModelInfo(res);
+      if (res?.second_partner) setSecondPartner(res.second_partner);
+      if (res?.assistant_message) {
+        setMessages((prev) => [...prev, res.assistant_message]);
+        if (autoSpeak) speakAssistantMessages([res.assistant_message]);
+      }
+      if (Array.isArray(res?.recommended_expressions)) {
+        setRecommendedExpressions(res.recommended_expressions);
+      }
+      setShowInterruptPanel(false);
+      setNoticeMsg(
+        `${res?.second_partner?.role_ko || '다른 사람'}이(가) 대화에 끼어들었습니다. 이제 3명이 함께 대화합니다.`
+      );
+      setTimeout(() => {
+        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 60);
+    } catch (err) {
+      setErrorMsg(err.response?.data?.detail || '끼어드는 사람을 추가하지 못했습니다.');
+    } finally {
+      setAddingSecond(false);
+    }
+  };
+
+  const handleRemoveSecondPartner = () => {
+    if (!secondPartner) return;
+    setNoticeMsg(`${secondPartner.role_ko || secondPartner.role}이(가) 대화를 떠났습니다. 다시 1:1 대화로 돌아갑니다.`);
+    setSecondPartner(null);
   };
 
   const handleToggleTranslate = async (msg) => {
@@ -1517,6 +1642,19 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
                     <Zap className="w-4 h-4" aria-hidden="true" />
                     <span>{activeSpecialCondition ? '특별 상황 변경' : '특별 상황 설정'}</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowInterruptPanel((v) => !v)}
+                    data-testid="english-interrupt-btn"
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs sm:text-sm font-bold shadow-xs transition-colors ${
+                      secondPartner
+                        ? 'bg-rose-500 hover:bg-rose-600 text-white ring-2 ring-rose-200'
+                        : 'border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-900'
+                    }`}
+                  >
+                    <UserPlus className="w-4 h-4" aria-hidden="true" />
+                    <span>{secondPartner ? '3인 대화 중' : '다른 사람 끼어들기'}</span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -1555,6 +1693,137 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
               </div>
             )}
           </div>
+
+          {/* 3인 대화(끼어든 사람) 표시 배너 */}
+          {secondPartner && (
+            <div
+              data-testid="english-second-partner-banner"
+              className="rounded-2xl border border-rose-300 bg-rose-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 shadow-xs"
+            >
+              <div className="flex items-center gap-2.5 text-sm sm:text-base font-bold text-rose-950">
+                <Users className="w-4 h-4 text-rose-600 shrink-0" aria-hidden="true" />
+                <img
+                  src={resolvePartnerAvatar(L, null, activeSession?.situation?.partner_gender)}
+                  alt=""
+                  aria-hidden="true"
+                  className="w-8 h-8 rounded-full object-cover bg-white ring-2 ring-white"
+                />
+                <img
+                  src={resolvePartnerAvatar(L, secondPartner, activeSession?.situation?.partner_gender)}
+                  alt=""
+                  aria-hidden="true"
+                  className="-ml-4 w-8 h-8 rounded-full object-cover bg-white ring-2 ring-white"
+                />
+                <span>3인 대화 중:</span>
+                <span className="font-semibold text-rose-900">
+                  {activeSession?.situation?.partner_role} + {secondPartner.role}
+                  {secondPartner.role_ko ? ` (${secondPartner.role_ko})` : ''}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleRemoveSecondPartner}
+                data-testid="english-second-partner-remove-btn"
+                className="rounded-lg bg-rose-200/80 hover:bg-rose-300 px-3 py-1 text-xs font-bold text-rose-950"
+              >
+                끼어든 사람 퇴장 (1:1로 돌아가기)
+              </button>
+            </div>
+          )}
+
+          {/* 다른 사람 끼어들기 설정 패널 */}
+          {showInterruptPanel && (
+            <div
+              data-testid="english-interrupt-panel"
+              className="rounded-2xl border border-rose-300 bg-rose-50/95 p-5 shadow-md space-y-3.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <UserPlus className="w-4 h-4 text-rose-700" aria-hidden="true" />
+                  <h3 className="text-base font-bold text-rose-950">
+                    대화 중 다른 사람 끼어들기 (3인 대화)
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowInterruptPanel(false)}
+                  className="rounded-lg p-1 text-rose-800 hover:bg-rose-200/60"
+                  aria-label="닫기"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-xs sm:text-sm text-rose-900">
+                예: 체크인 중에 &quot;비행기 시간이 급한데 먼저 해도 될까요?&quot;라며 다른 승객이
+                끼어들면, 원래 상대와 끼어든 사람 두 명이 함께 {L.ko}로 대화합니다.
+              </p>
+              {interruptionPresets.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {interruptionPresets.map((preset, pIdx) => (
+                    <button
+                      key={pIdx}
+                      type="button"
+                      onClick={() => setInterruptDraft(preset.label_ko)}
+                      data-testid={`english-interrupt-preset-${pIdx}`}
+                      className={`rounded-full border px-3 py-1.5 text-xs sm:text-sm font-semibold transition-colors ${
+                        interruptDraft === preset.label_ko
+                          ? 'border-rose-600 bg-rose-500 text-white'
+                          : 'border-rose-300 bg-white text-rose-950 hover:bg-rose-100'
+                      }`}
+                    >
+                      🙋 {preset.label_ko} ({preset.role_ko}, {preset.gender === 'male' ? '남' : '여'})
+                    </button>
+                  ))}
+                </div>
+              )}
+              <input
+                type="text"
+                value={interruptDraft}
+                onChange={(e) => setInterruptDraft(e.target.value)}
+                data-testid="english-interrupt-input"
+                placeholder="끼어드는 상황을 직접 입력하세요 (예: 아기를 안은 엄마가 유모차 맡기는 곳을 물어봄)"
+                className="w-full rounded-xl border border-rose-300 bg-white px-4 py-2.5 text-sm sm:text-base text-slate-900 focus:border-rose-500 focus:outline-none focus:ring-2 focus:ring-rose-200"
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {!interruptionPresets.some((p) => p.label_ko === interruptDraft.trim()) ? (
+                  <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-rose-950">
+                    <span>끼어드는 사람:</span>
+                    {['male', 'female'].map((g) => (
+                      <button
+                        key={g}
+                        type="button"
+                        onClick={() => setInterruptGender(g)}
+                        data-testid={`english-interrupt-gender-${g}`}
+                        className={`rounded-full border px-3 py-1 ${
+                          interruptGender === g
+                            ? 'border-rose-600 bg-rose-500 text-white'
+                            : 'border-rose-300 bg-white text-rose-950 hover:bg-rose-100'
+                        }`}
+                      >
+                        {g === 'male' ? '남성' : '여성'}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <span />
+                )}
+                <button
+                  type="button"
+                  disabled={addingSecond || !interruptDraft.trim()}
+                  onClick={handleAddSecondPartner}
+                  data-testid="english-interrupt-apply-btn"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-xs disabled:opacity-50"
+                >
+                  {addingSecond ? (
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <UserPlus className="w-4 h-4" aria-hidden="true" />
+                  )}
+                  <span>{secondPartner ? '끼어드는 사람 바꾸기' : '끼어들기 시작 (3인 대화)'}</span>
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* 활성화된 특별 상황 표시 배너 */}
           {activeSpecialCondition && !showSpecialPanel && (
@@ -1714,24 +1983,23 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
                       </div>
                     )}
                     <div className={`flex items-start gap-3 ${isUser ? 'justify-end' : 'justify-start'}`}>
-                      {!isUser &&
-                        (activeSession?.situation?.partner_gender === 'male' || !L.partnerAvatar ? (
-                          <span
-                            data-testid="english-partner-avatar"
-                            aria-hidden="true"
-                            className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-blue-100 text-blue-700 inline-flex items-center justify-center shrink-0 ring-2 ring-white shadow-sm"
-                          >
-                            <UserRound className="w-8 h-8" />
-                          </span>
-                        ) : (
+                      {!isUser && (
                           <img
-                            src={L.partnerAvatar}
+                            src={resolvePartnerAvatar(
+                              L,
+                              msg.speaker,
+                              activeSession?.situation?.partner_gender
+                            )}
                             alt=""
                             aria-hidden="true"
-                            data-testid="english-partner-avatar"
-                            className="w-14 h-14 sm:w-16 sm:h-16 rounded-full object-cover shrink-0 ring-2 ring-white shadow-sm"
+                            data-testid={
+                              msg.speaker?.key === 'second'
+                                ? 'english-second-partner-avatar'
+                                : 'english-partner-avatar'
+                            }
+                            className="w-14 h-14 sm:w-16 sm:h-16 rounded-full object-cover shrink-0 ring-2 ring-white shadow-sm bg-white"
                           />
-                        ))}
+                      )}
                       <div
                         className={`max-w-[88%] rounded-2xl px-5 py-4 text-[22px] sm:text-[24px] leading-relaxed shadow-xs space-y-2.5 ${
                           isUser
@@ -1741,7 +2009,9 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
                       >
                         {!isUser && (
                           <span className="block text-sm font-bold text-blue-700">
-                            {activeSession?.situation?.partner_role || `${L.nameEn} Partner`}
+                            {msg.speaker?.key === 'second'
+                              ? `${msg.speaker.role}${msg.speaker.role_ko ? ` · ${msg.speaker.role_ko}` : ''} (끼어든 사람)`
+                              : activeSession?.situation?.partner_role || `${L.nameEn} Partner`}
                           </span>
                         )}
                         <div className="whitespace-pre-wrap">{msg.text}</div>
@@ -1782,7 +2052,7 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
                             <button
                               type="button"
                               onClick={() =>
-                                handleSpeakText(msg.text, `msg-${msg.message_id}`)
+                                handleSpeakText(msg.text, `msg-${msg.message_id}`, speakerGenderOf(msg))
                               }
                               data-testid={`english-speak-btn-${msg.message_id}`}
                               className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-sm font-bold text-sky-800 hover:bg-sky-100"

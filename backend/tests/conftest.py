@@ -24,6 +24,9 @@ for _name in ("OPENAI_DEFAULT_MODEL", "OPENAI_IMAGE_MODEL", "NVIDIA_IMAGE_MODEL"
     os.environ[_name] = str(_Settings.model_fields[_name].default)
 # Never use a real NVIDIA key in tests (tests that need one set a fake key themselves)
 os.environ["NVIDIA_API_KEY"] = ""
+# Tests behave as if the Kokoro model files were not downloaded (tests that need them point to fakes)
+os.environ["KOKORO_MODEL_PATH"] = str(Path(__file__).resolve().parent / "_missing_kokoro" / "kokoro.onnx")
+os.environ["KOKORO_VOICES_PATH"] = str(Path(__file__).resolve().parent / "_missing_kokoro" / "voices.bin")
 
 from app.core.config import get_settings  # noqa: E402
 from app.db.database import Base, SessionLocal, engine  # noqa: E402

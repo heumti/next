@@ -345,7 +345,11 @@ def sanitize_service_models(
                 continue
 
             prov_raw = (override.get("provider") or "").strip().lower()
-            prov = prov_raw if prov_raw in VALID_PROVIDERS else None
+            prov = (
+                prov_raw
+                if prov_raw in VALID_PROVIDERS or (slot_key == "speech" and prov_raw in SPEECH_ONLY_PROVIDERS)
+                else None
+            )
             model_raw = (override.get("model") or "").strip() or None
             url_raw = (override.get("custom_base_url") or "").strip() or None
             if url_raw and not (url_raw.startswith("http://") or url_raw.startswith("https://")):
@@ -410,8 +414,13 @@ def resolve_openai_service_default(service_key: Optional[str], slot_key: str) ->
     )
 
 
-# Reading club + language-study apps (English/French/Japanese/Spanish) speak through NVIDIA Magpie TTS by default
-MAGPIE_DEFAULT_SPEECH_SERVICES: set[str] = {"app-10", "app-11", "app-13", "app-14", "app-15"}
+# Reading club + language-study apps (English/French/Japanese/Spanish) speak through local Kokoro TTS
+# by default (NVIDIA Magpie TTS when the Kokoro model files are missing but an NVIDIA key is set).
+LOCAL_TTS_DEFAULT_SPEECH_SERVICES: set[str] = {"app-10", "app-11", "app-13", "app-14", "app-15"}
+MAGPIE_DEFAULT_SPEECH_SERVICES = LOCAL_TTS_DEFAULT_SPEECH_SERVICES  # backward-compatible name
+
+# Speech-only providers (not offered for text/image/vision/embedding slots)
+SPEECH_ONLY_PROVIDERS = ("kokoro",)
 
 
 def resolve_default_slot_provider(
@@ -421,12 +430,13 @@ def resolve_default_slot_provider(
 ) -> str:
     """Provider used for a slot when the user did not pick one explicitly."""
     settings = get_settings()
-    if (
-        slot_key == "speech"
-        and service_key in MAGPIE_DEFAULT_SPEECH_SERVICES
-        and settings.is_key_configured(settings.NVIDIA_API_KEY)
-    ):
-        return "nvidia"
+    if slot_key == "speech" and service_key in LOCAL_TTS_DEFAULT_SPEECH_SERVICES:
+        from app.core.kokoro_tts import kokoro_available
+
+        if kokoro_available():
+            return "kokoro"
+        if settings.is_key_configured(settings.NVIDIA_API_KEY):
+            return "nvidia"
     return (global_provider or "openai").lower()
 
 
@@ -464,6 +474,8 @@ def resolve_default_slot_model(
         return (global_model or "").strip() or resolve_openai_service_default(service_key, "vision")
 
     if slot_key == "speech":
+        if prov == "kokoro":
+            return "kokoro-v1.0"
         if prov == "custom":
             return settings.CUSTOM_AI_SPEECH_MODEL.strip() or "cosyvoice3-0.5b"
         if prov == "nvidia":

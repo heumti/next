@@ -58,3 +58,8 @@ Thumbs.db
 
 # Temporary TTS test output (e.g. NVIDIA Magpie curl test)
 audio.wav
+
+
+# Kokoro local TTS model files (large binaries, download separately)
+backend/models/kokoro/*.onnx
+backend/models/kokoro/*.bin

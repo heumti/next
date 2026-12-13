@@ -22,6 +22,13 @@ from app.ai_modules.english_study.languages import (
     localize_locations,
     localize_situation_text,
 )
+from app.ai_modules.english_study.interruptions import (
+    MOCK_INTERRUPTION_LINE,
+    MOCK_SECOND_PARTNER_FOLLOWUP,
+    find_interruption_preset,
+    get_interruption_presets,
+    normalize_second_partner,
+)
 from app.ai_modules.english_study.scenarios import (
     ENGLISH_STUDY_LOCATIONS,
     LOCATIONS_BY_ID,
@@ -1174,6 +1181,63 @@ def _build_mock_turn_reply(
     }
 
 
+def _history_to_llm_messages(
+    history: Any, limit: int, max_chars: int, second_partner: Optional[dict[str, str]] = None
+) -> list[dict[str, str]]:
+    """Convert client chat history to LLM messages; in a 3-way chat, label who said each partner line."""
+    out: list[dict[str, str]] = []
+    for h in (history or [])[-limit:]:
+        if not isinstance(h, dict):
+            continue
+        role = h.get("role")
+        txt = str(h.get("text") or h.get("content") or "").strip()
+        if role not in ("user", "assistant") or not txt:
+            continue
+        if role == "assistant" and second_partner:
+            speaker = h.get("speaker") or {}
+            speaker_key = speaker.get("key") if isinstance(speaker, dict) else str(speaker or "")
+            label = second_partner["role"] if speaker_key == "second" else "MAIN PARTNER"
+            txt = f"[{label}]: {txt}"
+        out.append({"role": role, "content": txt[:max_chars]})
+    return out
+
+
+def _speaker_dict(key: str, role: str, gender: str, role_ko: str = "") -> dict[str, str]:
+    return {"key": key, "role": role, "role_ko": role_ko or role, "gender": gender}
+
+
+def _parse_three_way_replies(
+    parsed: dict[str, Any], main_speaker: dict[str, str], second_partner: dict[str, str]
+) -> list[dict[str, Any]]:
+    """Read the [{speaker, text, korean_translation}] list the LLM returns in a 3-way chat."""
+    replies: list[dict[str, Any]] = []
+    for item in parsed.get("replies") or []:
+        if not isinstance(item, dict):
+            continue
+        text = str(item.get("text") or "").strip()
+        if not text:
+            continue
+        is_second = str(item.get("speaker") or "").strip().lower() in ("second", "b", second_partner["role"].lower())
+        replies.append(
+            {
+                "text": text,
+                "korean_translation": str(item.get("korean_translation") or "").strip(),
+                "speaker": second_partner if is_second else main_speaker,
+            }
+        )
+        if len(replies) >= 2:
+            break
+    if not replies and str(parsed.get("reply") or "").strip():
+        replies.append(
+            {
+                "text": str(parsed["reply"]).strip(),
+                "korean_translation": str(parsed.get("korean_translation") or "").strip(),
+                "speaker": main_speaker,
+            }
+        )
+    return replies
+
+
 async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, Any]:
     """Stateless entrypoint for Service 11 (app-11): Real-Life English Conversation Study App."""
     return await run_language_study(payload, user_id, lang="en")
@@ -1468,6 +1532,10 @@ async def _run_language_study_impl(payload: dict[str, Any], user_id: int) -> dic
             "special_condition_presets": SPECIAL_CONDITION_PRESETS.get(
                 location_id, SPECIAL_CONDITION_PRESETS["custom"]
             ),
+            "interruption_presets": [
+                {k: p[k] for k in ("label_ko", "role_en", "role_ko", "gender")}
+                for p in get_interruption_presets(location_id)
+            ],
             "opening_message": opening_msg,
             "suggested_replies": opening.get("suggested_replies") or [],
             "recommended_expressions": opening.get("recommended_expressions") or [],
@@ -1619,6 +1687,110 @@ async def _run_language_study_impl(payload: dict[str, Any], user_id: int) -> dic
             **_model_info_dict(client),
         }
 
+    if action == "add_second_partner":
+        # Someone cuts in mid-conversation: the chatbot now plays TWO partners (3-way conversation).
+        interruption = str(payload.get("interruption") or "").strip()[:240]
+        if not interruption:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="끼어드는 상황을 입력하거나 추천 항목에서 선택해 주세요.",
+            )
+        location = payload.get("location") or {}
+        location_id = str(location.get("id") or "custom").strip()
+        location_name_ko = str(location.get("name_ko") or "지정 장소").strip()
+        location_name_en = str(location.get("name_en") or location_name_ko).strip()
+        situation = payload.get("situation") or {}
+        situation_ko = str(situation.get("title_ko") or "").strip()
+        situation_en = str(situation.get("title_en") or situation_ko).strip()
+        partner_role = _resolve_partner_role(
+            location_id, location_name_en, situation.get("partner_role")
+        )
+        partner_gender = _resolve_partner_gender(situation, location_id)
+        diff_id = str(payload.get("difficulty") or "intermediate").strip().lower()
+        diff_meta = _DIFFICULTY_MAP.get(diff_id, _DIFFICULTY_MAP["intermediate"])
+        history = payload.get("history") or []
+
+        preset = find_interruption_preset(location_id, interruption)
+        second = normalize_second_partner(
+            {
+                "role": (preset or {}).get("role_en") or payload.get("second_role") or "Another Customer",
+                "role_ko": (preset or {}).get("role_ko") or payload.get("second_role_ko") or "끼어든 사람",
+                "gender": (preset or {}).get("gender") or payload.get("second_gender") or "male",
+                "interruption": interruption,
+            }
+        )
+        line_ko = ""
+        rec_exprs: list[dict[str, str]] = []
+
+        if settings.OPENAI_MOCK_MODE:
+            if lang == "en":
+                line = (preset or {}).get("line_en") or (
+                    "Excuse me, I'm so sorry to interrupt — I'm in a real hurry. Would you mind if I went first?"
+                )
+            else:
+                line = MOCK_INTERRUPTION_LINE[lang][0]
+            line_ko = (preset or {}).get("line_ko") or "끼어들어 죄송한데요, 제가 너무 급해서요. 먼저 해도 될까요?"
+        else:
+            sys_prompt = _localize_prompt(
+                f"A Korean learner is practicing English in a roleplay at '{location_name_en}' ({location_name_ko}), "
+                f"scenario: {situation_en} ({situation_ko}). The learner is talking with a {partner_gender} '{partner_role}'.\n"
+                f'Now a NEW THIRD PERSON suddenly cuts into the conversation. What happens (in Korean): "{interruption}"\n'
+                f"Suggested persona for the newcomer: '{second['role']}' ({second['gender']}). Adjust the role name only if it clearly fits better.\n"
+                f"Difficulty ({diff_meta['id']}): {diff_meta['guide_en']}\n"
+                "Write the newcomer's first line: a polite, realistic interruption in 1-2 natural English sentences, "
+                "addressed to the learner and/or the partner, that the learner must react to.\n"
+                "Return ONLY valid JSON:\n"
+                "{\n"
+                '  "second_partner": {"role": "Short English role name", "role_ko": "짧은 한국어 역할명", "gender": "male or female"},\n'
+                '  "reply": "The newcomer\'s interrupting line in English",\n'
+                '  "korean_translation": "Natural Korean translation of reply",\n'
+                '  "recommended_expressions": [{"en": "Natural English reply the learner could give the newcomer", "ko": "한국어 뜻", "nuance": "양보하기 / 정중히 거절하기 등"}]\n'
+                "}"
+            )
+            llm_messages = [{"role": "system", "content": sys_prompt}]
+            llm_messages += _history_to_llm_messages(history, 8, 1000)
+            llm_messages.append(
+                {"role": "user", "content": f"[System director note: A third person cuts in now: {interruption}]"}
+            )
+            line = ""
+            try:
+                raw = await client.chat_completion(messages=llm_messages, temperature=0.7)
+                parsed = _extract_json_object(raw) or {}
+                line = str(parsed.get("reply") or "").strip()
+                line_ko = str(parsed.get("korean_translation") or "").strip()
+                rec_exprs = _normalize_recommended_expressions(parsed.get("recommended_expressions"))[:4]
+                sp = parsed.get("second_partner")
+                if isinstance(sp, dict):
+                    second = normalize_second_partner({**second, **{k: v for k, v in sp.items() if v}}) or second
+            except Exception:
+                line = ""
+            if not line:
+                line = (preset or {}).get("line_en") if lang == "en" else MOCK_INTERRUPTION_LINE[lang][0]
+                line = line or "Excuse me, I'm so sorry to interrupt. Would you mind if I went first?"
+                line_ko = (preset or {}).get("line_ko") or "끼어들어 죄송한데요, 먼저 해도 될까요?"
+
+        if not rec_exprs:
+            rec_exprs = _build_mock_turn_reply(location_name_en, partner_role, "", 2)["recommended_expressions"]
+
+        ai_msg = {
+            "message_id": uuid.uuid4().hex[:12],
+            "role": "assistant",
+            "text": line,
+            "korean_translation": line_ko,
+            "speaker": second,
+            "interruption_event": interruption,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        return {
+            "action": "add_second_partner",
+            "second_partner": second,
+            "assistant_message": ai_msg,
+            "assistant_messages": [ai_msg],
+            "suggested_replies": [e["en"] for e in rec_exprs[:3]],
+            "recommended_expressions": rec_exprs,
+            **_model_info_dict(client),
+        }
+
     if action == "send_message":
         user_text = str(payload.get("message") or "").strip()
         if not user_text:
@@ -1645,6 +1817,9 @@ async def _run_language_study_impl(payload: dict[str, Any], user_id: int) -> dic
         history = payload.get("history") or []
         special_condition = str(payload.get("special_condition") or "").strip()[:240]
         user_turns = sum(1 for h in history if isinstance(h, dict) and h.get("role") == "user") + 1
+        second_partner = normalize_second_partner(payload.get("second_partner"))
+        main_speaker = _speaker_dict("main", partner_role, partner_gender)
+        replies: list[dict[str, Any]] = []
 
         if settings.OPENAI_MOCK_MODE:
             feedback = _evaluate_english_mock(user_text, location_name_en, situation_en)
@@ -1656,6 +1831,26 @@ async def _run_language_study_impl(payload: dict[str, Any], user_id: int) -> dic
                 special_condition=special_condition,
             )
         else:
+            if second_partner:
+                three_way_block = (
+                    "3. THREE-WAY CONVERSATION (A THIRD PERSON HAS JOINED):\n"
+                    f"   Besides the main partner ('{partner_role}', {partner_gender}), you ALSO play a second character: "
+                    f"'{second_partner['role']}' ({second_partner['gender']}), who cut in because: \"{second_partner['interruption']}\".\n"
+                    "   History lines tagged [MAIN PARTNER] or with the second character's role show who said what.\n"
+                    "   Decide who naturally speaks next. Return 1 or 2 short in-character lines in \"replies\" "
+                    "(speaker \"main\" or \"second\"); both may speak when it is natural (e.g., the main partner answers "
+                    "the newcomer and then the learner). Keep each line 1-2 sentences.\n\n"
+                )
+                reply_json_lines = (
+                    '  "replies": [{"speaker": "main or second", "text": "In-character English line", '
+                    '"korean_translation": "Natural Korean translation"}],\n'
+                )
+            else:
+                three_way_block = ""
+                reply_json_lines = (
+                    '  "reply": "In-character English reply (2-3 sentences)",\n'
+                    '  "korean_translation": "Natural Korean translation of reply",\n'
+                )
             special_cond_block = (
                 f'\n   ACTIVE SPECIAL CONDITION / UNEXPECTED TWIST (MUST FOLLOW IN CHARACTER): "{special_condition}"\n'
                 "   Make sure your reply naturally enforces this special condition (e.g., sold out, no adjacent seats, out of stock, delay, etc.) "
@@ -1685,6 +1880,7 @@ async def _run_language_study_impl(payload: dict[str, Any], user_id: int) -> dic
                 f"{special_cond_block}"
                 "   Keep your in-character reply concise (2-3 natural English sentences) and keep the conversation flowing.\n"
                 '   Then put 3-4 suggested next-turn replies (that directly answer YOUR "reply") in "recommended_expressions".\n\n'
+                f"{three_way_block}"
                 "Return ONLY valid JSON with these exact keys in this exact order:\n"
                 "{\n"
                 '  "is_natural": true or false,\n'
@@ -1693,25 +1889,20 @@ async def _run_language_study_impl(payload: dict[str, Any], user_id: int) -> dic
                 '  "explanation_ko": "Concise Korean tip explaining why the natural examples sound better",\n'
                 '  "praise_ko": "Short Korean praise when is_natural is true",\n'
                 '  "alternative_expressions": [{"en": "Paraphrase with the SAME meaning as the learner\'s message above (NOT a reply to your next question)", "ko": "한국어 뜻", "nuance": "더 정중한 표현 / 원어민 회화체 / 캐주얼 표현"}],\n'
-                '  "reply": "In-character English reply (2-3 sentences)",\n'
-                '  "korean_translation": "Natural Korean translation of reply",\n'
+                f"{reply_json_lines}"
                 '  "recommended_expressions": [{"en": "Useful natural English reply for the learner\'s NEXT turn answering your reply", "ko": "한국어 뜻", "nuance": "상황 뉘앙스 태그"}]\n'
                 "}"
             )
             llm_messages: list[dict[str, str]] = [{"role": "system", "content": sys_prompt}]
-            for h in history[-10:]:
-                if not isinstance(h, dict):
-                    continue
-                role = h.get("role")
-                txt = str(h.get("text") or h.get("content") or "").strip()
-                if role in ("user", "assistant") and txt:
-                    llm_messages.append({"role": role, "content": txt[:1200]})
+            llm_messages += _history_to_llm_messages(history, 10, 1200, second_partner)
             llm_messages.append({"role": "user", "content": user_text})
 
             try:
                 raw = await client.chat_completion(messages=llm_messages, temperature=0.65)
                 parsed = _extract_json_object(raw)
-                if parsed and str(parsed.get("reply") or "").strip():
+                if parsed and second_partner:
+                    replies = _parse_three_way_replies(parsed, main_speaker, second_partner)
+                if parsed and (replies or str(parsed.get("reply") or "").strip()):
                     is_nat = bool(parsed.get("is_natural", True))
                     nat_examples = [
                         str(e).strip()
@@ -1740,8 +1931,12 @@ async def _run_language_study_impl(payload: dict[str, Any], user_id: int) -> dic
                         "alternative_expressions": alt_exprs,
                     }
                     turn_res = {
-                        "reply": str(parsed["reply"]).strip(),
-                        "korean_translation": str(parsed.get("korean_translation") or "").strip(),
+                        "reply": replies[0]["text"] if replies else str(parsed["reply"]).strip(),
+                        "korean_translation": (
+                            replies[0]["korean_translation"]
+                            if replies
+                            else str(parsed.get("korean_translation") or "").strip()
+                        ),
                         "suggested_replies": [e["en"] for e in rec_exprs[:3]],
                         "recommended_expressions": rec_exprs,
                     }
@@ -1796,17 +1991,34 @@ async def _run_language_study_impl(payload: dict[str, Any], user_id: int) -> dic
             "feedback": feedback,
             "created_at": now_iso,
         }
-        ai_msg = {
-            "message_id": uuid.uuid4().hex[:12],
-            "role": "assistant",
-            "text": turn_res["reply"],
-            "korean_translation": turn_res.get("korean_translation") or "",
-            "created_at": now_iso,
-        }
+        if not replies:
+            replies = [
+                {
+                    "text": turn_res["reply"],
+                    "korean_translation": turn_res.get("korean_translation") or "",
+                    "speaker": main_speaker,
+                }
+            ]
+            if second_partner and settings.OPENAI_MOCK_MODE:
+                follow_text, follow_ko = MOCK_SECOND_PARTNER_FOLLOWUP.get(lang, MOCK_SECOND_PARTNER_FOLLOWUP["en"])
+                replies.append({"text": follow_text, "korean_translation": follow_ko, "speaker": second_partner})
+        ai_messages = [
+            {
+                "message_id": uuid.uuid4().hex[:12],
+                "role": "assistant",
+                "text": r["text"],
+                "korean_translation": r["korean_translation"],
+                "speaker": r["speaker"],
+                "created_at": now_iso,
+            }
+            for r in replies
+        ]
+        ai_msg = ai_messages[0]
         return {
             "action": "send_message",
             "user_message": user_msg,
             "assistant_message": ai_msg,
+            "assistant_messages": ai_messages,
             "feedback": feedback,
             "suggested_replies": turn_res.get("suggested_replies") or [],
             "recommended_expressions": turn_res.get("recommended_expressions") or [],

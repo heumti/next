@@ -75,6 +75,21 @@ class Settings(BaseSettings):
     )
     NVIDIA_TTS_SAMPLE_RATE_HZ: int = 44100
 
+    # Kokoro (kokoro-onnx) local TTS: default speech for reading club + language-study apps.
+    # Relative paths are resolved from the backend/ folder.
+    KOKORO_MODEL_PATH: str = "models/kokoro/kokoro-v1.0.onnx"
+    KOKORO_VOICES_PATH: str = "models/kokoro/voices-v1.0.bin"
+    KOKORO_SPEED: float = 1.0
+    KOKORO_VOICE_EN_FEMALE: str = "af_heart"
+    KOKORO_VOICE_EN_MALE: str = "am_michael"
+    KOKORO_VOICE_FR_FEMALE: str = "ff_siwis"
+    # Kokoro v1.0 has no French male voice: an English male voice reads with French phonemes
+    KOKORO_VOICE_FR_MALE: str = "am_michael"
+    KOKORO_VOICE_JA_FEMALE: str = "jf_alpha"
+    KOKORO_VOICE_JA_MALE: str = "jm_kumo"
+    KOKORO_VOICE_ES_FEMALE: str = "ef_dora"
+    KOKORO_VOICE_ES_MALE: str = "em_alex"
+
     # Custom user-configured OpenAI-compatible API (API key read strictly from .env)
     CUSTOM_AI_API_KEY: str = ""
     CUSTOM_AI_BASE_URL: str = "http://localhost:11434/v1"

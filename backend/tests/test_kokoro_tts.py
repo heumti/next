@@ -1,0 +1,147 @@
+"""Kokoro (kokoro-onnx) local TTS: default voice for reading club + language-study apps.
+
+The real model is never loaded here: a fake engine stands in for kokoro_onnx.Kokoro.
+"""
+
+import asyncio
+import base64
+import io
+import wave
+
+import numpy as np
+import pytest
+
+from app.core import kokoro_tts
+from app.core.config import get_settings
+from app.core.openai_client import ActiveAIConfig, OpenAIClientWrapper
+
+LANG_APPS = ("app-10", "app-11", "app-13", "app-14", "app-15")
+
+
+@pytest.fixture
+def fake_kokoro(tmp_path, monkeypatch):
+    """Pretend the model files exist and record every synthesis call."""
+    model = tmp_path / "kokoro-v1.0.onnx"
+    voices = tmp_path / "voices-v1.0.bin"
+    model.write_bytes(b"onnx")
+    voices.write_bytes(b"bin")
+    monkeypatch.setenv("KOKORO_MODEL_PATH", str(model))
+    monkeypatch.setenv("KOKORO_VOICES_PATH", str(voices))
+    monkeypatch.setenv("NVIDIA_API_KEY", "")
+    get_settings.cache_clear()
+
+    calls: list[dict] = []
+
+    class _FakeEngine:
+        def create(self, text, voice, speed=1.0, lang="en-us", is_phonemes=False):
+            calls.append({"text": text, "voice": voice, "speed": speed, "lang": lang, "is_phonemes": is_phonemes})
+            return np.zeros(2400, dtype=np.float32), 24000
+
+    monkeypatch.setattr(kokoro_tts, "_load_engine", lambda: _FakeEngine())
+    monkeypatch.setattr(kokoro_tts, "_japanese_to_phonemes", lambda text: f"<ja-phonemes:{text}>")
+    yield calls
+    get_settings.cache_clear()
+
+
+def _live_wrapper(service_key: str) -> OpenAIClientWrapper:
+    wrapper = OpenAIClientWrapper(ActiveAIConfig(provider="custom", model="gpt-oss-120b", service_key=service_key))
+    wrapper._mock_mode = False
+    return wrapper
+
+
+def test_kokoro_is_default_speech_for_reading_and_language_apps(fake_kokoro):
+    for slug in LANG_APPS:
+        wrapper = OpenAIClientWrapper(ActiveAIConfig(provider="custom", model="gpt-oss-120b", service_key=slug))
+        assert wrapper.speech_provider == "kokoro"
+        assert wrapper.speech_model == "kokoro-v1.0"
+    # other services keep following the global provider
+    other = OpenAIClientWrapper(ActiveAIConfig(provider="custom", model="gpt-oss-120b", service_key="app-01"))
+    assert other.speech_provider == "custom"
+
+
+def test_missing_kokoro_files_fall_back_to_nvidia_then_global(monkeypatch, tmp_path):
+    monkeypatch.setenv("KOKORO_MODEL_PATH", str(tmp_path / "missing.onnx"))
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-test-key-0001")
+    get_settings.cache_clear()
+    try:
+        w = OpenAIClientWrapper(ActiveAIConfig(provider="custom", model="gpt-oss-120b", service_key="app-11"))
+        assert w.speech_provider == "nvidia"
+        monkeypatch.setenv("NVIDIA_API_KEY", "")
+        get_settings.cache_clear()
+        w = OpenAIClientWrapper(ActiveAIConfig(provider="custom", model="gpt-oss-120b", service_key="app-11"))
+        assert w.speech_provider == "custom"
+    finally:
+        get_settings.cache_clear()
+
+
+@pytest.mark.parametrize(
+    "language, gender, expected_lang, expected_voice",
+    [
+        ("en", "female", "en-us", "af_heart"),
+        ("en", "male", "en-us", "am_michael"),
+        ("fr", "female", "fr-fr", "ff_siwis"),
+        ("fr", "male", "fr-fr", "am_michael"),
+        ("ja", "female", "ja", "jf_alpha"),
+        ("ja", "male", "ja", "jm_kumo"),
+        ("es", "female", "es", "ef_dora"),
+        ("es", "male", "es", "em_alex"),
+    ],
+)
+def test_kokoro_picks_voice_per_language_and_gender(fake_kokoro, language, gender, expected_lang, expected_voice):
+    res = asyncio.run(_live_wrapper("app-11").generate_speech(text="Hello there.", gender=gender, language=language))
+    call = fake_kokoro[-1]
+    assert call["lang"] == expected_lang
+    assert call["voice"] == expected_voice
+    assert call["is_phonemes"] is (language == "ja")
+    assert res["speech_provider"] == "kokoro"
+    assert res["voice"] == expected_voice
+    assert res["is_fallback"] is False
+    assert res["audio_url"].startswith("data:audio/wav;base64,")
+    wav = wave.open(io.BytesIO(base64.b64decode(res["audio_url"].split(",", 1)[1])))
+    assert wav.getframerate() == 24000 and wav.getsampwidth() == 2
+
+
+def test_kokoro_japanese_uses_phoneme_conversion(fake_kokoro):
+    asyncio.run(_live_wrapper("app-14").generate_speech(text="窓側の席をお願いします。", gender="male", language="ja"))
+    assert fake_kokoro[-1]["text"] == "<ja-phonemes:窓側の席をお願いします。>"
+
+
+def test_kokoro_date_tone_speaks_slightly_slower(fake_kokoro):
+    asyncio.run(_live_wrapper("app-11").generate_speech(text="Hi.", gender="female", tone="date", language="en"))
+    assert fake_kokoro[-1]["speed"] == pytest.approx(0.95)
+
+
+def test_kokoro_korean_falls_back_to_browser_voice(fake_kokoro):
+    res = asyncio.run(_live_wrapper("app-10").generate_speech(text="안녕하세요", gender="female", language="ko"))
+    assert res["is_fallback"] is True and res["audio_url"] is None
+    assert "브라우저 기본 음성" in res["fallback_notice"]
+    assert fake_kokoro == []
+
+
+def test_kokoro_engine_error_falls_back_with_notice(fake_kokoro, monkeypatch):
+    class _Broken:
+        def create(self, *a, **k):
+            raise RuntimeError("onnx boom")
+
+    monkeypatch.setattr(kokoro_tts, "_load_engine", lambda: _Broken())
+    res = asyncio.run(_live_wrapper("app-11").generate_speech(text="Hello.", gender="male", language="en"))
+    assert res["is_fallback"] is True
+    assert "Kokoro 음성 생성 실패" in res["fallback_notice"]
+
+
+def test_kokoro_can_be_chosen_only_for_speech_slot():
+    from app.core.service_model_specs import sanitize_service_models
+
+    cleaned = sanitize_service_models(
+        {"app-11": {"speech": {"provider": "kokoro"}, "text": {"provider": "kokoro"}}}
+    )
+    assert cleaned["app-11"]["speech"]["provider"] == "kokoro"
+    assert "text" not in cleaned["app-11"]
+
+
+def test_japanese_g2p_reads_kanji_without_mojimoji():
+    pytest.importorskip("misaki")
+    pytest.importorskip("fugashi")
+    phonemes = kokoro_tts._japanese_to_phonemes("パスポートを拝見できますか。")
+    assert "letter" not in phonemes
+    assert "haikeɴ" in phonemes

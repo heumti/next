@@ -16,6 +16,7 @@ export const PROVIDER_LABELS = {
   openai: 'OPENAI API',
   nvidia: 'NVIDIA API',
   custom: '사용자 설정',
+  kokoro: 'Kokoro (로컬 음성)',
 };
 
 const SLOT_KIND_BADGES = {
@@ -84,7 +85,11 @@ function getRecommendedModelsForSlot(slotKind, providerId, providers) {
     const fallbacks =
       providerId === 'openai'
         ? ['gpt-4o-mini-tts', 'tts-1', 'tts-1-hd']
-        : ['cosyvoice3-0.5b'];
+        : providerId === 'kokoro'
+          ? ['kokoro-v1.0']
+          : providerId === 'nvidia'
+            ? ['magpie-tts-multilingual']
+            : ['cosyvoice3-0.5b'];
     fallbacks.forEach((m) => {
       if (!list.includes(m)) list.push(m);
     });
@@ -601,6 +606,9 @@ export default function AiModelSettingsModal({ isOpen, onClose, onSettingsLoaded
                                     <option value="openai">OPENAI API</option>
                                     <option value="nvidia">NVIDIA API</option>
                                     <option value="custom">사용자 설정</option>
+                                    {slot.slot_key === 'speech' && (
+                                      <option value="kokoro">Kokoro (로컬 음성, API Key 불필요)</option>
+                                    )}
                                   </select>
                                 </div>
 
