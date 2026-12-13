@@ -41,11 +41,6 @@ class Settings(BaseSettings):
     OPENAI_BATTLE_MODEL: str = ""
     OPENAI_GAME_MODEL: str = ""
     OPENAI_ASSISTANT_MODEL: str = ""
-    OPENAI_SPEECH_MODEL: str = "gpt-4o-mini-tts"
-    OPENAI_SPEECH_VOICE_FEMALE: str = "nova"
-    OPENAI_SPEECH_VOICE_MALE: str = "onyx"
-    OPENAI_SPEECH_VOICE_DATE_FEMALE: str = "shimmer"
-    OPENAI_SPEECH_VOICE_DATE_MALE: str = "echo"
     OPENAI_MOCK_MODE: bool = False
 
     # NVIDIA NIM API configuration (optional API key read strictly from .env)
@@ -68,14 +63,8 @@ class Settings(BaseSettings):
     NVIDIA_VLM_BASE_URL: str = "https://ai.api.nvidia.com/v1/vlm"
     NVIDIA_VISION_MAX_TOKENS: int = 512
     NVIDIA_VISION_TOP_P: float = 0.7
-    NVIDIA_SPEECH_MODEL: str = ""
-    # NVIDIA Magpie TTS (NVCF Riva HTTP endpoint) used for language-study speech
-    NVIDIA_TTS_URL: str = (
-        "https://877104f7-e885-42b9-8de8-f6e4c6303969.invocation.api.nvcf.nvidia.com/v1/audio/synthesize"
-    )
-    NVIDIA_TTS_SAMPLE_RATE_HZ: int = 44100
 
-    # Kokoro (kokoro-onnx) local TTS: default speech for reading club + language-study apps.
+    # Kokoro (kokoro-onnx) local TTS: the only speech engine (reading club + language-study apps).
     # Relative paths are resolved from the backend/ folder.
     KOKORO_MODEL_PATH: str = "models/kokoro/kokoro-v1.0.onnx"
     KOKORO_VOICES_PATH: str = "models/kokoro/voices-v1.0.bin"
@@ -98,14 +87,6 @@ class Settings(BaseSettings):
     CUSTOM_AI_IMAGE_MODEL: str = "Qwen-Image"
     CUSTOM_AI_EMBEDDING_MODEL: str = "qwen3-embedding-4b"
     CUSTOM_AI_VISION_MODEL: str = "qwen3-vl-32b"
-    CUSTOM_AI_SPEECH_MODEL: str = "cosyvoice3-0.5b"
-    CUSTOM_AI_SPEECH_VOICE: str = "nova"
-    CUSTOM_AI_SPEECH_VOICE_FEMALE: str = "nova"
-    CUSTOM_AI_SPEECH_VOICE_MALE: str = "onyx"
-    CUSTOM_AI_SPEECH_VOICE_DATE_FEMALE: str = "shimmer"
-    CUSTOM_AI_SPEECH_VOICE_DATE_MALE: str = "echo"
-    # Audio format requested from custom/NVIDIA (e.g. CosyVoice) TTS endpoints; many reject mp3
-    CUSTOM_AI_SPEECH_FORMAT: str = "wav"
     CUSTOM_AI_STORY_MODEL: str = "solar-open-100b"
     CUSTOM_AI_SCHEDULER_MODEL: str = "solar-open-100b"
 
@@ -185,7 +166,6 @@ class Settings(BaseSettings):
                 "image_model": self.OPENAI_IMAGE_MODEL.strip() or "gpt-image-2.5-flare",
                 "embedding_model": self.OPENAI_EMBEDDING_MODEL.strip() or "text-embedding-3-small",
                 "vision_model": self.OPENAI_VISION_MODEL.strip() or self.OPENAI_DEFAULT_MODEL.strip(),
-                "speech_model": self.OPENAI_SPEECH_MODEL.strip() or "gpt-4o-mini-tts",
                 "models": self._parse_models(self.OPENAI_MODELS, self.OPENAI_DEFAULT_MODEL.strip()),
                 "allows_custom_base_url": False,
             },
@@ -200,7 +180,6 @@ class Settings(BaseSettings):
                 "image_model": self.NVIDIA_IMAGE_MODEL.strip() or "black-forest-labs/flux-3-image-klein",
                 "embedding_model": self.NVIDIA_EMBEDDING_MODEL.strip() or "nvidia/nemotron-3.5-embed-8b",
                 "vision_model": self.NVIDIA_VISION_MODEL.strip() or "google/paligemma",
-                "speech_model": self.NVIDIA_SPEECH_MODEL.strip() or "magpie-tts-multilingual",
                 "models": self._parse_models(self.NVIDIA_MODELS, self.NVIDIA_DEFAULT_MODEL.strip()),
                 "allows_custom_base_url": False,
             },
@@ -215,7 +194,6 @@ class Settings(BaseSettings):
                 "image_model": self.CUSTOM_AI_IMAGE_MODEL.strip() or "Qwen-Image",
                 "embedding_model": self.CUSTOM_AI_EMBEDDING_MODEL.strip() or "qwen3-embedding-4b",
                 "vision_model": self.CUSTOM_AI_VISION_MODEL.strip() or "qwen3-vl-32b",
-                "speech_model": self.CUSTOM_AI_SPEECH_MODEL.strip() or "cosyvoice3-0.5b",
                 "models": self._parse_models(self.CUSTOM_AI_MODELS, self.CUSTOM_AI_DEFAULT_MODEL.strip()),
                 "allows_custom_base_url": True,
             },

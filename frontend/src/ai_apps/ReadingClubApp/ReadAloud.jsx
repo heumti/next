@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { callReadingClub } from './api';
 
-// 읽어주기: 영어 공부와 같은 백엔드 TTS(NVIDIA Magpie 등)를 쓰고,
+// 읽어주기: 영어 공부와 같은 백엔드 TTS(로컬 Kokoro)를 쓰고,
 // 음성이 없을 때(예: 한국어)는 브라우저 기본 음성으로 읽습니다.
 const BROWSER_LANG = { en: 'en-US', ko: 'ko-KR', ja: 'ja-JP', fr: 'fr-FR', es: 'es-ES' };
 const MAX_SENTENCE_CHARS = 400;

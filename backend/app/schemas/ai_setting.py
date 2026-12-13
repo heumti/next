@@ -3,6 +3,8 @@ from pydantic import BaseModel, Field, field_validator
 
 
 ProviderType = Literal["openai", "nvidia", "custom"]
+# Effective slot providers additionally include local Kokoro TTS (the fixed speech engine)
+SlotProviderType = Literal["openai", "nvidia", "custom", "kokoro"]
 
 
 class ProviderCatalogItem(BaseModel):
@@ -52,7 +54,7 @@ class ServiceSlotSpecItem(BaseModel):
     label: str
     kind: Literal["text", "image", "vision", "embedding", "speech"]
     description: str
-    effective_provider: ProviderType
+    effective_provider: SlotProviderType
     effective_model: str
     override: Optional[ServiceSlotOverride] = None
 

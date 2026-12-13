@@ -961,7 +961,7 @@ export default function ReadingClubApp({ service }) {
               >
                 <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>
-                  Speech: {(modelInfo.speech_provider || 'openai').toUpperCase()} ·{' '}
+                  Speech: {(modelInfo.speech_provider || 'kokoro').toUpperCase()} ·{' '}
                   {modelInfo.speech_model}
                 </span>
               </span>

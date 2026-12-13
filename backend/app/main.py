@@ -50,8 +50,8 @@ def _log_kokoro_readiness() -> None:
         log.info("Kokoro TTS 준비 완료 (독서토론·언어 공부 기본 음성)")
         return
     log.warning(
-        "Kokoro TTS를 사용할 수 없습니다. 독서토론·언어 공부 음성은 NVIDIA Magpie(키가 있을 때) "
-        "또는 공통 공급자로 대신 읽습니다. 해결: download_kokoro.bat 실행"
+        "Kokoro TTS를 사용할 수 없습니다. 독서토론·언어 공부 음성은 브라우저 기본 음성으로 대신 읽습니다. "
+        "해결: download_kokoro.bat 실행"
     )
     for problem in problems:
         log.warning("  - %s", problem)

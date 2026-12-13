@@ -173,7 +173,7 @@ SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
                 "slot_key": "speech",
                 "label": "챕터 · 토론 읽어주기 (Speech / TTS) 모델",
                 "kind": "speech",
-                "description": "챕터 본문을 한 문장씩 읽어주고 토론 메시지를 읽어줍니다. NVIDIA API Key가 있으면 영어 공부와 같은 NVIDIA Magpie TTS를 기본 사용합니다.",
+                "description": "챕터 본문을 한 문장씩 읽어주고 토론 메시지를 읽어줍니다. 영어 공부와 같은 로컬 Kokoro TTS로 읽습니다(API Key 불필요, 한국어는 브라우저 음성).",
             },
         ],
     },
@@ -198,7 +198,7 @@ SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
                 "slot_key": "speech",
                 "label": "영어 발음 · 음성 읽기 (Speech / TTS) 모델",
                 "kind": "speech",
-                "description": "상대방 영어 문장·예시문·추천 표현을 음성으로 읽어줍니다. OpenAI 사용 시 OpenAI 기본 TTS 모델, 사용자 설정(Custom) 사용 시 cosyvoice3-0.5b가 기본 적용됩니다.",
+                "description": "상대방 영어 문장·예시문·추천 표현을 음성으로 읽어줍니다. 로컬 Kokoro TTS(kokoro-onnx)로 읽습니다(API Key 불필요).",
             },
         ],
     },
@@ -223,7 +223,7 @@ SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
                 "slot_key": "speech",
                 "label": "프랑스어 발음 · 음성 읽기 (Speech / TTS) 모델",
                 "kind": "speech",
-                "description": "상대방 프랑스어 문장·예시문·추천 표현을 음성으로 읽어줍니다. OpenAI 사용 시 OpenAI 기본 TTS 모델, 사용자 설정(Custom) 사용 시 cosyvoice3-0.5b가 기본 적용됩니다.",
+                "description": "상대방 프랑스어 문장·예시문·추천 표현을 음성으로 읽어줍니다. 로컬 Kokoro TTS(kokoro-onnx)로 읽습니다(API Key 불필요).",
             },
         ],
     },
@@ -248,7 +248,7 @@ SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
                 "slot_key": "speech",
                 "label": "일본어 발음 · 음성 읽기 (Speech / TTS) 모델",
                 "kind": "speech",
-                "description": "상대방 일본어 문장·예시문·추천 표현을 음성으로 읽어줍니다. OpenAI 사용 시 OpenAI 기본 TTS 모델, 사용자 설정(Custom) 사용 시 cosyvoice3-0.5b가 기본 적용됩니다.",
+                "description": "상대방 일본어 문장·예시문·추천 표현을 음성으로 읽어줍니다. 로컬 Kokoro TTS(kokoro-onnx)로 읽습니다(API Key 불필요).",
             },
         ],
     },
@@ -273,7 +273,7 @@ SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
                 "slot_key": "speech",
                 "label": "스페인어 발음 · 음성 읽기 (Speech / TTS) 모델",
                 "kind": "speech",
-                "description": "상대방 스페인어 문장·예시문·추천 표현을 음성으로 읽어줍니다. OpenAI 사용 시 OpenAI 기본 TTS 모델, 사용자 설정(Custom) 사용 시 cosyvoice3-0.5b가 기본 적용됩니다.",
+                "description": "상대방 스페인어 문장·예시문·추천 표현을 음성으로 읽어줍니다. 로컬 Kokoro TTS(kokoro-onnx)로 읽습니다(API Key 불필요).",
             },
         ],
     },
@@ -344,12 +344,11 @@ def sanitize_service_models(
             if not isinstance(override, dict):
                 continue
 
+            if slot_key == "speech":
+                continue  # speech is always local Kokoro TTS: nothing to choose
+
             prov_raw = (override.get("provider") or "").strip().lower()
-            prov = (
-                prov_raw
-                if prov_raw in VALID_PROVIDERS or (slot_key == "speech" and prov_raw in SPEECH_ONLY_PROVIDERS)
-                else None
-            )
+            prov = prov_raw if prov_raw in VALID_PROVIDERS else None
             model_raw = (override.get("model") or "").strip() or None
             url_raw = (override.get("custom_base_url") or "").strip() or None
             if url_raw and not (url_raw.startswith("http://") or url_raw.startswith("https://")):
@@ -414,29 +413,14 @@ def resolve_openai_service_default(service_key: Optional[str], slot_key: str) ->
     )
 
 
-# Reading club + language-study apps (English/French/Japanese/Spanish) speak through local Kokoro TTS
-# by default (NVIDIA Magpie TTS when the Kokoro model files are missing but an NVIDIA key is set).
-LOCAL_TTS_DEFAULT_SPEECH_SERVICES: set[str] = {"app-10", "app-11", "app-13", "app-14", "app-15"}
-MAGPIE_DEFAULT_SPEECH_SERVICES = LOCAL_TTS_DEFAULT_SPEECH_SERVICES  # backward-compatible name
-
-# Speech-only providers (not offered for text/image/vision/embedding slots)
-SPEECH_ONLY_PROVIDERS = ("kokoro",)
-
-
 def resolve_default_slot_provider(
     service_key: Optional[str],
     slot_key: str,
     global_provider: str,
 ) -> str:
     """Provider used for a slot when the user did not pick one explicitly."""
-    settings = get_settings()
-    if slot_key == "speech" and service_key in LOCAL_TTS_DEFAULT_SPEECH_SERVICES:
-        from app.core.kokoro_tts import kokoro_available
-
-        if kokoro_available():
-            return "kokoro"
-        if settings.is_key_configured(settings.NVIDIA_API_KEY):
-            return "nvidia"
+    if slot_key == "speech":
+        return "kokoro"  # the only speech engine (local kokoro-onnx)
     return (global_provider or "openai").lower()
 
 
@@ -474,13 +458,7 @@ def resolve_default_slot_model(
         return (global_model or "").strip() or resolve_openai_service_default(service_key, "vision")
 
     if slot_key == "speech":
-        if prov == "kokoro":
-            return "kokoro-v1.0"
-        if prov == "custom":
-            return settings.CUSTOM_AI_SPEECH_MODEL.strip() or "cosyvoice3-0.5b"
-        if prov == "nvidia":
-            return settings.NVIDIA_SPEECH_MODEL.strip() or "magpie-tts-multilingual"
-        return settings.OPENAI_SPEECH_MODEL.strip() or "gpt-4o-mini-tts"
+        return "kokoro-v1.0"
 
     # Text slot
     if prov == "custom":

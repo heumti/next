@@ -188,26 +188,6 @@ def _build_mock_wav_data_uri(text: str = "") -> str:
     return f"data:audio/wav;base64,{encoded}"
 
 
-# study language -> (Riva language code, female voice, male voice)
-MAGPIE_VOICES: dict[str, tuple[str, str, str]] = {
-    "en": ("en-US", "Magpie-Multilingual.EN-US.Mia", "Magpie-Multilingual.EN-US.Leo"),
-    "fr": ("fr-FR", "Magpie-Multilingual.FR-FR.Mia", "Magpie-Multilingual.FR-FR.Leo"),
-    "ja": ("ja-JP", "Magpie-Multilingual.JA-JP.Siwei", "Magpie-Multilingual.JA-JP.HouZhen"),
-    "es": ("es-US", "Magpie-Multilingual.ES-US.Mia", "Magpie-Multilingual.ES-US.Leo"),
-}
-
-
-def _wrap_pcm16_as_wav(pcm: bytes, sample_rate: int, channels: int = 1) -> bytes:
-    """Wrap raw 16-bit little-endian PCM (Riva LINEAR_PCM) in a WAV container for browser playback."""
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as wf:
-        wf.setnchannels(channels)
-        wf.setsampwidth(2)
-        wf.setframerate(sample_rate)
-        wf.writeframes(pcm[: len(pcm) - (len(pcm) % 2)])
-    return buf.getvalue()
-
-
 # Temporary NVIDIA-side failures (e.g. 503 "content safety screening is temporarily unavailable")
 NVIDIA_TRANSIENT_STATUS_CODES: frozenset[int] = frozenset({429, 502, 503, 504})
 NVIDIA_TRANSIENT_RETRY_DELAYS: tuple[float, ...] = (1.0, 2.0)
@@ -441,9 +421,6 @@ class OpenAIClientWrapper:
     ) -> tuple[str, Optional[str], str, bool, Optional[AsyncOpenAI]]:
         settings = get_settings()
         prov = (provider or "openai").lower()
-        if prov == "kokoro":
-            # Local kokoro-onnx TTS (speech slot only): no HTTP client, no API key
-            return "kokoro", None, "", True, None
         if prov == "nvidia":
             base_url: Optional[str] = settings.NVIDIA_BASE_URL.strip() or "https://integrate.api.nvidia.com/v1"
             api_key = settings.NVIDIA_API_KEY.strip()
@@ -600,40 +577,11 @@ class OpenAIClientWrapper:
                 global_model=None,
             )
 
-        # 5) Speech / TTS slot (generate_speech)
-        speech_ov = slot_overrides.get("speech") or {}
-        from app.core.service_model_specs import resolve_default_slot_provider
+        # 5) Speech / TTS slot (generate_speech): always local Kokoro TTS (kokoro-onnx)
+        from app.core.kokoro_tts import KOKORO_MODEL_NAME
 
-        # Reading club / language-study apps speak through local Kokoro TTS (or NVIDIA Magpie when the
-        # Kokoro model files are missing) unless the user picked a speech provider
-        default_speech_prov = resolve_default_slot_provider(self._service_key, "speech", global_provider)
-        speech_prov_raw = (speech_ov.get("provider") or default_speech_prov).lower()
-        speech_custom_url = speech_ov.get("custom_base_url") or global_custom_url
-        if speech_prov_raw == self._provider and speech_custom_url == text_custom_url:
-            self._speech_provider = self._provider
-            self._speech_base_url = self._base_url
-            self._speech_client = self._client
-        else:
-            (
-                self._speech_provider,
-                self._speech_base_url,
-                _,
-                _,
-                self._speech_client,
-            ) = self._resolve_provider_connection(speech_prov_raw, speech_custom_url)
-
-        explicit_speech_model = (speech_ov.get("model") or "").strip()
-        if explicit_speech_model:
-            self._speech_model = explicit_speech_model
-        else:
-            from app.core.service_model_specs import resolve_default_slot_model
-
-            self._speech_model = resolve_default_slot_model(
-                service_key=self._service_key,
-                slot_key="speech",
-                provider=self._speech_provider,
-                global_model=None,
-            )
+        self._speech_provider = "kokoro"
+        self._speech_model = KOKORO_MODEL_NAME
 
     @property
     def provider(self) -> str:
@@ -675,339 +623,89 @@ class OpenAIClientWrapper:
     def speech_model(self) -> str:
         return self._speech_model
 
-    @property
-    def speech_base_url(self) -> Optional[str]:
-        return self._speech_base_url
-
     async def generate_speech(
         self,
         text: str,
-        model: Optional[str] = None,
         voice: Optional[str] = None,
         gender: Optional[str] = None,
         tone: Optional[str] = None,
-        response_format: Optional[str] = None,
         language: Optional[str] = None,
     ) -> dict[str, Any]:
-        """Synthesize spoken audio using the configured Speech/TTS slot.
+        """Synthesize spoken audio with local Kokoro TTS (kokoro-onnx; no API key, no network call).
 
-        - openai -> OPENAI_SPEECH_MODEL (gpt-4o-mini-tts)
-        - custom -> CUSTOM_AI_SPEECH_MODEL (cosyvoice3-0.5b)
-        - gender: 'male' selects male voice, otherwise female voice
-        - tone: 'date' selects a warmer, more intimate voice/pacing/instructions
-        - language: study language code (en/fr/ja/es) used to pick the NVIDIA Magpie voice
-        - response_format: defaults to mp3 for OpenAI and CUSTOM_AI_SPEECH_FORMAT (wav) for
-          custom/NVIDIA endpoints, which often reject mp3 and would otherwise need a retry call
+        - gender: 'male' selects the male voice of the language, otherwise the female voice
+        - tone: 'date' speaks slightly slower and warmer
+        - language: study language code (en/fr/ja/es); other languages (e.g. ko) are read by the browser
+        When Kokoro cannot speak (model files missing, unsupported language, engine error) the result
+        has audio_url=None and is_fallback=True so the frontend uses the browser's own voice.
         """
-        settings = get_settings()
+        from app.core import kokoro_tts
+
         cleaned = re.sub(r"\s+", " ", (text or "").strip())[:1500]
         if not cleaned:
-            raise ValueError("읽어줄 영어 문장이 비어 있습니다.")
+            raise ValueError("읽어줄 문장이 비어 있습니다.")
 
-        target_model = (model or self._speech_model).strip() or "cosyvoice3-0.5b"
-        speech_prov = self._speech_provider
-        if not response_format:
-            response_format = (
-                "mp3"
-                if speech_prov == "openai"
-                else (settings.CUSTOM_AI_SPEECH_FORMAT.strip().lower() or "wav")
-            )
         norm_gender = "male" if str(gender or "").strip().lower() == "male" else "female"
         norm_tone = "date" if str(tone or "").strip().lower() in ("date", "intimate", "warm") else "default"
-        is_date_tone = norm_tone == "date"
+        lang_key = (language or "en").strip().lower()
+        resolved = kokoro_tts.resolve_kokoro_voice(lang_key, norm_gender, voice)
+        target_voice = resolved[1] if resolved else None
 
-        if voice and str(voice).strip():
-            target_voice = str(voice).strip()
-        elif speech_prov == "openai":
-            if is_date_tone:
-                target_voice = (
-                    settings.OPENAI_SPEECH_VOICE_DATE_MALE.strip()
-                    if norm_gender == "male"
-                    else settings.OPENAI_SPEECH_VOICE_DATE_FEMALE.strip()
-                ) or ("echo" if norm_gender == "male" else "shimmer")
-            else:
-                target_voice = (
-                    settings.OPENAI_SPEECH_VOICE_MALE.strip()
-                    if norm_gender == "male"
-                    else settings.OPENAI_SPEECH_VOICE_FEMALE.strip()
-                ) or ("onyx" if norm_gender == "male" else "nova")
-        else:
-            if is_date_tone:
-                target_voice = (
-                    settings.CUSTOM_AI_SPEECH_VOICE_DATE_MALE.strip()
-                    if norm_gender == "male"
-                    else settings.CUSTOM_AI_SPEECH_VOICE_DATE_FEMALE.strip()
-                ) or ("echo" if norm_gender == "male" else "shimmer")
-            else:
-                target_voice = (
-                    settings.CUSTOM_AI_SPEECH_VOICE_MALE.strip()
-                    if norm_gender == "male"
-                    else (
-                        settings.CUSTOM_AI_SPEECH_VOICE_FEMALE.strip()
-                        or settings.CUSTOM_AI_SPEECH_VOICE.strip()
-                    )
-                ) or ("onyx" if norm_gender == "male" else "nova")
+        base = {
+            "speech_provider": self._speech_provider,
+            "speech_model": self._speech_model,
+            "voice": target_voice,
+            "language": lang_key,
+            "gender": norm_gender,
+            "tone": norm_tone,
+        }
+
+        def _fallback(notice: str) -> dict[str, Any]:
+            return {
+                **base,
+                "audio_url": None,
+                "mime_type": None,
+                "is_mock": False,
+                "is_fallback": True,
+                "fallback_notice": notice,
+            }
 
         if self._mock_mode:
             return {
+                **base,
                 "audio_url": _build_mock_wav_data_uri(cleaned),
                 "mime_type": "audio/wav",
-                "speech_provider": speech_prov,
-                "speech_model": target_model,
-                "voice": target_voice,
-                "gender": norm_gender,
-                "tone": norm_tone,
-                "base_url": self._speech_base_url,
                 "is_mock": True,
                 "is_fallback": False,
                 "fallback_notice": None,
             }
 
-        if speech_prov == "kokoro":
-            return await self._synthesize_kokoro(
-                cleaned, language=language, gender=norm_gender, tone=norm_tone, voice=voice
-            )
-
-        if self._speech_client is None:
-            return {
-                "audio_url": None,
-                "mime_type": None,
-                "speech_provider": speech_prov,
-                "speech_model": target_model,
-                "voice": target_voice,
-                "gender": norm_gender,
-                "tone": norm_tone,
-                "base_url": self._speech_base_url,
-                "is_mock": False,
-                "is_fallback": True,
-                "fallback_notice": (
-                    f"선택한 음성 공급자({speech_prov.upper()})의 API Key가 설정되지 않아 브라우저 기본 음성으로 재생합니다."
-                ),
-            }
-
-        if speech_prov == "nvidia":
-            return await self._synthesize_magpie(
-                cleaned, language=language, gender=norm_gender, tone=norm_tone, voice=voice
-            )
-
-        try:
-            speech_kwargs: dict[str, Any] = {
-                "model": target_model,
-                "voice": target_voice,
-                "input": cleaned,
-                "response_format": response_format,
-            }
-            if is_date_tone:
-                speech_kwargs["speed"] = 0.95
-                if speech_prov == "openai" and "gpt-4o" in target_model.lower():
-                    speech_kwargs["instructions"] = (
-                        "Speak in a warm, affectionate, relaxed, and friendly conversational tone "
-                        "like a close romantic partner on a pleasant date."
-                    )
-
-            try:
-                response = await self._speech_client.audio.speech.create(**speech_kwargs)
-            except Exception:
-                # Fallback if custom/legacy TTS endpoint rejects instructions, speed, or response_format
-                response = await self._speech_client.audio.speech.create(
-                    model=target_model,
-                    voice=target_voice,
-                    input=cleaned,
-                )
-
-            raw_bytes = getattr(response, "content", None)
-            if not raw_bytes and hasattr(response, "aread"):
-                raw_bytes = await response.aread()
-            if not raw_bytes and hasattr(response, "read"):
-                raw_bytes = response.read()
-            if not raw_bytes:
-                raise RuntimeError("음성 생성 응답에 오디오 데이터가 없습니다.")
-
-            mime_type = _detect_audio_mime(raw_bytes, fallback_format=response_format)
-            encoded = base64.b64encode(raw_bytes).decode("ascii")
-            return {
-                "audio_url": f"data:{mime_type};base64,{encoded}",
-                "mime_type": mime_type,
-                "speech_provider": speech_prov,
-                "speech_model": target_model,
-                "voice": target_voice,
-                "gender": norm_gender,
-                "tone": norm_tone,
-                "base_url": self._speech_base_url,
-                "is_mock": False,
-                "is_fallback": False,
-                "fallback_notice": None,
-            }
-        except Exception as exc:
-            return {
-                "audio_url": None,
-                "mime_type": None,
-                "speech_provider": speech_prov,
-                "speech_model": target_model,
-                "voice": target_voice,
-                "gender": norm_gender,
-                "tone": norm_tone,
-                "base_url": self._speech_base_url,
-                "is_mock": False,
-                "is_fallback": True,
-                "fallback_notice": (
-                    f"음성 모델({speech_prov.upper()} · {target_model}) 호출 실패로 브라우저 기본 음성으로 재생합니다: {str(exc)[:160]}"
-                ),
-            }
-
-    async def _synthesize_kokoro(
-        self,
-        text: str,
-        language: Optional[str],
-        gender: str,
-        tone: str,
-        voice: Optional[str] = None,
-    ) -> dict[str, Any]:
-        """Synthesize speech locally with kokoro-onnx (no API key, no network call)."""
-        from app.core import kokoro_tts
-
-        settings = get_settings()
-        lang_key = (language or "en").strip().lower()
-        base = {
-            "speech_provider": "kokoro",
-            "speech_model": self._speech_model,
-            "language": lang_key,
-            "gender": gender,
-            "tone": tone,
-            "base_url": None,
-            "is_mock": False,
-        }
-        resolved = kokoro_tts.resolve_kokoro_voice(lang_key, gender, voice)
         if resolved is None:
             # e.g. Korean: Kokoro has no voice for it -> the browser's own voice reads it
-            return {
-                **base,
-                "audio_url": None,
-                "mime_type": None,
-                "voice": None,
-                "is_fallback": True,
-                "fallback_notice": f"Kokoro TTS에 '{lang_key}' 언어 음성이 없어 브라우저 기본 음성으로 읽어 드립니다.",
-            }
-        kokoro_lang, target_voice = resolved
+            return _fallback(f"Kokoro TTS에 '{lang_key}' 언어 음성이 없어 브라우저 기본 음성으로 읽어 드립니다.")
+
         if not kokoro_tts.kokoro_available():
             model_path, voices_path = kokoro_tts.kokoro_model_paths()
-            return {
-                **base,
-                "audio_url": None,
-                "mime_type": None,
-                "voice": target_voice,
-                "is_fallback": True,
-                "fallback_notice": (
-                    "Kokoro 모델 파일이 없어 브라우저 기본 음성으로 재생합니다 "
-                    f"({model_path.name}, {voices_path.name} 필요 · backend/.env-example 참고)."
-                ),
-            }
-        speed = float(settings.KOKORO_SPEED or 1.0) * (0.95 if tone == "date" else 1.0)
+            return _fallback(
+                "Kokoro 모델 파일이 없어 브라우저 기본 음성으로 재생합니다 "
+                f"({model_path.name}, {voices_path.name} 필요 · download_kokoro.bat 실행)."
+            )
+
+        settings = get_settings()
+        kokoro_lang, kokoro_voice = resolved
+        speed = float(settings.KOKORO_SPEED or 1.0) * (0.95 if norm_tone == "date" else 1.0)
         try:
-            wav_bytes = await kokoro_tts.synthesize_kokoro_wav(text, target_voice, kokoro_lang, speed)
+            wav_bytes = await kokoro_tts.synthesize_kokoro_wav(cleaned, kokoro_voice, kokoro_lang, speed)
         except Exception as exc:  # noqa: BLE001 - surface as browser fallback with a notice
-            return {
-                **base,
-                "audio_url": None,
-                "mime_type": None,
-                "voice": target_voice,
-                "is_fallback": True,
-                "fallback_notice": f"Kokoro 음성 생성 실패로 브라우저 기본 음성으로 재생합니다: {str(exc)[:160]}",
-            }
+            return _fallback(f"Kokoro 음성 생성 실패로 브라우저 기본 음성으로 재생합니다: {str(exc)[:160]}")
         return {
             **base,
             "audio_url": "data:audio/wav;base64," + base64.b64encode(wav_bytes).decode("ascii"),
             "mime_type": "audio/wav",
-            "voice": target_voice,
+            "is_mock": False,
             "is_fallback": False,
             "fallback_notice": None,
         }
-
-    async def _synthesize_magpie(
-        self,
-        text: str,
-        language: Optional[str],
-        gender: str,
-        tone: str,
-        voice: Optional[str] = None,
-    ) -> dict[str, Any]:
-        """Synthesize speech via NVIDIA Magpie TTS (NVCF Riva HTTP /v1/audio/synthesize)."""
-        settings = get_settings()
-        lang_key = (language or "en").strip().lower()
-        if lang_key not in MAGPIE_VOICES:
-            # e.g. Korean: no Magpie voice configured -> let the browser's own voice read it
-            return {
-                "audio_url": None,
-                "mime_type": None,
-                "speech_provider": "nvidia",
-                "speech_model": self._speech_model,
-                "voice": None,
-                "language": lang_key,
-                "gender": gender,
-                "tone": tone,
-                "base_url": settings.NVIDIA_TTS_URL.strip(),
-                "is_mock": False,
-                "is_fallback": True,
-                "fallback_notice": (
-                    f"NVIDIA Magpie TTS에 '{lang_key}' 언어 음성이 없어 브라우저 기본 음성으로 읽어 드립니다."
-                ),
-            }
-        lang_code, female_voice, male_voice = MAGPIE_VOICES[lang_key]
-        target_voice = (
-            str(voice).strip()
-            if voice and str(voice).strip().startswith("Magpie")
-            else (male_voice if gender == "male" else female_voice)
-        )
-        sample_rate = int(settings.NVIDIA_TTS_SAMPLE_RATE_HZ or 44100)
-        url = settings.NVIDIA_TTS_URL.strip()
-        base_info = {
-            "speech_provider": "nvidia",
-            "speech_model": self._speech_model,
-            "voice": target_voice,
-            "language": lang_code,
-            "gender": gender,
-            "tone": tone,
-            "base_url": url,
-            "is_mock": False,
-        }
-        try:
-            async with httpx.AsyncClient(timeout=60) as http:
-                resp = await http.post(
-                    url,
-                    headers={"Authorization": f"Bearer {settings.NVIDIA_API_KEY.strip()}"},
-                    files={
-                        "text": (None, text),
-                        "language": (None, lang_code),
-                        "voice": (None, target_voice),
-                        "encoding": (None, "LINEAR_PCM"),
-                        "sample_rate_hz": (None, str(sample_rate)),
-                    },
-                )
-            if resp.status_code != 200:
-                raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:120]}")
-            raw_bytes = resp.content
-            if not raw_bytes:
-                raise RuntimeError("음성 생성 응답에 오디오 데이터가 없습니다.")
-            if raw_bytes[:4] != b"RIFF":
-                raw_bytes = _wrap_pcm16_as_wav(raw_bytes, sample_rate)
-            encoded = base64.b64encode(raw_bytes).decode("ascii")
-            return {
-                **base_info,
-                "audio_url": f"data:audio/wav;base64,{encoded}",
-                "mime_type": "audio/wav",
-                "is_fallback": False,
-                "fallback_notice": None,
-            }
-        except Exception as exc:
-            return {
-                **base_info,
-                "audio_url": None,
-                "mime_type": None,
-                "is_fallback": True,
-                "fallback_notice": (
-                    f"음성 모델(NVIDIA · Magpie TTS) 호출 실패로 브라우저 기본 음성으로 재생합니다: {str(exc)[:160]}"
-                ),
-            }
 
     async def create_embeddings(
         self,

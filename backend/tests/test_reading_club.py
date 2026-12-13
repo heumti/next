@@ -550,15 +550,3 @@ def test_reading_club_has_speech_slot():
 
     spec = next(s for s in SERVICE_MODEL_SPECS if s["service_key"] == "app-10")
     assert any(slot["slot_key"] == "speech" for slot in spec["slots"])
-
-
-def test_magpie_without_korean_voice_falls_back_to_browser_voice():
-    import asyncio
-
-    from app.core.openai_client import ActiveAIConfig, OpenAIClientWrapper
-
-    wrapper = OpenAIClientWrapper(ActiveAIConfig(provider="custom", model="gpt-oss-120b", service_key="app-10"))
-    res = asyncio.run(wrapper._synthesize_magpie(text="안녕하세요", language="ko", gender="female", tone="calm"))
-    assert res["is_fallback"] is True
-    assert res["audio_url"] is None
-    assert "브라우저 기본 음성" in res["fallback_notice"]

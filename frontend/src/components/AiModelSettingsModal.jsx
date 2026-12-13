@@ -19,6 +19,9 @@ export const PROVIDER_LABELS = {
   kokoro: 'Kokoro (로컬 음성)',
 };
 
+// 음성(Speech) 칸은 로컬 Kokoro TTS로 고정되어 있어 공급자·모델을 고르지 않습니다.
+const FIXED_SLOT_KINDS = new Set(['speech']);
+
 const SLOT_KIND_BADGES = {
   text: { label: '텍스트 LLM', className: 'bg-indigo-50 text-indigo-700 border-indigo-200' },
   image: { label: '이미지 생성', className: 'bg-violet-50 text-violet-700 border-violet-200' },
@@ -77,22 +80,6 @@ function getRecommendedModelsForSlot(slotKind, providerId, providers) {
         if (!list.includes(m)) list.push(m);
       });
     }
-    return list;
-  }
-  if (slotKind === 'speech') {
-    const list = [];
-    if (meta?.speech_model) list.push(meta.speech_model);
-    const fallbacks =
-      providerId === 'openai'
-        ? ['gpt-4o-mini-tts', 'tts-1', 'tts-1-hd']
-        : providerId === 'kokoro'
-          ? ['kokoro-v1.0']
-          : providerId === 'nvidia'
-            ? ['magpie-tts-multilingual']
-            : ['cosyvoice3-0.5b'];
-    fallbacks.forEach((m) => {
-      if (!list.includes(m)) list.push(m);
-    });
     return list;
   }
   const baseModels = Array.isArray(meta?.models) ? [...meta.models] : [];
@@ -582,6 +569,15 @@ export default function AiModelSettingsModal({ isOpen, onClose, onSettingsLoaded
                                 {slot.description}
                               </p>
 
+                              {FIXED_SLOT_KINDS.has(slot.kind) ? (
+                                <p
+                                  data-testid={`slot-fixed-${svc.service_key}-${slot.slot_key}`}
+                                  className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-[11px] font-semibold text-sky-800"
+                                >
+                                  로컬 Kokoro TTS로 고정되어 있습니다 (API Key 불필요 · 한국어는 브라우저 음성).
+                                </p>
+                              ) : (
+                              <>
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                 <div>
                                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
@@ -606,9 +602,6 @@ export default function AiModelSettingsModal({ isOpen, onClose, onSettingsLoaded
                                     <option value="openai">OPENAI API</option>
                                     <option value="nvidia">NVIDIA API</option>
                                     <option value="custom">사용자 설정</option>
-                                    {slot.slot_key === 'speech' && (
-                                      <option value="kokoro">Kokoro (로컬 음성, API Key 불필요)</option>
-                                    )}
                                   </select>
                                 </div>
 
@@ -684,6 +677,9 @@ export default function AiModelSettingsModal({ isOpen, onClose, onSettingsLoaded
                                     </button>
                                   ))}
                                 </div>
+                              )}
+
+                              </>
                               )}
 
                               <div className="text-[11px] text-slate-500 pt-1 border-t border-slate-200/70">

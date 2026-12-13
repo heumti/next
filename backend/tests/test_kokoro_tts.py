@@ -56,22 +56,23 @@ def test_kokoro_is_default_speech_for_reading_and_language_apps(fake_kokoro):
         wrapper = OpenAIClientWrapper(ActiveAIConfig(provider="custom", model="gpt-oss-120b", service_key=slug))
         assert wrapper.speech_provider == "kokoro"
         assert wrapper.speech_model == "kokoro-v1.0"
-    # other services keep following the global provider
-    other = OpenAIClientWrapper(ActiveAIConfig(provider="custom", model="gpt-oss-120b", service_key="app-01"))
-    assert other.speech_provider == "custom"
+    # speech never follows the global provider any more (no OpenAI / NVIDIA / CosyVoice speech)
+    for global_provider in ("openai", "nvidia", "custom"):
+        other = OpenAIClientWrapper(ActiveAIConfig(provider=global_provider, model="m", service_key="app-01"))
+        assert other.speech_provider == "kokoro"
 
 
-def test_missing_kokoro_files_fall_back_to_nvidia_then_global(monkeypatch, tmp_path):
+def test_missing_kokoro_files_fall_back_to_browser_voice(monkeypatch, tmp_path):
     monkeypatch.setenv("KOKORO_MODEL_PATH", str(tmp_path / "missing.onnx"))
-    monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-test-key-0001")
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-test-key-0001")  # an NVIDIA key no longer matters for speech
     get_settings.cache_clear()
     try:
-        w = OpenAIClientWrapper(ActiveAIConfig(provider="custom", model="gpt-oss-120b", service_key="app-11"))
-        assert w.speech_provider == "nvidia"
-        monkeypatch.setenv("NVIDIA_API_KEY", "")
-        get_settings.cache_clear()
-        w = OpenAIClientWrapper(ActiveAIConfig(provider="custom", model="gpt-oss-120b", service_key="app-11"))
-        assert w.speech_provider == "custom"
+        w = _live_wrapper("app-11")
+        assert w.speech_provider == "kokoro"
+        res = asyncio.run(w.generate_speech(text="Hello.", gender="female", language="en"))
+        assert res["is_fallback"] is True and res["audio_url"] is None
+        assert "Kokoro 모델 파일이 없어" in res["fallback_notice"]
+        assert "download_kokoro.bat" in res["fallback_notice"]
     finally:
         get_settings.cache_clear()
 
@@ -131,14 +132,13 @@ def test_kokoro_engine_error_falls_back_with_notice(fake_kokoro, monkeypatch):
     assert "Kokoro 음성 생성 실패" in res["fallback_notice"]
 
 
-def test_kokoro_can_be_chosen_only_for_speech_slot():
+def test_speech_slot_overrides_are_dropped_and_kokoro_is_not_a_text_provider():
     from app.core.service_model_specs import sanitize_service_models
 
     cleaned = sanitize_service_models(
-        {"app-11": {"speech": {"provider": "kokoro"}, "text": {"provider": "kokoro"}}}
+        {"app-11": {"speech": {"provider": "openai", "model": "gpt-4o-mini-tts"}, "text": {"provider": "kokoro"}}}
     )
-    assert cleaned["app-11"]["speech"]["provider"] == "kokoro"
-    assert "text" not in cleaned["app-11"]
+    assert cleaned == {}
 
 
 def test_japanese_g2p_reads_kanji_without_mojimoji():
@@ -180,3 +180,47 @@ def test_startup_logs_kokoro_warning(monkeypatch, caplog):
         main._log_kokoro_readiness()
     assert "download_kokoro.bat" in caplog.text
     assert "모델 파일 없음: x.onnx" in caplog.text
+
+
+def test_ai_settings_screen_loads_and_saves_with_kokoro(client, fake_kokoro):
+    """Regression: the settings API failed with a 500 when the effective speech provider was 'kokoro'."""
+    client.post(
+        "/api/auth/register",
+        json={"username": "kokoro_user", "name": "코코로", "email": "kokoro_user@example.com", "password": "Password!123"},
+    )
+    token = client.post("/api/auth/login", json={"username": "kokoro_user", "password": "Password!123"}).json()[
+        "access_token"
+    ]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    res = client.get("/api/ai-settings/me", headers=headers)
+    assert res.status_code == 200
+    specs = {s["service_key"]: s for s in res.json()["service_specs"]}
+    for slug in LANG_APPS:
+        speech = next(sl for sl in specs[slug]["slots"] if sl["slot_key"] == "speech")
+        assert speech["effective_provider"] == "kokoro"
+        assert speech["effective_model"] == "kokoro-v1.0"
+
+    saved = client.put(
+        "/api/ai-settings/me",
+        json={
+            "provider": "custom",
+            "model": "gpt-oss-120b",
+            "service_models": {"app-11": {"speech": {"model": "anything"}, "text": {"provider": "custom"}}},
+        },
+        headers=headers,
+    )
+    assert saved.status_code == 200
+    body = saved.json()
+    assert "speech" not in body["service_models"]["app-11"]  # speech is fixed to Kokoro
+    assert body["service_models"]["app-11"]["text"]["provider"] == "custom"
+
+    not_text = client.put(
+        "/api/ai-settings/me",
+        json={"provider": "custom", "model": "m", "service_models": {"app-11": {"text": {"provider": "kokoro"}}}},
+        headers=headers,
+    )
+    assert not_text.status_code == 422  # kokoro is not a text/image/vision provider
+
+    bad = client.put("/api/ai-settings/me", json={"provider": "kokoro", "model": "x"}, headers=headers)
+    assert bad.status_code == 422  # not allowed as the global (text) provider

@@ -583,132 +583,42 @@ def test_default_partner_role_is_location_resident_or_staff(client):
     assert "Local Staff / Host at Bakery" in custom_res["opening_message"]["text"]
 
 
-def test_english_study_speech_follows_openai_default_and_custom_cosyvoice(client, monkeypatch):
-    # Without an NVIDIA key the speech slot follows the global provider (OpenAI / Custom TTS).
-    # NVIDIA Magpie TTS behaviour is covered in tests/test_speech_format.py.
-    from app.core.config import get_settings as _get_settings
-
-    monkeypatch.setenv("NVIDIA_API_KEY", "")
-    _get_settings.cache_clear()
+def test_english_study_speech_is_always_local_kokoro(client):
+    # Speech is fixed to local Kokoro TTS (no OpenAI / NVIDIA / CosyVoice speech any more).
     headers = _register_and_login(client, "speech_user")
 
-    # 1. Default provider is openai -> speech slot uses OpenAI's default TTS model (gpt-4o-mini-tts)
     settings_res = client.get("/api/ai-settings/me", headers=headers)
     assert settings_res.status_code == 200
     specs = {s["service_key"]: s for s in settings_res.json()["service_specs"]}
-    app11_slots = {sl["slot_key"]: sl for sl in specs["app-11"]["slots"]}
-    assert "speech" in app11_slots
-    assert app11_slots["speech"]["kind"] == "speech"
-    assert app11_slots["speech"]["effective_provider"] == "openai"
-    assert app11_slots["speech"]["effective_model"] == "gpt-4o-mini-tts"
+    speech_slot = next(sl for sl in specs["app-11"]["slots"] if sl["slot_key"] == "speech")
+    assert speech_slot["kind"] == "speech"
+    assert speech_slot["effective_provider"] == "kokoro"
+    assert speech_slot["effective_model"] == "kokoro-v1.0"
 
-    init_res = client.post(
+    init_data = client.post("/api/ai-apps/app-11/run", json={"action": "init"}, headers=headers).json()["result"]
+    assert init_data["speech_provider"] == "kokoro"
+    assert init_data["speech_model"] == "kokoro-v1.0"
+
+    spoken = client.post(
         "/api/ai-apps/app-11/run",
-        json={"action": "init"},
+        json={"action": "speak", "text": "Two tickets, please.", "gender": "female"},
         headers=headers,
-    )
-    assert init_res.status_code == 200
-    init_data = init_res.json()["result"]
-    assert init_data["speech_provider"] == "openai"
-    assert init_data["speech_model"] == "gpt-4o-mini-tts"
+    ).json()["result"]
+    assert spoken["speech_provider"] == "kokoro"
+    assert spoken["audio_url"].startswith("data:audio/wav;base64,")  # mock chime in tests
 
-    # Mock mode speak under openai returns playable WAV data URI
-    speak_openai_res = client.post(
-        "/api/ai-apps/app-11/run",
-        json={"action": "speak", "text": "Hello! Which bus goes to City Hall?"},
-        headers=headers,
-    )
-    assert speak_openai_res.status_code == 200
-    sp_oai = speak_openai_res.json()["result"]
-    assert sp_oai["speech_provider"] == "openai"
-    assert sp_oai["speech_model"] == "gpt-4o-mini-tts"
-    assert sp_oai["audio_url"].startswith("data:audio/wav;base64,")
-    assert sp_oai["is_mock"] is True
-
-    # 2. Switch app-11 speech slot to custom -> automatically defaults to cosyvoice3-0.5b
-    upd_res = client.put(
+    # A saved speech override (e.g. from the old OpenAI/CosyVoice days) is ignored
+    saved = client.put(
         "/api/ai-settings/me",
-        headers=headers,
         json={
             "provider": "openai",
-            "model": "gpt-6-luna",
-            "service_models": {
-                "app-11": {
-                    "speech": {"provider": "custom"},
-                }
-            },
+            "model": "gpt-4o-mini",
+            "service_models": {"app-11": {"speech": {"provider": "custom", "model": "cosyvoice3-0.5b"}}},
         },
+        headers=headers,
     )
-    assert upd_res.status_code == 200
-    upd_specs = {s["service_key"]: s for s in upd_res.json()["service_specs"]}
-    upd_speech_slot = next(
-        sl for sl in upd_specs["app-11"]["slots"] if sl["slot_key"] == "speech"
-    )
-    assert upd_speech_slot["effective_provider"] == "custom"
-    assert upd_speech_slot["effective_model"] == "cosyvoice3-0.5b"
-
-    # 3. Non-mock path (mocked SDK transport) targets Custom base_url + cosyvoice3-0.5b
-    from unittest.mock import AsyncMock, MagicMock, patch
-    from app.core.config import get_settings
-
-    monkeypatch.setenv("OPENAI_MOCK_MODE", "false")
-    monkeypatch.setenv("CUSTOM_AI_API_KEY", "custom-test-key-0001")
-    monkeypatch.setenv("CUSTOM_AI_BASE_URL", "https://open.hasa.re.kr/v1")
-    get_settings.cache_clear()
-
-    fake_audio = MagicMock()
-    fake_audio.content = b"ID3\x04\x00\x00\x00\x00\x00\x00mockmp3bytes"
-    mock_speech_create = AsyncMock(return_value=fake_audio)
-
-    captured_clients = []
-
-    class FakeAsyncOpenAI:
-        def __init__(self, **kwargs):
-            captured_clients.append(kwargs)
-            self.audio = MagicMock()
-            self.audio.speech = MagicMock()
-            self.audio.speech.create = mock_speech_create
-
-    try:
-        with patch("app.core.openai_client.AsyncOpenAI", side_effect=FakeAsyncOpenAI):
-            live_res = client.post(
-                "/api/ai-apps/app-11/run",
-                json={"action": "speak", "text": "Two tickets, please."},
-                headers=headers,
-            )
-        assert live_res.status_code == 200
-        live_data = live_res.json()["result"]
-        assert live_data["speech_provider"] == "custom"
-        assert live_data["speech_model"] == "cosyvoice3-0.5b"
-        assert live_data["base_url"] == "https://open.hasa.re.kr/v1"
-        assert live_data["mime_type"] == "audio/mpeg"
-        assert live_data["audio_url"].startswith("data:audio/mpeg;base64,")
-        assert live_data["is_fallback"] is False
-        assert any(c.get("base_url") == "https://open.hasa.re.kr/v1" for c in captured_clients)
-        assert mock_speech_create.await_args.kwargs["model"] == "cosyvoice3-0.5b"
-        assert mock_speech_create.await_args.kwargs["input"] == "Two tickets, please."
-
-        # 4. Also verify non-mock OpenAI provider calls OpenAI TTS model (gpt-4o-mini-tts)
-        client.put(
-            "/api/ai-settings/me",
-            headers=headers,
-            json={"provider": "openai", "model": "gpt-6-luna", "service_models": {}},
-        )
-        mock_speech_create.reset_mock()
-        with patch("app.core.openai_client.AsyncOpenAI", side_effect=FakeAsyncOpenAI):
-            oai_live_res = client.post(
-                "/api/ai-apps/app-11/run",
-                json={"action": "speak", "text": "One coffee, please."},
-                headers=headers,
-            )
-        assert oai_live_res.status_code == 200
-        oai_live = oai_live_res.json()["result"]
-        assert oai_live["speech_provider"] == "openai"
-        assert oai_live["speech_model"] == "gpt-4o-mini-tts"
-        assert mock_speech_create.await_args.kwargs["model"] == "gpt-4o-mini-tts"
-    finally:
-        monkeypatch.setenv("OPENAI_MOCK_MODE", "true")
-        get_settings.cache_clear()
+    assert saved.status_code == 200
+    assert "app-11" not in saved.json()["service_models"]
 
 
 def test_english_study_gender_voice_selection_for_immigration_and_default(client):
@@ -750,7 +660,7 @@ def test_english_study_gender_voice_selection_for_immigration_and_default(client
     )
     assert speak_male.status_code == 200
     assert speak_male.json()["result"]["gender"] == "male"
-    assert speak_male.json()["result"]["voice"] == "onyx"
+    assert speak_male.json()["result"]["voice"] == "am_michael"
 
     # Other roles (e.g., bus_stop_1 Ticket Seller) -> default female
     bus_stop_1 = next(s for s in locs["bus_stop"]["situations"] if s["id"] == "bus_stop_1")
@@ -778,16 +688,11 @@ def test_english_study_gender_voice_selection_for_immigration_and_default(client
     )
     assert speak_female.status_code == 200
     assert speak_female.json()["result"]["gender"] == "female"
-    assert speak_female.json()["result"]["voice"] == "nova"
+    assert speak_female.json()["result"]["voice"] == "af_heart"
 
 
-def test_english_study_date_scenario_uses_warm_intimate_voice_and_tone(client, monkeypatch):
-    # Without an NVIDIA key the speech slot follows the global provider (OpenAI / Custom TTS).
-    # NVIDIA Magpie TTS behaviour is covered in tests/test_speech_format.py.
-    from app.core.config import get_settings as _get_settings
-
-    monkeypatch.setenv("NVIDIA_API_KEY", "")
-    _get_settings.cache_clear()
+def test_english_study_date_scenario_uses_warm_intimate_voice_and_tone(client):
+    # Kokoro keeps the same voices for a date and speaks slightly slower (see tests/test_kokoro_tts.py)
     headers = _register_and_login(client, "date_voice_user")
 
     init_res = client.post(
@@ -814,7 +719,6 @@ def test_english_study_date_scenario_uses_warm_intimate_voice_and_tone(client, m
     assert start_date.status_code == 200
     assert start_date.json()["result"]["situation"]["partner_tone"] == "date"
 
-    # Mock mode uses warm date voice (shimmer for female, echo for male)
     speak_date_female = client.post(
         "/api/ai-apps/app-11/run",
         json={
@@ -827,7 +731,7 @@ def test_english_study_date_scenario_uses_warm_intimate_voice_and_tone(client, m
     )
     assert speak_date_female.status_code == 200
     assert speak_date_female.json()["result"]["tone"] == "date"
-    assert speak_date_female.json()["result"]["voice"] == "shimmer"
+    assert speak_date_female.json()["result"]["voice"] == "af_heart"
 
     speak_date_male = client.post(
         "/api/ai-apps/app-11/run",
@@ -841,45 +745,7 @@ def test_english_study_date_scenario_uses_warm_intimate_voice_and_tone(client, m
     )
     assert speak_date_male.status_code == 200
     assert speak_date_male.json()["result"]["tone"] == "date"
-    assert speak_date_male.json()["result"]["voice"] == "echo"
-
-    # Non-mock OpenAI gpt-4o-mini-tts passes warm instructions + speed=0.95
-    from unittest.mock import AsyncMock, MagicMock, patch
-    from app.core.config import get_settings
-
-    monkeypatch.setenv("OPENAI_MOCK_MODE", "false")
-    get_settings.cache_clear()
-
-    fake_audio = MagicMock()
-    fake_audio.content = b"ID3\x04\x00\x00\x00\x00\x00\x00mockdateaudio"
-    mock_speech_create = AsyncMock(return_value=fake_audio)
-
-    class FakeAsyncOpenAI:
-        def __init__(self, **kwargs):
-            self.audio = MagicMock()
-            self.audio.speech = MagicMock()
-            self.audio.speech.create = mock_speech_create
-
-    try:
-        with patch("app.core.openai_client.AsyncOpenAI", side_effect=FakeAsyncOpenAI):
-            live_date = client.post(
-                "/api/ai-apps/app-11/run",
-                json={
-                    "action": "speak",
-                    "text": "You look wonderful tonight.",
-                    "gender": "female",
-                    "tone": "date",
-                },
-                headers=headers,
-            )
-        assert live_date.status_code == 200
-        kwargs = mock_speech_create.await_args.kwargs
-        assert kwargs["voice"] == "shimmer"
-        assert kwargs["speed"] == 0.95
-        assert "warm, affectionate" in kwargs["instructions"]
-    finally:
-        monkeypatch.setenv("OPENAI_MOCK_MODE", "true")
-        get_settings.cache_clear()
+    assert speak_date_male.json()["result"]["voice"] == "am_michael"
 
 
 def test_english_study_learner_voice_gender_matches_scene_illustration(client):

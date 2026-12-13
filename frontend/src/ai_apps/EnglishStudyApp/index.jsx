@@ -82,8 +82,8 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
     model: '',
     image_provider: 'openai',
     image_model: '',
-    speech_provider: 'openai',
-    speech_model: '',
+    speech_provider: 'kokoro',
+    speech_model: 'kokoro-v1.0',
   });
   const [locations, setLocations] = useState([]);
   const [difficulties, setDifficulties] = useState([
@@ -914,7 +914,7 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
               >
                 <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>
-                  Speech: {(modelInfo.speech_provider || 'custom').toUpperCase()} ·{' '}
+                  Speech: {(modelInfo.speech_provider || 'kokoro').toUpperCase()} ·{' '}
                   {modelInfo.speech_model}
                 </span>
               </span>
