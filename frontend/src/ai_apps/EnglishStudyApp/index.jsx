@@ -19,6 +19,7 @@ import {
   Trash2,
   Volume2,
   VolumeX,
+  UserRound,
   Wand2,
   X,
   Zap,
@@ -1712,7 +1713,25 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
                         </span>
                       </div>
                     )}
-                    <div className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
+                    <div className={`flex items-start gap-3 ${isUser ? 'justify-end' : 'justify-start'}`}>
+                      {!isUser &&
+                        (activeSession?.situation?.partner_gender === 'male' || !L.partnerAvatar ? (
+                          <span
+                            data-testid="english-partner-avatar"
+                            aria-hidden="true"
+                            className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-blue-100 text-blue-700 inline-flex items-center justify-center shrink-0 ring-2 ring-white shadow-sm"
+                          >
+                            <UserRound className="w-8 h-8" />
+                          </span>
+                        ) : (
+                          <img
+                            src={L.partnerAvatar}
+                            alt=""
+                            aria-hidden="true"
+                            data-testid="english-partner-avatar"
+                            className="w-14 h-14 sm:w-16 sm:h-16 rounded-full object-cover shrink-0 ring-2 ring-white shadow-sm"
+                          />
+                        ))}
                       <div
                         className={`max-w-[88%] rounded-2xl px-5 py-4 text-[22px] sm:text-[24px] leading-relaxed shadow-xs space-y-2.5 ${
                           isUser
