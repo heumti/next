@@ -1,32 +1,11 @@
-import asyncio
+import re
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from fastapi import HTTPException, status
 
-from app.ai_modules.picture_diary.crypto import DiaryDecryptionError, decrypt_diary_payload
-from app.ai_modules.picture_diary.db import (
-    DiaryEntryIndex,
-    DiaryUserConfig,
-    get_picture_diary_session,
-)
-from app.ai_modules.picture_diary.folder_picker import (
-    create_local_subdirectory,
-    list_local_directories,
-    open_native_folder_dialog,
-)
-from app.ai_modules.picture_diary.storage import (
-    filter_records_by_password,
-    load_user_embedding_records,
-    normalize_entry_date,
-    rank_similar_diaries,
-    save_diary_to_local_dir,
-    split_diary_paragraphs,
-    try_decrypt_entry_file,
-    validate_and_prepare_storage_dir,
-)
+from app.ai_modules.picture_diary.paragraphs import normalize_entry_date, split_diary_paragraphs
 from app.core.config import get_settings
 from app.core.openai_client import (
     _build_storyboard_svg_data_uri,
@@ -36,7 +15,7 @@ from app.core.openai_client import (
 from app.db.user_cache_db import current_kst_now
 from app.services.weather import fetch_today_weather
 
-
+_ENTRY_ID_RE = re.compile(r"^[0-9A-Za-z_-]{1,80}$")
 
 # On-screen illustration box of the diary editor on a desktop layout (width x max-height, px).
 # Used when the client does not report its actual display size.
@@ -143,54 +122,6 @@ async def _build_diary_image_prompt(
     return base_prompt
 
 
-def _serialize_unlocked_entry(
-    rec: dict[str, Any],
-    decrypted: dict[str, Any],
-) -> dict[str, Any]:
-    title = str(decrypted.get("title") or "").strip()
-    raw_content = str(decrypted.get("content") or "").strip().replace("\n", " ")
-    preview = raw_content[:90]
-    return {
-        "entry_id": rec["entry_id"],
-        "entry_date": rec["entry_date"],
-        "year": rec["year"],
-        "month": rec["month"],
-        "weather": rec["weather"],
-        "title": title or f"{rec['entry_date']} 그림일기",
-        "preview": preview,
-        "image_url": decrypted.get("image_url"),
-        "paragraph_count": len(rec.get("paragraphs") or []),
-        "embedding_provider": rec.get("embedding_provider") or "",
-        "embedding_model": rec.get("embedding_model") or "",
-        "encrypted_file_path": rec["encrypted_file_path"],
-        "embedding_file_path": rec["embedding_file_path"],
-        "locked": False,
-    }
-
-
-def _extract_today_info(
-    unlocked_pairs: list[tuple[dict[str, Any], dict[str, Any]]],
-    today_date: str,
-) -> tuple[Optional[str], Optional[dict[str, Any]]]:
-    match = next(((r, dec) for r, dec in unlocked_pairs if r["entry_date"] == today_date), None)
-    if match is None:
-        return None, None
-    today_rec, decrypted = match
-    paras = today_rec.get("paragraphs") or []
-    return today_rec["entry_id"], {
-        **decrypted,
-        "year": today_rec["year"],
-        "month": today_rec["month"],
-        "paragraph_count": len(paras),
-        "embedding_dims": len(paras[0]["vector"]) if paras and paras[0].get("vector") else 0,
-        "embedding_provider": today_rec.get("embedding_provider") or "",
-        "embedding_model": today_rec.get("embedding_model") or "",
-        "encrypted_file_path": today_rec["encrypted_file_path"],
-        "embedding_file_path": today_rec["embedding_file_path"],
-        "relative_dir": f"{today_rec['year']}/{today_rec['month']}",
-    }
-
-
 def _model_info_dict(client) -> dict[str, str]:
     return {
         "provider": client.provider,
@@ -269,691 +200,215 @@ SEED_TEST_DIARIES: list[dict[str, str]] = [
 ]
 
 
+def _embeddings_payload(
+    *,
+    entry_id: str,
+    user_id: int,
+    entry_date: str,
+    weather: str,
+    paragraphs: list[str],
+    emb_res: dict[str, Any],
+    now_iso: str,
+) -> dict[str, Any]:
+    """Plain `.embeddings.json` content: one vector per paragraph."""
+    vectors = emb_res["vectors"]
+    return {
+        "entry_id": entry_id,
+        "user_id": user_id,
+        "entry_date": entry_date,
+        "weather": weather,
+        "embedding_provider": emb_res["provider"],
+        "embedding_model": emb_res["embedding_model"],
+        "embedding_dims": len(vectors[0]) if vectors and vectors[0] else 0,
+        "paragraph_count": len(vectors),
+        "paragraphs": [
+            {
+                "index": idx,
+                "char_length": len(paragraphs[idx]) if idx < len(paragraphs) else 0,
+                "vector": vec,
+            }
+            for idx, vec in enumerate(vectors)
+        ],
+        "updated_at": now_iso,
+    }
+
+
+def _bad_request(detail: str) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
+
+
 async def run_picture_diary(payload: dict[str, Any], user_id: int) -> dict[str, Any]:
-    """Entrypoint for AI Service 09 (app-09): Encrypted AI Picture Diary with Paragraph Embeddings."""
+    """Entrypoint for AI Service 09 (app-09): AI Picture Diary.
+
+    Diaries are stored by the browser in the visitor's own PC folder (<data folder>/diary),
+    encrypted there with the user's password. This backend only does the AI work:
+    - init: today's date & weather + active model info
+    - prepare_diary: paragraph embeddings + illustration -> diary / embeddings payloads to store
+    - embed_query: paragraph embeddings of the text being written (similarity is ranked in the browser)
+    - seed_test_diaries: 5 sample diaries (payloads) for cosine-similarity checks
+    """
     action = str(payload.get("action") or "init").strip().lower()
     client = get_openai_client()
-    db = get_picture_diary_session()
 
-    try:
-        cfg = db.query(DiaryUserConfig).filter(DiaryUserConfig.user_id == user_id).first()
-        saved_storage_dir = (cfg.storage_dir or "").strip() if cfg else ""
-        password = str(payload.get("password") or "")
+    if action == "init":
+        auto_meta = await _fetch_auto_date_and_weather(user_id)
+        return {"action": "init", **auto_meta, **_model_info_dict(client)}
 
-        if action == "init":
-            auto_meta = await _fetch_auto_date_and_weather(user_id)
-            records = load_user_embedding_records(db, user_id, saved_storage_dir or None)
-            records.sort(key=lambda r: (r["entry_date"], r["entry_id"]), reverse=True)
-            unlocked_pairs, hidden_locked_count = filter_records_by_password(
-                records, password or None
-            )
-            entries = [_serialize_unlocked_entry(r, dec) for r, dec in unlocked_pairs]
-            today_entry_id, today_diary = _extract_today_info(
-                unlocked_pairs, auto_meta["today_date"]
-            )
+    if action == "embed_query":
+        paragraphs = split_diary_paragraphs(str(payload.get("content") or ""))
+        if not paragraphs:
             return {
-                "action": "init",
-                **auto_meta,
-                "storage_dir": saved_storage_dir,
-                "storage_configured": bool(saved_storage_dir),
-                "today_entry_id": today_entry_id,
-                "today_diary": today_diary,
-                "entries": entries,
-                "hidden_locked_count": hidden_locked_count,
-                "total_stored_count": len(records),
+                "action": "embed_query",
+                "paragraphs": [],
+                "vectors": [],
+                "query_paragraph_count": 0,
+                "embedding_dims": 0,
                 **_model_info_dict(client),
             }
+        emb_res = await client.create_embeddings(paragraphs, input_type="query")
+        vectors = emb_res["vectors"]
+        return {
+            "action": "embed_query",
+            "paragraphs": paragraphs,
+            "vectors": vectors,
+            "query_paragraph_count": len(paragraphs),
+            "embedding_dims": len(vectors[0]) if vectors and vectors[0] else 0,
+            "embedding_fallback_notice": emb_res.get("fallback_notice"),
+            **_model_info_dict(client),
+        }
 
-        if action == "set_storage_dir":
-            raw_dir = str(payload.get("storage_dir") or "").strip()
-            today_str = current_kst_now().strftime("%Y-%m-%d")
-            if not raw_dir:
-                # Allow clearing storage dir explicitly
-                if cfg is None:
-                    cfg = DiaryUserConfig(user_id=user_id, storage_dir="")
-                else:
-                    cfg.storage_dir = ""
-                db.add(cfg)
-                db.commit()
-                return {
-                    "action": "set_storage_dir",
-                    "storage_dir": "",
-                    "storage_configured": False,
-                    "today_entry_id": None,
-                    "today_diary": None,
-                    "entries": [],
-                    "hidden_locked_count": 0,
-                    "total_stored_count": 0,
-                    **_model_info_dict(client),
-                }
+    if action == "prepare_diary":
+        content = str(payload.get("content") or "").strip()
+        if not content:
+            raise _bad_request("저장할 일기 내용을 입력해 주세요.")
 
-            try:
-                resolved = validate_and_prepare_storage_dir(raw_dir)
-            except ValueError as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=str(exc),
-                ) from exc
+        today_str = current_kst_now().strftime("%Y-%m-%d")
+        entry_date = normalize_entry_date(payload.get("entry_date"), today_str)
+        weather = str(payload.get("weather") or "").strip() or "맑음"
+        paragraphs = split_diary_paragraphs(content)
+        raw_title = str(payload.get("title") or "").strip()
+        title = raw_title or (paragraphs[0][:34] if paragraphs else f"{entry_date} 그림일기")
+        # The browser decides update vs new (it knows which diaries the password opens)
+        entry_id = _clean_entry_id(payload.get("entry_id")) or f"{entry_date}_{uuid.uuid4().hex[:8]}"
 
-            resolved_str = str(resolved)
-            if cfg is None:
-                cfg = DiaryUserConfig(user_id=user_id, storage_dir=resolved_str)
-            else:
-                cfg.storage_dir = resolved_str
-            db.add(cfg)
-            db.commit()
+        emb_res = await client.create_embeddings(paragraphs, input_type="passage")
+        image_prompt = await _build_diary_image_prompt(
+            client=client,
+            entry_date=entry_date,
+            weather=weather,
+            title=title,
+            content=content,
+        )
+        img_res = await client.generate_image(
+            prompt=image_prompt,
+            size=_diary_image_size(client, payload),
+            metadata={
+                "title": title,
+                "location_info": weather,
+                "time_info": entry_date,
+                "excerpt": content[:90],
+            },
+        )
 
-            records = load_user_embedding_records(db, user_id, resolved_str)
-            records.sort(key=lambda r: (r["entry_date"], r["entry_id"]), reverse=True)
-            unlocked_pairs, hidden_locked_count = filter_records_by_password(
-                records, password or None
-            )
-            today_entry_id, today_diary = _extract_today_info(unlocked_pairs, today_str)
-            return {
-                "action": "set_storage_dir",
-                "storage_dir": resolved_str,
-                "storage_configured": True,
-                "today_entry_id": today_entry_id,
-                "today_diary": today_diary,
-                "entries": [_serialize_unlocked_entry(r, dec) for r, dec in unlocked_pairs],
-                "hidden_locked_count": hidden_locked_count,
-                "total_stored_count": len(records),
-                **_model_info_dict(client),
-            }
-
-        if action == "pick_storage_dir":
-            initial_dir = str(payload.get("initial_dir") or saved_storage_dir).strip() or None
-            selected_path, err_msg = await asyncio.to_thread(
-                open_native_folder_dialog,
-                initial_dir,
-                "그림일기 로컬 저장 위치 선택",
-            )
-            if err_msg:
-                return {
-                    "action": "pick_storage_dir",
-                    "picked": False,
-                    "canceled": False,
-                    "native_supported": False,
-                    "error": err_msg,
-                    "storage_dir": saved_storage_dir,
-                    "storage_configured": bool(saved_storage_dir),
-                    **_model_info_dict(client),
-                }
-            if not selected_path:
-                return {
-                    "action": "pick_storage_dir",
-                    "picked": False,
-                    "canceled": True,
-                    "native_supported": True,
-                    "storage_dir": saved_storage_dir,
-                    "storage_configured": bool(saved_storage_dir),
-                    **_model_info_dict(client),
-                }
-
-            try:
-                resolved = validate_and_prepare_storage_dir(selected_path)
-            except ValueError as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=str(exc),
-                ) from exc
-
-            resolved_str = str(resolved)
-            if cfg is None:
-                cfg = DiaryUserConfig(user_id=user_id, storage_dir=resolved_str)
-            else:
-                cfg.storage_dir = resolved_str
-            db.add(cfg)
-            db.commit()
-
-            today_str = current_kst_now().strftime("%Y-%m-%d")
-            records = load_user_embedding_records(db, user_id, resolved_str)
-            records.sort(key=lambda r: (r["entry_date"], r["entry_id"]), reverse=True)
-            unlocked_pairs, hidden_locked_count = filter_records_by_password(
-                records, password or None
-            )
-            today_entry_id, today_diary = _extract_today_info(unlocked_pairs, today_str)
-            return {
-                "action": "pick_storage_dir",
-                "picked": True,
-                "canceled": False,
-                "native_supported": True,
-                "storage_dir": resolved_str,
-                "storage_configured": True,
-                "today_entry_id": today_entry_id,
-                "today_diary": today_diary,
-                "entries": [_serialize_unlocked_entry(r, dec) for r, dec in unlocked_pairs],
-                "hidden_locked_count": hidden_locked_count,
-                "total_stored_count": len(records),
-                **_model_info_dict(client),
-            }
-
-        if action == "browse_directories":
-            target_path = str(payload.get("path") or saved_storage_dir).strip() or None
-            listing = list_local_directories(target_path)
-            return {
-                "action": "browse_directories",
-                **listing,
-            }
-
-        if action == "create_directory":
-            parent_path = str(payload.get("parent_path") or "").strip()
-            folder_name = str(payload.get("folder_name") or "").strip()
-            try:
-                created = create_local_subdirectory(parent_path, folder_name)
-            except ValueError as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=str(exc),
-                ) from exc
-            listing = list_local_directories(str(created))
-            return {
-                "action": "create_directory",
-                "created_path": str(created),
-                **listing,
-            }
-
-        if action == "list_diaries":
-            effective_dir = str(payload.get("storage_dir") or saved_storage_dir).strip()
-            today_str = current_kst_now().strftime("%Y-%m-%d")
-            records = load_user_embedding_records(db, user_id, effective_dir or None)
-            records.sort(key=lambda r: (r["entry_date"], r["entry_id"]), reverse=True)
-            unlocked_pairs, hidden_locked_count = filter_records_by_password(
-                records, password or None
-            )
-            today_entry_id, today_diary = _extract_today_info(unlocked_pairs, today_str)
-            return {
-                "action": "list_diaries",
-                "storage_dir": effective_dir,
-                "storage_configured": bool(effective_dir),
-                "today_entry_id": today_entry_id,
-                "today_diary": today_diary,
-                "entries": [_serialize_unlocked_entry(r, dec) for r, dec in unlocked_pairs],
-                "hidden_locked_count": hidden_locked_count,
-                "total_stored_count": len(records),
-                **_model_info_dict(client),
-            }
-
-        if action == "search_similar":
-            content = str(payload.get("content") or "").strip()
-            exclude_id = str(payload.get("exclude_entry_id") or "").strip() or None
-            active_idx_raw = payload.get("active_paragraph_index")
-            active_idx = int(active_idx_raw) if isinstance(active_idx_raw, int) else None
-            effective_dir = str(payload.get("storage_dir") or saved_storage_dir).strip()
-
-            paragraphs = split_diary_paragraphs(content)
-            stored_records = load_user_embedding_records(db, user_id, effective_dir or None)
-            unlocked_pairs, hidden_locked_count = filter_records_by_password(
-                stored_records, password or None
-            )
-            if not paragraphs:
-                return {
-                    "action": "search_similar",
-                    "query_paragraph_count": 0,
-                    "embedding_dims": 0,
-                    "similar_diaries": [],
-                    "hidden_locked_count": hidden_locked_count,
-                    "total_stored_count": len(stored_records),
-                    "password_provided": bool(password.strip()),
-                    **_model_info_dict(client),
-                }
-
-            emb_res = await client.create_embeddings(paragraphs, input_type="query")
-            vectors = emb_res["vectors"]
-            dims = len(vectors[0]) if vectors and vectors[0] else 0
-
-            similar = rank_similar_diaries(
-                query_vectors=vectors,
-                query_paragraphs=paragraphs,
-                stored_records=stored_records,
-                password=password or None,
-                exclude_entry_id=exclude_id,
-                active_paragraph_index=active_idx,
-                top_k=6,
-            )
-            return {
-                "action": "search_similar",
-                "query_paragraph_count": len(paragraphs),
-                "embedding_dims": dims,
-                "embedding_fallback_notice": emb_res.get("fallback_notice"),
-                "similar_diaries": similar,
-                "hidden_locked_count": hidden_locked_count,
-                "total_stored_count": len(stored_records),
-                "password_provided": bool(password.strip()),
-                **_model_info_dict(client),
-            }
-
-        if action == "save_diary":
-            effective_dir_raw = str(payload.get("storage_dir") or saved_storage_dir).strip()
-            if not effective_dir_raw:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="로컬 저장 위치(디렉터리)를 먼저 설정하지 않으면 그림일기를 저장할 수 없습니다.",
-                )
-            if not password.strip():
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="일기 암호화에 사용할 사용자 암호를 입력해 주세요.",
-                )
-
-            content = str(payload.get("content") or "").strip()
-            if not content:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="저장할 일기 내용을 입력해 주세요.",
-                )
-
-            try:
-                storage_path = validate_and_prepare_storage_dir(effective_dir_raw)
-            except ValueError as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=str(exc),
-                ) from exc
-
-            # Persist storage_dir if passed directly on save
-            if str(storage_path) != saved_storage_dir:
-                if cfg is None:
-                    cfg = DiaryUserConfig(user_id=user_id, storage_dir=str(storage_path))
-                else:
-                    cfg.storage_dir = str(storage_path)
-                db.add(cfg)
-
-            now_kst = current_kst_now()
-            today_str = now_kst.strftime("%Y-%m-%d")
-            entry_date = normalize_entry_date(payload.get("entry_date"), today_str)
-            weather = str(payload.get("weather") or "").strip() or "맑음"
-            paragraphs = split_diary_paragraphs(content)
-            raw_title = str(payload.get("title") or "").strip()
-            title = raw_title or (paragraphs[0][:34] if paragraphs else f"{entry_date} 그림일기")
-
-            existing_id = str(payload.get("entry_id") or "").strip()
-            original_password = str(payload.get("original_password") or "")
-            existing_records = load_user_embedding_records(db, user_id, str(storage_path))
-            unlocked_existing, _ = filter_records_by_password(existing_records, password)
-            same_date_pair = next(
-                ((r, dec) for r, dec in unlocked_existing if r["entry_date"] == entry_date),
-                None,
-            )
-
-            is_update = False
-            prev_created_at = None
-            if existing_id:
-                entry_id = existing_id
-                matched_rec = next((r for r in existing_records if r["entry_id"] == existing_id), None)
-                if matched_rec is not None:
-                    prev_dec, locked_cur = try_decrypt_entry_file(
-                        matched_rec["encrypted_file_path"], password
-                    )
-                    if locked_cur and original_password.strip():
-                        prev_dec, locked_cur = try_decrypt_entry_file(
-                            matched_rec["encrypted_file_path"], original_password
-                        )
-                    if locked_cur or prev_dec is None:
-                        raise HTTPException(
-                            status_code=status.HTTP_400_BAD_REQUEST,
-                            detail="기존 일기의 암호가 일치하지 않아 수정할 수 없습니다. 새 일기로 작성하거나 동일한 암호를 입력해 주세요.",
-                        )
-                    is_update = True
-                    prev_created_at = prev_dec.get("created_at")
-            elif same_date_pair is not None:
-                # Same-password diary already exists for this date -> update it in place
-                same_date_rec, prev_dec = same_date_pair
-                entry_id = same_date_rec["entry_id"]
-                is_update = True
-                prev_created_at = prev_dec.get("created_at")
-            else:
-                entry_id = f"{entry_date}_{uuid.uuid4().hex[:8]}"
-
-            # 1) Compute paragraph-level embedding vectors (multiple vectors per diary!)
-            emb_res = await client.create_embeddings(paragraphs, input_type="passage")
-            vectors = emb_res["vectors"]
-            dims = len(vectors[0]) if vectors and vectors[0] else 0
-
-            # 2) Generate diary illustration simultaneously from diary content + date + weather
-            image_prompt = await _build_diary_image_prompt(
-                client=client,
+        now_iso = datetime.now(timezone.utc).isoformat()
+        created_at = str(payload.get("created_at") or "").strip() or now_iso
+        diary_payload = {
+            "entry_id": entry_id,
+            "user_id": user_id,
+            "entry_date": entry_date,
+            "weather": weather,
+            "title": title,
+            "content": content,
+            "paragraphs": paragraphs,
+            "image_url": img_res["image_url"],
+            "image_prompt": img_res.get("image_prompt") or image_prompt,
+            "image_model": img_res.get("image_model") or client.image_model,
+            "image_provider": img_res.get("provider") or client.image_provider,
+            "image_fallback_notice": img_res.get("fallback_notice"),
+            "created_at": created_at,
+            "updated_at": now_iso,
+        }
+        return {
+            "action": "prepare_diary",
+            "diary_payload": diary_payload,
+            "embeddings_payload": _embeddings_payload(
+                entry_id=entry_id,
+                user_id=user_id,
                 entry_date=entry_date,
                 weather=weather,
-                title=title,
-                content=content,
-            )
-            img_res = await client.generate_image(
-                prompt=image_prompt,
-                size=_diary_image_size(client, payload),
+                paragraphs=paragraphs,
+                emb_res=emb_res,
+                now_iso=now_iso,
+            ),
+            **_model_info_dict(client),
+        }
+
+    if action == "seed_test_diaries":
+        now_iso = datetime.now(timezone.utc).isoformat()
+        items: list[dict[str, Any]] = []
+        for seed_item in SEED_TEST_DIARIES:
+            entry_id = f"{seed_item['slug']}_u{user_id}"
+            entry_date = seed_item["entry_date"]
+            weather = seed_item["weather"]
+            title = seed_item["title"]
+            content = seed_item["content"]
+            paragraphs = split_diary_paragraphs(content)
+            emb_res = await client.create_embeddings(paragraphs, input_type="passage")
+            image_url = _build_storyboard_svg_data_uri(
+                prompt=f"{title} {weather} {content[:120]}",
+                provider=client.image_provider,
+                image_model=client.image_model,
                 metadata={
                     "title": title,
                     "location_info": weather,
                     "time_info": entry_date,
-                    "excerpt": content[:90],
+                    "excerpt": paragraphs[0][:80] if paragraphs else title,
                 },
             )
-
-            now_iso = datetime.now(timezone.utc).isoformat()
-            diary_payload = {
-                "entry_id": entry_id,
-                "user_id": user_id,
-                "entry_date": entry_date,
-                "weather": weather,
-                "title": title,
-                "content": content,
-                "paragraphs": paragraphs,
-                "image_url": img_res["image_url"],
-                "image_prompt": img_res.get("image_prompt") or image_prompt,
-                "image_model": img_res.get("image_model") or client.image_model,
-                "image_provider": img_res.get("provider") or client.image_provider,
-                "image_fallback_notice": img_res.get("fallback_notice"),
-                "created_at": prev_created_at or now_iso,
-                "updated_at": now_iso,
-            }
-
-            embeddings_payload = {
-                "entry_id": entry_id,
-                "user_id": user_id,
-                "entry_date": entry_date,
-                "weather": weather,
-                "embedding_provider": emb_res["provider"],
-                "embedding_model": emb_res["embedding_model"],
-                "embedding_dims": dims,
-                "paragraph_count": len(vectors),
-                "paragraphs": [
-                    {
-                        "index": idx,
-                        "char_length": len(paragraphs[idx]) if idx < len(paragraphs) else 0,
-                        "vector": vec,
-                    }
-                    for idx, vec in enumerate(vectors)
-                ],
-                "updated_at": now_iso,
-            }
-
-            # 3) Write encrypted diary & unencrypted paragraph embeddings under <storage_dir>/<YYYY>/<MM>/
-            enc_path, emb_path = save_diary_to_local_dir(
-                storage_dir=storage_path,
-                entry_id=entry_id,
-                entry_date=entry_date,
-                diary_payload=diary_payload,
-                password=password,
-                embeddings_payload=embeddings_payload,
-            )
-
-            # 4) Update lightweight index table
-            idx_row = (
-                db.query(DiaryEntryIndex)
-                .filter(DiaryEntryIndex.id == entry_id, DiaryEntryIndex.user_id == user_id)
-                .first()
-            )
-            if idx_row is None:
-                idx_row = DiaryEntryIndex(
-                    id=entry_id,
-                    user_id=user_id,
-                    entry_date=entry_date,
-                    year=entry_date[:4],
-                    month=entry_date[5:7],
-                    weather=weather[:120],
-                    encrypted_file_path=str(enc_path),
-                    embedding_file_path=str(emb_path),
-                    embedding_provider=emb_res["provider"],
-                    embedding_model=emb_res["embedding_model"],
-                    image_model=img_res.get("image_model") or client.image_model,
-                    paragraph_count=len(vectors),
-                )
-            else:
-                idx_row.entry_date = entry_date
-                idx_row.year = entry_date[:4]
-                idx_row.month = entry_date[5:7]
-                idx_row.weather = weather[:120]
-                idx_row.encrypted_file_path = str(enc_path)
-                idx_row.embedding_file_path = str(emb_path)
-                idx_row.embedding_provider = emb_res["provider"]
-                idx_row.embedding_model = emb_res["embedding_model"]
-                idx_row.image_model = img_res.get("image_model") or client.image_model
-                idx_row.paragraph_count = len(vectors)
-            db.add(idx_row)
-            db.commit()
-
-            records = load_user_embedding_records(db, user_id, str(storage_path))
-            records.sort(key=lambda r: (r["entry_date"], r["entry_id"]), reverse=True)
-            unlocked_pairs, hidden_locked_count = filter_records_by_password(records, password)
-
-            return {
-                "action": "save_diary",
-                "is_update": is_update,
-                "storage_dir": str(storage_path),
-                "storage_configured": True,
-                "diary": {
-                    **diary_payload,
-                    "year": entry_date[:4],
-                    "month": entry_date[5:7],
-                    "paragraph_count": len(vectors),
-                    "embedding_dims": dims,
-                    "embedding_provider": emb_res["provider"],
-                    "embedding_model": emb_res["embedding_model"],
-                    "encrypted_file_path": str(enc_path),
-                    "embedding_file_path": str(emb_path),
-                    "relative_dir": f"{entry_date[:4]}/{entry_date[5:7]}",
-                },
-                "entries": [_serialize_unlocked_entry(r, dec) for r, dec in unlocked_pairs],
-                "hidden_locked_count": hidden_locked_count,
-                "total_stored_count": len(records),
-                **_model_info_dict(client),
-            }
-
-        if action == "seed_test_diaries":
-            effective_dir_raw = str(payload.get("storage_dir") or saved_storage_dir).strip()
-            if not effective_dir_raw:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="로컬 저장 위치(디렉터리)를 먼저 설정해야 Test 일기를 작성할 수 있습니다.",
-                )
-            if not password.strip():
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Test 일기 암호화에 사용할 사용자 암호를 입력해 주세요.",
-                )
-
-            try:
-                storage_path = validate_and_prepare_storage_dir(effective_dir_raw)
-            except ValueError as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=str(exc),
-                ) from exc
-
-            if str(storage_path) != saved_storage_dir:
-                if cfg is None:
-                    cfg = DiaryUserConfig(user_id=user_id, storage_dir=str(storage_path))
-                else:
-                    cfg.storage_dir = str(storage_path)
-                db.add(cfg)
-
-            now_iso = datetime.now(timezone.utc).isoformat()
-            seeded_titles: list[str] = []
-
-            for seed_item in SEED_TEST_DIARIES:
-                entry_id = f"{seed_item['slug']}_u{user_id}"
-                entry_date = seed_item["entry_date"]
-                weather = seed_item["weather"]
-                title = seed_item["title"]
-                content = seed_item["content"]
-                paragraphs = split_diary_paragraphs(content)
-
-                emb_res = await client.create_embeddings(paragraphs, input_type="passage")
-                vectors = emb_res["vectors"]
-                dims = len(vectors[0]) if vectors and vectors[0] else 0
-
-                image_prompt = (
-                    f"Warm watercolor picture diary illustration for '{title}', "
-                    f"date {entry_date}, weather {weather}"
-                )
-                image_url = _build_storyboard_svg_data_uri(
-                    prompt=f"{title} {weather} {content[:120]}",
-                    provider=client.image_provider,
-                    image_model=client.image_model,
-                    metadata={
+            items.append(
+                {
+                    "diary_payload": {
+                        "entry_id": entry_id,
+                        "user_id": user_id,
+                        "entry_date": entry_date,
+                        "weather": weather,
                         "title": title,
-                        "location_info": weather,
-                        "time_info": entry_date,
-                        "excerpt": paragraphs[0][:80] if paragraphs else title,
+                        "content": content,
+                        "paragraphs": paragraphs,
+                        "image_url": image_url,
+                        "image_prompt": (
+                            f"Warm watercolor picture diary illustration for '{title}', "
+                            f"date {entry_date}, weather {weather}"
+                        ),
+                        "image_model": client.image_model,
+                        "image_provider": client.image_provider,
+                        "image_fallback_notice": None,
+                        "created_at": now_iso,
+                        "updated_at": now_iso,
                     },
-                )
-
-                diary_payload = {
-                    "entry_id": entry_id,
-                    "user_id": user_id,
-                    "entry_date": entry_date,
-                    "weather": weather,
-                    "title": title,
-                    "content": content,
-                    "paragraphs": paragraphs,
-                    "image_url": image_url,
-                    "image_prompt": image_prompt,
-                    "image_model": client.image_model,
-                    "image_provider": client.image_provider,
-                    "image_fallback_notice": None,
-                    "created_at": now_iso,
-                    "updated_at": now_iso,
-                }
-                embeddings_payload = {
-                    "entry_id": entry_id,
-                    "user_id": user_id,
-                    "entry_date": entry_date,
-                    "weather": weather,
-                    "embedding_provider": emb_res["provider"],
-                    "embedding_model": emb_res["embedding_model"],
-                    "embedding_dims": dims,
-                    "paragraph_count": len(vectors),
-                    "paragraphs": [
-                        {
-                            "index": idx,
-                            "char_length": len(paragraphs[idx]) if idx < len(paragraphs) else 0,
-                            "vector": vec,
-                        }
-                        for idx, vec in enumerate(vectors)
-                    ],
-                    "updated_at": now_iso,
-                }
-
-                enc_path, emb_path = save_diary_to_local_dir(
-                    storage_dir=storage_path,
-                    entry_id=entry_id,
-                    entry_date=entry_date,
-                    diary_payload=diary_payload,
-                    password=password,
-                    embeddings_payload=embeddings_payload,
-                )
-
-                idx_row = (
-                    db.query(DiaryEntryIndex)
-                    .filter(DiaryEntryIndex.id == entry_id, DiaryEntryIndex.user_id == user_id)
-                    .first()
-                )
-                if idx_row is None:
-                    idx_row = DiaryEntryIndex(
-                        id=entry_id,
+                    "embeddings_payload": _embeddings_payload(
+                        entry_id=entry_id,
                         user_id=user_id,
                         entry_date=entry_date,
-                        year=entry_date[:4],
-                        month=entry_date[5:7],
-                        weather=weather[:120],
-                        encrypted_file_path=str(enc_path),
-                        embedding_file_path=str(emb_path),
-                        embedding_provider=emb_res["provider"],
-                        embedding_model=emb_res["embedding_model"],
-                        image_model=client.image_model,
-                        paragraph_count=len(vectors),
-                    )
-                else:
-                    idx_row.entry_date = entry_date
-                    idx_row.year = entry_date[:4]
-                    idx_row.month = entry_date[5:7]
-                    idx_row.weather = weather[:120]
-                    idx_row.encrypted_file_path = str(enc_path)
-                    idx_row.embedding_file_path = str(emb_path)
-                    idx_row.embedding_provider = emb_res["provider"]
-                    idx_row.embedding_model = emb_res["embedding_model"]
-                    idx_row.image_model = client.image_model
-                    idx_row.paragraph_count = len(vectors)
-                db.add(idx_row)
-                seeded_titles.append(title)
-
-            db.commit()
-            records = load_user_embedding_records(db, user_id, str(storage_path))
-            records.sort(key=lambda r: (r["entry_date"], r["entry_id"]), reverse=True)
-            unlocked_pairs, hidden_locked_count = filter_records_by_password(records, password)
-            return {
-                "action": "seed_test_diaries",
-                "created_count": len(seeded_titles),
-                "seeded_titles": seeded_titles,
-                "storage_dir": str(storage_path),
-                "storage_configured": True,
-                "entries": [_serialize_unlocked_entry(r, dec) for r, dec in unlocked_pairs],
-                "hidden_locked_count": hidden_locked_count,
-                "total_stored_count": len(records),
-                **_model_info_dict(client),
-            }
-
-        if action == "read_diary":
-            entry_id = str(payload.get("entry_id") or "").strip()
-            if not entry_id:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="조회할 일기 ID를 지정해 주세요.",
-                )
-            if not password.strip():
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="암호화된 일기를 열람하려면 사용자 암호를 입력해 주세요.",
-                )
-
-            effective_dir = str(payload.get("storage_dir") or saved_storage_dir).strip()
-            records = load_user_embedding_records(db, user_id, effective_dir or None)
-            match = next((r for r in records if r["entry_id"] == entry_id), None)
-            if match is None:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="해당 일기 파일을 찾을 수 없습니다.",
-                )
-
-            enc_path = Path(match["encrypted_file_path"])
-            if not enc_path.exists():
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="로컬 디렉터리에 암호화된 일기 파일이 존재하지 않습니다.",
-                )
-
-            try:
-                decrypted = decrypt_diary_payload(enc_path.read_bytes(), password)
-            except DiaryDecryptionError as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=str(exc),
-                ) from exc
-
-            return {
-                "action": "read_diary",
-                "diary": {
-                    **decrypted,
-                    "year": match["year"],
-                    "month": match["month"],
-                    "paragraph_count": len(match.get("paragraphs") or []),
-                    "embedding_dims": (
-                        len(match["paragraphs"][0]["vector"])
-                        if match.get("paragraphs") and match["paragraphs"][0].get("vector")
-                        else 0
+                        weather=weather,
+                        paragraphs=paragraphs,
+                        emb_res=emb_res,
+                        now_iso=now_iso,
                     ),
-                    "embedding_provider": match.get("embedding_provider") or "",
-                    "embedding_model": match.get("embedding_model") or "",
-                    "encrypted_file_path": match["encrypted_file_path"],
-                    "embedding_file_path": match["embedding_file_path"],
-                    "relative_dir": f"{match['year']}/{match['month']}",
-                },
-                **_model_info_dict(client),
-            }
+                }
+            )
+        return {
+            "action": "seed_test_diaries",
+            "items": items,
+            "created_count": len(items),
+            "seeded_titles": [it["diary_payload"]["title"] for it in items],
+            **_model_info_dict(client),
+        }
 
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"지원하지 않는 action입니다: {action}",
-        )
-    finally:
-        db.close()
+    raise _bad_request(f"지원하지 않는 action입니다: {action}")
+
+
+def _clean_entry_id(raw: Any) -> str:
+    """Entry ids become file names in the visitor's folder: keep them to safe characters."""
+    value = str(raw or "").strip()
+    return value if _ENTRY_ID_RE.match(value) else ""

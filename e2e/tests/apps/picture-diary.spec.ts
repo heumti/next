@@ -1,21 +1,23 @@
-import os from 'os';
-
 import { test, expect } from '@playwright/test';
 import {
   loginViaUI,
   registerUserViaApi,
   resetTestDb,
 } from '../../fixtures/auth.fixture';
+import { installMockLocalFs, pickMainDataFolder } from '../../fixtures/localFs.fixture';
 
 test.describe('Standalone Encrypted AI Picture Diary Spec (app-09)', () => {
   test.beforeEach(() => {
     resetTestDb();
   });
 
-  test('auto-fills date/weather, blocks save without local dir, encrypts to YYYY/MM with AI illustration & paragraph embeddings, and displays real-time similar diaries on the left', async ({
+  test('auto-fills date/weather, blocks save without the main-screen data folder, encrypts to YYYY/MM with AI illustration & paragraph embeddings, and displays real-time similar diaries on the left', async ({
     page,
     request,
   }) => {
+    // In-memory File System Access API: the main-screen data folder is 'DiaryVault'
+    await installMockLocalFs(page, 'DiaryVault');
+
     const user = {
       username: 'diary_e2e_user',
       name: '그림일기유저',
@@ -41,23 +43,15 @@ test.describe('Standalone Encrypted AI Picture Diary Spec (app-09)', () => {
     await expect(page.getByTestId('diary-embedding-model-badge')).toContainText(
       'text-embedding-3-small'
     );
-    await expect(page.getByTestId('diary-no-storage-warning')).toBeVisible();
+    await expect(page.getByTestId('diary-local-storage-bar')).toContainText('데이터 폴더');
     await expect(page.getByTestId('diary-save-btn')).toBeDisabled();
 
-    // 2) Configure a local storage directory via the folder explorer modal (and verify native explorer button exists)
-    await expect(page.getByTestId('diary-open-explorer-btn')).toBeVisible();
-    await page.getByTestId('diary-storage-dir-input').fill(os.tmpdir());
-    await page.getByTestId('diary-browse-modal-btn').click();
-    const browserModal = page.getByTestId('diary-folder-browser-modal');
-    await expect(browserModal).toBeVisible();
-    await expect(page.getByTestId('diary-folder-current-path')).not.toContainText('불러오는 중');
-    const newFolderName = `picture_diary_e2e_${Date.now()}`;
-    await page.getByTestId('diary-new-folder-input').fill(newFolderName);
-    await page.getByTestId('diary-create-folder-btn').click();
-    await expect(page.getByTestId('diary-folder-current-path')).toContainText(newFolderName);
-    await page.getByTestId('diary-folder-select-confirm-btn').click();
-    await expect(browserModal).toHaveCount(0);
-    await expect(page.getByTestId('diary-storage-configured-badge')).toBeVisible();
+    // 2) The folder is set on the main screen (sub folders diary/ and bookclub/), then diaries go to <folder>/diary
+    await page.getByTestId('diary-local-go-settings-link').click();
+    await expect(page).toHaveURL('/');
+    await pickMainDataFolder(page, 'DiaryVault');
+    await page.getByTestId('service-icon-app-09').click();
+    await expect(page.getByTestId('diary-local-storage-bar')).toContainText('DiaryVault/diary');
     await expect(page.getByTestId('diary-save-btn')).toBeEnabled();
 
     await page.getByTestId('diary-password-input').fill('DiaryVault!2026');
@@ -75,6 +69,28 @@ test.describe('Standalone Encrypted AI Picture Diary Spec (app-09)', () => {
     await expect(page.getByTestId('diary-notice-banner')).toContainText('문단 임베딩 2개');
     await expect(page.getByTestId('diary-edit-mode-badge')).toContainText('오늘 일기 수정 모드');
     await expect(page.getByTestId('diary-save-btn')).toContainText('오늘 일기 수정');
+
+    // Files are written by the browser into <folder>/diary/YYYY/MM: encrypted diary + plain embeddings
+    const written = await page.evaluate(() => {
+      const diary = (window as unknown as Record<string, any>).__VISITOR_LOCAL_FS__.children.diary;
+      const year = Object.values(diary.children)[0] as any;
+      const month = Object.values(year.children)[0] as any;
+      const names = Object.keys(month.children).sort();
+      const enc = month.children[names.find((n) => n.endsWith('.diary.enc'))!].content as Uint8Array;
+      const emb = month.children[names.find((n) => n.endsWith('.embeddings.json'))!].content as Uint8Array;
+      return {
+        path: `${year.name}/${month.name}`,
+        names,
+        magic: new TextDecoder().decode(enc.slice(0, 4)),
+        encLeaksText: new TextDecoder().decode(enc).includes('협재'),
+        embParagraphs: JSON.parse(new TextDecoder().decode(emb)).paragraph_count,
+      };
+    });
+    expect(written.path).toMatch(/^\d{4}\/\d{2}$/);
+    expect(written.names).toHaveLength(2);
+    expect(written.magic).toBe('PDR1');
+    expect(written.encLeaksText).toBe(false);
+    expect(written.embParagraphs).toBe(2);
 
     // 4) Start a new draft on today's date -> shows 'already written today -> edits existing' notice & searches related diaries on left
     await page.getByTestId('diary-new-btn').click();

@@ -4,6 +4,7 @@ import {
   registerUserViaApi,
   resetTestDb,
 } from '../../fixtures/auth.fixture';
+import { installMockLocalFs, pickMainDataFolder } from '../../fixtures/localFs.fixture';
 
 test.describe('Standalone Reading Club App Spec (app-10)', () => {
   test.beforeEach(() => {
@@ -14,83 +15,8 @@ test.describe('Standalone Reading Club App Spec (app-10)', () => {
     page,
     request,
   }) => {
-    // Provide a faithful in-memory File System Access API implementation for headless Chromium
-    // so Playwright exercises the exact window.showDirectoryPicker / FileSystemDirectoryHandle code path.
-    await page.addInitScript(() => {
-      const rootTree = { kind: 'directory', name: 'VisitorReadingNotes', children: {} };
-      (window as unknown as Record<string, unknown>).__VISITOR_LOCAL_FS__ = rootTree;
-
-      function makeFileHandle(node: { kind: string; name: string; content: string }) {
-        return {
-          kind: 'file',
-          name: node.name,
-          async getFile() {
-            return {
-              async text() {
-                return node.content || '';
-              },
-            };
-          },
-          async createWritable() {
-            let buf = '';
-            return {
-              async write(chunk: string) {
-                buf += String(chunk ?? '');
-              },
-              async close() {
-                node.content = buf;
-              },
-            };
-          },
-        };
-      }
-
-      function makeDirHandle(node: {
-        kind: string;
-        name: string;
-        children: Record<string, any>;
-      }): any {
-        return {
-          kind: 'directory',
-          name: node.name,
-          async queryPermission() {
-            return 'granted';
-          },
-          async requestPermission() {
-            return 'granted';
-          },
-          async getDirectoryHandle(name: string, opts?: { create?: boolean }) {
-            if (!node.children[name]) {
-              if (!opts?.create) throw new DOMException('Not found', 'NotFoundError');
-              node.children[name] = { kind: 'directory', name, children: {} };
-            }
-            return makeDirHandle(node.children[name]);
-          },
-          async getFileHandle(name: string, opts?: { create?: boolean }) {
-            if (!node.children[name]) {
-              if (!opts?.create) throw new DOMException('Not found', 'NotFoundError');
-              node.children[name] = { kind: 'file', name, content: '' };
-            }
-            return makeFileHandle(node.children[name]);
-          },
-          async removeEntry(name: string) {
-            delete node.children[name];
-          },
-          async *values() {
-            for (const child of Object.values(node.children)) {
-              if (child.kind === 'directory') {
-                yield makeDirHandle(child);
-              } else {
-                yield makeFileHandle(child);
-              }
-            }
-          },
-        };
-      }
-
-      (window as unknown as Record<string, unknown>).showDirectoryPicker = async () =>
-        makeDirHandle(rootTree);
-    });
+    // In-memory File System Access API: the main-screen data folder is 'VisitorReadingNotes'
+    await installMockLocalFs(page, 'VisitorReadingNotes');
 
     const user = {
       username: 'reading_e2e_user',
@@ -101,6 +27,9 @@ test.describe('Standalone Reading Club App Spec (app-10)', () => {
     await registerUserViaApi(request, user);
     await loginViaUI(page, { username: user.username, password: user.password });
 
+    // 0) The data folder is chosen once on the main screen (sub folders diary/ and bookclub/)
+    await pickMainDataFolder(page, 'VisitorReadingNotes');
+
     // Dashboard shows 독서 토론 in 역량강화 (and hides 기타 when no uncategorized services exist)
     await expect(page.getByTestId('service-category-section-역량강화')).toContainText('독서 토론');
     await expect(page.getByTestId('service-category-section-기타')).toHaveCount(0);
@@ -109,12 +38,8 @@ test.describe('Standalone Reading Club App Spec (app-10)', () => {
     await expect(page.getByTestId('reading-club-title')).toHaveText('독서 토론');
     await expect(page.getByTestId('reading-local-only-badge')).toContainText('호스트 미저장');
 
-    // 0) Visitor must select their own PC local folder via File Explorer first
-    await expect(page.getByTestId('reading-folder-required-card')).toBeVisible();
-    await page.getByTestId('reading-pick-client-dir-btn').click();
-    await expect(page.getByTestId('reading-client-folder-status')).toContainText(
-      'VisitorReadingNotes'
-    );
+    // Books are stored in <data folder>/bookclub
+    await expect(page.getByTestId('reading-local-storage-bar')).toContainText('VisitorReadingNotes/bookclub');
 
     // 1) Upload a .txt book WITHOUT typing a title -> filename auto-fills title + deterministic TOC split excludes Preface
     const sampleTxt = [
@@ -155,7 +80,7 @@ test.describe('Standalone Reading Club App Spec (app-10)', () => {
 
     // Verify files were actually written directly into the visitor's local folder handle!
     const createdLocalFiles = await page.evaluate(() => {
-      const root = (window as unknown as Record<string, any>).__VISITOR_LOCAL_FS__;
+      const root = (window as unknown as Record<string, any>).__VISITOR_LOCAL_FS__.children.bookclub;
       const bookFolders = Object.keys(root.children);
       const firstBook = root.children[bookFolders[0]];
       return {

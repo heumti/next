@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import apiClient from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import AssistantChatbot from '../components/AssistantChatbot';
+import DataDirectorySettings from '../components/DataDirectorySettings';
 import Header from '../components/Header';
 import RecommendBanner from '../components/RecommendBanner';
 import ServiceIconCard from '../components/ServiceIconCard';
@@ -167,6 +168,8 @@ export default function DashboardPage() {
         ) : (
           <>
             <TodayWeatherBanner justLoggedIn={justLoggedIn} />
+
+            <DataDirectorySettings />
 
             <AssistantChatbot returnedFromService={returnedFromService} />
 

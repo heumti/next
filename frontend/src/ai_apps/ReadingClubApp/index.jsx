@@ -30,23 +30,22 @@ import {
 } from 'lucide-react';
 import { callReadingClub } from './api';
 import { ChapterReadAloudPanel, useReadAloud } from './ReadAloud';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import {
-  checkDirectoryPermission,
-  clearSavedDirectoryHandle,
   createBookInLocalDirectory,
   deleteBookFromLocalDirectory,
   downloadBookBackupJson,
   extractRelevantExcerptFromText,
-  isClientDirectoryPickerSupported,
   listBooksFromLocalDirectory,
   loadDiscussionsFromLocalDirectory,
-  loadSavedDirectoryHandle,
-  pickClientLocalDirectory,
   readChapterTextFromLocalDirectory,
   saveBookMetaToLocalDirectory,
   saveDiscussionsToLocalDirectory,
 } from './localBookStore';
+import { useDataDirectory } from '../../context/DataDirectoryContext';
+import { BOOKCLUB_SUBDIR } from '../../storage/dataDirectory';
+import DataDirectoryNotice from '../../components/DataDirectoryNotice';
 
 const LENS_ITEMS = [
   {
@@ -130,10 +129,10 @@ export default function ReadingClubApp({ service }) {
   });
 
   // Visitor PC local storage (File System Access API — ZERO host persistence)
-  const clientPickerSupported = useMemo(() => isClientDirectoryPickerSupported(), []);
+  // 저장 폴더: 메인 화면에서 설정한 데이터 폴더의 bookclub 하위 폴더
+  const dataDir = useDataDirectory();
   const [clientDirHandle, setClientDirHandle] = useState(null);
-  const [pendingSavedHandle, setPendingSavedHandle] = useState(null);
-  const [clientFolderName, setClientFolderName] = useState('');
+  const clientFolderName = dataDir.folderName ? `${dataDir.folderName}/${BOOKCLUB_SUBDIR}` : BOOKCLUB_SUBDIR;
   const [loadingLocalFolder, setLoadingLocalFolder] = useState(false);
 
   // Books & selection (loaded purely from visitor's local folder)
@@ -247,30 +246,34 @@ export default function ReadingClubApp({ service }) {
     fetchInit();
   }, [fetchInit]);
 
-  // Try restoring previously chosen visitor PC folder from IndexedDB
+  // 메인 화면 데이터 폴더(bookclub 하위 폴더)가 준비되면 도서 목록을 불러옵니다.
+  const { isReady: dataDirReady, getSubdir } = dataDir;
   useEffect(() => {
-    if (!clientPickerSupported) return;
     let alive = true;
-    loadSavedDirectoryHandle()
-      .then(async (savedHandle) => {
-        if (!alive || !savedHandle) return;
-        const granted = await checkDirectoryPermission(savedHandle, false);
+    setSelectedChapterIdx(null);
+    setMessages([]);
+    setPreviousSummaries([]);
+    setRelatedDiscussions([]);
+    if (!dataDirReady) {
+      setClientDirHandle(null);
+      setBooks([]);
+      setActiveBook(null);
+      setShowCreateForm(false);
+      return undefined;
+    }
+    getSubdir(BOOKCLUB_SUBDIR)
+      .then(async (handle) => {
         if (!alive) return;
-        if (granted) {
-          setClientDirHandle(savedHandle);
-          setPendingSavedHandle(null);
-          setClientFolderName(savedHandle.name || 'Local Folder');
-          await loadBooksFromHandle(savedHandle);
-        } else {
-          setPendingSavedHandle(savedHandle);
-          setClientFolderName(savedHandle.name || 'Local Folder');
-        }
+        setClientDirHandle(handle);
+        await loadBooksFromHandle(handle);
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (alive) setErrorMsg(`독서토론 폴더를 열지 못했습니다: ${err?.message || err}`);
+      });
     return () => {
       alive = false;
     };
-  }, [clientPickerSupported, loadBooksFromHandle]);
+  }, [dataDirReady, getSubdir, loadBooksFromHandle]);
 
   // Listen for header Model 설정 updates
   useEffect(() => {
@@ -284,70 +287,6 @@ export default function ReadingClubApp({ service }) {
     window.addEventListener('ai-settings-updated', onSettingsUpdated);
     return () => window.removeEventListener('ai-settings-updated', onSettingsUpdated);
   }, [slug, applyModelInfo]);
-
-  const handlePickVisitorLocalFolder = async () => {
-    setErrorMsg('');
-    setNoticeMsg('');
-    if (!clientPickerSupported) {
-      setErrorMsg(
-        '현재 브라우저는 파일 탐색창 로컬 폴더 접근(File System Access API)을 지원하지 않습니다. Chrome 또는 Edge에서 이용해 주세요.'
-      );
-      return;
-    }
-    try {
-      const picked = await pickClientLocalDirectory();
-      if (picked.cancelled) return;
-      if (picked.handle) {
-        setClientDirHandle(picked.handle);
-        setPendingSavedHandle(null);
-        setClientFolderName(picked.name);
-        setSelectedChapterIdx(null);
-        setMessages([]);
-        setPreviousSummaries([]);
-        setRelatedDiscussions([]);
-        await loadBooksFromHandle(picked.handle);
-        setNoticeMsg(
-          `내 PC 로컬 폴더 '${picked.name}'가 연결되었습니다. 모든 도서·분석·토론·임베딩 데이터는 호스트가 아닌 이 로컬 폴더에만 저장됩니다.`
-        );
-      }
-    } catch (err) {
-      setErrorMsg(
-        err?.message
-          ? `로컬 파일 탐색창을 열지 못했습니다: ${err.message}`
-          : '로컬 파일 탐색창을 열지 못했습니다.'
-      );
-    }
-  };
-
-  const handleReauthorizeSavedFolder = async () => {
-    if (!pendingSavedHandle) return;
-    setErrorMsg('');
-    const granted = await checkDirectoryPermission(pendingSavedHandle, true);
-    if (granted) {
-      setClientDirHandle(pendingSavedHandle);
-      setPendingSavedHandle(null);
-      setClientFolderName(pendingSavedHandle.name || 'Local Folder');
-      await loadBooksFromHandle(pendingSavedHandle);
-      setNoticeMsg(`로컬 폴더 '${pendingSavedHandle.name}' 접근 권한을 확인했습니다.`);
-    } else {
-      setErrorMsg('로컬 폴더 접근 권한이 거부되었습니다. 다시 선택해 주세요.');
-    }
-  };
-
-  const handleDisconnectLocalFolder = async () => {
-    await clearSavedDirectoryHandle();
-    setClientDirHandle(null);
-    setPendingSavedHandle(null);
-    setClientFolderName('');
-    setBooks([]);
-    setActiveBook(null);
-    setSelectedChapterIdx(null);
-    setMessages([]);
-    setPreviousSummaries([]);
-    setRelatedDiscussions([]);
-    setShowCreateForm(false);
-    setNoticeMsg('로컬 폴더 연결을 해제했습니다.');
-  };
 
   const handleFileChange = async (e) => {
     const file = e.target.files?.[0];
@@ -969,112 +908,37 @@ export default function ReadingClubApp({ service }) {
           </div>
         </div>
 
-        {/* 접속자 PC 로컬 저장 폴더 연결 바 (파일 탐색창) */}
-        <div
-          data-testid="reading-local-storage-bar"
-          className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 ${
-            clientDirHandle
-              ? 'border-emerald-200 bg-emerald-50/60'
-              : 'border-amber-200 bg-amber-50/70'
-          }`}
-        >
-          <div className="flex flex-wrap items-center gap-2 text-sm">
-            <FolderOpen
-              className={`w-5 h-5 shrink-0 ${
-                clientDirHandle ? 'text-emerald-700' : 'text-amber-700'
-              }`}
-              aria-hidden="true"
-            />
-            {clientDirHandle ? (
-              <span
-                data-testid="reading-client-folder-status"
-                className="font-semibold text-emerald-950"
-              >
-                내 PC 저장 폴더 연결됨:{' '}
-                <code className="font-mono bg-white/80 px-2 py-0.5 rounded border border-emerald-200">
-                  {clientFolderName}
-                </code>{' '}
-                <span className="font-normal text-emerald-800">
-                  (book_meta.json · chapters/*.txt · discussions.json 직접 저장)
-                </span>
-              </span>
-            ) : pendingSavedHandle ? (
-              <span className="font-semibold text-amber-950">
-                이전 내 PC 폴더(
-                <code className="font-mono">{clientFolderName}</code>)가 기억되어 있습니다. 권한을
-                허용해 이어서 불러오거나 새 폴더를 선택하세요.
-              </span>
-            ) : (
-              <span className="font-semibold text-amber-950">
-                독서 토론 데이터는 호스트에 저장되지 않습니다. 파일 탐색창으로 내 PC의 로컬 저장
-                폴더를 먼저 선택해 주세요.
-              </span>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {pendingSavedHandle && !clientDirHandle && (
+        {/* 저장 위치: 메인 화면 데이터 폴더의 bookclub 하위 폴더 */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <DataDirectoryNotice subdir={BOOKCLUB_SUBDIR} appLabel="독서토론" testIdPrefix="reading-local" />
+          {clientDirHandle && (
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={handleReauthorizeSavedFolder}
-                data-testid="reading-reauthorize-dir-btn"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-sm font-bold text-white hover:bg-amber-700 transition-colors"
+                onClick={() => loadBooksFromHandle(clientDirHandle, activeBook?.book_id)}
+                disabled={loadingLocalFolder}
+                title="로컬 폴더 도서 목록 새로고침"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
               >
-                <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                <span>이전 폴더 다시 열기</span>
+                <RefreshCw
+                  className={`w-4 h-4 ${loadingLocalFolder ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>새로고침</span>
               </button>
-            )}
-            <button
-              type="button"
-              onClick={handlePickVisitorLocalFolder}
-              data-testid="reading-pick-client-dir-btn"
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-bold transition-colors ${
-                clientDirHandle
-                  ? 'border border-emerald-300 bg-white text-emerald-900 hover:bg-emerald-100'
-                  : 'bg-teal-600 text-white hover:bg-teal-700'
-              }`}
-            >
-              <FolderOpen className="w-4 h-4" aria-hidden="true" />
-              <span>
-                {clientDirHandle ? '저장 폴더 변경 (파일 탐색창)' : '내 PC 로컬 폴더 선택 (파일 탐색창)'}
-              </span>
-            </button>
-            {clientDirHandle && (
-              <>
+              {activeBook && (
                 <button
                   type="button"
-                  onClick={() => loadBooksFromHandle(clientDirHandle, activeBook?.book_id)}
-                  disabled={loadingLocalFolder}
-                  title="로컬 폴더 도서 목록 새로고침"
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  onClick={() => downloadBookBackupJson(clientDirHandle, activeBook)}
+                  data-testid="reading-download-json-btn"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
                 >
-                  <RefreshCw
-                    className={`w-4 h-4 ${loadingLocalFolder ? 'animate-spin' : ''}`}
-                    aria-hidden="true"
-                  />
-                  <span>새로고침</span>
+                  <Download className="w-4 h-4" aria-hidden="true" />
+                  <span>JSON 백업</span>
                 </button>
-                {activeBook && (
-                  <button
-                    type="button"
-                    onClick={() => downloadBookBackupJson(clientDirHandle, activeBook)}
-                    data-testid="reading-download-json-btn"
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    <Download className="w-4 h-4" aria-hidden="true" />
-                    <span>JSON 백업</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={handleDisconnectLocalFolder}
-                  className="rounded-xl border border-rose-200 bg-white px-3 py-2 text-sm font-bold text-rose-700 hover:bg-rose-50"
-                >
-                  연결 해제
-                </button>
-              </>
-            )}
-          </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* 등록된 도서 선택 바 + 새 도서 등록 버튼 (로컬 폴더 연결 시 표시) */}
@@ -1297,7 +1161,7 @@ export default function ReadingClubApp({ service }) {
         >
           <FolderOpen className="w-12 h-12 mx-auto text-teal-600" aria-hidden="true" />
           <h2 className="text-xl font-bold text-slate-900">
-            내 PC 로컬 저장 폴더를 선택해 시작하세요
+            메인 화면에서 내 PC 데이터 폴더를 설정해 시작하세요
           </h2>
           <p className="text-sm sm:text-base text-slate-600 max-w-xl mx-auto leading-relaxed">
             모든 도서 분리 원문, 챕터 요약, 독서 토론 기록 및 임베딩 벡터는{' '}
@@ -1305,24 +1169,24 @@ export default function ReadingClubApp({ service }) {
             파일로 안전하게 저장됩니다.
           </p>
           <div className="pt-1 flex flex-wrap items-center justify-center gap-2.5">
-            {pendingSavedHandle && (
+            {dataDir.status === 'needs-permission' ? (
               <button
                 type="button"
-                onClick={handleReauthorizeSavedFolder}
+                onClick={dataDir.requestPermission}
                 className="inline-flex items-center gap-2 rounded-xl bg-amber-600 px-5 py-3 text-sm font-bold text-white hover:bg-amber-700"
               >
                 <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                <span>이전 폴더(&apos;{clientFolderName}&apos;) 다시 열기</span>
+                <span>&apos;{dataDir.folderName}&apos; 폴더 접근 권한 허용</span>
               </button>
+            ) : (
+              <Link
+                to="/"
+                className="inline-flex items-center gap-2 rounded-xl bg-teal-600 px-5 py-3 text-sm font-bold text-white hover:bg-teal-700"
+              >
+                <FolderOpen className="w-4 h-4" aria-hidden="true" />
+                <span>메인 화면에서 데이터 폴더 설정</span>
+              </Link>
             )}
-            <button
-              type="button"
-              onClick={handlePickVisitorLocalFolder}
-              className="inline-flex items-center gap-2 rounded-xl bg-teal-600 px-5 py-3 text-sm font-bold text-white hover:bg-teal-700"
-            >
-              <FolderOpen className="w-4 h-4" aria-hidden="true" />
-              <span>내 PC 로컬 폴더 선택 (파일 탐색창)</span>
-            </button>
           </div>
         </div>
       ) : !activeBook ? (

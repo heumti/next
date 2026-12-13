@@ -1,5 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
+import { DataDirectoryProvider } from './context/DataDirectoryContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import AdminRoute from './components/AdminRoute';
 import LoginPage from './pages/LoginPage';
@@ -11,6 +12,7 @@ import AppWorkspacePage from './pages/AppWorkspacePage';
 export default function App() {
   return (
     <AuthProvider>
+      <DataDirectoryProvider>
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
@@ -28,6 +30,7 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>
+      </DataDirectoryProvider>
     </AuthProvider>
   );
 }

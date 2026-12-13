@@ -1,19 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
-  ArrowUp,
   BookOpen,
   Calendar,
-  CheckCircle2,
-  ChevronRight,
   CloudSun,
   Eye,
   EyeOff,
   FlaskConical,
-  Folder,
-  FolderOpen,
-  FolderPlus,
-  HardDrive,
   Image as ImageIcon,
   KeyRound,
   Layers,
@@ -28,6 +20,20 @@ import {
   X,
 } from 'lucide-react';
 import { callPictureDiary } from './api';
+import {
+  listDiaryRecords,
+  rankSimilarDiaries,
+  removeDiaryFiles,
+  saveDiaryFiles,
+  splitDiaryParagraphs,
+  toDiaryDetail,
+  toEntrySummary,
+  tryDecryptRecord,
+  unlockRecords,
+} from './diaryLocalStore';
+import { useDataDirectory } from '../../context/DataDirectoryContext';
+import { DIARY_SUBDIR } from '../../storage/dataDirectory';
+import DataDirectoryNotice from '../../components/DataDirectoryNotice';
 
 function countNonEmptyLines(text) {
   return (text || '')
@@ -36,25 +42,11 @@ function countNonEmptyLines(text) {
     .filter((ln) => ln.trim().length > 0).length;
 }
 
-function splitParagraphsClient(text) {
-  const raw = (text || '').replace(/\r\n/g, '\n').trim();
-  if (!raw) return [];
-  const blankParts = raw
-    .split(/\n\s*\n+/)
-    .map((p) => p.trim())
-    .filter(Boolean);
-  if (blankParts.length >= 2) return blankParts;
-  return raw
-    .split('\n')
-    .map((ln) => ln.trim())
-    .filter(Boolean);
-}
-
 function detectActiveParagraphIndex(text, caretPos) {
-  const paras = splitParagraphsClient(text);
+  const paras = splitDiaryParagraphs(text);
   if (paras.length <= 1) return 0;
   const before = (text || '').slice(0, Math.max(0, caretPos ?? text.length));
-  const beforeParas = splitParagraphsClient(before);
+  const beforeParas = splitDiaryParagraphs(before);
   return Math.max(0, Math.min(paras.length - 1, beforeParas.length - 1));
 }
 
@@ -84,25 +76,11 @@ export default function PictureDiaryApp({ service }) {
   const [content, setContent] = useState('');
   const [savedDiary, setSavedDiary] = useState(null);
 
-  // Local directory & user password (used to derive symmetric key via SHA-256)
-  const [storageDirInput, setStorageDirInput] = useState('');
-  const [storageDir, setStorageDir] = useState('');
-  const [storageConfigured, setStorageConfigured] = useState(false);
-  const [savingDir, setSavingDir] = useState(false);
-  const [pickingNativeDir, setPickingNativeDir] = useState(false);
-  const [folderBrowserOpen, setFolderBrowserOpen] = useState(false);
-  const [folderBrowserLoading, setFolderBrowserLoading] = useState(false);
-  const [folderBrowserError, setFolderBrowserError] = useState('');
-  const [folderBrowserData, setFolderBrowserData] = useState({
-    current_path: '',
-    parent_path: null,
-    drives: [],
-    breadcrumbs: [],
-    directories: [],
-    diary_count_hint: 0,
-  });
-  const [newFolderName, setNewFolderName] = useState('');
-  const [creatingFolder, setCreatingFolder] = useState(false);
+  // 저장 위치: 메인 화면에서 설정한 데이터 폴더의 diary 하위 폴더 (브라우저가 직접 읽고 씀)
+  const dataDir = useDataDirectory();
+  const { isReady: dataDirReady, getSubdir, folderName: dataFolderName } = dataDir;
+  const [diaryDir, setDiaryDir] = useState(null);
+  const storageReady = Boolean(diaryDir);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
@@ -130,7 +108,6 @@ export default function PictureDiaryApp({ service }) {
   const [hiddenLockedCount, setHiddenLockedCount] = useState(0);
   const [savingDiary, setSavingDiary] = useState(false);
   const [seedingTestDiaries, setSeedingTestDiaries] = useState(false);
-  const [readingEntryId, setReadingEntryId] = useState(null);
   const [viewedPastDiary, setViewedPastDiary] = useState(null);
 
   // Refs for debounced idle + 2-line / new-line live paragraph embedding trigger
@@ -142,20 +119,22 @@ export default function PictureDiaryApp({ service }) {
   const debounceTimerRef = useRef(null);
   const searchSeqRef = useRef(0);
   const passwordRef = useRef('');
-  const storageDirRef = useRef('');
   const entryIdRef = useRef(null);
+  const contentRef = useRef('');
+  // Diaries the current password opens: [record, decrypted payload] pairs
+  const unlockedRef = useRef([]);
 
   useEffect(() => {
     passwordRef.current = password;
   }, [password]);
 
   useEffect(() => {
-    storageDirRef.current = storageDir;
-  }, [storageDir]);
-
-  useEffect(() => {
     entryIdRef.current = entryId;
   }, [entryId]);
+
+  useEffect(() => {
+    contentRef.current = content;
+  }, [content]);
 
   const applyModelInfo = useCallback((res) => {
     if (!res) return;
@@ -181,65 +160,101 @@ export default function PictureDiaryApp({ service }) {
     lastLineCountRef.current = countNonEmptyLines(diaryObj.content || '');
   }, []);
 
-  // Escape closes full-screen modals (diary viewer or folder browser)
+  /** Re-reads <data folder>/diary and keeps only diaries the password opens. */
+  const refreshLocalDiaries = useCallback(async (dirHandle, pw) => {
+    if (!dirHandle) {
+      unlockedRef.current = [];
+      setEntries([]);
+      setHiddenLockedCount(0);
+      return { records: [], unlocked: [], hiddenCount: 0 };
+    }
+    const records = await listDiaryRecords(dirHandle);
+    const { unlocked, hiddenCount } = await unlockRecords(records, pw);
+    unlockedRef.current = unlocked;
+    setEntries(unlocked.map(([rec, dec]) => toEntrySummary(rec, dec)));
+    setHiddenLockedCount(hiddenCount);
+    return { records, unlocked, hiddenCount };
+  }, []);
+
+  const findDetailByDate = (unlocked, date) => {
+    const pair = unlocked.find(([rec]) => rec.entry_date === date);
+    return pair ? toDiaryDetail(pair[0], pair[1]) : null;
+  };
+
+  const findDetailById = (targetEntryId) => {
+    const pair = unlockedRef.current.find(([rec]) => rec.entry_id === targetEntryId);
+    return pair ? toDiaryDetail(pair[0], pair[1]) : null;
+  };
+
+  // Escape closes the full-screen diary viewer
   useEffect(() => {
-    if (!viewedPastDiary && !folderBrowserOpen) return undefined;
+    if (!viewedPastDiary) return undefined;
     const onEsc = (e) => {
-      if (e.key === 'Escape') {
-        if (folderBrowserOpen) setFolderBrowserOpen(false);
-        else if (viewedPastDiary) setViewedPastDiary(null);
-      }
+      if (e.key === 'Escape') setViewedPastDiary(null);
     };
     window.addEventListener('keydown', onEsc);
     return () => window.removeEventListener('keydown', onEsc);
-  }, [viewedPastDiary, folderBrowserOpen]);
+  }, [viewedPastDiary]);
 
   const fetchInit = useCallback(async () => {
     setLoadingInit(true);
     setErrorMsg('');
     try {
-      const res = await callPictureDiary(slug, 'init', {
-        password: passwordRef.current || undefined,
-      });
+      const res = await callPictureDiary(slug, 'init');
       if (res) {
         const td = res.today_date || new Date().toISOString().slice(0, 10);
         setTodayDate(td);
         setEntryDate(td);
         setWeather(res.weather_text || '맑음');
-        setStorageDir(res.storage_dir || '');
-        setStorageDirInput(res.storage_dir || '');
-        setStorageConfigured(Boolean(res.storage_configured));
-        setEntries(res.entries || []);
-        setHiddenLockedCount(Number(res.hidden_locked_count || 0));
         applyModelInfo(res);
-        if (res.today_diary) {
-          loadDiaryIntoEditor(res.today_diary);
-        }
       }
     } catch (err) {
       setErrorMsg(err.response?.data?.detail || '그림일기 초기 정보를 불러오지 못했습니다.');
     } finally {
       setLoadingInit(false);
     }
-  }, [slug, applyModelInfo, loadDiaryIntoEditor]);
+  }, [slug, applyModelInfo]);
 
   useEffect(() => {
     fetchInit();
   }, [fetchInit]);
 
+  // 메인 화면 데이터 폴더(diary 하위 폴더)가 준비되면 저장된 일기를 읽어옵니다.
+  useEffect(() => {
+    let alive = true;
+    if (!dataDirReady) {
+      setDiaryDir(null);
+      unlockedRef.current = [];
+      setEntries([]);
+      setHiddenLockedCount(0);
+      return undefined;
+    }
+    (async () => {
+      try {
+        const handle = await getSubdir(DIARY_SUBDIR);
+        if (!alive) return;
+        setDiaryDir(handle);
+        const { unlocked } = await refreshLocalDiaries(handle, passwordRef.current);
+        if (!alive || !todayDate) return;
+        const today = findDetailByDate(unlocked, todayDate);
+        if (today && !contentRef.current.trim()) {
+          loadDiaryIntoEditor(today);
+          setNoticeMsg(`오늘(${today.entry_date}) 작성한 일기를 수정 모드로 불러왔습니다.`);
+        }
+      } catch (err) {
+        if (alive) setErrorMsg(`그림일기 폴더를 읽지 못했습니다: ${err?.message || err}`);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [dataDirReady, getSubdir, refreshLocalDiaries, todayDate, loadDiaryIntoEditor]);
+
   // Refresh active model info when Header Model 설정 changes
   useEffect(() => {
     const onSettingsUpdated = () => {
-      callPictureDiary(slug, 'list_diaries', {
-        password: passwordRef.current || undefined,
-      })
-        .then((res) => {
-          if (res) {
-            applyModelInfo(res);
-            setEntries(res.entries || []);
-            setHiddenLockedCount(Number(res.hidden_locked_count || 0));
-          }
-        })
+      callPictureDiary(slug, 'init')
+        .then((res) => applyModelInfo(res))
         .catch(() => {});
     };
     window.addEventListener('ai-settings-updated', onSettingsUpdated);
@@ -249,27 +264,27 @@ export default function PictureDiaryApp({ service }) {
   const runSimilarSearch = useCallback(
     async (textToEmbed, reasonLabel = '자동 분석') => {
       const cleaned = (textToEmbed || '').trim();
-      if (!cleaned) {
+      // Nothing to compare against (no folder, no password, or no diary opens): skip the embedding call
+      if (!cleaned || unlockedRef.current.length === 0) {
         setSimilarDiaries([]);
         return;
       }
       const seq = ++searchSeqRef.current;
       setSearchingSimilar(true);
       try {
-        const res = await callPictureDiary(slug, 'search_similar', {
-          content: cleaned,
-          active_paragraph_index: activeParagraphIdxRef.current,
-          password: passwordRef.current || undefined,
-          storage_dir: storageDirRef.current || undefined,
-          exclude_entry_id: entryIdRef.current || undefined,
-        });
+        const res = await callPictureDiary(slug, 'embed_query', { content: cleaned });
         if (seq !== searchSeqRef.current) return;
         lastEmbeddedTextRef.current = cleaned;
         applyModelInfo(res);
-        setSimilarDiaries(res?.similar_diaries || []);
-        if (typeof res?.hidden_locked_count === 'number') {
-          setHiddenLockedCount(res.hidden_locked_count);
-        }
+        setSimilarDiaries(
+          rankSimilarDiaries({
+            queryVectors: res?.vectors || [],
+            queryParagraphs: res?.paragraphs || [],
+            unlocked: unlockedRef.current,
+            excludeEntryId: entryIdRef.current,
+            activeParagraphIndex: activeParagraphIdxRef.current,
+          })
+        );
         setLastEmbedMeta({
           paragraphCount: res?.query_paragraph_count || 0,
           dims: res?.embedding_dims || 0,
@@ -327,182 +342,32 @@ export default function PictureDiaryApp({ service }) {
     };
   }, [content, runSimilarSearch]);
 
-  const applyStorageDirResult = useCallback(
-    (res) => {
-      setStorageDir(res?.storage_dir || '');
-      setStorageDirInput(res?.storage_dir || '');
-      setStorageConfigured(Boolean(res?.storage_configured));
-      setEntries(res?.entries || []);
-      setHiddenLockedCount(Number(res?.hidden_locked_count || 0));
-      applyModelInfo(res);
-      if (res?.today_diary && !content.trim()) {
-        loadDiaryIntoEditor(res.today_diary);
-      }
-      setNoticeMsg(
-        res?.storage_configured
-          ? res?.today_diary
-            ? `로컬 저장 위치가 설정되었으며 오늘(${res.today_diary.entry_date}) 작성한 일기를 수정 모드로 불러왔습니다.`
-            : `로컬 저장 위치가 설정되었습니다: ${res.storage_dir} (년/월별 디렉터리 자동 생성)`
-          : '로컬 저장 위치가 해제되었습니다. 위치를 다시 설정해야 저장할 수 있습니다.'
-      );
-    },
-    [applyModelInfo, content, loadDiaryIntoEditor]
-  );
-
-  const handleSetStorageDir = async (e) => {
-    e.preventDefault();
-    setErrorMsg('');
-    setNoticeMsg('');
-    setSavingDir(true);
-    try {
-      const res = await callPictureDiary(slug, 'set_storage_dir', {
-        storage_dir: storageDirInput.trim(),
-        password: password || undefined,
-      });
-      applyStorageDirResult(res);
-    } catch (err) {
-      setErrorMsg(err.response?.data?.detail || '로컬 저장 위치를 설정하지 못했습니다.');
-    } finally {
-      setSavingDir(false);
-    }
-  };
-
-  const fetchBrowseDirectories = useCallback(
-    async (targetPath) => {
-      setFolderBrowserLoading(true);
-      setFolderBrowserError('');
-      try {
-        const res = await callPictureDiary(slug, 'browse_directories', {
-          path: targetPath || undefined,
-        });
-        if (res) {
-          setFolderBrowserData({
-            current_path: res.current_path || '',
-            parent_path: res.parent_path || null,
-            drives: res.drives || [],
-            breadcrumbs: res.breadcrumbs || [],
-            directories: res.directories || [],
-            diary_count_hint: res.diary_count_hint || 0,
-          });
-        }
-      } catch (err) {
-        setFolderBrowserError(
-          err.response?.data?.detail || '폴더 목록을 불러오지 못했습니다.'
-        );
-      } finally {
-        setFolderBrowserLoading(false);
-      }
-    },
-    [slug]
-  );
-
-  const openFolderBrowser = useCallback(
-    (initialPath) => {
-      setFolderBrowserOpen(true);
-      setNewFolderName('');
-      setFolderBrowserError('');
-      fetchBrowseDirectories(initialPath || storageDirInput.trim() || storageDir || undefined);
-    },
-    [fetchBrowseDirectories, storageDirInput, storageDir]
-  );
-
-  const handlePickNativeStorageDir = async () => {
-    setErrorMsg('');
-    setNoticeMsg('');
-    setPickingNativeDir(true);
-    try {
-      const res = await callPictureDiary(slug, 'pick_storage_dir', {
-        initial_dir: storageDirInput.trim() || storageDir || undefined,
-        password: password || undefined,
-      });
-      if (res?.picked) {
-        applyStorageDirResult(res);
-        setFolderBrowserOpen(false);
-      } else if (res?.native_supported === false) {
-        // Headless or unsupported OS dialog environment -> seamlessly open built-in explorer modal
-        openFolderBrowser(storageDirInput.trim() || storageDir || undefined);
-      }
-      // If user canceled native dialog, do nothing cleanly
-    } catch (err) {
-      setErrorMsg(err.response?.data?.detail || '파일 탐색창을 열지 못했습니다.');
-    } finally {
-      setPickingNativeDir(false);
-    }
-  };
-
-  const handleCreateSubdirectory = async (e) => {
-    e.preventDefault();
-    const trimmedName = newFolderName.trim();
-    if (!trimmedName || !folderBrowserData.current_path) return;
-    setCreatingFolder(true);
-    setFolderBrowserError('');
-    try {
-      const res = await callPictureDiary(slug, 'create_directory', {
-        parent_path: folderBrowserData.current_path,
-        folder_name: trimmedName,
-      });
-      if (res) {
-        setNewFolderName('');
-        setFolderBrowserData({
-          current_path: res.current_path || '',
-          parent_path: res.parent_path || null,
-          drives: res.drives || [],
-          breadcrumbs: res.breadcrumbs || [],
-          directories: res.directories || [],
-          diary_count_hint: res.diary_count_hint || 0,
-        });
-      }
-    } catch (err) {
-      setFolderBrowserError(err.response?.data?.detail || '새 폴더를 생성하지 못했습니다.');
-    } finally {
-      setCreatingFolder(false);
-    }
-  };
-
-  const handleConfirmBrowsedDir = async () => {
-    const selected = folderBrowserData.current_path;
-    if (!selected) return;
-    setErrorMsg('');
-    setNoticeMsg('');
-    setSavingDir(true);
-    try {
-      const res = await callPictureDiary(slug, 'set_storage_dir', {
-        storage_dir: selected,
-        password: password || undefined,
-      });
-      applyStorageDirResult(res);
-      setFolderBrowserOpen(false);
-    } catch (err) {
-      setFolderBrowserError(err.response?.data?.detail || '선택한 폴더를 저장 위치로 설정하지 못했습니다.');
-    } finally {
-      setSavingDir(false);
-    }
-  };
+  const storageMissingMessage = (what) =>
+    dataDir.status === 'needs-permission'
+      ? `'${dataFolderName}' 폴더 접근 권한을 허용해야 ${what}`
+      : `메인 화면에서 내 PC 데이터 폴더를 먼저 설정해야 ${what}`;
 
   const handleUnlockList = async () => {
     if (!password.trim()) {
       setErrorMsg('복호화할 사용자 암호를 입력해 주세요.');
       return;
     }
+    if (!diaryDir) {
+      setErrorMsg(storageMissingMessage('일기를 불러올 수 있습니다.'));
+      return;
+    }
     setErrorMsg('');
     try {
-      const res = await callPictureDiary(slug, 'list_diaries', {
-        password,
-        storage_dir: storageDir || undefined,
-      });
-      const nextEntries = res?.entries || [];
-      const hiddenCount = Number(res?.hidden_locked_count || 0);
-      setEntries(nextEntries);
-      setHiddenLockedCount(hiddenCount);
+      const { unlocked, hiddenCount } = await refreshLocalDiaries(diaryDir, password);
       setViewedPastDiary(null);
 
       // Clear editor if currently editing an entry encrypted with a different password
-      const currentEntryStillVisible =
-        entryId && nextEntries.some((item) => item.entry_id === entryId);
-      if (res?.today_diary) {
-        loadDiaryIntoEditor(res.today_diary);
+      const currentEntryStillVisible = entryId && unlocked.some(([rec]) => rec.entry_id === entryId);
+      const today = findDetailByDate(unlocked, todayDate);
+      if (today) {
+        loadDiaryIntoEditor(today);
         setNoticeMsg(
-          `동일한 암호의 일기 ${nextEntries.length}건을 불러왔으며, 오늘(${res.today_diary.entry_date}) 일기를 수정 모드로 열었습니다.` +
+          `동일한 암호의 일기 ${unlocked.length}건을 불러왔으며, 오늘(${today.entry_date}) 일기를 수정 모드로 열었습니다.` +
             (hiddenCount > 0 ? ` (다른 암호 일기 ${hiddenCount}건 숨김)` : '')
         );
       } else {
@@ -516,7 +381,7 @@ export default function PictureDiaryApp({ service }) {
           lastLineCountRef.current = 0;
         }
         setNoticeMsg(
-          `동일한 암호의 일기 ${nextEntries.length}건만 표시합니다.` +
+          `동일한 암호의 일기 ${unlocked.length}건만 표시합니다.` +
             (hiddenCount > 0 ? ` (다른 암호로 잠긴 일기 ${hiddenCount}건은 숨김 처리됨)` : '')
         );
       }
@@ -526,7 +391,7 @@ export default function PictureDiaryApp({ service }) {
         setSimilarDiaries([]);
       }
     } catch (err) {
-      setErrorMsg(err.response?.data?.detail || '일기 목록을 불러오지 못했습니다.');
+      setErrorMsg(`일기 목록을 불러오지 못했습니다: ${err?.message || err}`);
     }
   };
 
@@ -535,8 +400,8 @@ export default function PictureDiaryApp({ service }) {
     setErrorMsg('');
     setNoticeMsg('');
 
-    if (!storageConfigured || !storageDir.trim()) {
-      setErrorMsg('로컬 저장 위치(디렉터리)를 먼저 설정하지 않으면 그림일기를 저장할 수 없습니다.');
+    if (!diaryDir) {
+      setErrorMsg(storageMissingMessage('그림일기를 저장할 수 있습니다.'));
       return;
     }
     if (!password.trim()) {
@@ -550,65 +415,102 @@ export default function PictureDiaryApp({ service }) {
 
     setSavingDiary(true);
     try {
-      const displaySize = measureIllustrationDisplaySize(illustrationBoxRef.current);
-      const res = await callPictureDiary(slug, 'save_diary', {
-        ...displaySize,
-        entry_id: entryId || undefined,
+      // Update vs new is decided here, where the encrypted files are:
+      // the diary being edited, else this password's diary for the same date, else a new one.
+      const records = await listDiaryRecords(diaryDir);
+      let previous = null;
+      let previousDecrypted = null;
+      if (entryId) {
+        previous = records.find((rec) => rec.entry_id === entryId) || null;
+        if (previous) {
+          previousDecrypted = await tryDecryptRecord(previous, password);
+          if (!previousDecrypted) {
+            setErrorMsg(
+              '기존 일기의 암호가 일치하지 않아 수정할 수 없습니다. 새 일기로 작성하거나 동일한 암호를 입력해 주세요.'
+            );
+            return;
+          }
+        }
+      } else {
+        for (const rec of records.filter((r) => r.entry_date === entryDate)) {
+          const dec = await tryDecryptRecord(rec, password);
+          if (dec) {
+            previous = rec;
+            previousDecrypted = dec;
+            break;
+          }
+        }
+      }
+      const isUpdate = Boolean(previousDecrypted);
+
+      const res = await callPictureDiary(slug, 'prepare_diary', {
+        ...measureIllustrationDisplaySize(illustrationBoxRef.current),
+        entry_id: entryId || previous?.entry_id || undefined,
+        created_at: previousDecrypted?.created_at || undefined,
         entry_date: entryDate,
         weather,
         title: title.trim(),
         content,
-        password,
-        storage_dir: storageDir,
       });
       applyModelInfo(res);
-      if (res?.diary) {
-        setEntryId(res.diary.entry_id);
-        setSavedDiary(res.diary);
-        setViewedPastDiary(null);
-        setNoticeMsg(
-          `${res.is_update ? '일기 수정 저장 및 AI 그림 재생성 완료!' : '암호화 저장 및 AI 그림 생성 완료!'} (${res.diary.relative_dir} · 문단 임베딩 ${res.diary.paragraph_count}개 평문 저장)`
-        );
+      const diaryPayload = res.diary_payload;
+      const relativeDir = await saveDiaryFiles(diaryDir, {
+        diaryPayload,
+        embeddingsPayload: res.embeddings_payload,
+        password,
+      });
+      if (previous && previous.entry_id === diaryPayload.entry_id && previous.relative_dir !== relativeDir) {
+        await removeDiaryFiles(previous); // the date moved to another month folder
       }
-      if (Array.isArray(res?.entries)) {
-        setEntries(res.entries);
-      }
-      if (typeof res?.hidden_locked_count === 'number') {
-        setHiddenLockedCount(res.hidden_locked_count);
-      }
+
+      const { unlocked } = await refreshLocalDiaries(diaryDir, password);
+      const savedPair = unlocked.find(([rec]) => rec.entry_id === diaryPayload.entry_id);
+      const detail = savedPair ? toDiaryDetail(savedPair[0], savedPair[1]) : { ...diaryPayload, relative_dir: relativeDir };
+      setEntryId(detail.entry_id);
+      setSavedDiary(detail);
+      setViewedPastDiary(null);
+      setNoticeMsg(
+        `${isUpdate ? '일기 수정 저장 및 AI 그림 재생성 완료!' : '암호화 저장 및 AI 그림 생성 완료!'} (${relativeDir} · 문단 임베딩 ${res.embeddings_payload.paragraph_count}개 평문 저장)`
+      );
       // Refresh related diaries excluding the newly saved entry itself
       if (content.trim()) {
-        entryIdRef.current = res?.diary?.entry_id || null;
+        entryIdRef.current = detail.entry_id;
         runSimilarSearch(content.trim(), '저장 후 연관 일기 갱신');
       }
     } catch (err) {
-      setErrorMsg(err.response?.data?.detail || '그림일기 저장 중 오류가 발생했습니다.');
+      setErrorMsg(
+        err.response?.data?.detail ||
+          (err?.message ? `그림일기 저장 중 오류가 발생했습니다: ${err.message}` : '그림일기 저장 중 오류가 발생했습니다.')
+      );
     } finally {
       setSavingDiary(false);
     }
   };
 
-  const handleOpenPastDiary = async (targetEntryId) => {
+  const openDiaryOrWarn = (targetEntryId, onFound) => {
     if (!password.trim()) {
-      setErrorMsg('과거 일기를 복호화해 보려면 상단에 사용자 암호를 입력해 주세요.');
+      setErrorMsg('일기를 복호화해 보려면 상단에 사용자 암호를 입력해 주세요.');
+      return;
+    }
+    const detail = findDetailById(targetEntryId);
+    if (!detail) {
+      setErrorMsg('일기를 복호화할 수 없습니다. 암호를 확인해 주세요.');
       return;
     }
     setErrorMsg('');
-    setReadingEntryId(targetEntryId);
-    try {
-      const res = await callPictureDiary(slug, 'read_diary', {
-        entry_id: targetEntryId,
-        password,
-        storage_dir: storageDir || undefined,
-      });
-      if (res?.diary) {
-        setViewedPastDiary(res.diary);
-      }
-    } catch (err) {
-      setErrorMsg(err.response?.data?.detail || '일기를 복호화할 수 없습니다. 암호를 확인해 주세요.');
-    } finally {
-      setReadingEntryId(null);
-    }
+    onFound(detail);
+  };
+
+  const handleOpenPastDiary = (targetEntryId) => {
+    openDiaryOrWarn(targetEntryId, (detail) => setViewedPastDiary(detail));
+  };
+
+  const handleLoadExistingEntryForEdit = (targetEntryId) => {
+    openDiaryOrWarn(targetEntryId, (detail) => {
+      loadDiaryIntoEditor(detail);
+      setViewedPastDiary(null);
+      setNoticeMsg(`${detail.entry_date} 일기를 수정 모드로 불러왔습니다.`);
+    });
   };
 
   const handleStartNewDiary = () => {
@@ -627,8 +529,8 @@ export default function PictureDiaryApp({ service }) {
   const handleSeedTestDiaries = async () => {
     setErrorMsg('');
     setNoticeMsg('');
-    if (!storageConfigured || !storageDir.trim()) {
-      setErrorMsg('로컬 저장 위치(디렉터리)를 먼저 설정해야 Test 일기를 작성할 수 있습니다.');
+    if (!diaryDir) {
+      setErrorMsg(storageMissingMessage('Test 일기를 작성할 수 있습니다.'));
       return;
     }
     if (!password.trim()) {
@@ -637,17 +539,16 @@ export default function PictureDiaryApp({ service }) {
     }
     setSeedingTestDiaries(true);
     try {
-      const res = await callPictureDiary(slug, 'seed_test_diaries', {
-        password,
-        storage_dir: storageDir,
-      });
+      const res = await callPictureDiary(slug, 'seed_test_diaries');
       applyModelInfo(res);
-      if (Array.isArray(res?.entries)) {
-        setEntries(res.entries);
+      for (const item of res?.items || []) {
+        await saveDiaryFiles(diaryDir, {
+          diaryPayload: item.diary_payload,
+          embeddingsPayload: item.embeddings_payload,
+          password,
+        });
       }
-      if (typeof res?.hidden_locked_count === 'number') {
-        setHiddenLockedCount(res.hidden_locked_count);
-      }
+      await refreshLocalDiaries(diaryDir, password);
       const titles = (res?.seeded_titles || []).join(' · ');
       setNoticeMsg(
         `코사인 유사도 검증용 Test 일기 ${res?.created_count || 5}건(${titles})이 암호화 저장 및 문단별 임베딩 완료되었습니다.`
@@ -656,54 +557,24 @@ export default function PictureDiaryApp({ service }) {
         runSimilarSearch(content.trim(), 'Test 일기 시드 후 재검색');
       }
     } catch (err) {
-      setErrorMsg(err.response?.data?.detail || 'Test 일기 작성 중 오류가 발생했습니다.');
+      setErrorMsg(err.response?.data?.detail || `Test 일기 작성 중 오류가 발생했습니다: ${err?.message || err}`);
     } finally {
       setSeedingTestDiaries(false);
-    }
-  };
-
-  const handleLoadExistingEntryForEdit = async (targetEntryId) => {
-    if (!password.trim()) {
-      setErrorMsg('기존 일기를 불러와 수정하려면 상단에 사용자 암호를 먼저 입력해 주세요.');
-      return;
-    }
-    setErrorMsg('');
-    setReadingEntryId(targetEntryId);
-    try {
-      const res = await callPictureDiary(slug, 'read_diary', {
-        entry_id: targetEntryId,
-        password,
-        storage_dir: storageDir || undefined,
-      });
-      if (res?.diary) {
-        loadDiaryIntoEditor(res.diary);
-        setViewedPastDiary(null);
-        setNoticeMsg(`${res.diary.entry_date} 일기를 수정 모드로 불러왔습니다.`);
-      }
-    } catch (err) {
-      setErrorMsg(err.response?.data?.detail || '일기를 복호화할 수 없습니다. 암호를 확인해 주세요.');
-    } finally {
-      setReadingEntryId(null);
     }
   };
 
   const handleDateChange = (nextDate) => {
     setEntryDate(nextDate);
     const match = entries.find((item) => item.entry_date === nextDate);
-    if (match) {
-      if (password.trim()) {
-        handleLoadExistingEntryForEdit(match.entry_id);
-      } else {
-        setEntryId(null);
-        setSavedDiary(null);
-      }
+    if (match && password.trim()) {
+      handleLoadExistingEntryForEdit(match.entry_id);
     } else {
       setEntryId(null);
       setSavedDiary(null);
     }
   };
 
-  const currentParagraphs = useMemo(() => splitParagraphsClient(content), [content]);
+  const currentParagraphs = useMemo(() => splitDiaryParagraphs(content), [content]);
   const currentLineCount = useMemo(() => countNonEmptyLines(content), [content]);
 
   const existingDateEntry = useMemo(
@@ -771,67 +642,20 @@ export default function PictureDiaryApp({ service }) {
           </div>
         </div>
 
-        {/* 로컬 저장 위치 + 사용자 암호 (SHA-256 해시 대칭키) 설정 영역 */}
+        {/* 저장 위치(메인 화면 데이터 폴더/diary) + 사용자 암호 (SHA-256 해시 대칭키) 설정 영역 */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 pt-3 border-t border-slate-100">
-          <form onSubmit={handleSetStorageDir} className="lg:col-span-7 flex flex-wrap sm:flex-nowrap items-end gap-2">
-            <div className="flex-1 min-w-[180px]">
-              <label
-                htmlFor="diary-storage-dir-input"
-                className="flex items-center gap-1.5 text-xs font-bold text-slate-700 mb-1"
-              >
-                <FolderOpen className="w-3.5 h-3.5 text-amber-600" aria-hidden="true" />
-                <span>로컬 저장 디렉터리 (필수 · 파일 탐색창 선택 · YYYY/MM 자동 생성)</span>
-              </label>
-              <input
-                id="diary-storage-dir-input"
-                type="text"
-                data-testid="diary-storage-dir-input"
-                value={storageDirInput}
-                onChange={(e) => setStorageDirInput(e.target.value)}
-                placeholder="파일 탐색창을 열어 저장 폴더를 선택하세요"
-                className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-mono text-slate-800 focus:border-amber-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-200"
-              />
+          <div className="lg:col-span-7 space-y-1.5">
+            <div className="text-xs font-bold text-slate-700">
+              저장 위치 (메인 화면의 내 PC 데이터 폴더 · YYYY/MM 자동 생성)
             </div>
-            <button
-              type="button"
-              onClick={handlePickNativeStorageDir}
-              disabled={pickingNativeDir || savingDir}
-              data-testid="diary-open-explorer-btn"
-              title="Windows 파일 탐색창을 열어 로컬 저장 폴더를 선택합니다"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-60 transition-colors shrink-0"
-            >
-              {pickingNativeDir ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-              ) : (
-                <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
-              )}
-              <span>{pickingNativeDir ? '탐색창 대기 중...' : '파일 탐색창'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => openFolderBrowser()}
-              disabled={pickingNativeDir || savingDir}
-              data-testid="diary-browse-modal-btn"
-              title="웹 내장 로컬 폴더 탐색창으로 드라이브·폴더를 탐색하고 새 폴더를 만들 수 있습니다"
-              className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-60 transition-colors shrink-0"
-            >
-              <Folder className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>폴더 탐색</span>
-            </button>
-            <button
-              type="submit"
-              disabled={savingDir || pickingNativeDir}
-              data-testid="diary-set-dir-btn"
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-60 transition-colors shrink-0"
-            >
-              {savingDir ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-              ) : (
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
-              )}
-              <span>적용</span>
-            </button>
-          </form>
+            <DataDirectoryNotice subdir={DIARY_SUBDIR} appLabel="그림일기" testIdPrefix="diary-local" />
+            {storageReady && (
+              <p className="text-[11px] text-slate-500">
+                일기·그림: <code className="font-mono">YYYY/MM/*.diary.enc</code> (암호화) · 임베딩:{' '}
+                <code className="font-mono">*.embeddings.json</code> (평문) · 호스트 서버에는 저장되지 않습니다.
+              </p>
+            )}
+          </div>
 
           <div className="lg:col-span-5 flex flex-wrap sm:flex-nowrap items-end gap-2">
             <div className="flex-1 min-w-[160px]">
@@ -879,34 +703,6 @@ export default function PictureDiaryApp({ service }) {
             </button>
           </div>
         </div>
-
-        {/* 로컬 저장 위치 미설정 경고 */}
-        {!loadingInit && !storageConfigured && (
-          <div
-            data-testid="diary-no-storage-warning"
-            className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 flex items-center gap-2"
-          >
-            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
-            <span>
-              <strong>로컬 저장 위치가 설정되지 않았습니다.</strong> 로컬 디렉터리를 설정하지 않으면 그림일기를 저장할 수 없습니다.
-            </span>
-          </div>
-        )}
-
-        {storageConfigured && (
-          <div
-            data-testid="diary-storage-configured-badge"
-            className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs text-emerald-900 flex flex-wrap items-center justify-between gap-2"
-          >
-            <span className="inline-flex items-center gap-1.5 font-mono truncate">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
-              <span>저장 경로: {storageDir}</span>
-            </span>
-            <span className="text-[11px] text-emerald-700">
-              일기·그림: <code className="font-mono">YYYY/MM/*.diary.enc</code> (암호화) · 임베딩: <code className="font-mono">*.embeddings.json</code> (평문)
-            </span>
-          </div>
-        )}
 
         {noticeMsg && (
           <div
@@ -1201,7 +997,7 @@ export default function PictureDiaryApp({ service }) {
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    disabled={seedingTestDiaries || !storageConfigured}
+                    disabled={seedingTestDiaries || !storageReady}
                     onClick={handleSeedTestDiaries}
                     data-testid="diary-seed-test-btn"
                     title="부산여행·제주도 여행·제주도에서 자동차 사고·여행 중 병원 방문·감기로 병원 방문 5건 자동 생성"
@@ -1316,15 +1112,13 @@ export default function PictureDiaryApp({ service }) {
                 <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
                   <Lock className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
                   <span>
-                    {readingEntryId
-                      ? '과거 일기 복호화 중...'
-                      : '저장 시 일기+그림 암호화 (.diary.enc) 및 문단별 벡터 평문 저장 (.embeddings.json)'}
+                    저장 시 일기+그림 암호화 (.diary.enc) 및 문단별 벡터 평문 저장 (.embeddings.json) · 내 PC 폴더에만 저장
                   </span>
                 </div>
 
                 <button
                   type="submit"
-                  disabled={savingDiary || !storageConfigured}
+                  disabled={savingDiary || !storageReady}
                   data-testid="diary-save-btn"
                   className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-sm"
                 >
@@ -1434,221 +1228,13 @@ export default function PictureDiaryApp({ service }) {
                 문단 임베딩: {viewedPastDiary.paragraph_count}개 ({viewedPastDiary.embedding_dims}d · {viewedPastDiary.embedding_model})
               </span>
               <span className="truncate max-w-full">
-                암호화 파일: {viewedPastDiary.encrypted_file_path}
+                암호화 파일: {dataFolderName}/{DIARY_SUBDIR}/{viewedPastDiary.encrypted_file_path}
               </span>
             </div>
           </div>
         </div>
       )}
 
-      {/* 5. 로컬 저장 폴더 탐색창 모달 (드라이브 선택 · 폴더 이동 · 새 폴더 생성) */}
-      {folderBrowserOpen && (
-        <div
-          data-testid="diary-folder-browser-modal"
-          role="dialog"
-          aria-modal="true"
-          aria-label="로컬 저장 폴더 탐색창"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setFolderBrowserOpen(false);
-          }}
-        >
-          <div className="w-full max-w-2xl rounded-3xl bg-white border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
-            <div className="flex items-center justify-between gap-3 px-5 py-4 bg-amber-50 border-b border-amber-200">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-amber-600 text-white flex items-center justify-center">
-                  <FolderOpen className="w-5 h-5" aria-hidden="true" />
-                </div>
-                <div>
-                  <h2 className="text-sm sm:text-base font-bold text-slate-900">
-                    로컬 저장 위치 파일 탐색창
-                  </h2>
-                  <p className="text-[11px] text-slate-600">
-                    그림일기를 암호화하여 년/월(YYYY/MM)별로 저장할 로컬 폴더를 선택하세요.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setFolderBrowserOpen(false)}
-                data-testid="diary-folder-browser-close-btn"
-                className="inline-flex items-center justify-center rounded-xl border border-amber-300 bg-white p-1.5 text-slate-600 hover:bg-amber-100"
-                aria-label="탐색창 닫기"
-              >
-                <X className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="p-4 sm:p-5 space-y-3 overflow-y-auto flex-1">
-              {/* 드라이브 선택 바 */}
-              {folderBrowserData.drives.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] font-bold text-slate-500 mr-1 inline-flex items-center gap-1">
-                    <HardDrive className="w-3.5 h-3.5" aria-hidden="true" />
-                    드라이브:
-                  </span>
-                  {folderBrowserData.drives.map((drv) => (
-                    <button
-                      key={drv}
-                      type="button"
-                      onClick={() => fetchBrowseDirectories(drv)}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-mono font-bold border transition-colors ${
-                        folderBrowserData.current_path.toUpperCase().startsWith(drv.toUpperCase())
-                          ? 'bg-amber-600 text-white border-amber-600'
-                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-amber-50'
-                      }`}
-                    >
-                      {drv}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {/* 현재 경로 + Breadcrumbs + 상위 폴더 이동 */}
-              <div className="rounded-xl bg-slate-50 border border-slate-200 p-2.5 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div
-                    data-testid="diary-folder-current-path"
-                    className="text-xs font-mono font-bold text-slate-800 truncate"
-                  >
-                    {folderBrowserData.current_path || '불러오는 중...'}
-                  </div>
-                  <button
-                    type="button"
-                    disabled={!folderBrowserData.parent_path || folderBrowserLoading}
-                    onClick={() => fetchBrowseDirectories(folderBrowserData.parent_path)}
-                    data-testid="diary-folder-parent-btn"
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-40 shrink-0"
-                  >
-                    <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>상위 폴더</span>
-                  </button>
-                </div>
-
-                {folderBrowserData.breadcrumbs.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1 text-[11px]">
-                    {folderBrowserData.breadcrumbs.map((bc, idx) => (
-                      <span key={bc.path} className="inline-flex items-center gap-0.5">
-                        {idx > 0 && <ChevronRight className="w-3 h-3 text-slate-400" aria-hidden="true" />}
-                        <button
-                          type="button"
-                          onClick={() => fetchBrowseDirectories(bc.path)}
-                          className="rounded px-1.5 py-0.5 font-mono text-slate-600 hover:bg-amber-100 hover:text-amber-900"
-                        >
-                          {bc.name}
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                )}
-
-                {folderBrowserData.diary_count_hint > 0 && (
-                  <div className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1">
-                    이 폴더에는 이미 저장된 그림일기 {folderBrowserData.diary_count_hint}건이 있습니다.
-                  </div>
-                )}
-              </div>
-
-              {/* 새 폴더 만들기 */}
-              <form onSubmit={handleCreateSubdirectory} className="flex items-center gap-2">
-                <input
-                  type="text"
-                  data-testid="diary-new-folder-input"
-                  value={newFolderName}
-                  onChange={(e) => setNewFolderName(e.target.value)}
-                  placeholder="현재 위치에 새 폴더 만들기 (예: my_picture_diary)"
-                  className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-200"
-                />
-                <button
-                  type="submit"
-                  disabled={creatingFolder || folderBrowserLoading || !folderBrowserData.current_path || !newFolderName.trim()}
-                  data-testid="diary-create-folder-btn"
-                  className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-50 shrink-0"
-                >
-                  {creatingFolder ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <FolderPlus className="w-3.5 h-3.5" aria-hidden="true" />
-                  )}
-                  <span>새 폴더</span>
-                </button>
-              </form>
-
-              {folderBrowserError && (
-                <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-800">
-                  {folderBrowserError}
-                </div>
-              )}
-
-              {/* 하위 폴더 목록 */}
-              <div className="rounded-xl border border-slate-200 bg-white min-h-[220px] max-h-[300px] overflow-y-auto divide-y divide-slate-100">
-                {folderBrowserLoading ? (
-                  <div className="flex items-center justify-center py-12 text-xs text-slate-500 gap-2">
-                    <Loader2 className="w-4 h-4 animate-spin text-amber-600" />
-                    <span>폴더 목록을 불러오는 중...</span>
-                  </div>
-                ) : folderBrowserData.directories.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center py-10 text-center text-xs text-slate-400">
-                    <Folder className="w-7 h-7 text-slate-300 mb-1.5" />
-                    <p>하위 폴더가 없습니다. 이 폴더를 바로 선택하거나 새 폴더를 만들 수 있습니다.</p>
-                  </div>
-                ) : (
-                  folderBrowserData.directories.map((dir) => (
-                    <button
-                      key={dir.path}
-                      type="button"
-                      onClick={() => fetchBrowseDirectories(dir.path)}
-                      data-testid={`diary-folder-item-${dir.name}`}
-                      className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-left hover:bg-amber-50/70 transition-colors"
-                    >
-                      <span className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 truncate">
-                        <Folder className="w-4 h-4 text-amber-500 shrink-0" aria-hidden="true" />
-                        <span className="truncate">{dir.name}</span>
-                      </span>
-                      <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
-                    </button>
-                  ))
-                )}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 bg-slate-50 border-t border-slate-200">
-              <button
-                type="button"
-                onClick={handlePickNativeStorageDir}
-                disabled={pickingNativeDir || savingDir}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
-              >
-                <FolderOpen className="w-3.5 h-3.5 text-amber-600" aria-hidden="true" />
-                <span>Windows 탐색창 열기</span>
-              </button>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setFolderBrowserOpen(false)}
-                  className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
-                >
-                  취소
-                </button>
-                <button
-                  type="button"
-                  onClick={handleConfirmBrowsedDir}
-                  disabled={!folderBrowserData.current_path || savingDir}
-                  data-testid="diary-folder-select-confirm-btn"
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50"
-                >
-                  {savingDir ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  )}
-                  <span>이 폴더로 저장 위치 설정</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
