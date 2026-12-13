@@ -345,7 +345,7 @@ next/
 # 1. OpenAI API 설정 (AI App Service 공통 사용)
 # ==========================================
 OPENAI_API_KEY=sk-your-openai-api-key-here
-OPENAI_DEFAULT_MODEL=gpt-4o-mini
+OPENAI_DEFAULT_MODEL=gpt-6-luna
 OPENAI_MOCK_MODE=false
 
 # ==========================================

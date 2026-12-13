@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, UserPlus } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import EnglishProfileFields from '../components/EnglishProfileFields';
 
 export default function RegisterPage() {
   const { user, register } = useAuth();
@@ -9,6 +10,8 @@ export default function RegisterPage() {
 
   const [username, setUsername] = useState('');
   const [name, setName] = useState('');
+  const [nameEn, setNameEn] = useState('');
+  const [gender, setGender] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -24,7 +27,7 @@ export default function RegisterPage() {
     setError('');
     setSubmitting(true);
     try {
-      await register({ username, name, email, password });
+      await register({ username, name, nameEn, gender, email, password });
       navigate('/login', { replace: true });
     } catch (err) {
       setError(
@@ -45,7 +48,7 @@ export default function RegisterPage() {
           <div>
             <h1 className="text-xl font-bold text-slate-900">회원가입</h1>
             <p className="text-sm text-slate-500">
-              사용자 ID, 이름, E-mail로 계정을 생성합니다.
+              사용자 ID, 이름, 영어 이름, 성별, E-mail로 계정을 생성합니다.
             </p>
           </div>
         </div>
@@ -110,6 +113,15 @@ export default function RegisterPage() {
               placeholder="홍길동"
             />
           </div>
+
+          <EnglishProfileFields
+            idPrefix="register"
+            nameEn={nameEn}
+            onNameEnChange={setNameEn}
+            gender={gender}
+            onGenderChange={setGender}
+            required
+          />
 
           <div>
             <label

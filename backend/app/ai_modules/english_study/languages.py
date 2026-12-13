@@ -16,6 +16,9 @@ LANGUAGE_PROFILES: dict[str, dict[str, Any]] = {
         "name_ko": "영어",
         "name_en": "English",
         "service_name_ko": "영어 공부",
+        "country_en": "United States",  # 대화(입국심사 포함)가 이루어지는 나라
+        "country_ko": "미국",
+        "currency_en": "US dollars (USD)",
         "db_filename": "english_study.db",
         "db_env": "ENGLISH_STUDY_DATABASE_URL",
         "mock": None,  # English keeps its dedicated, richer mock implementation
@@ -25,6 +28,9 @@ LANGUAGE_PROFILES: dict[str, dict[str, Any]] = {
         "name_ko": "프랑스어",
         "name_en": "French",
         "service_name_ko": "프랑스어 공부",
+        "country_en": "France",  # 대화(입국심사 포함)가 이루어지는 나라
+        "country_ko": "프랑스",
+        "currency_en": "euros (EUR)",
         "db_filename": "french_study.db",
         "db_env": "FRENCH_STUDY_DATABASE_URL",
         "mock": {
@@ -78,6 +84,9 @@ LANGUAGE_PROFILES: dict[str, dict[str, Any]] = {
         "name_ko": "일본어",
         "name_en": "Japanese",
         "service_name_ko": "일본어 공부",
+        "country_en": "Japan",  # 대화(입국심사 포함)가 이루어지는 나라
+        "country_ko": "일본",
+        "currency_en": "Japanese yen (JPY)",
         "db_filename": "japanese_study.db",
         "db_env": "JAPANESE_STUDY_DATABASE_URL",
         "mock": {
@@ -131,6 +140,9 @@ LANGUAGE_PROFILES: dict[str, dict[str, Any]] = {
         "name_ko": "스페인어",
         "name_en": "Spanish",
         "service_name_ko": "스페인어 공부",
+        "country_en": "Spain",  # 대화(입국심사 포함)가 이루어지는 나라
+        "country_ko": "스페인",
+        "currency_en": "euros (EUR)",
         "db_filename": "spanish_study.db",
         "db_env": "SPANISH_STUDY_DATABASE_URL",
         "mock": {

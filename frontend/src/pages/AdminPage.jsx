@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowLeft, Ban, Edit3, Plus, Shield, Trash2, Users } from 'lucide-react';
 import apiClient from '../api/client';
 import Header from '../components/Header';
+import EnglishProfileFields from '../components/EnglishProfileFields';
 import { useAuth } from '../context/AuthContext';
 
 export default function AdminPage() {
@@ -22,6 +23,8 @@ export default function AdminPage() {
   const editDialogRef = useRef(null);
   const [editingUser, setEditingUser] = useState(null);
   const [editName, setEditName] = useState('');
+  const [editNameEn, setEditNameEn] = useState('');
+  const [editGender, setEditGender] = useState('');
   const [editEmail, setEditEmail] = useState('');
   const [editRole, setEditRole] = useState('USER');
   const [editPassword, setEditPassword] = useState('');
@@ -56,6 +59,8 @@ export default function AdminPage() {
   const openEditDialog = (targetUser) => {
     setEditingUser(targetUser);
     setEditName(targetUser.name);
+    setEditNameEn(targetUser.name_en || '');
+    setEditGender(targetUser.gender || '');
     setEditEmail(targetUser.email);
     setEditRole(targetUser.role);
     setEditPassword('');
@@ -75,6 +80,8 @@ export default function AdminPage() {
 
     const payload = {
       name: editName,
+      name_en: editNameEn,
+      gender: editGender || null,
       email: editEmail,
       role: editRole,
     };
@@ -240,7 +247,16 @@ export default function AdminPage() {
                           <th scope="row" className="px-4 py-3 font-medium text-slate-900">
                             {u.username}
                           </th>
-                          <td className="px-4 py-3 text-slate-700">{u.name}</td>
+                          <td className="px-4 py-3 text-slate-700">
+                            {u.name}
+                            {(u.name_en || u.gender) && (
+                              <span className="block text-xs text-slate-500">
+                                {[u.name_en, u.gender === 'male' ? '남성' : u.gender === 'female' ? '여성' : '']
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </span>
+                            )}
+                          </td>
                           <td className="px-4 py-3 text-slate-600">{u.email}</td>
                           <td className="px-4 py-3">
                             <span
@@ -509,6 +525,15 @@ export default function AdminPage() {
               <option value="ADMIN">ADMIN</option>
             </select>
           </div>
+
+          <EnglishProfileFields
+            idPrefix="admin-edit"
+            nameEn={editNameEn}
+            onNameEnChange={setEditNameEn}
+            gender={editGender}
+            onGenderChange={setEditGender}
+            compact
+          />
 
           <div>
             <label

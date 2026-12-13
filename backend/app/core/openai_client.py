@@ -799,7 +799,7 @@ class OpenAIClientWrapper:
     ) -> dict[str, Any]:
         """Analyze and describe an image using the provider's configured Vision model.
 
-        - openai -> OpenAI default model (e.g. gpt-4o-mini)
+        - openai -> OpenAI default model (e.g. gpt-6-luna)
         - nvidia -> google/paligemma via NVIDIA VLM endpoint ({NVIDIA_VLM_BASE_URL}/{model})
         - custom -> qwen3-vl-32b
         """

@@ -27,10 +27,12 @@ import {
 } from 'lucide-react';
 import { callEnglishStudy } from './api';
 import { useAuth } from '../../context/AuthContext';
+import ProfileModal from '../../components/ProfileModal';
 import { STUDY_LANGUAGES, getStudyLanguage } from './languages';
 
 // 남성 대화 상대는 모든 언어에서 같은 기본 실루엣 아이콘을 사용합니다.
 const MALE_PARTNER_AVATAR = '/study-partners/partner-male.jpg';
+const LEARNER_AVATAR = '/study-partners/learner.jpg'; // 대화 당사자(학습자) 아이콘
 // 끼어든 두 번째 상대가 여성이면 원래 상대와 다른 얼굴이 보이도록 다른 언어의 아이콘을 사용합니다.
 const SECOND_FEMALE_AVATAR_LANG = { en: 'fr', fr: 'es', es: 'ja', ja: 'en' };
 
@@ -71,7 +73,11 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
   const slug = service.slug;
   const L = getStudyLanguage(language);
   const { user } = useAuth();
-  const learnerName = (user?.name || user?.username || '').trim();
+  // 회원가입 때 입력한 영어 이름으로 불림 (없으면 이름 → 사용자 ID)
+  const learnerName = (user?.name_en || user?.name || user?.username || '').trim();
+  const profileIncomplete = Boolean(user) && (!user.name_en || !user.gender);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const closeProfileModal = useCallback(() => setProfileModalOpen(false), []);
 
   const [loadingInit, setLoadingInit] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
@@ -922,6 +928,27 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
           </div>
         </div>
 
+        {profileIncomplete && (
+          <div
+            data-testid="english-profile-notice"
+            className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+          >
+            <span>
+              내 정보에 <b>영어 이름</b>과 <b>성별</b>을 입력하면 대화에서 영어 이름으로 불리고, 내 목소리는 내 성별로,
+              데이트 상대는 반대 성별로 정해집니다.
+            </span>
+            <button
+              type="button"
+              onClick={() => setProfileModalOpen(true)}
+              data-testid="english-profile-open-btn"
+              className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs sm:text-sm font-bold text-white hover:bg-amber-600"
+            >
+              영어 이름·성별 입력
+            </button>
+          </div>
+        )}
+        <ProfileModal isOpen={profileModalOpen} onClose={closeProfileModal} />
+
         {errorMsg && (
           <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700">
             {errorMsg}
@@ -1555,7 +1582,7 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
                       setLearnerVoiceGender((g) => (g === 'male' ? 'female' : 'male'))
                     }
                     data-testid="english-learner-voice-gender-toggle"
-                    title={`대화당사자(내 입력) ${L.ko} 읽기 목소리 성별 전환 (그림 주인공 기준 자동 설정)`}
+                    title={`대화당사자(내 입력) ${L.ko} 읽기 목소리 성별 전환 (내 정보의 성별 기준 자동 설정)`}
                     className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs sm:text-sm font-bold transition-colors ${
                       learnerVoiceGender === 'male'
                         ? 'border-sky-300 bg-sky-50 hover:bg-sky-100 text-sky-900'
@@ -2097,6 +2124,15 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
                           </div>
                         )}
                       </div>
+                      {isUser && (
+                        <img
+                          src={LEARNER_AVATAR}
+                          alt=""
+                          aria-hidden="true"
+                          data-testid="english-user-avatar"
+                          className="w-14 h-14 sm:w-16 sm:h-16 rounded-full object-cover shrink-0 ring-2 ring-white shadow-sm bg-white"
+                        />
+                      )}
                     </div>
 
                     {/* 사용자 영어 문장 피드백: 기본은 아이콘만 표시, 클릭 시 설명·예시문·추천 표현 열림 */}

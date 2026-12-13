@@ -46,11 +46,25 @@ def _current_profile() -> dict[str, Any]:
     return get_language_profile(_CURRENT_LANG.get())
 
 
+def _country_setting_rule(profile: dict[str, Any]) -> str:
+    """Every roleplay happens in the study language's country (en=USA, fr=France, ja=Japan, es=Spain)."""
+    country = profile["country_en"]
+    return (
+        f"\n\nSETTING RULE: Every conversation takes place in {country}. Every location (airport, hotel, "
+        f"restaurant, hospital, station, shop, etc.) is a place in {country}, and the learner is a Korean "
+        f"traveler or visitor staying in {country}. Immigration, passport control and customs are always "
+        f"{country}'s arrival checks: the learner has just flown in from Korea and is ENTERING {country}, "
+        f"never entering Korea, and the officer works for {country}. Use local {country} city names, "
+        f"addresses, prices in {profile['currency_en']}, and local customs."
+    )
+
+
 def _localize_prompt(prompt: str) -> str:
-    """Adapt an English-study system prompt to the active target language (no-op for English)."""
+    """Adapt an English-study system prompt to the active target language and its country."""
     profile = _current_profile()
+    setting = _country_setting_rule(profile)
     if profile["code"] == "en":
-        return prompt
+        return f"{prompt}{setting}"
     lang_en = profile["name_en"]
     adapted = prompt.replace("ENGLISH", lang_en.upper()).replace("English", lang_en)
     extra = ""
@@ -61,6 +75,7 @@ def _localize_prompt(prompt: str) -> str:
         f"Every in-character line, example sentence, alternative expression and recommended expression MUST be written in {lang_en}. "
         f'The JSON key "en" in expression objects holds the {lang_en} sentence. '
         f"Fields whose names end in _ko and all \"ko\" values must stay in Korean.{extra}"
+        f"{setting}"
     )
 
 DIFFICULTY_LEVELS: list[dict[str, str]] = [
@@ -518,7 +533,8 @@ def _build_scene_image_prompt(
             f"A friendly young East Asian (Korean) {learner_gender} traveler talking with a {partner_gender} "
             f"{partner_role} who works at {location_en}"
         )
-    return f"{cast}. Situation: {situation_en}. {SCENE_ART_STYLE}"
+    country = _current_profile()["country_en"]
+    return f"{cast}. Setting: in {country}. Situation: {situation_en}. {SCENE_ART_STYLE}"
 
 
 def _resolve_preset_scene_url(location_id: str, situation: dict[str, Any]) -> str:
@@ -952,6 +968,24 @@ def _resolve_learner_gender(
     if sit_id in ("airport_3", "airport_5"):
         return "female"
     return "male"
+
+
+def _profile_gender(payload: dict[str, Any]) -> str:
+    """Gender from the learner's account (set by the router from the signed-in user), or ''."""
+    value = str(payload.get("learner_profile_gender") or "").strip().lower()
+    return value if value in ("male", "female") else ""
+
+
+def _apply_learner_profile_gender(
+    profile_gender: str, partner_gender: str, learner_gender: str, partner_tone: str
+) -> tuple[str, str]:
+    """With a known account gender the learner always speaks in that voice, and a date partner is the
+    opposite gender. Without it the scene-based defaults stay as they are."""
+    if profile_gender not in ("male", "female"):
+        return partner_gender, learner_gender
+    if partner_tone == "date":
+        partner_gender = "female" if profile_gender == "male" else "male"
+    return partner_gender, profile_gender
 
 
 def _resolve_partner_tone(situation: Optional[dict[str, Any]]) -> str:
@@ -1416,8 +1450,14 @@ async def _run_language_study_impl(payload: dict[str, Any], user_id: int) -> dic
         partner_role = _resolve_partner_role(
             location_id, location_name_en, situation.get("partner_role")
         )
-        partner_gender = _resolve_partner_gender(situation, location_id)
         partner_tone = _resolve_partner_tone(situation)
+        preset_scene_url = _resolve_preset_scene_url(location_id, situation)
+        partner_gender, learner_gender = _apply_learner_profile_gender(
+            _profile_gender(payload),
+            _resolve_partner_gender(situation, location_id),
+            _resolve_learner_gender(situation, preset_scene_url),
+            partner_tone,
+        )
         description_ko = str(situation.get("description_ko") or "").strip()
         if not situation_ko and not situation_en:
             raise HTTPException(
@@ -1506,8 +1546,6 @@ async def _run_language_study_impl(payload: dict[str, Any], user_id: int) -> dic
         # New scenes (custom place, AI-recommended or user-typed situation) are drawn by the image model;
         # the closest curated picture is kept as a fallback if generation fails.
         requires_ai_scene_image = is_custom_location or _is_new_scene_situation(situation)
-        preset_scene_url = _resolve_preset_scene_url(location_id, situation)
-        learner_gender = _resolve_learner_gender(situation, preset_scene_url)
         return {
             "action": "start_conversation",
             "location": {
@@ -1551,9 +1589,12 @@ async def _run_language_study_impl(payload: dict[str, Any], user_id: int) -> dic
         sit_en = str(situation.get("title_en") or payload.get("situation_en") or sit_ko).strip()
         partner_role = str(situation.get("partner_role") or "Friendly Local").strip()
         loc_id = str((payload.get("location") or {}).get("id") or "")
-        partner_gender = _resolve_partner_gender(situation, loc_id)
-        learner_gender = _resolve_learner_gender(
-            situation, _resolve_preset_scene_url(loc_id, situation)
+        scene_tone = _resolve_partner_tone(situation)
+        partner_gender, learner_gender = _apply_learner_profile_gender(
+            _profile_gender(payload),
+            _resolve_partner_gender(situation, loc_id),
+            _resolve_learner_gender(situation, _resolve_preset_scene_url(loc_id, situation)),
+            scene_tone,
         )
 
         scene_prompt = _build_scene_image_prompt(
@@ -1562,7 +1603,7 @@ async def _run_language_study_impl(payload: dict[str, Any], user_id: int) -> dic
             partner_role=partner_role,
             partner_gender=partner_gender,
             learner_gender=learner_gender,
-            partner_tone=_resolve_partner_tone(situation),
+            partner_tone=scene_tone,
         )
         img_res = await client.generate_image(
             prompt=scene_prompt,

@@ -19,10 +19,10 @@ ENGLISH_STUDY_LOCATIONS: list[dict[str, Any]] = [
             {
                 "id": "airport_2",
                 "title_ko": "입국 심사 답변하기",
-                "title_en": "Answering immigration officer questions about trip purpose and stay",
+                "title_en": "Arriving abroad and answering the local immigration officer's questions about trip purpose and stay",
                 "partner_role": "Immigration Officer",
                 "partner_gender": "male",
-                "description_ko": "입국 심사관이 여행 목적, 체류 기간, 숙소 위치 등을 질문하는 상황입니다.",
+                "description_ko": "현지 공항에 도착해 그 나라 입국 심사관이 여행 목적, 체류 기간, 숙소 위치 등을 질문하는 상황입니다.",
             },
             {
                 "id": "airport_3",

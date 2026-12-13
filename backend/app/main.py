@@ -25,6 +25,12 @@ async def lifespan(_: FastAPI):
                         "ALTER TABLE user_ai_settings ADD COLUMN service_models_json TEXT NOT NULL DEFAULT '{}'"
                     )
                 )
+            user_cols = {
+                row[1] for row in conn.execute(text("PRAGMA table_info(users)")).fetchall()
+            }
+            for col, ddl in (("name_en", "VARCHAR(100)"), ("gender", "VARCHAR(10)")):
+                if col not in user_cols:
+                    conn.execute(text(f"ALTER TABLE users ADD COLUMN {col} {ddl}"))
     db = SessionLocal()
     try:
         seed_initial_data(db)

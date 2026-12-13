@@ -88,6 +88,11 @@ def update_user(
     if payload.password:
         target.password_hash = hash_password(payload.password)
 
+    if "name_en" in payload.model_fields_set:
+        target.name_en = payload.name_en
+    if "gender" in payload.model_fields_set:
+        target.gender = payload.gender
+
     db.add(target)
     db.commit()
     db.refresh(target)

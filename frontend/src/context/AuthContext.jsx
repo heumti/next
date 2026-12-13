@@ -83,19 +83,28 @@ export function AuthProvider({ children }) {
     return loggedInUser;
   };
 
-  const register = async ({ username, name, email, password }) => {
+  const register = async ({ username, name, nameEn, gender, email, password }) => {
     const res = await apiClient.post('/api/auth/register', {
       username,
       name,
+      name_en: nameEn,
+      gender,
       email,
       password,
     });
     return res.data;
   };
 
+  // 내 정보 수정 (이름 · 영어 이름 · 성별)
+  const updateProfile = async (fields) => {
+    const res = await apiClient.patch('/api/auth/me', fields);
+    setUser(res.data);
+    return res.data;
+  };
+
   return (
     <AuthContext.Provider
-      value={{ user, token, loading, login, register, logout, refreshMe }}
+      value={{ user, token, loading, login, register, logout, refreshMe, updateProfile }}
     >
       {children}
     </AuthContext.Provider>

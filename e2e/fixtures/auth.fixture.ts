@@ -99,11 +99,20 @@ export async function loginViaUI(
 
 export async function registerViaUI(
   page: Page,
-  user: { username: string; name: string; email: string; password: string }
+  user: {
+    username: string;
+    name: string;
+    email: string;
+    password: string;
+    nameEn?: string;
+    gender?: 'male' | 'female';
+  }
 ) {
   await page.goto('/register');
   await page.getByTestId('register-username').fill(user.username);
   await page.getByTestId('register-name').fill(user.name);
+  await page.getByTestId('register-name-en').fill(user.nameEn || 'Test User');
+  await page.getByTestId(`register-gender-${user.gender || 'male'}`).check();
   await page.getByTestId('register-email').fill(user.email);
   await page.getByTestId('register-password').fill(user.password);
   await page.getByTestId('register-submit').click();

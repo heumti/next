@@ -3,12 +3,15 @@ import { Link, useNavigate } from 'react-router-dom';
 import { LogOut, Settings, Sliders, Sparkles, User as UserIcon } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import AiModelSettingsModal, { PROVIDER_LABELS } from './AiModelSettingsModal';
+import ProfileModal from './ProfileModal';
 
 export default function Header() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [modelModalOpen, setModelModalOpen] = useState(false);
   const [activeSettings, setActiveSettings] = useState(null);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const closeProfile = useCallback(() => setProfileOpen(false), []);
 
   const handleSettingsLoaded = useCallback((data) => {
     setActiveSettings(data);
@@ -46,10 +49,24 @@ export default function Header() {
                 </Link>
               )}
 
-              <div className="hidden sm:inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-1.5 text-sm font-medium text-slate-700">
+              <button
+                type="button"
+                onClick={() => setProfileOpen(true)}
+                data-testid="header-profile-btn"
+                title="내 정보 (영어 이름 · 성별)"
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-200 transition-colors"
+              >
                 <UserIcon className="w-4 h-4 text-slate-500" aria-hidden="true" />
                 <span data-testid="header-user-name">{user.name}님</span>
-              </div>
+                {(!user.name_en || !user.gender) && (
+                  <span
+                    data-testid="header-profile-missing"
+                    className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800"
+                  >
+                    영어 이름·성별 입력
+                  </span>
+                )}
+              </button>
 
               {/* 로그아웃 버튼 바로 옆: Model 설정 버튼 */}
               <div
@@ -88,6 +105,10 @@ export default function Header() {
           )}
         </div>
       </header>
+
+      {user && (
+        <ProfileModal isOpen={profileOpen} onClose={closeProfile} />
+      )}
 
       {user && (
         <AiModelSettingsModal

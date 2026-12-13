@@ -47,8 +47,13 @@ async def run_ai_app(
             effective_payload["reader_name"] = current_user.name or current_user.username
     elif slug in ("app-11", "app-13", "app-14", "app-15"):
         effective_payload = dict(payload or {})
+        # Language study apps address the learner by the English name given at sign-up
         if not str(effective_payload.get("learner_name") or "").strip():
-            effective_payload["learner_name"] = current_user.name or current_user.username
+            effective_payload["learner_name"] = (
+                current_user.name_en or current_user.name or current_user.username
+            )
+        # Account gender (server-trusted): learner voice + opposite-gender date partner
+        effective_payload["learner_profile_gender"] = current_user.gender or ""
 
     try:
         with use_active_ai_config(active_cfg):

@@ -176,3 +176,26 @@ def test_scene_image_size_is_landscape_like_curated_pictures():
 
     assert fit_image_size_to_display("openai", *SCENE_DISPLAY_ASPECT) == "1536x1024"
     assert fit_image_size_to_display("nvidia", *SCENE_DISPLAY_ASPECT) == "1344x768"
+
+
+import pytest as _pytest
+
+
+@_pytest.mark.parametrize(
+    "lang,country",
+    [("en", "United States"), ("fr", "France"), ("ja", "Japan"), ("es", "Spain")],
+)
+def test_conversations_take_place_in_the_study_language_country(lang, country):
+    from app.ai_modules.english_study import handler
+
+    token = handler._CURRENT_LANG.set(lang)
+    try:
+        prompt = handler._localize_prompt("You are an Immigration Officer at 'Airport'.")
+        assert f"Every conversation takes place in {country}" in prompt
+        assert f"ENTERING {country}, never entering Korea" in prompt
+        scene = handler._build_scene_image_prompt(
+            "Airport", "Answering immigration questions", "Immigration Officer", "male", "female"
+        )
+        assert f"Setting: in {country}." in scene
+    finally:
+        handler._CURRENT_LANG.reset(token)

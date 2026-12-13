@@ -2,8 +2,10 @@ from datetime import datetime
 from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
+from app.schemas.auth import EnglishProfileFields
 
-class AdminUserUpdateRequest(BaseModel):
+
+class AdminUserUpdateRequest(EnglishProfileFields):
     name: Optional[str] = Field(default=None, min_length=1, max_length=100)
     email: Optional[EmailStr] = None
     role: Optional[Literal["USER", "ADMIN"]] = None

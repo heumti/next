@@ -11,7 +11,13 @@ from app.core.security import (
 from app.db.database import get_db
 from app.db.user_cache_db import clear_assistant_chat_history, record_user_login_event
 from app.models.user import User
-from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse, UserResponse
+from app.schemas.auth import (
+    LoginRequest,
+    ProfileUpdateRequest,
+    RegisterRequest,
+    TokenResponse,
+    UserResponse,
+)
 from app.services.email_policy import validate_email_for_registration
 
 router = APIRouter(prefix="/api/auth", tags=["Auth"])
@@ -39,6 +45,8 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     user = User(
         username=username,
         name=name,
+        name_en=payload.name_en,
+        gender=payload.gender,
         email=normalized_email,
         password_hash=hash_password(payload.password),
         role="USER",
@@ -81,4 +89,30 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
 
 @router.get("/me", response_model=UserResponse)
 def get_me(current_user: User = Depends(get_current_user)):
+    return current_user
+
+
+@router.patch("/me", response_model=UserResponse)
+def update_me(
+    payload: ProfileUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """내 정보 수정: 이름, 영어 이름, 성별 (fields left out of the request stay unchanged)."""
+    provided = payload.model_fields_set
+    if "name" in provided and payload.name is not None:
+        cleaned_name = payload.name.strip()
+        if not cleaned_name:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="이름은 비워둘 수 없습니다.",
+            )
+        current_user.name = cleaned_name
+    if "name_en" in provided:
+        current_user.name_en = payload.name_en
+    if "gender" in provided:
+        current_user.gender = payload.gender
+    db.add(current_user)
+    db.commit()
+    db.refresh(current_user)
     return current_user
