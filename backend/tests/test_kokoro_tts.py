@@ -25,6 +25,8 @@ def fake_kokoro(tmp_path, monkeypatch):
     voices = tmp_path / "voices-v1.0.bin"
     model.write_bytes(b"onnx")
     voices.write_bytes(b"bin")
+    monkeypatch.setattr(kokoro_tts, "_MIN_MODEL_BYTES", 0)  # tiny fake files count as complete downloads
+    monkeypatch.setattr(kokoro_tts, "_MIN_VOICES_BYTES", 0)
     monkeypatch.setenv("KOKORO_MODEL_PATH", str(model))
     monkeypatch.setenv("KOKORO_VOICES_PATH", str(voices))
     monkeypatch.setenv("NVIDIA_API_KEY", "")
@@ -145,3 +147,36 @@ def test_japanese_g2p_reads_kanji_without_mojimoji():
     phonemes = kokoro_tts._japanese_to_phonemes("パスポートを拝見できますか。")
     assert "letter" not in phonemes
     assert "haikeɴ" in phonemes
+
+
+def test_readiness_reports_missing_and_broken_files(tmp_path, monkeypatch):
+    model = tmp_path / "kokoro-v1.0.onnx"
+    voices = tmp_path / "voices-v1.0.bin"
+    monkeypatch.setenv("KOKORO_MODEL_PATH", str(model))
+    monkeypatch.setenv("KOKORO_VOICES_PATH", str(voices))
+    get_settings.cache_clear()
+    try:
+        problems = kokoro_tts.kokoro_readiness()
+        assert sum("모델 파일 없음" in p for p in problems) == 2
+        assert kokoro_tts.kokoro_available() is False
+
+        # an HTML error page saved instead of the model (e.g. failed download) counts as broken
+        model.write_bytes(b"<html>Not Found</html>")
+        voices.write_bytes(b"Not Found")
+        problems = kokoro_tts.kokoro_readiness()
+        assert sum("손상" in p for p in problems) == 2
+        assert kokoro_tts.kokoro_available() is False
+    finally:
+        get_settings.cache_clear()
+
+
+def test_startup_logs_kokoro_warning(monkeypatch, caplog):
+    import logging
+
+    from app import main
+
+    monkeypatch.setattr(kokoro_tts, "kokoro_readiness", lambda: ["모델 파일 없음: x.onnx"])
+    with caplog.at_level(logging.WARNING, logger="uvicorn.error"):
+        main._log_kokoro_readiness()
+    assert "download_kokoro.bat" in caplog.text
+    assert "모델 파일 없음: x.onnx" in caplog.text

@@ -48,11 +48,44 @@ def kokoro_available() -> bool:
     model_path, voices_path = kokoro_model_paths()
     if not (model_path.is_file() and voices_path.is_file()):
         return False
+    if model_path.stat().st_size < _MIN_MODEL_BYTES or voices_path.stat().st_size < _MIN_VOICES_BYTES:
+        return False  # interrupted / broken download
     try:
         import kokoro_onnx  # noqa: F401
     except ImportError:
         return False
     return True
+
+
+# Smallest plausible sizes: guards against interrupted downloads or HTML error pages saved as model files
+_MIN_MODEL_BYTES = 50 * 1024 * 1024  # fp32 ~310MB, int8 ~88MB
+_MIN_VOICES_BYTES = 1 * 1024 * 1024  # ~27MB
+
+
+def kokoro_readiness() -> list[str]:
+    """Problems that keep Kokoro TTS from working (empty list = ready). Cheap: does not load the model."""
+    problems: list[str] = []
+    model_path, voices_path = kokoro_model_paths()
+    for path, min_bytes in ((model_path, _MIN_MODEL_BYTES), (voices_path, _MIN_VOICES_BYTES)):
+        if not path.is_file():
+            problems.append(f"모델 파일 없음: {path}")
+            continue
+        size = path.stat().st_size
+        with path.open("rb") as fh:
+            head = fh.read(64).lstrip().lower()
+        if size < min_bytes or head.startswith((b"<", b"not found")):
+            problems.append(f"모델 파일이 손상되었거나 다운로드가 덜 됨 ({size:,} bytes): {path}")
+    try:
+        import kokoro_onnx  # noqa: F401
+    except ImportError:
+        problems.append("kokoro-onnx 패키지가 설치되지 않음 (pip install -r requirements.txt)")
+    try:
+        import fugashi  # noqa: F401
+        import misaki  # noqa: F401
+        import unidic_lite  # noqa: F401
+    except ImportError:
+        problems.append("일본어 발음 변환 도구(misaki, fugashi, unidic-lite)가 없어 일본어 음성만 실패합니다")
+    return problems
 
 
 def _load_engine() -> Any:
