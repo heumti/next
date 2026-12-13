@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Bot,
   ChevronDown,
   ChevronUp,
   Send,
@@ -230,9 +229,13 @@ export default function AssistantChatbot() {
       {/* 헤더 바 */}
       <div className="flex flex-wrap items-center justify-between gap-3 px-5 sm:px-6 py-4 bg-gradient-to-r from-indigo-50/80 via-white to-violet-50/70 border-b border-indigo-100">
         <div className="flex flex-wrap items-center gap-3.5">
-          <span className="w-12 h-12 rounded-xl bg-indigo-600 text-white inline-flex items-center justify-center shrink-0 shadow-xs">
-            <Bot className="w-6 h-6" aria-hidden="true" />
-          </span>
+          <img
+            src="/assistant/assistant-icon.png"
+            alt=""
+            aria-hidden="true"
+            data-testid="assistant-chatbot-icon"
+            className="w-12 h-12 rounded-xl object-cover shrink-0 shadow-xs"
+          />
           <div>
             <h2
               id="assistant-chatbot-heading"
@@ -289,9 +292,12 @@ export default function AssistantChatbot() {
                   }`}
                 >
                   {msg.role === 'assistant' && (
-                    <span className="w-11 h-11 rounded-full bg-indigo-100 text-indigo-700 inline-flex items-center justify-center shrink-0 mt-0.5">
-                      <Bot className="w-5 h-5" aria-hidden="true" />
-                    </span>
+                    <img
+                      src="/assistant/assistant-avatar.png"
+                      alt=""
+                      aria-hidden="true"
+                      className="w-11 h-11 rounded-full object-cover shrink-0 mt-0.5 ring-1 ring-indigo-100"
+                    />
                   )}
 
                   <div

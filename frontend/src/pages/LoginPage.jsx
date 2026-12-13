@@ -50,7 +50,7 @@ export default function LoginPage() {
             <Sparkles className="w-5 h-5" aria-hidden="true" />
           </div>
           <div>
-            <h1 className="text-xl font-bold text-slate-900">통합 AI App Portal</h1>
+            <h1 className="text-xl font-bold text-slate-900">Next App Portal</h1>
             <p className="text-sm text-slate-500">로그인 후 모든 AI 서비스를 이용하세요.</p>
           </div>
         </div>

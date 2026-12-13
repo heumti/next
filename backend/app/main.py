@@ -36,7 +36,7 @@ async def lifespan(_: FastAPI):
 settings = get_settings()
 
 app = FastAPI(
-    title="통합 AI App Service 플랫폼 API",
+    title="Next App Portal API",
     version="1.0.0",
     lifespan=lifespan,
 )

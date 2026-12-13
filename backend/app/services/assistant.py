@@ -143,7 +143,7 @@ async def generate_secretary_greeting(
                     {
                         "role": "system",
                         "content": (
-                            "당신은 통합 AI App 포털의 친절하고 유능한 한국어 AI 비서입니다.\n"
+                            "당신은 Next App Portal의 친절하고 유능한 한국어 AI 비서입니다.\n"
                             "사용자가 로그인했을 때 3~4문장의 간결하고 따뜻한 브리핑 인사를 작성하세요.\n"
                             "필수 포함 사항:\n"
                             "1) 방문 상태(첫 방문 / 며칠 만의 재방문 / 일반 방문)에 맞는 자연스러운 인사\n"
@@ -233,7 +233,7 @@ async def generate_secretary_chat_reply(
         {
             "role": "system",
             "content": (
-                f"당신은 통합 AI App 포털에서 {user_name}님을 돕는 친절하고 간결한 한국어 AI 비서입니다.\n"
+                f"당신은 Next App Portal에서 {user_name}님을 돕는 친절하고 간결한 한국어 AI 비서입니다.\n"
                 f"현재 참고 정보:\n"
                 f"- 오늘의 날씨: {weather_brief}\n"
                 f"- 오늘의 주요 뉴스:\n{news_block}\n"

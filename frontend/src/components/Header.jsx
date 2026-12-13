@@ -30,7 +30,7 @@ export default function Header() {
             <span className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
               <Sparkles className="w-5 h-5" aria-hidden="true" />
             </span>
-            <span>통합 AI App Portal</span>
+            <span>Next App Portal</span>
           </Link>
 
           {user && (

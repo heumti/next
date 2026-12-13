@@ -1,10 +1,10 @@
-# 통합 AI App Service 플랫폼 설계서
+# Next App Portal 설계서
 
 ## 1. 프로젝트 개요
 
 ### 1.1 목적
 
-다양한 AI 애플리케이션 서비스(OpenAI API 활용)를 단일 진입점(Portal)에서 이용할 수 있는 **통합 AI App Service 웹 플랫폼**을 설계합니다.
+다양한 AI 애플리케이션 서비스(OpenAI API 활용)를 단일 진입점(Portal)에서 이용할 수 있는 **Next App Portal 웹 플랫폼**을 설계합니다.
 회원가입 및 로그인을 완료한 인증 사용자에게만 서비스를 개방하며, 사용자의 서비스별 **클릭 수(이용 빈도)**와 **연결 시간(체류 시간)** 데이터를 수집·분석하여 **개인별 추천 Top 3** 및 **전체 추천 Top 3** 서비스를 화면 최상단에 제공합니다.
 
 ### 1.2 핵심 요구사항 요약
@@ -50,7 +50,7 @@ flowchart LR
 
     Admin -- "권한 상속 (Generalization)" --> User
 
-    subgraph Portal["통합 AI App Service 플랫폼 (System Boundary)"]
+    subgraph Portal["Next App Portal (System Boundary)"]
         subgraph AuthUC["인증 및 가입 검증"]
             UC_Reg(["회원가입\n(ID, 이름, E-mail, 비밀번호)"])
             UC_Login(["로그인 / 로그아웃"])
@@ -836,7 +836,7 @@ $$
 
 ```text
 +-----------------------------------------------------------------------------------+
-|  [로고] 통합 AI App Portal        [⚙️ 관리자 설정(Admin전용)] 👤 홍길동님 [로그아웃] |
+|  [로고] Next App Portal           [⚙️ 관리자 설정(Admin전용)] 👤 홍길동님 [로그아웃] |
 +-----------------------------------------------------------------------------------+
 |                                                                                   |
 |  ★ 추천 AI 서비스 (이용 빈도 및 연결시간 기반)                                       |
