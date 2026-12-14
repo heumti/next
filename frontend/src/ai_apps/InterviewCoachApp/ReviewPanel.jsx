@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import CodeView from './CodeView';
 import OutlinePanel from './OutlinePanel';
 import TermText from './TermText';
+import { StudyTermCard } from './WaitingPanel';
 
 // 코드 점검 탭 (설계서 §13·§16·§17). 점수 없이 학습을 돕는 화면입니다.
 // 흐름: 코드 붙여 넣기(input) → [review: 규칙 검사·코드 지도, 1초 안]
@@ -256,6 +257,14 @@ function RecheckView({ recheck }) {
       )}
     </ul>
   );
+}
+
+// 확정 지적들의 용어를 중복 없이 모읍니다.
+function findingTerms(findings = []) {
+  const seen = new Set();
+  return findings
+    .flatMap((f) => f.terms || [])
+    .filter((t) => !seen.has(t.id) && seen.add(t.id));
 }
 
 export default function ReviewPanel({ call, loading, onPractice }) {
@@ -569,9 +578,11 @@ export default function ReviewPanel({ call, loading, onPractice }) {
       </div>
 
       {aiState === 'pending' && (
-        <p data-testid="interview-coach-review-ai-pending" className="rounded-lg bg-sky-50 p-3 text-sm text-sky-800">
-          AI 의견을 불러오고 있어요(1~3분). 그동안 아래 자동 검사 결과를 먼저 살펴보세요.
-        </p>
+        <div data-testid="interview-coach-review-ai-pending" className="space-y-2 rounded-lg bg-sky-50 p-3 text-sm text-sky-800">
+          <p>AI 의견을 불러오고 있어요(1~3분). 그동안 아래 자동 검사 결과를 먼저 살펴보세요.</p>
+          {/* 확정 지적에 이미 달린 용어를 모아 하나씩 보여 줍니다 (설계서 §22-5). 점검은 채점이 아니라 정답 누출 걱정이 없습니다. */}
+          <StudyTermCard terms={findingTerms(result.findings)} testid="interview-coach-review-study-term" />
+        </div>
       )}
       {aiState === 'failed' && (
         <p data-testid="interview-coach-review-ai-down" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">

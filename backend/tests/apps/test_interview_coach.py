@@ -1420,3 +1420,100 @@ def test_many_findings_do_not_drop_ai_opinions(client, monkeypatch):
     assert len(res["findings"]) == 5
     assert sent["max_opinions"] == code_review.MIN_OPINIONS
     assert res["ai_available"] and len(res["ai_opinions"]) == 1  # Mock은 1번째 줄에 의견 하나
+
+
+# ---------- 설계서 §22: 끊김·새로고침 복구(resume)와 기다리는 동안 용어 ----------
+def _resume(client, h, sid):
+    return _post(client, h, action="resume", session_id=sid)
+
+
+def test_resume_follows_every_state_of_a_session(client):
+    h = _headers(client, "resume_user")
+    st = _post(client, h, action="start", track="ai", count=3).json()["result"]
+    sid = st["session_id"]
+
+    # 답하기 전: 같은 문항·같은 문장
+    r = _resume(client, h, sid).json()["result"]
+    assert r["state"] == "question" and r["index"] == 0 and r["card"] is None
+    assert r["question"]["id"] == st["question"]["id"] and r["question"]["text"] == st["question"]["text"]
+    assert r["answers_left_today"] == st["answers_left_today"]
+
+    # 채점 뒤(연결이 끊겨 화면은 못 받았다고 가정): resume이 같은 점수 카드를 돌려줌
+    card = _post(client, h, action="answer", session_id=sid, index=0, text=WEAK_ANSWER).json()["result"]
+    r = _resume(client, h, sid).json()["result"]
+    assert r["state"] == "card" and r["card"]["action"] == "answer"
+    for key in ("score", "grade", "points", "feedback", "followup", "model_answer"):
+        assert r["card"][key] == card[key]
+    assert r["answers_left_today"] == card["answers_left_today"]  # 조회만: 하루 답변 수가 줄지 않음
+
+    # 꼬리질문 건너뜀 뒤
+    skipped = _post(client, h, action="skip", session_id=sid, index=0).json()["result"]
+    r = _resume(client, h, sid).json()["result"]
+    assert r["card"]["action"] == "skip" and r["card"]["followup_skipped"] is True
+    assert r["card"]["model_answer"] == skipped["model_answer"]
+
+    # 다음 문항으로 넘어간 뒤: 새 문항, 답 없음
+    nxt = _post(client, h, action="next", session_id=sid).json()["result"]
+    r = _resume(client, h, sid).json()["result"]
+    assert r["state"] == "question" and r["index"] == 1 and r["question"]["id"] == nxt["question"]["id"]
+
+    # 끝까지 풀고 나면 요약
+    for i in (1, 2):
+        _post(client, h, action="answer", session_id=sid, index=i, text=WEAK_ANSWER)
+        _post(client, h, action="skip", session_id=sid, index=i)
+        done = _post(client, h, action="next", session_id=sid).json()["result"]
+    r = _resume(client, h, sid).json()["result"]
+    assert r["state"] == "finished" and r["summary"] == done["summary"]
+
+
+def test_resume_after_followup_and_other_users_session(client):
+    h = _headers(client, "resume_owner")
+    sid = _post(client, h, action="start", track="ai", count=3).json()["result"]["session_id"]
+    card = _post(client, h, action="answer", session_id=sid, index=0, text=WEAK_ANSWER).json()["result"]
+    point = bank.get(card["question"]["id"]).point(card["followup"]["point_id"])
+    fu = _post(client, h, action="followup", session_id=sid, index=0, text=_sentence(point) + " 추가 설명입니다.")
+    r = _resume(client, h, sid).json()["result"]
+    assert r["card"]["action"] == "followup" and r["card"]["followup_answered"] is True
+    assert r["card"]["score"] == fu.json()["result"]["score"]
+    # 남의 세션·없는 세션은 404 (세션 id를 알아도 다른 사람 기록을 볼 수 없음)
+    assert _resume(client, _headers(client, "resume_other"), sid).status_code == 404
+    assert _resume(client, h, "0" * 32).status_code == 404
+
+
+def test_start_and_resume_carry_the_same_study_terms(client):
+    h = _headers(client, "study_terms_user")
+    st = _post(client, h, action="start", track="backend", count=3).json()["result"]
+    assert len(st["study_terms"]) <= scoring.STUDY_TERMS_LIMIT  # 개수는 이번 연습 문항에 따라 달라짐
+    assert all(t["word"] and t["short"] and t["topic"] for t in st["study_terms"])
+    assert _resume(client, h, st["session_id"]).json()["result"]["study_terms"] == st["study_terms"]
+
+
+def test_study_terms_never_leak_into_this_session():
+    # 설계서 §22-5: 기다리는 동안 꼬리질문·다음 문항이 남아 있으니, 이번 연습 어느 문항 기준으로도
+    # 숨김 대상이거나 채점 단어를 흘리는 용어가 나오면 안 됩니다. 트랙마다 여러 조합으로 확인합니다.
+    for track in bank.TRACK_LABELS:
+        questions = bank.by_track(track)
+        for seed in range(8):
+            session = scoring.order_questions(questions, {}, set(), seed=seed, count=5)
+            session_qs = [bank.get(i) for i in session]
+            picked = scoring.study_terms(questions, session_qs, {})
+            for term, source in picked:
+                assert source.id not in session  # 이번 연습 밖 문항에서만
+                assert not scoring.term_hidden_before_answer(source, term)
+                for sq in session_qs:
+                    assert not scoring.term_hidden_before_answer(sq, term), (track, sq.id, term.id)
+                    assert not scoring.term_leaks(sq, term, sq.text), (track, sq.id, term.id)
+            assert len({t.id for t, _ in picked}) == len(picked)  # 같은 용어는 한 번만
+
+
+def test_study_terms_prefer_often_missed_questions_and_are_deterministic():
+    questions = bank.by_track("backend")
+    session_qs = questions[:3]
+    plain = scoring.study_terms(questions, session_qs, {})
+    assert plain == scoring.study_terms(questions, session_qs, {})  # 같은 입력이면 같은 결과
+    # 바깥 문항 중 용어가 있는 뒤쪽 문항을 '자주 빠뜨림'으로 두면 그 문항의 용어가 맨 앞에 옴
+    target = next(src for _, src in reversed(plain))
+    weighted = scoring.study_terms(questions, session_qs, {target.id: 3})
+    assert weighted[0][1].id == target.id
+    # 후보 문항이 없으면 빈 목록 (트랙 문항이 모두 이번 연습에 들어간 경우)
+    assert scoring.study_terms(questions, questions, {}) == []

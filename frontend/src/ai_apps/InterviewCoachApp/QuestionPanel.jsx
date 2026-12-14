@@ -1,29 +1,110 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { DROPPED } from './dropped';
 import ScoreCard from './ScoreCard';
 import TermText from './TermText';
+import WaitingPanel from './WaitingPanel';
 
 // 서버 스키마와 같은 길이 제한 (schema.py AnswerText, FollowupText)
 const ANSWER_MIN = 20;
 const ANSWER_MAX = 2000;
 const FOLLOWUP_MIN = 10;
 const FOLLOWUP_MAX = 1000;
+// 연결이 끊긴 뒤 저장된 결과를 다시 확인하는 간격·횟수 (설계서 §22-8: 15초 × 8번, 약 2분).
+// 첫 확인은 바로 합니다. 서버가 이미 저장을 끝냈으면 기다릴 필요가 없기 때문입니다.
+const RECOVER_INTERVAL_MS = 15000;
+const RECOVER_MAX = 8;
 
-export default function QuestionPanel({ session, index, question, call, loading, onNext }) {
+// 기다리다가도 '그만'을 누르면 바로 깨어나도록 짧게 나눠 잡니다.
+const sleepUnless = async (ms, stopped) => {
+  for (let waited = 0; waited < ms && !stopped(); waited += 250) {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+};
+
+export default function QuestionPanel({ session, index, question, initialCard, studyTerms, call, loading, onNext }) {
   const [text, setText] = useState('');
-  const [card, setCard] = useState(null);
+  const [card, setCard] = useState(initialCard || null);
+  const [waiting, setWaiting] = useState(false); // 채점 요청을 보내고 결과를 기다리는 중
+  const [recovering, setRecovering] = useState(null); // { attempt, max }: 끊긴 뒤 다시 확인 중
+  const [notice, setNotice] = useState('');
+  const [heldCard, setHeldCard] = useState(null); // 용어를 읽는 중에 도착한 결과 ('보기'를 누르면 보여 줌)
+  const readingRef = useRef(false);
+  const stopRef = useRef(false);
+  const aliveRef = useRef(true);
+  const doneRef = useRef(() => true); // 마지막 채점 요청의 '저장됐다' 판단 (다시 확인 버튼이 씀)
   const [followupText, setFollowupText] = useState('');
   const [activeTerm, setActiveTerm] = useState(null); // 펼쳐 둔 용어 설명
   const [opened, setOpened] = useState([]); // 답하기 전에 열어 본 용어 id (답변과 함께 서버에 보냄)
   const isLast = index + 1 >= session.total;
   const trimmed = text.trim().length;
 
+  // 문항을 떠나면 다시 확인을 멈춥니다. 개발 모드(StrictMode)는 효과를 '붙였다 떼고 다시 붙이므로'
+  // 다시 붙을 때 참으로 되돌려야 합니다(안 그러면 처음부터 떠난 것으로 보여 다시 확인을 아예 안 함).
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+
+  // 결과 도착: 사용자가 기다리는 동안 용어 설명을 펼쳐 읽고 있었으면 바로 바꾸지 않고 '보기' 버튼을 띄웁니다.
+  const arrive = (result) => {
+    setWaiting(false);
+    setRecovering(null);
+    if (readingRef.current) setHeldCard(result);
+    else setCard(result);
+    setActiveTerm(null);
+  };
+
+  // 연결이 끊긴 뒤: 서버가 채점을 끝내고 저장했는지 resume으로 확인합니다. done(card)이 참이면 저장된 것.
+  const recover = async (done = doneRef.current) => {
+    stopRef.current = false;
+    setNotice('');
+    setWaiting(true);
+    for (let attempt = 1; attempt <= RECOVER_MAX; attempt += 1) {
+      if (!aliveRef.current || stopRef.current) break;
+      setRecovering({ attempt, max: RECOVER_MAX });
+      const res = await call({ action: 'resume', session_id: session.session_id }, { background: true });
+      if (res?.state === 'card' && res.index === index && done(res.card)) {
+        arrive(res.card);
+        return;
+      }
+      if (attempt < RECOVER_MAX) await sleepUnless(RECOVER_INTERVAL_MS, () => stopRef.current || !aliveRef.current);
+    }
+    if (!aliveRef.current) return;
+    // 저장되지 않았으면 하루 답변 수도 줄지 않았습니다. 쓴 답은 입력칸에 그대로 남아 있습니다.
+    // 확인을 멈췄거나 서버가 아주 늦게 저장한 경우, 다시 제출하면 '이미 답한 문항'이 나올 수 있어 다시 확인 버튼을 함께 둡니다.
+    setWaiting(false);
+    setRecovering(null);
+    setNotice(
+      stopRef.current
+        ? '확인을 멈췄어요. 쓴 답은 그대로 두었으니 다시 제출해 주세요.'
+        : '채점 결과가 저장되지 않았어요. 쓴 답은 그대로 두었으니 다시 제출해 주세요.',
+    );
+  };
+
+  // 채점 요청 공통: 기다리는 화면을 띄우고, 끊기면 recover로 넘깁니다.
+  const grade = async (body, done) => {
+    setNotice('');
+    setHeldCard(null);
+    readingRef.current = false;
+    setWaiting(true);
+    doneRef.current = done;
+    const result = await call(body, { recover: true });
+    if (result === DROPPED) {
+      await recover(done);
+      return;
+    }
+    if (result) arrive(result);
+    else setWaiting(false); // 4xx·5xx: 문구나 오류 화면은 call이 처리
+  };
+
   const submit = async (e) => {
     e.preventDefault();
-    const result = await call({ action: 'answer', session_id: session.session_id, index, text, opened_terms: opened });
-    if (result) {
-      setCard(result);
-      setActiveTerm(null);
-    }
+    await grade(
+      { action: 'answer', session_id: session.session_id, index, text, opened_terms: opened },
+      () => true,
+    );
   };
 
   // 같은 용어를 다시 누르면 접습니다. 답하기 전에 연 용어만 '용어 도움' 기록 대상입니다.
@@ -34,8 +115,10 @@ export default function QuestionPanel({ session, index, question, call, loading,
 
   const submitFollowup = async (e) => {
     e.preventDefault();
-    const result = await call({ action: 'followup', session_id: session.session_id, index, text: followupText });
-    if (result) setCard(result);
+    await grade(
+      { action: 'followup', session_id: session.session_id, index, text: followupText },
+      (saved) => saved.followup_answered,
+    );
   };
 
   // 건너뛰기도 서버에 알립니다. 서버가 '꼬리질문을 마쳤다'고 기록해야 모범 답안 요지를 내려 주기 때문입니다.
@@ -45,6 +128,19 @@ export default function QuestionPanel({ session, index, question, call, loading,
   };
 
   const showFollowupForm = card?.followup && !card.followup_answered && !card.followup_skipped;
+  const busy = loading || waiting;
+  const waitingPanel = waiting && (
+    <WaitingPanel
+      studyTerms={studyTerms}
+      recovering={recovering}
+      onStop={() => {
+        stopRef.current = true;
+      }}
+      onRead={() => {
+        readingRef.current = true;
+      }}
+    />
+  );
   // 답하기 전에는 서버가 거른 용어만, 채점 뒤에는 질문이 묻는 개념까지 포함한 전체 목록이 옵니다.
   const terms = card ? card.question.terms : question.terms || [];
 
@@ -75,7 +171,7 @@ export default function QuestionPanel({ session, index, question, call, loading,
         </details>
       )}
 
-      {!card && (
+      {!card && !heldCard && (
         <form onSubmit={submit} className="space-y-2">
           <textarea
             data-testid="interview-coach-answer"
@@ -93,13 +189,44 @@ export default function QuestionPanel({ session, index, question, call, loading,
             <button
               type="submit"
               data-testid="interview-coach-submit"
-              disabled={loading || trimmed < ANSWER_MIN}
+              disabled={busy || trimmed < ANSWER_MIN}
               className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
             >
-              {loading ? '채점 중...' : '답변 제출'}
+              {busy ? '채점 중...' : '답변 제출'}
             </button>
           </div>
         </form>
+      )}
+      {!card && waitingPanel}
+      {notice && (
+        <div data-testid="interview-coach-notice" className="space-y-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
+          <p>{notice}</p>
+          <p className="text-xs">
+            다시 제출했는데 &apos;이미 답한 문항&apos;이라고 나오면 채점이 늦게 저장된 것이에요.{' '}
+            <button
+              type="button"
+              data-testid="interview-coach-recheck-saved"
+              onClick={() => recover()}
+              className="underline"
+            >
+              저장된 결과 다시 확인
+            </button>
+          </p>
+        </div>
+      )}
+      {heldCard && (
+        <button
+          type="button"
+          data-testid="interview-coach-show-result"
+          onClick={() => {
+            setCard(heldCard);
+            setHeldCard(null);
+            readingRef.current = false;
+          }}
+          className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white"
+        >
+          결과가 나왔어요 · 보기
+        </button>
       )}
 
       {card && <ScoreCard card={card} answerText={text} />}
@@ -142,7 +269,7 @@ export default function QuestionPanel({ session, index, question, call, loading,
             <button
               type="submit"
               data-testid="interview-coach-followup-submit"
-              disabled={loading || followupText.trim().length < FOLLOWUP_MIN}
+              disabled={busy || followupText.trim().length < FOLLOWUP_MIN}
               className="rounded-lg bg-amber-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
             >
               꼬리질문 답하기
@@ -151,12 +278,13 @@ export default function QuestionPanel({ session, index, question, call, loading,
               type="button"
               data-testid="interview-coach-followup-skip"
               onClick={skipFollowup}
-              disabled={loading}
+              disabled={busy}
               className="rounded-lg px-4 py-2 text-sm text-amber-800 hover:bg-amber-100"
             >
               건너뛰기
             </button>
           </div>
+          {waitingPanel}
         </form>
       )}
 
@@ -171,7 +299,7 @@ export default function QuestionPanel({ session, index, question, call, loading,
           type="button"
           data-testid="interview-coach-next"
           onClick={onNext}
-          disabled={loading}
+          disabled={busy}
           className="rounded-lg bg-emerald-600 px-5 py-2 text-sm font-medium text-white disabled:opacity-50"
         >
           {isLast ? '결과 보기' : '다음 질문'}
