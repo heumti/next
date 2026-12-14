@@ -52,9 +52,12 @@ async def run_ai_app(
         try:
             request_data = module.request_model.model_validate(payload)
         except ValidationError as exc:
+            # include_input=False: 틀린 입력값을 응답에 되돌려 싣지 않습니다.
+            # 이미지(수 MB)나 글 원문이 그대로 되돌아가면 전송량이 커지고, 개인정보가 응답·브라우저 기록에 한 번 더 남기 때문.
+            # 어느 칸이 왜 틀렸는지(loc, msg, type)는 그대로 알려 줍니다.
             raise HTTPException(
                 status_code=422,
-                detail=exc.errors(include_url=False, include_context=False),
+                detail=exc.errors(include_url=False, include_context=False, include_input=False),
             )
 
     ctx = ServiceContext(
