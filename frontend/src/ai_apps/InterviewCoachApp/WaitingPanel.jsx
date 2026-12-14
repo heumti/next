@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 
-// 채점을 기다리는 화면 (설계서 §22-4). 실제 모델로 1분 안팎 걸려, 멈춘 것처럼 보이지 않게 지난 시간을 보여 주고
+// 채점을 기다리는 화면 (설계서 §22-4). 실제 모델로 1~2분 걸려, 멈춘 것처럼 보이지 않게 지난 시간을 보여 주고
 // 그동안 용어 하나씩 복습하게 합니다. 용어는 서버가 '이번 연습 밖 문항'에서만 골라 보내므로 정답을 흘리지 않습니다.
-const SLOW_AFTER_SEC = 30;
+const SLOW_AFTER_SEC = 90; // 이보다 오래 걸리면 '조금 더 걸리고 있어요'로 바꿈
 
 export function StudyTermCard({ terms, testid, onRead }) {
   const [at, setAt] = useState(0);
@@ -78,7 +78,7 @@ export default function WaitingPanel({ studyTerms, recovering, onStop, onRead })
         </div>
       ) : (
         <p data-testid="interview-coach-waiting-time" className="text-sm text-sky-900">
-          {seconds < SLOW_AFTER_SEC ? '채점 중이에요 · 보통 1분 안팎 걸려요' : '조금 더 걸리고 있어요 · 창을 닫지 말고 기다려 주세요'}
+          {seconds < SLOW_AFTER_SEC ? '채점 중이에요 · 보통 1~2분 걸려요' : '조금 더 걸리고 있어요 · 창을 닫지 말고 기다려 주세요'}
           <span className="ml-2 text-xs text-sky-700">{seconds}초</span>
         </p>
       )}
