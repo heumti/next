@@ -319,19 +319,27 @@ async def _grade_financial_claim(claim, corp, provider, financials, notices, res
 
 
 async def run(req: StockCheckRequest, ctx: ServiceContext):
-    """action 값으로 기능을 나눕니다: check(글 판정) / extract_text(캡처 글자 옮기기)
+    """action 값으로 기능을 나눕니다: check(글 판정) / extract_text(캡처 글자 옮기기) / report(내 습관)
     / quiz_next·quiz_answer(결과 예상) / sim_start·sim_decide(모의 투자 대응)."""
     ctx = with_json_chat(ctx)  # AI 호출을 두 환경 공통 경로(_compat.JsonChat)로 통일
     body = req.root
     if body.action == "extract_text":  # 캡처 → 글자 옮기기 (§17). 판정은 하지 않고 글만 돌려줌
         return await _feature("capture").extract_text(body, ctx)
+    if body.action == "report":  # 내 판단 습관 리포트 (§18)
+        return await _feature("report").build_report(ctx)
     if body.action in ("quiz_next", "quiz_answer"):
         quiz = _feature("quiz")
         return await (quiz.quiz_next(ctx) if body.action == "quiz_next" else quiz.quiz_answer(body, ctx))
     if body.action in ("sim_start", "sim_decide"):
         sim = _feature("sim")
         return await (sim.sim_start(ctx) if body.action == "sim_start" else sim.sim_decide(body, ctx))
-    return await _check(body, ctx)
+    response = await _check(body, ctx)
+    try:
+        report = importlib.import_module(f"{__package__}.report")
+    except ImportError:  # 팀 포털에 리포트 기능을 아직 보내지 않았으면 개인 경고 없이 그대로
+        return response
+    # 개인 경고는 _check가 결과를 저장·캐시한 뒤에 붙입니다 (이용자마다 다르므로 저장하지 않음)
+    return await report.attach_personal_warnings(ctx, response)
 
 
 def _feature(name: str):

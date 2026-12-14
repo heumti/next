@@ -10,15 +10,24 @@ OpenAI와 DART는 모두 Mock 모드(conftest가 켬)라서 가상의 회사(한
 """
 
 import asyncio
+import json
 import os
 import sys
+from datetime import date
 from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
 
 from app.ai_modules.stock_check import MODULE, rules, team_entry
-from app.ai_modules.stock_check.models import StockCheckCorp, StockCheckPrice, StockCheckQuizCase, StockCheckResult
+from app.ai_modules.stock_check.models import (
+    StockCheckCorp,
+    StockCheckPrice,
+    StockCheckQuizAnswer,
+    StockCheckQuizCase,
+    StockCheckResult,
+    StockCheckSimHabit,
+)
 from app.db.database import SessionLocal
 
 # 외부 공개 자료(DART·시세)는 고정 샘플을 씁니다. 개발 포털은 conftest가 켜지만, 팀 포털 conftest에는 없어 여기서도 켬.
@@ -1297,3 +1306,131 @@ def test_oldest_format_case_still_works_everywhere(client):
     answer = _quiz(client, first, action="quiz_answer", quiz_id=quiz_id, choice="up")
     assert answer["correct_choice"] == "up" and answer["technical"] and answer["checkpoints"]
     assert answer["model_answer"] != "예전 글자 모범답안"
+
+
+# === 10차: 판단 습관 리포트·실전 경고 (§18) ===
+def _row(kind, choice, answer, overheat=False):
+    return {"kind": kind, "choice": choice, "answer": answer, "overheat": overheat}
+
+
+def test_weakness_rules_need_enough_records_and_give_evidence():
+    two = [_row("유상증자", "up", "down"), _row("전환사채 발행", "up", "down")]
+    assert rules.find_weaknesses(two, []) == []  # 2문제로는 단정하지 않음
+
+    three = two + [_row("유상증자", "down", "down")]
+    (w,) = rules.find_weaknesses(three, [])
+    assert w["code"] == "funding_ignored" and w["short"] == "3문제 중 2"
+    assert "3문제 중 2문제에서 상승" in w["evidence"] and "실제 하락 2" in w["evidence"]
+
+    # 상승을 골랐지만 실제로도 다 올랐으면 '경시'가 아님
+    lucky = [_row("유상증자", "up", "up")] * 3
+    assert rules.find_weaknesses(lucky, []) == []
+
+    # 기술적 신호가 없는 예전 사례(None)는 과열 판정에서 빠짐
+    hot = [_row("공급계약 체결", "up", "flat", overheat=None)] * 2 + [_row("공급계약 체결", "up", "down", overheat=True)]
+    codes = [w["code"] for w in rules.find_weaknesses(hot, [])]
+    assert codes == ["good_news_overtrust"]
+
+    sims = [{"chase"}, {"chase", "overtrade"}, set()]
+    assert [w["code"] for w in rules.find_weaknesses([], sims)] == ["chase"]  # 3판 중 2판
+    assert rules.had_overheat([{"code": "ma_align", "tone": "down"}]) is False  # 역배열은 과열이 아님
+    assert rules.had_overheat([{"code": "rsi", "tone": "down"}]) is True
+
+
+def test_personal_warnings_only_when_weakness_meets_this_text():
+    weak = rules.find_weaknesses(
+        [_row("유상증자", "up", "down")] * 3, [{"chase"}, {"chase"}, {"chase"}]
+    )
+    both = rules.personal_warnings(weak, {"funding", "surge"}, [])
+    # 강한 약점부터, 최대 2줄 (비율·문제 수가 같으면 결과 예상 약점이 먼저)
+    assert [w["code"] for w in both] == ["funding_ignored", "chase"]
+    assert rules.personal_warnings(weak, {"no_disclosure"}, []) == []  # 겹치는 게 없으면 없음
+    for w in both:  # 원칙 2: 확인 행동만 말하고 매수·매도를 권하지 않음
+        assert not any(word in w["text"] for word in ("사세요", "파세요", "매수하", "매도하"))
+
+
+def _add_cases(kind: str, answer: str, n: int, prefix: str) -> list[str]:
+    """결과 예상 사례를 직접 넣습니다 (가짜 사례는 3개뿐이라 같은 종류를 여러 문제 만들 수 없어서)."""
+    ids = []
+    with SessionLocal() as db:
+        for i in range(n):
+            case_id = f"{prefix}{i:02d}".ljust(16, "x")
+            db.add(StockCheckQuizCase(
+                id=case_id, rcept_no=f"{prefix}{i:012d}", stock_code="900001", corp_name="한빛전자",
+                event_date=date(2026, 1, 5), correct_choice=answer, return_pct=-12.0, question_json="{}",
+                reveal_json=json.dumps({"kind_label": kind, "technical": [{"code": "rsi", "tone": "down"}]}),
+            ))
+            ids.append(case_id)
+        db.commit()
+    return ids
+
+
+def _answer(user_id: int, case_ids: list[str], choice: str) -> None:
+    with SessionLocal() as db:
+        for case_id in case_ids:
+            case = db.get(StockCheckQuizCase, case_id)
+            db.add(StockCheckQuizAnswer(user_id=user_id, case_id=case_id, choice=choice,
+                                        is_correct=choice == case.correct_choice))
+        db.commit()
+
+
+def _report(client, headers) -> dict:
+    r = client.post(RUN_URL, headers=headers, json={"action": "report"})
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+def test_report_without_records_is_not_enough(client):
+    result = _report(client, _headers(client))
+    assert result["enough"] is False and result["counts"] == {"quiz": 0, "sim": 0, "check": 0}
+    assert result["choice_mine"] is None and result["weaknesses"] == [] and result["tilt"] == ""
+    assert "추천이 아닙니다" in result["disclaimer"]
+
+
+def test_report_finds_weakness_and_check_warns_only_that_user(client):
+    headers = _headers(client)
+    me = _user_id(client)
+    _answer(me, _add_cases("전환사채 발행", "down", 4, "cb"), "up")
+    _answer(me, _add_cases("공급계약 체결", "up", 2, "sp"), "up")
+
+    result = _report(client, headers)
+    assert result["counts"]["quiz"] == 6 and result["enough"] is True
+    assert result["choice_mine"] == {"up": 100.0, "flat": 0.0, "down": 0.0}
+    assert "더 많이 고르는 편" in result["tilt"]
+    # 자금 조달 4문제 중 4(비율 1.0), 과열 신호(RSI 과열) 6문제 중 4문제 틀림(0.67). 공급계약은 2문제라 판정 안 함
+    assert [w["code"] for w in result["weaknesses"]] == ["funding_ignored", "overheat_ignored"]
+    assert "4문제 중 4문제" in result["weaknesses"][0]["evidence"]
+    assert {r["kind_label"]: r["solved"] for r in result["kinds"]} == {"전환사채 발행": 4, "공급계약 체결": 2}
+
+    text = "한빛전자 2025년 매출 5,000억 달성. 지금 안 사면 늦습니다"  # 한빛전자에는 전환사채·유상증자 공시가 있음
+    mine = client.post(RUN_URL, headers=headers, json={"action": "check", "text": text}).json()["result"]
+    # 한빛전자 글에는 전환사채·유상증자와 급등·시장경보 신호가 있어 두 약점이 모두 겹침
+    assert [w["code"] for w in mine["personal_warnings"]] == ["funding_ignored", "overheat_ignored"]
+    assert "(4문제 중 4)" in mine["personal_warnings"][0]["text"]
+
+    # 같은 글을 다른 사람이 체크하면 저장된 결과를 다시 쓰지만 개인 경고는 붙지 않음 (이용자마다 따로 계산)
+    other = client.post(RUN_URL, headers=_login(client, "report_other"), json={"action": "check", "text": text}).json()["result"]
+    assert other["cached"] is True and other["personal_warnings"] == []
+    with SessionLocal() as db:  # 저장된 결과에는 개인 경고가 들어가지 않음
+        stored = json.loads(db.query(StockCheckResult).first().result_json)
+        assert stored.get("personal_warnings", []) == []
+
+    # 내 리포트에 다른 사람 기록은 섞이지 않음
+    assert _report(client, _login(client, "report_other"))["counts"]["quiz"] == 0
+
+
+def test_sim_finish_saves_habits_and_report_backfills_old_plays(client):
+    headers = _headers(client)
+    sim_id = _sim(client, headers, action="sim_start")["sim_id"]
+    for stage in range(3):
+        assert _decide(client, headers, sim_id, stage, "hold").status_code == 200
+    with SessionLocal() as db:
+        saved = db.get(StockCheckSimHabit, sim_id)
+        assert saved is not None and saved.codes == ""  # 그대로 유지만 했으면 습관 표시 없음
+        db.delete(saved)  # 이 기능 전에 끝난 판처럼 만듦
+        db.commit()
+
+    result = _report(client, headers)
+    assert result["counts"]["sim"] == 1  # 리포트 첫 요청 때 다시 계산해 채움
+    with SessionLocal() as db:
+        assert db.get(StockCheckSimHabit, sim_id) is not None
