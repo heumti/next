@@ -65,7 +65,7 @@ def format_service_display_name(slug: str, name: str) -> str:
 DEFAULT_SERVICES = [
     {
         "slug": "app-01",
-        "name": "스토리북 스튜디오",
+        "name": "스토리북",
         "description": "초안과 지역·시간·관련 정보로 3단계 자동 스토리 확장과 맞춤 삽화를 생성·저장합니다",
         "icon_key": "BookOpen",
         "badge_color": "violet",
@@ -75,7 +75,7 @@ DEFAULT_SERVICES = [
     },
     {
         "slug": "app-02",
-        "name": "그림·명화 해설 도슨트",
+        "name": "그림해설",
         "description": "세계 명화 10선 갤러리 또는 직접 올린 그림을 비전 모델이 상세히 해설해 드립니다",
         "icon_key": "Image",
         "badge_color": "indigo",
@@ -105,7 +105,7 @@ DEFAULT_SERVICES = [
     },
     {
         "slug": "app-05",
-        "name": "스마트 일정 스케줄러",
+        "name": "스케줄러",
         "description": "일정 메모를 분석해 목표 시각·진행 상태·할일을 자동 추출하고 날짜별 스케줄러에 등록합니다",
         "icon_key": "Calendar",
         "badge_color": "cyan",
@@ -260,9 +260,10 @@ def seed_initial_data(db: Session) -> None:
                 "AI Service 01 · 스토리 트리",
                 "AI Service 01 · AI 스토리북 스튜디오",
                 "AI 스토리북 스튜디오",
+                "스토리북 스튜디오",
             )
         ):
-            # Upgrade previously seeded app-01 to 스토리북 스튜디오
+            # Upgrade previously seeded app-01 to 스토리북
             existing.name = svc_data["name"]
             existing.description = svc_data["description"]
             existing.icon_key = svc_data["icon_key"]
@@ -274,9 +275,10 @@ def seed_initial_data(db: Session) -> None:
                 "AI Service 02",
                 "AI Service 02 · AI 그림·명화 해설 도슨트",
                 "AI 그림·명화 해설 도슨트",
+                "그림·명화 해설 도슨트",
             )
         ):
-            # Upgrade previously seeded placeholder slot 02 to 그림·명화 해설 도슨트
+            # Upgrade previously seeded placeholder slot 02 to 그림해설
             existing.name = svc_data["name"]
             existing.description = svc_data["description"]
             existing.icon_key = svc_data["icon_key"]
@@ -313,9 +315,10 @@ def seed_initial_data(db: Session) -> None:
                 "AI Service 05",
                 "AI Service 05 · AI 스마트 일정 스케줄러",
                 "AI 스마트 일정 스케줄러",
+                "스마트 일정 스케줄러",
             )
         ):
-            # Upgrade placeholder slot 05 to 스마트 일정 스케줄러
+            # Upgrade placeholder slot 05 to 스케줄러
             existing.name = svc_data["name"]
             existing.description = svc_data["description"]
             existing.icon_key = svc_data["icon_key"]

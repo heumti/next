@@ -230,7 +230,7 @@ export default function ArtDocentApp({ service }) {
           <div className="flex items-center gap-3.5">
             <img
               src={getServiceImageUrl(service.slug)}
-              alt="그림·명화 해설 도슨트"
+              alt="그림해설"
               data-testid="art-docent-service-icon"
               className="w-14 h-14 rounded-xl object-cover ring-1 ring-indigo-200 shadow-xs shrink-0"
             />
@@ -243,7 +243,7 @@ export default function ArtDocentApp({ service }) {
                 data-testid="art-docent-title"
                 className="text-xl font-bold text-slate-900"
               >
-                그림·명화 해설 도슨트
+                그림해설
               </h1>
             </div>
           </div>

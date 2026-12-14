@@ -554,7 +554,7 @@ export default function SmartSchedulerApp({ service }) {
           <div className="flex items-center gap-3.5 min-w-0">
             <img
               src={getServiceImageUrl(service.slug)}
-              alt="스마트 일정 스케줄러"
+              alt="스케줄러"
               data-testid="scheduler-service-icon"
               className="w-14 h-14 rounded-xl object-cover ring-1 ring-cyan-200 shadow-xs shrink-0"
             />
@@ -562,7 +562,7 @@ export default function SmartSchedulerApp({ service }) {
               data-testid="scheduler-service-title"
               className="text-xl sm:text-2xl font-bold text-slate-900 truncate"
             >
-              스마트 일정 스케줄러
+              스케줄러
             </h1>
           </div>
 

@@ -618,7 +618,7 @@ export default function StoryTreeApp({ service }) {
           <div className="flex items-center gap-3.5">
             <img
               src={getServiceImageUrl(service.slug)}
-              alt="스토리북 스튜디오"
+              alt="스토리북"
               data-testid="storybook-service-icon"
               className="w-14 h-14 rounded-xl object-cover ring-1 ring-violet-200 shadow-xs shrink-0"
             />
@@ -627,7 +627,7 @@ export default function StoryTreeApp({ service }) {
                 data-testid="storybook-service-title"
                 className="text-xl sm:text-2xl font-bold text-slate-900"
               >
-                스토리북 스튜디오
+                스토리북
               </h1>
               <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
                 초안 문장 확장 · 트리 편집 · 삽화 생성까지 한 번에 만드는 스토리북

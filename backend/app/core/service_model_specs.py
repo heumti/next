@@ -13,7 +13,7 @@ VALID_PROVIDERS = ("openai", "nvidia", "custom")
 SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
     {
         "service_key": "app-01",
-        "service_name": "스토리북 스튜디오",
+        "service_name": "스토리북",
         "description": "스토리 확장(텍스트)과 삽화 생성(이미지) 2개의 모델을 각각 설정할 수 있습니다.",
         "slots": [
             {
@@ -32,7 +32,7 @@ SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
     },
     {
         "service_key": "app-02",
-        "service_name": "그림·명화 해설 도슨트",
+        "service_name": "그림해설",
         "description": "그림 비전 분석과 한국어 해설 보강 2개의 모델을 각각 설정할 수 있습니다.",
         "slots": [
             {
@@ -77,7 +77,7 @@ SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
     },
     {
         "service_key": "app-05",
-        "service_name": "스마트 일정 스케줄러",
+        "service_name": "스케줄러",
         "description": "일정 메모 분석 및 스케줄러 자동 등록에 사용할 모델을 설정합니다.",
         "slots": [
             {
