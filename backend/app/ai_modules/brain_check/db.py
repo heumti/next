@@ -89,6 +89,16 @@ class GameSet(BrainCheckBase):
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class HabitGoal(BrainCheckBase):
+    """주간 목표(설계서 §13). 이용자당 한 줄. 연습한 날은 결과 기록에서 계산하므로 여기엔 목표만 둡니다."""
+
+    __tablename__ = "app_brain_check_goals"
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    goal_days: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # 1~7, 없으면 목표 꺼짐
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 def resolve_db_url(core_database_url: Optional[str]) -> str:
     url = os.getenv("BRAIN_CHECK_DATABASE_URL")
     if url:
@@ -157,4 +167,5 @@ def purge_user_data(user_id: int, core_database_url: Optional[str] = None) -> in
     with service_session(core_database_url) as session:
         session.query(GameResult).filter(GameResult.user_id == user_id).delete()
         session.query(GameSet).filter(GameSet.user_id == user_id).delete()
+        session.query(HabitGoal).filter(HabitGoal.user_id == user_id).delete()
         return session.query(GameSession).filter(GameSession.user_id == user_id).delete()
