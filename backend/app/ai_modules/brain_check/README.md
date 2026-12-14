@@ -10,7 +10,8 @@
 
 ## 구조
 - `games.py`: 문제 생성(seed로 결정적)과 채점. **점수는 코드가 매기고 AI는 해설만** 합니다.
-- `handler.py`: `mode`(start / submit / history / explain)별 처리.
+- `handler.py`: `mode`(start / submit / history / explain / set_start / set_status / set_report / growth)별 처리.
+- `sets.py`: 종합 모의 세트(6개 게임 순서·진행·만료), 역량 리포트 재료, 성장 그래프 데이터. 전용 테이블 `app_brain_check_sets`.
 - `prompt.py`: AI 해설 프롬프트와 Mock 응답.
 - `db.py`: 서비스 전용 파일 DB(`service_dbs/brain_check.db` 또는 `SERVICE_DB_DIR`), `purge_user_data(user_id)`.
 - `team_entry.py`: 팀 라우터 입구 `run_team(payload, user_id)` → 입력 검사 422, 내부 오류는 내용 없는 502.

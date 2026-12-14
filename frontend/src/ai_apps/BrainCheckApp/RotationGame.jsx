@@ -1,6 +1,7 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback } from 'react';
 import { PracticeFeedback, TimerBar } from './PracticeParts';
 import useQuestionRunner from './useQuestionRunner';
+import useGameKeys from './useGameKeys';
 
 // 칸 좌표 목록 [[x, y], ...]을 정사각형들로 그립니다. 5×5 판 가운데에 오도록 옮겨서,
 // 도형 크기가 달라도 같은 자리·같은 크기 기준으로 비교할 수 있게 합니다.
@@ -34,16 +35,14 @@ export default function RotationGame({ game, practice = false, onFinish }) {
     onFinish,
   });
 
-  useEffect(() => {
-    // F = 같아요, J = 뒤집혔어요. 두 손 검지가 놓이는 키라 손을 옮기지 않고 답할 수 있습니다.
-    const onKey = (e) => {
-      const k = e.key.toLowerCase();
-      if (k === 'f') choose(0);
-      if (k === 'j') choose(1);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [choose]);
+  // F = 같아요, J = 뒤집혔어요. 두 손 검지가 놓이는 키라 손을 옮기지 않고 답할 수 있습니다.
+  // 한글 입력 상태여도 동작하도록 자판 위치로 받습니다(useGameKeys).
+  useGameKeys((key) => {
+    if (key === 'f') choose(0);
+    else if (key === 'j') choose(1);
+    else return false;
+    return true;
+  });
 
   return (
     <div data-testid="brain-check-rotation" className="flex flex-col gap-6 py-2">

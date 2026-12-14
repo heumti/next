@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { SHAPE_LABELS, ShapeMark } from './Shapes';
 import { nbackTarget } from './gameInfo';
+import useGameKeys from './useGameKeys';
 
 // 기억 짝 찾기(N-back, 1~6단계) 진행 화면.
 // 판정은 서버가 하므로 여기서는 "언제 무엇을 보여 줬고, 언제 눌렀는지"만 정확히 기록합니다.
@@ -75,16 +76,8 @@ export default function NbackGame({ game, showMs, practice = false, onFinish }) 
     }
   }, [config.n, items, practice]);
 
-  useEffect(() => {
-    const onKey = (e) => {
-      if (e.code === 'Space') {
-        e.preventDefault(); // 스페이스로 페이지가 스크롤되지 않게
-        press();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [press]);
+  // 스페이스로 「같아요」. true를 돌려 페이지가 스크롤되지 않게 합니다.
+  useGameKeys((key) => key === 'space' && (press(), true));
 
   const current = index >= 0 ? items[index] : null;
   // 피드백은 그 칸과 다음 칸까지만 보여 줍니다. 오래 남아 있으면 지금 칸에 대한 말로 오해하기 쉬워서.

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PracticeFeedback } from './PracticeParts';
+import useGameKeys from './useGameKeys';
 
 // 숫자 순서 기억 진행 화면. 숫자를 하나씩 보여 준 뒤(show) 숫자 패드로 입력받습니다(input).
 // 멈추는 규칙(한 자리 수에서 2번 모두 틀리면 그 단계 끝)은 여기서 적용하고, 채점은 서버가 다시 합니다(digits.score).
@@ -58,15 +59,14 @@ function Trial({ q, showMs, locked, onSubmit }) {
     [locked, onSubmit, phase, typed]
   );
 
-  useEffect(() => {
-    const onKey = (e) => {
-      if (/^[0-9]$/.test(e.key)) press(e.key);
-      else if (e.key === 'Backspace') press('back');
-      else if (e.key === 'Enter') press('ok');
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [press]);
+  // 숫자(윗줄·숫자 패드), 지우기, Enter. 같은 숫자를 연달아 입력할 때는 키를 떼었다 다시 누르면 됩니다.
+  useGameKeys((key) => {
+    if (/^[0-9]$/.test(key)) press(key);
+    else if (key === 'back') press('back');
+    else if (key === 'enter') press('ok');
+    else return false;
+    return true;
+  });
 
   return (
     <>
