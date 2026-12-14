@@ -361,6 +361,10 @@ class BadgeOut(BaseModel):
     flower: Optional[str]
     name: str
     earned_on: str
+    # 뱃지 통계 (§13-12): 숫자만 싣고 다른 사람 정보는 싣지 않는다
+    holders: int
+    my_rank: int
+    percent: Optional[int]  # 화분을 심어 본 사람이 5명 미만이면 null
 
 
 class MissionOut(BaseModel):

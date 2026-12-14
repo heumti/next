@@ -956,6 +956,62 @@ def test_garden_grand_badge_after_all_random_flowers(client, clock):
     assert len(done["garden"]["badges"]) == 11
 
 
+def _bloomed(uid, flower, day, pot_no=1, collected=True):
+    """도감 기록을 직접 적는다 (다른 사용자는 포털 회원 없이 번호만: 쉼표 DB에는 외래키가 없다)."""
+    from app.ai_modules.daily_pause.db import GardenPot, service_session
+
+    with service_session() as s:
+        s.add(GardenPot(user_id=uid, pot_no=pot_no, seed_kind="chosen", flower=flower,
+                        planted_at=datetime(2026, 10, 1), collected_at=day if collected else None))
+
+
+def _badge(garden_state, badge_id):
+    return next(b for b in garden_state["badges"] if b["id"] == badge_id)
+
+
+def test_badge_stats_holders_rank_and_ties(client, clock):
+    """§13-12: 받은 사람 수, 나보다 엄격히 빨리 받은 사람 수 + 1 = 내 순위 (같은 시각이면 같은 순위)."""
+    h = _headers(client)
+    me = _user_id()
+    _bloomed(9001, "sunflower", datetime(2026, 11, 1, 3))
+    _bloomed(me, "sunflower", datetime(2026, 11, 2, 3))
+    _bloomed(9002, "sunflower", datetime(2026, 11, 2, 3))  # 나와 같은 시각
+    _bloomed(9003, "sunflower", datetime(2026, 11, 3, 3))
+    _bloomed(9003, "daisy", datetime(2026, 11, 1, 3), pot_no=2)  # 다른 꽃은 세지 않는다
+    b = _badge(_garden(client, h)["garden"], "flower:sunflower")
+    assert (b["holders"], b["my_rank"]) == (3 + 1, 2)
+    # 화분을 심어 본 사람이 4명(<5)이라 %는 숨긴다
+    assert b["percent"] is None
+    # 다른 사람 정보는 숫자로만: 응답 항목에 사용자 번호·이름이 없다
+    assert set(b) == {"id", "kind", "flower", "name", "earned_on", "holders", "my_rank", "percent"}
+
+
+def test_badge_stats_percent_of_gardeners(client, clock):
+    h = _headers(client)
+    me = _user_id()
+    _bloomed(me, "tulip", datetime(2026, 11, 2, 3))
+    _bloomed(9001, "tulip", datetime(2026, 11, 1, 3))
+    for uid in (9002, 9003, 9004, 9005):  # 심었지만 아직 튤립을 피우지 않은 사람도 분모에 든다
+        _bloomed(uid, "daisy", None, collected=False)
+    b = _badge(_garden(client, h)["garden"], "flower:tulip")
+    assert (b["holders"], b["my_rank"], b["percent"]) == (2, 2, round(2 * 100 / 6))
+
+
+def test_badge_stats_grand_badge_ranks_by_last_flower(client, clock):
+    """큰 뱃지는 무작위 10종 중 마지막 종을 담은 시각으로 줄 세운다."""
+    h = _headers(client)
+    me = _user_id()
+    for i, f in enumerate(gd.RANDOM_FLOWERS, start=1):
+        _bloomed(me, f.id, datetime(2026, 11, i, 3), pot_no=i)  # 마지막 종: 11월 10일
+        _bloomed(9001, f.id, datetime(2026, 11, 1, 3) + timedelta(hours=i), pot_no=i)  # 마지막 종: 11월 1일
+    g = _garden(client, h)["garden"]
+    grand = _badge(g, gd.GRAND_BADGE_ID)
+    assert (grand["holders"], grand["my_rank"]) == (2, 2)
+    # 꽃 뱃지는 꽃마다 따로: 첫 꽃은 나 11월 1일 3시, 9001은 4시 → 내가 1번째
+    first = _badge(g, f"flower:{gd.RANDOM_FLOWERS[0].id}")
+    assert first["my_rank"] == 1
+
+
 def test_garden_welcome_back_after_three_days(client, clock):
     h = _headers(client)
     _garden(client, h, "garden_plant", seed="chosen", flower="petunia")

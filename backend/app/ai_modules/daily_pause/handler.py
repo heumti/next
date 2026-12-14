@@ -329,8 +329,13 @@ async def _tarot(req: TarotRequest, ctx: ServiceContext) -> TarotResult:
 
 
 # ---------- 쉼 화분 (§13) ----------
-def _badge_out(b: garden.Badge) -> BadgeOut:
-    return BadgeOut(id=b.id, kind=b.kind, flower=b.flower, name=b.name, earned_on=b.earned_on.isoformat())
+def _badge_out(b: garden.Badge, stats: dict[str, garden_db.BadgeStats]) -> BadgeOut:
+    # 통계가 없을 일은 없지만(내가 받은 뱃지는 나도 집계됨), 혹시 비면 '나 혼자 1번째'로 둔다.
+    st = stats.get(b.id) or garden_db.BadgeStats(holders=1, my_rank=1, percent=None)
+    return BadgeOut(
+        id=b.id, kind=b.kind, flower=b.flower, name=b.name, earned_on=b.earned_on.isoformat(),
+        holders=st.holders, my_rank=st.my_rank, percent=st.percent,
+    )
 
 
 def _garden_state(snap: garden_db.GardenSnapshot) -> GardenState:
@@ -371,7 +376,7 @@ def _garden_state(snap: garden_db.GardenSnapshot) -> GardenState:
             )
             for c in snap.collection
         ],
-        badges=[_badge_out(b) for b in snap.badges],
+        badges=[_badge_out(b, snap.badge_stats) for b in snap.badges],
         catalog=[
             FlowerInfo(id=f.id, name=f.name, group=f.group, meaning=f.meaning, meaning_line=f.line)
             for f in garden.FLOWERS.values()
@@ -399,6 +404,6 @@ def _garden(req, ctx: ServiceContext) -> GardenResult:
         ok=out.ok,
         reason=out.reason,
         stage_up=out.stage_up,
-        new_badges=[_badge_out(b) for b in out.new_badges],
+        new_badges=[_badge_out(b, out.snapshot.badge_stats) for b in out.new_badges],
         garden=_garden_state(out.snapshot),
     )

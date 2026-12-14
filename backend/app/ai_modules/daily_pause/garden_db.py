@@ -58,6 +58,13 @@ class CollectionItem:
     count: int
 
 
+@dataclass(frozen=True)
+class BadgeStats:
+    holders: int  # 이 뱃지를 받은 사람 수
+    my_rank: int  # 나는 몇 번째로 받았나 (같은 시각이면 같은 순위)
+    percent: Optional[int]  # 화분을 심어 본 사람 중 몇 %. 심어 본 사람이 적으면 None
+
+
 @dataclass
 class GardenSnapshot:
     pot: Optional[PotState]
@@ -67,6 +74,7 @@ class GardenSnapshot:
     collection: list[CollectionItem]
     badges: list[g.Badge]
     message: str
+    badge_stats: dict[str, BadgeStats] = field(default_factory=dict)
 
 
 @dataclass
@@ -122,6 +130,42 @@ def _first_bloomed(session: Session, user_id: int) -> dict[str, tuple[date, int]
         .all()
     )
     return {flower: (_kst_day(first), count) for flower, first, count in rows}
+
+
+# ---------- 뱃지 통계 (§13-12) ----------
+def _badge_stats(session: Session, user_id: int, badges: list[g.Badge]) -> dict[str, BadgeStats]:
+    """내 뱃지마다 받은 사람 수·내 순위·%. 쉼표 전용 DB만 읽고, 다른 사람 정보는 숫자로만 쓴다."""
+    if not badges:
+        return {}
+    # 사용자·꽃별로 처음 도감에 담은 시각 = 그 꽃 뱃지를 받은 시각 (뱃지를 따로 저장하지 않으므로 기록에서 계산)
+    rows = (
+        session.query(GardenPot.user_id, GardenPot.flower, func.min(GardenPot.collected_at))
+        .filter(GardenPot.collected_at.is_not(None))
+        .group_by(GardenPot.user_id, GardenPot.flower)
+        .all()
+    )
+    earned: dict[str, dict[int, datetime]] = {}  # 뱃지 id → {사용자: 받은 시각}
+    per_user: dict[int, dict[str, datetime]] = {}
+    for uid, flower, at in rows:
+        earned.setdefault(f"flower:{flower}", {})[uid] = at
+        per_user.setdefault(uid, {})[flower] = at
+    random_ids = [f.id for f in g.RANDOM_FLOWERS]
+    for uid, firsts in per_user.items():
+        if all(fid in firsts for fid in random_ids):
+            # 큰 뱃지는 마지막 한 종을 담은 순간에 받는다
+            earned.setdefault(g.GRAND_BADGE_ID, {})[uid] = max(firsts[fid] for fid in random_ids)
+
+    gardeners = session.query(func.count(func.distinct(GardenPot.user_id))).scalar() or 0
+    out: dict[str, BadgeStats] = {}
+    for b in badges:
+        holders = earned.get(b.id, {})
+        mine = holders.get(user_id)
+        if mine is None:
+            continue
+        rank = 1 + sum(1 for at in holders.values() if at < mine)
+        percent = round(len(holders) * 100 / gardeners) if gardeners >= g.BADGE_PERCENT_MIN_GARDENERS else None
+        out[b.id] = BadgeStats(holders=len(holders), my_rank=rank, percent=percent)
+    return out
 
 
 # ---------- 미션 판정 ----------
@@ -253,6 +297,7 @@ def _snapshot(
         else:
             message = g.pick_message(today, "growing")
 
+    badges = g.badges_for({flower: day for flower, (day, _) in bloomed.items()})
     return GardenSnapshot(
         pot=pot,
         today_waters=today_waters,
@@ -262,8 +307,9 @@ def _snapshot(
             CollectionItem(flower, day, count)
             for flower, (day, count) in sorted(bloomed.items(), key=lambda kv: (kv[1][0], kv[0]))
         ],
-        badges=g.badges_for({flower: day for flower, (day, _) in bloomed.items()}),
+        badges=badges,
         message=message,
+        badge_stats=_badge_stats(session, user_id, badges),
     )
 
 
