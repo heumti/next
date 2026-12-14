@@ -164,6 +164,8 @@ SET_SYSTEM_PROMPT = """당신은 인지 게임 연습을 돕는 코치입니다.
 - summary는 3~5문장으로 전체 모습을 정리합니다. strengths는 강한 역량 1~2개, improvements는 더 연습할 역량 1~2개입니다.
 - practice_tip에는 다음 일주일 연습 계획을 씁니다(어느 게임을 어떤 순서로, 하루 몇 판 정도).
 - previous가 있으면 직전 세트와 비교합니다. level_changed가 true면 작업기억(기억 짝 찾기)은 단계가 달라 직접 비교하기 어렵다고 말합니다.
+- 작업기억 점수는 working_memory_level(1~6단계) 기준입니다. 3단계 이상은 어려운 단계라 점수가 낮게 나오기 쉬우므로, 작업기억 점수가 낮아도 단계를 함께 말하고 "약하다"고 단정하지 않습니다.
+- 게임마다 난이도가 달라 역량끼리 점수를 바로 비교할 수 없다는 점을 한 번 짚어 줍니다.
 - 기록에 있는 숫자만 쓰고, 새로운 숫자나 백분위·순위·평균과의 비교를 지어내지 않습니다.
 - "합격", "불합격", "적성", "지능", 직무 적합도를 단정하는 표현은 쓰지 않습니다. 이 결과는 연습용 참고 자료입니다.
 - 따뜻하지만 과장하지 않는 존댓말로 씁니다.
@@ -223,10 +225,19 @@ def mock_set_report(payload: dict[str, Any]) -> Explanation:
     summary.append("결과는 연습용 참고 자료입니다.")
 
     plan_games = [_PRACTICE_GAME[name] for name, _ in worst]
+    level = payload["nback_level"]
+
+    def improvement(name: str, value: int) -> str:
+        # 작업기억은 단계가 높을수록 점수가 낮게 나오므로, 높은 단계에서는 "약하다"고 단정하지 않고 단계를 함께 알려 줍니다.
+        if name == "작업기억" and level >= 3:
+            return f"작업기억({value}점)은 {level}단계 기준이에요. 높은 단계라 점수가 낮게 나오기 쉬우니, 같은 단계로 꾸준히 해 보세요."
+        return f"{name}({value}점)을 더 연습해 보세요."
+
+    summary.insert(-1, "게임마다 난이도가 달라 역량끼리 점수를 바로 비교하기는 어렵습니다.")
     return Explanation(
         summary=" ".join(summary),
         strengths=[f"{name}이 {value}점으로 상대적으로 강합니다." for name, value in best],
-        improvements=[f"{name}({value}점)을 더 연습해 보세요." for name, value in worst],
+        improvements=[improvement(name, value) for name, value in worst],
         practice_tip=(
             f"다음 일주일은 하루에 {plan_games[0]} 2판, {plan_games[1]} 1판을 먼저 하고, "
             "주말에 종합 모의 세트를 한 번 더 해 변화를 확인해 보세요."
