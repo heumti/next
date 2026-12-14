@@ -550,3 +550,223 @@ def test_reading_club_has_speech_slot():
 
     spec = next(s for s in SERVICE_MODEL_SPECS if s["service_key"] == "app-10")
     assert any(slot["slot_key"] == "speech" for slot in spec["slots"])
+
+
+def test_reading_club_multi_participant_round_robin_and_targeted_replies(client):
+    headers = _register_and_login(client, "reader_group_user")
+
+    init_res = client.post("/api/ai-apps/app-10/run", json={"action": "init"}, headers=headers)
+    assert init_res.status_code == 200
+    init_data = init_res.json()["result"]
+    assert init_data["min_participants"] == 2
+    assert init_data["max_participants"] == 5
+    assert len(init_data["ai_participants"]) == 4
+
+    chapter = {"chapter_index": 1, "title": "Chapter 1", "text": "Elena watched the dawn mist roll in."}
+    book_payload = {
+        "title": "Harbor Mist",
+        "author": "Test Author",
+        "language_mode": "ko",
+        "participant_count": 4,
+    }
+
+    # Start chapter with 4 participants (1 user + 3 AI chatbots: ai_1, ai_2, ai_3)
+    started = client.post(
+        "/api/ai-apps/app-10/run",
+        json={
+            "action": "start_chapter",
+            "participant_count": 4,
+            "book": book_payload,
+            "chapter": chapter,
+            "chapters_meta": [chapter],
+            "previous_chapters": [],
+            "existing_messages": [],
+            "same_book_memories": [],
+        },
+        headers=headers,
+    ).json()["result"]
+    assert started["participant_count"] == 4
+    assert len(started["participants"]) == 3
+    assert started["opening_message"]["speaker"]["id"] == "ai_1"
+    state = started["chapter_state"]
+
+    # 1) Ask everyone (Turn 1) -> all 3 AI participants answer one by one: ai_1 -> ai_2 -> ai_3
+    t1 = client.post(
+        "/api/ai-apps/app-10/run",
+        json={
+            "action": "send_message",
+            "participant_count": 4,
+            "book": book_payload,
+            "chapter": chapter,
+            "chapters_meta": [chapter],
+            "previous_chapters": [],
+            "chapter_messages": [started["opening_message"]],
+            "chapter_state": state,
+            "same_book_memories": [],
+            "message": "여러분, 이 챕터의 분위기가 어땠나요?",
+        },
+        headers=headers,
+    ).json()["result"]
+    assert t1["addressed_mode"] == "everyone"
+    assert t1["responded_speaker_ids"] == ["ai_1", "ai_2", "ai_3"]
+    assert [m["speaker"]["id"] for m in t1["assistant_messages"]] == ["ai_1", "ai_2", "ai_3"]
+    state = t1["chapter_state"]
+    assert state["next_speaker_index"] == 1
+
+    # 2) Ask everyone (Turn 2) -> speaking order rotates to ai_2 -> ai_3 -> ai_1
+    t2 = client.post(
+        "/api/ai-apps/app-10/run",
+        json={
+            "action": "send_message",
+            "participant_count": 4,
+            "book": book_payload,
+            "chapter": chapter,
+            "chapters_meta": [chapter],
+            "previous_chapters": [],
+            "chapter_messages": [started["opening_message"], t1["user_message"], *t1["assistant_messages"]],
+            "chapter_state": state,
+            "same_book_memories": [],
+            "message": "다들 인물 선택에 대해서는 어떻게 생각하세요?",
+        },
+        headers=headers,
+    ).json()["result"]
+    assert t2["addressed_mode"] == "everyone"
+    assert t2["responded_speaker_ids"] == ["ai_2", "ai_3", "ai_1"]
+    state = t2["chapter_state"]
+
+    # 3) Targeted via explicit target_participant_ids (single + multiple)
+    t3 = client.post(
+        "/api/ai-apps/app-10/run",
+        json={
+            "action": "send_message",
+            "participant_count": 4,
+            "target_participant_ids": ["ai_2"],
+            "book": book_payload,
+            "chapter": chapter,
+            "chapters_meta": [chapter],
+            "previous_chapters": [],
+            "chapter_messages": [],
+            "chapter_state": state,
+            "same_book_memories": [],
+            "message": "아까 그 선택이 왜 의아했는지 더 말해줄래요?",
+        },
+        headers=headers,
+    ).json()["result"]
+    assert t3["addressed_mode"] == "targeted"
+    assert t3["responded_speaker_ids"] == ["ai_2"]
+    assert len(t3["assistant_messages"]) == 1
+    assert t3["assistant_messages"][0]["speaker"]["id"] == "ai_2"
+
+    # 4) Targeted via natural name mention in message text (multiple participants)
+    t4 = client.post(
+        "/api/ai-apps/app-10/run",
+        json={
+            "action": "send_message",
+            "participant_count": 4,
+            "book": book_payload,
+            "chapter": chapter,
+            "chapters_meta": [chapter],
+            "previous_chapters": [],
+            "chapter_messages": [],
+            "chapter_state": state,
+            "same_book_memories": [],
+            "message": "소라님과 @엠마 두 분은 이 장면에서 어떤 감정이 들었나요?",
+        },
+        headers=headers,
+    ).json()["result"]
+    assert t4["addressed_mode"] == "targeted"
+    assert set(t4["responded_speaker_ids"]) == {"ai_1", "ai_3"}
+    assert len(t4["assistant_messages"]) == 2
+
+
+def test_reading_club_uses_english_name_for_english_discussion_and_korean_name_for_korean(client):
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "username": "reader_en_name_user",
+            "email": "reader_en_name_user@example.com",
+            "password": "Password123!",
+            "name": "홍길동",
+            "name_en": "Alex",
+            "gender": "male",
+        },
+    )
+    assert reg.status_code == 201
+    login = client.post(
+        "/api/auth/login",
+        json={"username": "reader_en_name_user", "password": "Password123!"},
+    )
+    assert login.status_code == 200
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    chapter = {"chapter_index": 1, "title": "Chapter 1", "text": "Dawn over the harbor."}
+
+    # English discussion -> uses English name ("Alex"), NOT Korean name ("홍길동")
+    en_res = client.post(
+        "/api/ai-apps/app-10/run",
+        json={
+            "action": "start_chapter",
+            "book": {"title": "Harbor Dawn", "language_mode": "en"},
+            "chapter": chapter,
+            "chapters_meta": [chapter],
+            "previous_chapters": [],
+            "existing_messages": [],
+            "same_book_memories": [],
+        },
+        headers=headers,
+    ).json()["result"]
+    assert "Alex" in en_res["opening_message"]["text"]
+    assert "홍길동" not in en_res["opening_message"]["text"]
+
+    # Korean discussion -> uses Korean name ("홍길동")
+    ko_res = client.post(
+        "/api/ai-apps/app-10/run",
+        json={
+            "action": "start_chapter",
+            "book": {"title": "항구의 새벽", "language_mode": "ko"},
+            "chapter": chapter,
+            "chapters_meta": [chapter],
+            "previous_chapters": [],
+            "existing_messages": [],
+            "same_book_memories": [],
+        },
+        headers=headers,
+    ).json()["result"]
+    assert "홍길동" in ko_res["opening_message"]["text"]
+
+
+def test_translate_en_to_ko_retries_when_model_echoes_english(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    import pytest
+    from fastapi import HTTPException
+    from app.ai_modules.reading_club import handler as rc_handler
+
+    monkeypatch.setattr(rc_handler, "get_settings", lambda: SimpleNamespace(OPENAI_MOCK_MODE=False))
+
+    calls = []
+
+    class DummyClient:
+        async def chat_completion(self, messages, temperature=0.2):
+            calls.append(messages)
+            if len(calls) == 1:
+                # First call echoes English
+                return "Let's chat about Chapter 1 from Pride and Prejudice!"
+            return "오만과 편견의 1장에 대해 이야기해 볼까요!"
+
+    translated = asyncio.run(
+        rc_handler._translate_en_to_ko(DummyClient(), "Let's chat about Chapter 1 from Pride and Prejudice!")
+    )
+    assert len(calls) == 2
+    assert translated == "오만과 편견의 1장에 대해 이야기해 볼까요!"
+
+    class AlwaysEnglishClient:
+        async def chat_completion(self, messages, temperature=0.2):
+            return "Still English text only."
+
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(rc_handler._translate_en_to_ko(AlwaysEnglishClient(), "Hello world!"))
+    assert exc_info.value.status_code == 502
+
+
+

@@ -3,11 +3,9 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import apiClient from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import AssistantChatbot from '../components/AssistantChatbot';
-import DataDirectorySettings from '../components/DataDirectorySettings';
 import Header from '../components/Header';
 import RecommendBanner from '../components/RecommendBanner';
 import ServiceIconCard from '../components/ServiceIconCard';
-import TodayWeatherBanner from '../components/TodayWeatherBanner';
 import { markServiceVisitedForSession } from '../utils/assistantChatStorage';
 
 const DEFAULT_CATEGORIES = ['그림', '게임', '주식', '일상생활', '역량강화'];
@@ -167,10 +165,6 @@ export default function DashboardPage() {
           </div>
         ) : (
           <>
-            <TodayWeatherBanner justLoggedIn={justLoggedIn} />
-
-            <DataDirectorySettings />
-
             <AssistantChatbot returnedFromService={returnedFromService} />
 
             <RecommendBanner

@@ -86,7 +86,7 @@ export function DataDirectoryProvider({ children }) {
   /** Directory handle of a sub folder (diary / bookclub); created when missing. Requires status 'ready'. */
   const getSubdir = useCallback(
     async (name) => {
-      if (!handle || status !== 'ready') throw new Error('메인 화면에서 데이터 폴더를 먼저 설정해 주세요.');
+      if (!handle || status !== 'ready') throw new Error('상단 [폴더 설정]에서 데이터 폴더를 먼저 설정해 주세요.');
       return handle.getDirectoryHandle(name, { create: true });
     },
     [handle, status]
