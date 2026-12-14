@@ -382,6 +382,7 @@ class GardenState(BaseModel):
     daily_limit: int
     base_water: int  # 미션 없이 매일 받는 물
     water_left: int  # 지금 줄 수 있는 물 (기본 + 받은 미션 − 오늘 준 물)
+    test_mode: bool  # 물 제한 없는 테스트 모드인지 (미리보기 서버 전용, 화면에 표시)
     missions: list[MissionOut]
     collection: list[CollectionOut]
     badges: list[BadgeOut]

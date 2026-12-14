@@ -201,6 +201,8 @@ def _missions(session: Session, user_id: int, today: date, portal: Portal) -> li
 
 
 def _water_left(missions: list[MissionState], today_waters: int) -> int:
+    if g.water_test_mode():
+        return g.TEST_WATER_LEFT
     got = sum(1 for m in missions if m.claimed)
     return max(0, min(g.BASE_WATER + got, g.DAILY_LIMIT) - today_waters)
 
@@ -240,7 +242,7 @@ def _snapshot(
             message = g.pick_message(today, "no_pot")
         elif pot.stage.index == g.BLOOM_STAGE:
             message = g.bloom_message(pot.flower_name or "")
-        elif today_waters >= g.DAILY_LIMIT:
+        elif today_waters >= g.DAILY_LIMIT and not g.water_test_mode():
             message = g.pick_message(today, "daily_limit")
         elif today_waters == 0 and last is not None and (today - _kst_day(last)).days >= g.WELCOME_BACK_DAYS:
             message = g.pick_message(today, "welcome_back")
@@ -309,7 +311,7 @@ def water(user_id: int, now: datetime, portal: Portal = None, core_database_url:
             if before.index == g.BLOOM_STAGE:
                 return Outcome(False, "bloomed", _snapshot(session, user_id, now, portal))
             done_today = _today_waters(session, user_id, today)
-            if done_today >= g.DAILY_LIMIT:
+            if done_today >= g.DAILY_LIMIT and not g.water_test_mode():
                 return Outcome(False, "daily_limit", _snapshot(session, user_id, now, portal))
             if _water_left(_missions(session, user_id, today, portal), done_today) <= 0:
                 return Outcome(False, "no_water", _snapshot(session, user_id, now, portal))
