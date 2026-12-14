@@ -451,6 +451,85 @@ test.describe('기술 면접 모의 코치 (interview-coach)', () => {
     await expect(page.getByTestId(`${ID}-followup-question`)).not.toBeEmpty();
   });
 
+  // ---- 설계서 §23: 앞단 서버 시간 초과(504)와 쓴 답 지키기 ----
+  test('앞단 서버가 504로 끊어도 서버에 저장된 결과를 다시 불러온다', async ({ page }) => {
+    // 배포 때 앞에 둔 서버가 60초쯤에서 끊고 HTML 504를 돌려준 상황. 우리 서버는 채점·저장을 끝냄.
+    await page.route('**/api/ai-apps/interview-coach/**', async (route) => {
+      if (route.request().postDataJSON()?.action !== 'answer') return route.continue();
+      await route.fetch();
+      return route.fulfill({ status: 504, contentType: 'text/html', body: '<html><body>504 Gateway Time-out</body></html>' });
+    });
+    await openApp(page);
+    await page.getByTestId(`${ID}-start`).click();
+    await answerWeakly(page);
+    await expect(page.getByTestId('service-error-fallback')).toHaveCount(0);
+    await expect(page.getByTestId(`${ID}-grade`)).toHaveText('보완 필요');
+    await expect(page.getByTestId(`${ID}-answers-left`)).toHaveText('오늘 남은 답변 29개');
+  });
+
+  test('서비스가 낸 502는 오류 화면으로 가고, 이어 하면 쓴 답이 입력칸에 다시 채워진다', async ({ page }) => {
+    await page.route('**/api/ai-apps/interview-coach/**', (route) => {
+      if (route.request().postDataJSON()?.action !== 'answer') return route.continue();
+      return route.fulfill({
+        status: 502,
+        contentType: 'application/json',
+        body: JSON.stringify({ detail: 'AI 서비스(interview-coach) 실행 중 격리된 오류가 발생했습니다. 잠시 뒤 다시 시도해 주세요.' }),
+      });
+    });
+    await openApp(page);
+    await page.getByTestId(`${ID}-start`).click();
+    await page.getByTestId(`${ID}-answer`).fill(WEAK_ANSWER);
+    await page.getByTestId(`${ID}-submit`).click();
+    await expect(page.getByTestId('service-error-fallback')).toBeVisible();
+    await page.unroute('**/api/ai-apps/interview-coach/**');
+    await page.getByTestId('back-to-dashboard-btn').click();
+    await openApp(page);
+    await page.getByTestId(`${ID}-resume`).click();
+    await expect(page.getByTestId(`${ID}-answer`)).toHaveValue(WEAK_ANSWER);
+    await page.getByTestId(`${ID}-submit`).click();
+    await expect(page.getByTestId(`${ID}-score-card`)).toBeVisible();
+  });
+
+  test('제출 전에 새로고침해도 쓰던 답이 남아 있다', async ({ page }) => {
+    await openApp(page);
+    await page.getByTestId(`${ID}-start`).click();
+    await page.getByTestId(`${ID}-answer`).fill(WEAK_ANSWER);
+    await page.reload();
+    await page.getByTestId(`${ID}-resume`).click();
+    await expect(page.getByTestId(`${ID}-answer`)).toHaveValue(WEAK_ANSWER);
+  });
+
+  test('이어 하기로 돌아온 점수 카드에서도 내 답변과 꼬리질문 답을 볼 수 있다', async ({ page }) => {
+    await openApp(page);
+    await page.getByTestId(`${ID}-start`).click();
+    await answerWeakly(page);
+    const followupAnswer = '잘 모르지만 다시 생각해 보면 이 부분을 더 신경 써야 할 것 같습니다.';
+    await page.getByTestId(`${ID}-followup-answer`).fill(followupAnswer);
+    await page.getByTestId(`${ID}-followup-submit`).click();
+    await expect(page.getByTestId(`${ID}-improved`)).toBeVisible();
+    await page.reload();
+    await page.getByTestId(`${ID}-resume`).click();
+    await expect(page.getByTestId(`${ID}-score-card`)).toBeVisible();
+    await page.getByText('내 답변 보기 (근거 문장 표시)').click();
+    await expect(page.getByTestId(`${ID}-my-answer`)).toHaveText(WEAK_ANSWER);
+    await expect(page.getByTestId(`${ID}-my-followup`)).toContainText(followupAnswer);
+  });
+
+  test('코드 점검: AI 의견 요청이 504로 끊겨도 자동 검사 결과는 남는다', async ({ page }) => {
+    await page.route('**/api/ai-apps/interview-coach/**', (route) => {
+      if (route.request().postDataJSON()?.action !== 'review_ai') return route.continue();
+      return route.fulfill({ status: 504, contentType: 'text/html', body: '<html><body>504 Gateway Time-out</body></html>' });
+    });
+    await openApp(page);
+    await page.getByTestId(`${ID}-tab-review`).click();
+    await page.getByTestId(`${ID}-review-input`).fill('x = eval(text)\n');
+    await page.getByTestId(`${ID}-review-next`).click();
+    await page.getByTestId(`${ID}-review-skip`).click();
+    await expect(page.getByTestId(`${ID}-review-ai-down`)).toBeVisible();
+    await expect(page.getByTestId('service-error-fallback')).toHaveCount(0);
+    await expect(page.getByTestId(`${ID}-review-finding-py-eval`)).toBeVisible();
+  });
+
   test('기록이 없으면 내 기록 탭에 안내가 나온다', async ({ page }) => {
     await openApp(page);
     await page.getByTestId(`${ID}-tab-report`).click();
