@@ -128,6 +128,10 @@ class Badge:
     earned_on: date
 
 
+# 뱃지 통계(§13-12): 화분을 심어 본 사람이 이보다 적으면 %를 숨긴다 (1~2명일 때 0%·100%처럼 극단적으로 보이지 않게).
+BADGE_PERCENT_MIN_GARDENERS = 5
+
+
 def badges_for(first_bloomed: dict[str, date]) -> list[Badge]:
     """도감 기록(꽃 → 처음 피운 날)으로 뱃지를 계산한다. 뱃지를 따로 저장하지 않아 기록과 어긋날 일이 없다."""
     out = [
