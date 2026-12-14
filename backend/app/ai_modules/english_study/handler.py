@@ -1019,6 +1019,21 @@ def _resolve_partner_role(
     return f"Local Staff / Host at {location_name_en}"
 
 
+def _is_date_partner(partner_role: str, partner_tone: str = "default") -> bool:
+    return partner_tone == "date" or "date partner" in (partner_role or "").lower()
+
+
+def _describe_partner_persona(
+    partner_role: str,
+    partner_gender: str = "female",
+    partner_tone: str = "default",
+) -> str:
+    gender_label = "male" if partner_gender == "male" else "female"
+    if _is_date_partner(partner_role, partner_tone):
+        return "the learner's boyfriend" if gender_label == "male" else "the learner's girlfriend"
+    return f"a {gender_label} '{partner_role}'"
+
+
 def _build_role_boundary_instruction(
     partner_role: str,
     location_name_en: str,
@@ -1027,8 +1042,18 @@ def _build_role_boundary_instruction(
     partner_tone: str = "default",
 ) -> str:
     gender_label = "male" if partner_gender == "male" else "female"
+    if _is_date_partner(partner_role, partner_tone):
+        partner_label = "boyfriend" if gender_label == "male" else "girlfriend"
+        return (
+            f"DATE PARTNER ROLE RULE: You are the learner's close {partner_label} who already knows the learner well "
+            f"and is enjoying a date together at '{location_name_en}' ({location_name_ko}). "
+            f"Speak warmly, casually, and affectionately like a real {partner_label} sharing the moment together. "
+            "STRICTLY FORBIDDEN: NEVER say 'Date Partner', 'date partner', 'I'm your date partner', "
+            "'welcome', or 'How can I help you today?'. Do NOT introduce yourself formally or act like staff or a stranger. "
+            "Jump straight into natural everyday conversation about the moment, feelings, or plans together."
+        )
     tone_cue = (
-        " Tone: warm, affectionate, relaxed, and friendly like a close date partner."
+        " Tone: warm, affectionate, relaxed, and friendly."
         if partner_tone == "date"
         else ""
     )
@@ -1036,12 +1061,14 @@ def _build_role_boundary_instruction(
     if any(kw in lower_role for kw in _SPECIAL_PEER_ROLE_KEYWORDS):
         return (
             f"Character persona: {gender_label} '{partner_role}' at '{location_name_en}' ({location_name_ko}) "
-            f"interacting naturally with the learner.{tone_cue}"
+            f"interacting naturally with the learner. Never awkwardly announce your role label verbatim in dialogue; "
+            f"speak naturally like a real person in that moment.{tone_cue}"
         )
     return (
         f"DEFAULT ROLE RULE: The learner is a visitor/customer arriving at '{location_name_en}' ({location_name_ko}). "
         f"You MUST roleplay as a {gender_label} '{partner_role}' — the person who originally works at or belongs to '{location_name_en}' — "
-        f"welcoming, informing, or assisting the visitor. Never switch roles to act like a visitor yourself.{tone_cue}"
+        f"welcoming, informing, or assisting the visitor. Never switch roles to act like a visitor yourself, "
+        f"and never awkwardly announce your role title verbatim unless natural in context.{tone_cue}"
     )
 
 
@@ -1050,11 +1077,51 @@ def _build_mock_opening(
     situation_en: str,
     partner_role: str,
     learner_name: str = "",
+    partner_tone: str = "default",
 ) -> dict[str, Any]:
     profile = _current_profile()
     if profile["code"] != "en":
-        return build_mock_opening_localized(profile, location_name_en, partner_role, learner_name)
+        return build_mock_opening_localized(
+            profile, location_name_en, partner_role, learner_name, partner_tone=partner_tone
+        )
     greeting_name = f" {learner_name}" if learner_name else ""
+    if _is_date_partner(partner_role, partner_tone):
+        reply = (
+            f"Hey{greeting_name}! I'm so happy we're here at the {location_name_en} together. "
+            "How are you feeling—are you excited?"
+        )
+        ko = (
+            f"안녕{f' {learner_name}' if learner_name else ''}! 같이 {location_name_en}에 오니까 정말 좋다. "
+            "기분 어때, 설레지 않아?"
+        )
+        recommended_expressions = [
+            {
+                "en": "I'm so excited! Should we grab a quick coffee first?",
+                "ko": "너무 설레! 우리 먼저 간단히 커피 한잔할까?",
+                "nuance": "자연스러운 데이트 회화",
+            },
+            {
+                "en": "Honestly, I can't wait! Everything feels so fun with you.",
+                "ko": "솔직히 너무 기대돼! 너랑 있으면 다 재밌어.",
+                "nuance": "다정한 리액션",
+            },
+            {
+                "en": "I'm a little nervous, actually, haha. Where should we head first?",
+                "ko": "사실 조금 떨려, 하하. 우리 어디부터 갈까?",
+                "nuance": "캐주얼한 표현",
+            },
+            {
+                "en": "Same here! Let's take a quick photo together before we move on.",
+                "ko": "나도 그래! 이동하기 전에 우리 같이 사진 한 장 찍자.",
+                "nuance": "데이트 제안 표현",
+            },
+        ]
+        return {
+            "reply": reply,
+            "korean_translation": ko,
+            "suggested_replies": [e["en"] for e in recommended_expressions[:3]],
+            "recommended_expressions": recommended_expressions,
+        }
     reply = (
         f"Hello{greeting_name}, welcome! I'm your {partner_role} here at the {location_name_en}. "
         f"How can I help you today?"
@@ -1470,7 +1537,7 @@ async def _run_language_study_impl(payload: dict[str, Any], user_id: int) -> dic
 
         if settings.OPENAI_MOCK_MODE:
             opening = _build_mock_opening(
-                location_name_en, situation_en, partner_role, learner_name
+                location_name_en, situation_en, partner_role, learner_name, partner_tone=partner_tone
             )
         else:
             try:
@@ -1479,7 +1546,7 @@ async def _run_language_study_impl(payload: dict[str, Any], user_id: int) -> dic
                         {
                             "role": "system",
                             "content": _localize_prompt(
-                                f"You are roleplaying as a {partner_gender} '{partner_role}' at '{location_name_en}' ({location_name_ko}) "
+                                f"You are roleplaying as {_describe_partner_persona(partner_role, partner_gender, partner_tone)} at '{location_name_en}' ({location_name_ko}) "
                                 "to help a Korean learner practice real-life spoken English.\n"
                                 f"{_build_role_boundary_instruction(partner_role, location_name_en, location_name_ko, partner_gender, partner_tone)}\n"
                                 f"Scenario: {situation_en} ({situation_ko}). {description_ko}\n"
@@ -1507,7 +1574,7 @@ async def _run_language_study_impl(payload: dict[str, Any], user_id: int) -> dic
                     )
                     if not rec_exprs:
                         rec_exprs = _build_mock_opening(
-                            location_name_en, situation_en, partner_role, learner_name
+                            location_name_en, situation_en, partner_role, learner_name, partner_tone=partner_tone
                         )["recommended_expressions"]
                     opening = {
                         "reply": str(parsed["reply"]).strip(),
@@ -1517,7 +1584,7 @@ async def _run_language_study_impl(payload: dict[str, Any], user_id: int) -> dic
                     }
                 elif raw and raw.strip() and not raw.strip().startswith("[Mock:"):
                     fallback_op = _build_mock_opening(
-                        location_name_en, situation_en, partner_role, learner_name
+                        location_name_en, situation_en, partner_role, learner_name, partner_tone=partner_tone
                     )
                     opening = {
                         "reply": raw.strip(),
@@ -1527,11 +1594,11 @@ async def _run_language_study_impl(payload: dict[str, Any], user_id: int) -> dic
                     }
                 else:
                     opening = _build_mock_opening(
-                        location_name_en, situation_en, partner_role, learner_name
+                        location_name_en, situation_en, partner_role, learner_name, partner_tone=partner_tone
                     )
             except Exception:
                 opening = _build_mock_opening(
-                    location_name_en, situation_en, partner_role, learner_name
+                    location_name_en, situation_en, partner_role, learner_name, partner_tone=partner_tone
                 )
 
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -1656,7 +1723,7 @@ async def _run_language_study_impl(payload: dict[str, Any], user_id: int) -> dic
             )
         else:
             sys_prompt = _localize_prompt(
-                f"You are roleplaying in character as a {partner_gender} '{partner_role}' at '{location_name_en}' ({location_name_ko}) "
+                f"You are roleplaying in character as {_describe_partner_persona(partner_role, partner_gender, partner_tone)} at '{location_name_en}' ({location_name_ko}) "
                 f"for the scenario: {situation_en} ({situation_ko}).\n"
                 f"{_build_role_boundary_instruction(partner_role, location_name_en, location_name_ko, partner_gender, partner_tone)}\n"
                 f"Difficulty ({diff_meta['id']}): {diff_meta['guide_en']}\n"
@@ -1747,6 +1814,7 @@ async def _run_language_study_impl(payload: dict[str, Any], user_id: int) -> dic
             location_id, location_name_en, situation.get("partner_role")
         )
         partner_gender = _resolve_partner_gender(situation, location_id)
+        partner_tone = _resolve_partner_tone(situation)
         diff_id = str(payload.get("difficulty") or "intermediate").strip().lower()
         diff_meta = _DIFFICULTY_MAP.get(diff_id, _DIFFICULTY_MAP["intermediate"])
         history = payload.get("history") or []
@@ -1774,7 +1842,7 @@ async def _run_language_study_impl(payload: dict[str, Any], user_id: int) -> dic
         else:
             sys_prompt = _localize_prompt(
                 f"A Korean learner is practicing English in a roleplay at '{location_name_en}' ({location_name_ko}), "
-                f"scenario: {situation_en} ({situation_ko}). The learner is talking with a {partner_gender} '{partner_role}'.\n"
+                f"scenario: {situation_en} ({situation_ko}). The learner is talking with {_describe_partner_persona(partner_role, partner_gender, partner_tone)}.\n"
                 f'Now a NEW THIRD PERSON suddenly cuts into the conversation. What happens (in Korean): "{interruption}"\n'
                 f"Suggested persona for the newcomer: '{second['role']}' ({second['gender']}). Adjust the role name only if it clearly fits better.\n"
                 f"Difficulty ({diff_meta['id']}): {diff_meta['guide_en']}\n"
@@ -1875,7 +1943,7 @@ async def _run_language_study_impl(payload: dict[str, Any], user_id: int) -> dic
             if second_partner:
                 three_way_block = (
                     "3. THREE-WAY CONVERSATION (A THIRD PERSON HAS JOINED):\n"
-                    f"   Besides the main partner ('{partner_role}', {partner_gender}), you ALSO play a second character: "
+                    f"   Besides the main partner ({_describe_partner_persona(partner_role, partner_gender, partner_tone)}), you ALSO play a second character: "
                     f"'{second_partner['role']}' ({second_partner['gender']}), who cut in because: \"{second_partner['interruption']}\".\n"
                     "   History lines tagged [MAIN PARTNER] or with the second character's role show who said what.\n"
                     "   Decide who naturally speaks next. Return 1 or 2 short in-character lines in \"replies\" "
@@ -1914,7 +1982,7 @@ async def _run_language_study_impl(payload: dict[str, Any], user_id: int) -> dic
                 '     CRITICAL RULE FOR "alternative_expressions":\n'
                 "     * Each item MUST convey the EXACT SAME meaning and speaker intent as the learner's message above, just phrased differently (e.g., more polite, more casual, or more native-like).\n"
                 '     * NEVER write a reply to your own next question or a follow-up turn inside "alternative_expressions"!\n\n'
-                f"2. ROLEPLAY PARTNER (GENERATE AFTER EVALUATING): Act naturally in character as a {partner_gender} '{partner_role}' at '{location_name_en}' ({location_name_ko}) "
+                f"2. ROLEPLAY PARTNER (GENERATE AFTER EVALUATING): Act naturally in character as {_describe_partner_persona(partner_role, partner_gender, partner_tone)} at '{location_name_en}' ({location_name_ko}) "
                 f"for the scenario: {situation_en} ({situation_ko}). {description_ko}\n"
                 f"   {_build_role_boundary_instruction(partner_role, location_name_en, location_name_ko, partner_gender, partner_tone)}\n"
                 f"   Difficulty ({diff_meta['id']}): {diff_meta['guide_en']}\n"
