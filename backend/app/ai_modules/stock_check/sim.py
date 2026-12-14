@@ -23,7 +23,7 @@ from . import quiz, rules
 from ._compat import ServiceContext, redact
 from .charting import Mask, build_chart
 from .mock import fake_sim_explanation
-from .models import StockCheckQuizCase, StockCheckSimPlay
+from .models import StockCheckQuizCase, StockCheckSimHabit, StockCheckSimPlay
 from .prompt import sim_explain_messages
 from .providers import Price
 from .schema import (
@@ -236,9 +236,8 @@ async def _final(
     )
     first = next((f for f in state["fills"] if f["stage"] == 0), None)
     benchmarks = rules.sim_benchmarks(first, opens, closes)
-    decision_closes = [window[j0 + d].close for d in rules.SIM_DECISION_DAYS]
-    positions = [_portfolio_at(orders, window, j0, d)["position_pnl_pct"] for d in rules.SIM_DECISION_DAYS]
-    habits = rules.sim_habits(orders, decision_closes, positions, metrics.turnover_pct)
+    habits = habits_for(orders, window, j0)
+    save_habits(ctx, play, habits)
 
     data = json.loads(case.reveal_json)
     event = window[j0]
@@ -262,6 +261,23 @@ async def _final(
         reveal=QuizReveal(**data["reveal"]),
         chart=chart,
     )
+
+
+def habits_for(orders: list[dict], window: list[Price], j0: int) -> list[dict]:
+    """끝난 판의 습관 표시 (코드). 종료 화면과 습관 리포트(§18)가 같은 계산을 쓰도록 한 곳에 둡니다."""
+    opens, closes = _after(window, j0)
+    state = rules.sim_replay(orders, opens, closes)
+    turnover_pct = round(state["traded"] / rules.SIM_CASH * 100, 1)
+    decision_closes = [window[j0 + d].close for d in rules.SIM_DECISION_DAYS]
+    positions = [_portfolio_at(orders, window, j0, d)["position_pnl_pct"] for d in rules.SIM_DECISION_DAYS]
+    return rules.sim_habits(orders, decision_closes, positions, turnover_pct)
+
+
+def save_habits(ctx: ServiceContext, play: StockCheckSimPlay, habits: list[dict]) -> None:
+    """습관 코드를 한 번만 저장합니다 (종료 화면을 다시 열어도 같은 판이면 그대로)."""
+    if ctx.db.get(StockCheckSimHabit, play.id) is None:
+        ctx.db.add(StockCheckSimHabit(play_id=play.id, user_id=play.user_id, codes=",".join(h["code"] for h in habits)))
+        ctx.db.commit()
 
 
 async def _explain(ctx, play, data, orders, window, j0, metrics, benchmarks, habits, stock_return_pct) -> str:

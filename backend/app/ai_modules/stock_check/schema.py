@@ -42,6 +42,10 @@ class ExtractTextRequest(BaseModel):
     )
 
 
+class ReportRequest(BaseModel):
+    action: Literal["report"]  # 내 판단 습관 리포트 (§18). 본인 기록만 읽음
+
+
 class QuizNextRequest(BaseModel):
     action: Literal["quiz_next"]
 
@@ -80,7 +84,10 @@ class SimDecideRequest(BaseModel):
 
 class StockCheckRequest(
     RootModel[
-        Union[CheckRequest, ExtractTextRequest, QuizNextRequest, QuizAnswerRequest, SimStartRequest, SimDecideRequest]
+        Union[
+            CheckRequest, ExtractTextRequest, ReportRequest, QuizNextRequest, QuizAnswerRequest,
+            SimStartRequest, SimDecideRequest,
+        ]
     ]
 ):
     """포털은 서비스마다 요청 모델을 하나만 받으므로, action 값에 따라 세 형식 중 하나로 검사합니다.
@@ -192,8 +199,15 @@ class Chart(BaseModel):
     series: dict[Literal["day", "week", "month"], ChartSeries]
 
 
+class PersonalWarning(BaseModel):
+    code: str  # 내 약점 코드 (§18-4)
+    text: str  # 확인 행동만 말하는 한 줄 (매수·매도 권유 없음)
+
+
 class StockCheckResponse(BaseModel):
     summary: Optional[Summary] = None  # 결과 맨 위 요약. 8차 이전에 저장된 결과에는 없음
+    # 내 훈련 약점과 이 글이 겹칠 때만 (§18-5). 이용자마다 달라 캐시·저장하지 않고 매번 붙임
+    personal_warnings: list[PersonalWarning] = []
     stock: Optional[Stock]
     claims: list[ClaimResult]
     risk_signals: list[RiskSignal]
@@ -201,6 +215,58 @@ class StockCheckResponse(BaseModel):
     notices: list[str] = []  # 외부 조회 실패로 건너뛴 판정 안내 (예: "주식시세 조회에 실패해 ...")
     disclaimer: str = DISCLAIMER
     cached: bool = False  # 같은 입력을 저장된 결과로 돌려줬는지 (비용 절감 확인용)
+
+
+class ReportCounts(BaseModel):
+    quiz: int  # 결과 예상에서 답한 문제 수 (최근 기간)
+    sim: int  # 끝낸 모의 투자 판 수
+    check: int  # 실전 체크 수 (참고용: 남이 먼저 체크한 같은 글은 기록이 남지 않아 적게 잡힐 수 있음)
+
+
+class ChoiceMix(BaseModel):
+    up: float  # 비율 % (소수 첫째 자리)
+    flat: float
+    down: float
+
+
+class ReportKindRow(BaseModel):
+    kind_label: str  # 공시 종류 (예: "전환사채 발행")
+    solved: int
+    chose_up: int  # 내가 '상승'을 고른 수
+    actual_up: int  # 실제로 상승이었던 수
+    correct: int
+
+
+class Weakness(BaseModel):
+    code: str
+    title: str  # 예: "자금 조달 경시"
+    evidence: str  # 근거 숫자 문장
+    warning_example: str  # 실전 체크에서 이렇게 경고합니다 (예시)
+
+
+class ReportHabit(BaseModel):
+    code: str
+    label: str
+    plays: int  # 이 습관이 나온 판 수
+
+
+class ReportSignal(BaseModel):
+    code: str
+    label: str
+    count: int
+
+
+class ReportResponse(BaseModel):
+    counts: ReportCounts
+    choice_mine: Optional[ChoiceMix]  # 문제를 하나도 안 풀었으면 null
+    choice_actual: Optional[ChoiceMix]
+    tilt: str  # 내 선택 경향 한 줄 (낙관·비관·비슷), 기록이 적으면 빈 글자
+    kinds: list[ReportKindRow]
+    weaknesses: list[Weakness]
+    sim_habits: list[ReportHabit]
+    top_signals: list[ReportSignal]
+    enough: bool  # 습관을 말할 만큼 기록이 있는지 (결과 예상 5문제 이상 또는 모의 투자 3판 이상)
+    disclaimer: str = ""
 
 
 class ExtractTextResponse(BaseModel):
