@@ -462,6 +462,40 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     await expect(page.getByTestId('brain-check-habit-goal')).toHaveValue('1');
   });
 
+  test('내 위치 구간: 참여자가 적으면 안내하고, 구간이 오면 성장 탭에 내 위치를 보여 준다', async ({ page }) => {
+    await page.goto(`/apps/${SLUG}`);
+    await page.getByTestId('brain-check-game-rule').click();
+    await page.getByTestId('brain-check-start').click();
+    await page.getByTestId('brain-check-practice-skip').click();
+    for (let i = 1; i <= 10; i += 1) {
+      await expect(page.getByTestId('brain-check-progress')).toHaveText(`${i} / 10`);
+      // 0.15초보다 빨리 누르면 「대충 누른 판」으로 비교에서 빠지므로(§14-2) 사람처럼 잠깐 기다렸다 누릅니다.
+      await page.waitForTimeout(200);
+      await page.getByTestId('brain-check-rule-option-0').click();
+    }
+    // 테스트 DB에는 다른 참여자가 없어 구간 대신 안내가 나옵니다(실제 서버 계산).
+    await expect(page.getByTestId('brain-check-standing-text')).toHaveText(
+      '참여자가 20명 이상 모이면 내 위치를 보여 드려요 (지금 0명).'
+    );
+
+    // 20명을 실제로 만들기는 무거워서, 구간 응답만 모킹해 화면 표시를 확인합니다(이 서비스 주소로만 한정).
+    await page.route('**/api/ai-apps/brain-check/**', async (route) => {
+      const body = route.request().postDataJSON?.() ?? {};
+      if (body.mode !== 'standing') return route.continue();
+      return route.fulfill({
+        json: { result: { game: 'rule', level: null, score: 80, participants: 34, band: 'top25', reason: null } },
+      });
+    });
+    await page.getByTestId('brain-check-home').click();
+    await page.getByTestId('brain-check-tab-growth').click();
+    await page.getByTestId('brain-check-growth-game-rule').click();
+    await expect(page.getByTestId('brain-check-standing')).toHaveAttribute('data-band', 'top25');
+    await expect(page.getByTestId('brain-check-standing-text')).toHaveText(
+      '내 최고 점수는 규칙 찾기 참여자 34명 중 상위 25% 구간이에요.'
+    );
+    await expect(page.getByTestId('brain-check-standing')).toContainText('표준화된 검사 기준이 아니에요');
+  });
+
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {
     await page.route('**/api/ai-apps/brain-check/**', (route) =>
       route.fulfill({
