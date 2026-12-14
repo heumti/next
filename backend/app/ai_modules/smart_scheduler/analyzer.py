@@ -334,9 +334,14 @@ async def analyze_memo_with_llm(
         return fallback
 
     wd = WEEKDAY_KO[now.weekday()]
+    upcoming_lines = ", ".join(
+        f"{(now.date() + timedelta(days=offset)).strftime('%Y-%m-%d')}({WEEKDAY_KO[(now.date() + timedelta(days=offset)).weekday()]})"
+        for offset in range(14)
+    )
     system_prompt = (
         "당신은 한국어 일정 메모 분석 및 스케줄러 등록 전문 AI 비서입니다.\n"
         f"현재 기준 시각(KST): {now.strftime('%Y-%m-%d')} ({wd}요일) {now.strftime('%H:%M')}\n"
+        f"향후 14일 달력 참조표(반드시 이 표의 날짜와 요일을 그대로 사용하세요): {upcoming_lines}\n"
         "사용자의 메모를 분석하여 반드시 아래 JSON 객체 하나만 출력하세요 (코드블록·마크다운·추가 설명 금지):\n"
         "{\n"
         '  "target_date": "YYYY-MM-DD",\n'
@@ -375,6 +380,21 @@ async def analyze_memo_with_llm(
             return fallback
 
         target_date = _validate_date_str(parsed.get("target_date"), fallback["target_date"])
+        # If the memo explicitly mentions a date or Korean weekday (e.g. '금요일', '내일', '다음주 수요일', '12월 20일'),
+        # verify against deterministic KST calendar parsing so LLM weekday arithmetic mistakes never shift the day.
+        parsed_det_date, det_reason = _parse_korean_date(memo_text, now.date())
+        if not det_reason.startswith("날짜 미지정"):
+            try:
+                llm_date_obj = date.fromisoformat(target_date)
+                wd_match = re.search(r"(다음\s*주|이번\s*주)?\s*([월화수목금토일])요일", memo_text)
+                if wd_match:
+                    expected_wd = WEEKDAY_MAP[wd_match.group(2)]
+                    if llm_date_obj.weekday() != expected_wd:
+                        target_date = parsed_det_date.isoformat()
+                elif det_reason.startswith(("명시된 날짜", "명시된 월·일", "상대 표현")):
+                    target_date = parsed_det_date.isoformat()
+            except ValueError:
+                target_date = parsed_det_date.isoformat()
         target_time = _validate_time_str(parsed.get("target_time"), fallback["target_time"])
         status = normalize_status(parsed.get("status"), allow_done=False)
         todo_title = str(parsed.get("todo_title") or "").strip()[:200] or fallback["todo_title"]
