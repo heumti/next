@@ -232,3 +232,169 @@ def test_custom_provider_uses_solar_open_100b_for_scheduler_and_story_expansion(
     openai_client = OpenAIClientWrapper(ActiveAIConfig(provider="openai", model="gpt-4o-mini"))
     assert resolve_story_text_model(custom_client) == "solar-open-100b"
     assert resolve_story_text_model(openai_client) == "gpt-4o-mini"
+
+
+def test_smart_scheduler_detects_similar_items_and_merges(client, tmp_path, monkeypatch):
+    monkeypatch.setenv(
+        "SMART_SCHEDULER_DATABASE_URL",
+        f"sqlite:///{(tmp_path / 'smart_scheduler_merge.db').as_posix()}",
+    )
+    reset_smart_scheduler_engine()
+    try:
+        headers = _register_and_login(client, "sched_merge_user")
+
+        c1 = client.post(
+            "/api/ai-apps/app-05/run",
+            json={
+                "action": "create_from_memo",
+                "memo_text": "2026-12-20 오후 3시에 마케팅팀 신규 캠페인 킥오프 회의 진행",
+            },
+            headers=headers,
+        ).json()["result"]["created"]
+
+        c2 = client.post(
+            "/api/ai-apps/app-05/run",
+            json={
+                "action": "create_from_memo",
+                "memo_text": "2026-12-20 오후 3시 30분 마케팅팀 신규 캠페인 킥오프 회의 발표 슬라이드 공유",
+            },
+            headers=headers,
+        ).json()["result"]
+
+        c3 = client.post(
+            "/api/ai-apps/app-05/run",
+            json={
+                "action": "create_from_memo",
+                "memo_text": "2026-12-28 오전 10시 치과 정기 검진 방문",
+            },
+            headers=headers,
+        ).json()["result"]
+
+        groups = c3["similar_groups"]
+        assert len(groups) == 1
+        grp_ids = {it["id"] for it in groups[0]["items"]}
+        assert grp_ids == {c1["id"], c2["created"]["id"]}
+        assert c3["created"]["id"] not in grp_ids
+
+        merged_res = client.post(
+            "/api/ai-apps/app-05/run",
+            json={
+                "action": "merge_items",
+                "item_ids": [c1["id"], c2["created"]["id"]],
+                "primary_id": c1["id"],
+                "todo_title": "마케팅팀 신규 캠페인 킥오프 회의 (통합)",
+            },
+            headers=headers,
+        )
+        assert merged_res.status_code == 200
+        m_data = merged_res.json()["result"]
+        assert m_data["merged"]["id"] == c1["id"]
+        assert m_data["merged"]["todo_title"] == "마케팅팀 신규 캠페인 킥오프 회의 (통합)"
+        assert "발표 슬라이드 공유" in m_data["merged"]["memo_text"]
+        assert m_data["removed_ids"] == [c2["created"]["id"]]
+        assert len(m_data["items"]) == 2
+        assert m_data["similar_groups"] == []
+    finally:
+        reset_smart_scheduler_engine()
+
+
+def test_smart_scheduler_weekday_correction_and_short_core_keyword_similarity(monkeypatch):
+    import asyncio
+    from datetime import datetime
+    from types import SimpleNamespace
+    from app.ai_modules.smart_scheduler import analyzer as sched_analyzer
+    from app.ai_modules.smart_scheduler.handler import _find_similar_groups
+
+    monkeypatch.setattr(sched_analyzer, "get_settings", lambda: SimpleNamespace(OPENAI_MOCK_MODE=False))
+
+    class WrongWeekdayClient:
+        provider = "openai"
+        default_model = "gpt-4o-mini"
+
+        async def chat_completion(self, messages, model=None, temperature=0.2):
+            return (
+                '{"target_date": "2026-12-19", "target_time": "09:00", "status": "시작예정", '
+                '"todo_title": "이사 예정", "todo_summary": "금요일 이사", "analysis_detail": "금요일 이사"}'
+            )
+
+    monkeypatch.setattr(sched_analyzer, "get_openai_client", lambda: WrongWeekdayClient())
+    base_mon = datetime(2026, 12, 14, 13, 0, tzinfo=sched_analyzer.KST)
+    res = asyncio.run(sched_analyzer.analyze_memo_with_llm("금요일 이사 예정", now_kst=base_mon))
+    assert res["target_date"] == "2026-12-18"
+
+    groups = _find_similar_groups(
+        [
+            {
+                "id": 1,
+                "todo_title": "이사 준비",
+                "memo_text": "목요일 이사 준비",
+                "target_date": "2026-12-17",
+                "target_time": "10:00",
+                "status": "시작전",
+            },
+            {
+                "id": 2,
+                "todo_title": "동백동 이사 예정",
+                "memo_text": "금요일 동백동 이사 예정",
+                "target_date": "2026-12-18",
+                "target_time": "09:00",
+                "status": "시작예정",
+            },
+        ]
+    )
+    assert len(groups) == 1
+    assert {it["id"] for it in groups[0]["items"]} == {1, 2}
+
+
+def test_smart_scheduler_kakao_place_auto_lookup_and_search(client, monkeypatch):
+    from app.ai_modules.smart_scheduler import handler as sched_handler
+    from app.ai_modules.smart_scheduler.kakao_place import extract_place_query
+
+    assert extract_place_query("정초손만두 인계본점 식사 24일 12시 예정") == "정초손만두 인계본점"
+    assert extract_place_query("오늘 오후 2시 분기 보고서 작성") == ""
+
+    mock_place = {
+        "name": "정초손만두 인계본점",
+        "phone": "031-234-5678",
+        "address": "경기 수원시 팔달구 인계로 123",
+        "category": "음식점 > 한식 > 만두",
+        "link": "https://place.map.kakao.com/12345678",
+    }
+
+    async def _fake_lookup(*args, **kwargs):
+        return mock_place, ""
+
+    async def _fake_search(query: str, size: int = 5):
+        return [mock_place], ""
+
+    monkeypatch.setattr(sched_handler, "lookup_best_kakao_place_with_status", _fake_lookup)
+    monkeypatch.setattr(sched_handler, "search_kakao_local_places_with_status", _fake_search)
+
+    headers = _register_and_login(client, "sched_kakao_user")
+    res = client.post(
+        "/api/ai-apps/app-05/run",
+        json={
+            "action": "create_from_memo",
+            "memo_text": "정초손만두 인계본점 식사 24일 12시 예정",
+        },
+        headers=headers,
+    )
+    assert res.status_code == 200
+    created = res.json()["result"]["created"]
+    assert created["place_name"] == "정초손만두 인계본점"
+    assert created["place_phone"] == "031-234-5678"
+    assert created["place_address"] == "경기 수원시 팔달구 인계로 123"
+    assert "031-234-5678" in created["analysis_detail"]
+
+    search_res = client.post(
+        "/api/ai-apps/app-05/run",
+        json={"action": "search_place", "query": "정초손만두 인계본점"},
+        headers=headers,
+    )
+    assert search_res.status_code == 200
+    payload = search_res.json()["result"]
+    assert payload["error"] == ""
+    assert len(payload["places"]) == 1
+    assert payload["places"][0]["phone"] == "031-234-5678"
+
+

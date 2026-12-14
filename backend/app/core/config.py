@@ -119,6 +119,9 @@ class Settings(BaseSettings):
     WEATHER_DEFAULT_CITY: str = "수원"
     WEATHER_CACHE_TTL_SECONDS: int = 600
 
+    # Kakao Local API (Smart Scheduler store/reservation phone & address lookup)
+    KAKAO_REST_API_KEY: str = ""
+
     @field_validator("OPENAI_API_KEY", "JWT_SECRET_KEY", "ADMIN_PASSWORD")
     @classmethod
     def validate_required_secret(cls, v: str, info) -> str:
