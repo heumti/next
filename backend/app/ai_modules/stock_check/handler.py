@@ -68,7 +68,7 @@ def _as_utc(dt: datetime) -> datetime:
 
 
 # 응답 형식이나 판정 규칙이 바뀌면 올립니다. 해시에 섞여 있어서 예전 형식의 저장 결과를 재사용하지 않게 됩니다.
-RESULT_VERSION = "6"  # 2: 차트·주가 대조·급등/시장경보, 3: 분기 실적·공시 1년·자금 조달, 4: 일·주·월봉, 5: 종목 인식(단어 경계·줄임말), 6: 요약 카드·수법/내부자/거래 이상 신호
+RESULT_VERSION = "7"  # 2: 차트·주가 대조·급등/시장경보, 3: 분기 실적·공시 1년·자금 조달, 4: 일·주·월봉, 5: 종목 인식(단어 경계·줄임말), 6: 요약 카드·수법/내부자/거래 이상 신호, 7: 미래 주가 주장은 전망, 내부자 매도 규모 기준
 
 
 def _input_hash(text: str) -> str:
@@ -212,6 +212,10 @@ async def _grade_claim(
     notices: list[str],
 ) -> ClaimResult:
     """주장 1개의 등급과 근거를 정합니다. 이 함수 안에서만 grade 값이 만들어집니다 (원칙 1)."""
+
+    if claim.kind == "주가" and rules.is_future_price_claim(claim.text):
+        # 예측("이번 주 30% 오릅니다")을 지난 등락률과 비교하면 엉뚱한 '불일치'가 나옵니다. 전망으로 바로잡습니다.
+        claim = claim.model_copy(update={"kind": "전망"})
 
     def result(grade, evidence=None):
         return ClaimResult(text=claim.text, kind=claim.kind, grade=grade, evidence=evidence)
