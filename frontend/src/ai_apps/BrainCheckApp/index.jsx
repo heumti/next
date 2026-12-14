@@ -8,6 +8,7 @@ import { PracticeBanner, PracticeDone } from './PracticeParts';
 import RotationGame, { CellShape } from './RotationGame';
 import RuleGame from './RuleGame';
 import ResultView from './ResultView';
+import { HabitCard, TodayNote } from './HabitViews';
 import { GrowthPanel, ReportList, SetCard, SetIntro, SetProgress, SetReport, SetResultActions } from './SetViews';
 import StroopGame, { STROOP_COLORS } from './StroopGame';
 import { GAME_INFO, NBACK_DEFAULT_LEVEL, NBACK_LEVELS, nbackTarget } from './gameInfo';
@@ -304,6 +305,9 @@ export default function BrainCheckApp({ service }) {
       )}
 
       {view === 'result' && result && (
+        <>
+        {/* 판마다 새로 읽도록 session_id를 key로 줍니다. */}
+        <TodayNote key={result.session_id} run={run} />
         <ResultView
           result={result}
           run={run}
@@ -320,6 +324,7 @@ export default function BrainCheckApp({ service }) {
             ) : undefined
           }
         />
+        </>
       )}
     </div>
   );
@@ -334,6 +339,7 @@ const HOME_TABS = [
 function Home({ history, onPick, setStatus, onContinueSet, onNewSet, tab, onTab, run, onOpenReport }) {
   return (
     <div data-testid="brain-check-home-view" className="space-y-8">
+      <HabitCard run={run} />
       <SetCard
         current={setStatus.current}
         lastExpired={setStatus.last_expired}

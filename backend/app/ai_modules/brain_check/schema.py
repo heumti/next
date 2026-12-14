@@ -91,6 +91,18 @@ class GrowthRequest(BaseModel):
         return self
 
 
+class HabitRequest(BaseModel):
+    mode: Literal["habit"]
+    # 하루의 경계를 이용자 지역 자정으로 맞추려고 브라우저 시간대를 받습니다(UTC와의 차이, 분). 기본은 한국(+9시간).
+    tz_offset_min: int = Field(default=540, ge=-720, le=840)
+
+
+class SetGoalRequest(BaseModel):
+    mode: Literal["set_goal"]
+    goal_days: Optional[int] = Field(ge=1, le=7)  # null이면 목표 끄기. 빠뜨린 요청은 실수일 수 있어 기본값 없이 필수
+    tz_offset_min: int = Field(default=540, ge=-720, le=840)
+
+
 # 요청 하나에 기능이 여러 개라 mode 값으로 어느 모델로 검사할지 고릅니다(discriminated union).
 # RootModel을 쓰는 이유: 라우터는 request_model.model_validate(payload)를 한 번만 부르므로,
 # 모드가 여러 개여도 "모델 하나"로 감싸 두어야 하기 때문.
@@ -104,6 +116,8 @@ AnyRequest = Annotated[
         SetStatusRequest,
         SetReportRequest,
         GrowthRequest,
+        HabitRequest,
+        SetGoalRequest,
     ],
     Field(discriminator="mode"),
 ]

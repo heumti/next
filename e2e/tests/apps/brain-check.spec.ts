@@ -432,6 +432,38 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     expect(body.answers[0].choice).toBe(1);
   });
 
+  test('꾸준함: 한 판을 끝내면 오늘이 채워지고, 주간 목표를 바꾸면 달성 표시가 바뀐다', async ({ page }) => {
+    await page.goto(`/apps/${SLUG}`);
+    // 기록이 없을 때: 오늘 칸은 비어 있고 연속 기록 시작을 권합니다.
+    const todayIdx = (new Date().getDay() + 6) % 7; // 월요일 0 (서버와 같은 기준, 같은 기기 시간대)
+    await expect(page.getByTestId('brain-check-habit-week')).toHaveText('0일 연습했어요');
+    await expect(page.getByTestId(`brain-check-habit-day-${todayIdx}`)).toHaveAttribute('data-done', 'false');
+
+    await page.getByTestId('brain-check-game-rule').click();
+    await page.getByTestId('brain-check-start').click();
+    await page.getByTestId('brain-check-practice-skip').click();
+    for (let i = 1; i <= 10; i += 1) {
+      await expect(page.getByTestId('brain-check-progress')).toHaveText(`${i} / 10`);
+      await page.getByTestId('brain-check-rule-option-0').click();
+    }
+    // 오늘 첫 판이라 결과 위에 한 줄이 뜹니다.
+    await expect(page.getByTestId('brain-check-today-note')).toHaveText('오늘 연습 완료 · 1일 연속');
+
+    await page.getByTestId('brain-check-home').click();
+    await expect(page.getByTestId(`brain-check-habit-day-${todayIdx}`)).toHaveAttribute('data-done', 'true');
+    await expect(page.getByTestId('brain-check-habit-streak')).toContainText('1일');
+
+    await page.getByTestId('brain-check-habit-goal').selectOption('3');
+    await expect(page.getByTestId('brain-check-habit-week')).toContainText('목표 3일 중 1일');
+    await expect(page.getByTestId('brain-check-habit-met')).toHaveCount(0);
+    await page.getByTestId('brain-check-habit-goal').selectOption('1');
+    await expect(page.getByTestId('brain-check-habit-met')).toBeVisible();
+
+    // 목표는 서버에 저장돼 다시 들어와도 남아 있습니다.
+    await page.reload();
+    await expect(page.getByTestId('brain-check-habit-goal')).toHaveValue('1');
+  });
+
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {
     await page.route('**/api/ai-apps/app-12/**', (route) =>
       route.fulfill({
