@@ -12,7 +12,7 @@ from sqlalchemy import inspect
 from datetime import timedelta
 
 from app.ai_modules.brain_check import (
-    MODULE, _compat, db as bc_db, digits, games, habit, hanoi, rotation, sets, stroop,
+    MODULE, _compat, db as bc_db, digits, games, habit, hanoi, rotation, sets, standing, stroop,
 )
 from app.ai_modules.brain_check.prompt import mock_set_report
 from app.ai_modules.brain_check.prompt import mock_explanation
@@ -901,4 +901,103 @@ def test_habit_api_goal_flow_and_purge(client):
     ],
 )
 def test_habit_rejects_invalid_payload(client, payload):
+    assert _post(client, _headers(client), payload).status_code == 422
+
+
+# ---------- 6차: 참여자 중 내 위치 구간 (설계서 §14) ----------
+_seq = iter(range(10**6))
+
+
+def _result(user_id, score, game="rule", level=None, too_fast=0):
+    with bc_db.service_session(None) as s:
+        row = bc_db.GameResult(
+            session_id=f"st{next(_seq)}", user_id=user_id, game=game, score=score, accuracy=score / 100,
+            avg_rt_ms=900, answers=[], details={"level": level} if level else {},
+            flags=[{"index": i, "reason": "too_fast"} for i in range(too_fast)],
+        )
+        s.add(row)
+        s.flush()
+        return row.session_id
+
+
+def _standing_of(session_id, user_id):
+    with bc_db.service_session(None) as s:
+        row = s.query(bc_db.GameResult).filter_by(session_id=session_id).one()
+        return standing.for_result(s, row, user_id)
+
+
+def test_band_boundaries_and_ties():
+    others = list(range(100))  # 0~99점 100명
+    assert standing._band(99, others) == "top10"   # 높은 사람 0%
+    assert standing._band(90, others) == "top10"   # 9% (91~99)
+    assert standing._band(89, others) == "top25"   # 10% → 경계는 다음 구간
+    assert standing._band(75, others) == "top25"   # 24%
+    assert standing._band(74, others) == "top50"   # 25%
+    assert standing._band(50, others) == "top50"   # 49%
+    assert standing._band(49, others) == "rest"    # 50%
+    assert standing._band(70, [70] * 20) == "top10"  # 모두 동점이면 아무도 나보다 높지 않음
+
+
+def test_standing_uses_each_users_best_and_excludes_me():
+    for uid in range(100, 120):  # 다른 참여자 20명: 각자 낮은 판 하나 + 최고 판 하나
+        _result(uid, 10)
+        _result(uid, uid - 100 + 50)  # 최고 점수 50~69
+    _result(1, 100)  # 내 예전 최고 기록은 비교 대상에 들어가지 않아야 함
+    sid = _result(1, 65)
+    out = _standing_of(sid, 1)
+    assert out["participants"] == 20 and out["score"] == 65
+    assert out["band"] == "top25" and out["reason"] is None  # 66~69 넷 = 20%
+    assert set(out) == {"game", "level", "score", "participants", "band", "reason"}  # 남의 정보는 없음
+
+
+def test_standing_needs_twenty_others_and_excludes_fast_plays():
+    for uid in range(200, 219):  # 19명
+        _result(uid, 50)
+    _result(219, 99, too_fast=3)  # 20번째 사람은 대충 누른 판뿐 → 빠짐
+    _result(220, 99, too_fast=2, game="hanoi")  # 다른 게임은 섞이지 않음
+    sid = _result(1, 60)
+    out = _standing_of(sid, 1)
+    assert out["participants"] == 19 and out["band"] is None and out["reason"] == "few_participants"
+    _result(221, 40, too_fast=2)  # 2개는 빼지 않음 → 20명
+    assert _standing_of(sid, 1)["band"] == "top10"
+    fast = _result(1, 90, too_fast=3)
+    assert _standing_of(fast, 1)["reason"] == "excluded" and _standing_of(fast, 1)["band"] is None
+
+
+def test_standing_separates_nback_levels_and_best_lookup():
+    for uid in range(300, 320):
+        _result(uid, 80, game="nback", level=2)
+        _result(uid, 40, game="nback", level=4)
+    sid = _result(1, 60, game="nback", level=4)
+    assert _standing_of(sid, 1)["band"] == "top10" and _standing_of(sid, 1)["level"] == 4
+    with bc_db.service_session(None) as s:
+        assert standing.for_best(s, 1, "nback", 4)["score"] == 60
+        assert standing.for_best(s, 1, "nback", 2)["reason"] == "no_record"
+        assert standing.for_best(s, 1, "rule", None)["reason"] == "no_record"
+
+
+def test_standing_api(client):
+    h = _headers(client, "bc_standing")
+    body, _ = _play(client, h, "rule")
+    out = _post(client, h, {"mode": "standing", "session_id": body["session_id"]}).json()["result"]
+    assert out["reason"] == "few_participants" and out["participants"] == 0
+    best = _post(client, h, {"mode": "standing", "game": "rule"}).json()["result"]
+    assert best["score"] == out["score"]
+    # 남의 판은 없는 판과 같게 404, 제출 전 판은 409
+    other = _headers(client, "bc_standing_other")
+    assert _post(client, other, {"mode": "standing", "session_id": body["session_id"]}).status_code == 404
+    started = _post(client, h, {"mode": "start", "game": "rule"}).json()["result"]["session_id"]
+    assert _post(client, h, {"mode": "standing", "session_id": started}).status_code == 409
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"mode": "standing"},
+        {"mode": "standing", "session_id": "a" * 32, "game": "rule"},
+        {"mode": "standing", "game": "nback"},
+        {"mode": "standing", "game": "rule", "level": 2},
+    ],
+)
+def test_standing_rejects_invalid_payload(client, payload):
     assert _post(client, _headers(client), payload).status_code == 422

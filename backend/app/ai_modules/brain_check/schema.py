@@ -103,6 +103,25 @@ class SetGoalRequest(BaseModel):
     tz_offset_min: int = Field(default=540, ge=-720, le=840)
 
 
+class StandingRequest(BaseModel):
+    """참여자 중 내 위치(설계서 §14). session_id(이 판) 또는 game(내 최고 점수) 중 하나만 받습니다."""
+
+    mode: Literal["standing"]
+    session_id: Optional[SessionId] = None
+    game: Optional[Game] = None
+    level: Optional[int] = Field(default=None, ge=1, le=6)
+
+    @model_validator(mode="after")
+    def _one_target(self):
+        if (self.session_id is None) == (self.game is None):
+            raise ValueError("session_id와 game 중 하나만 보내 주세요.")
+        if self.game == "nback" and self.level is None:
+            raise ValueError("기억 짝 찾기는 단계(level)가 필요합니다.")
+        if self.level is not None and self.game != "nback":
+            raise ValueError("단계(level)는 기억 짝 찾기에서만 고를 수 있습니다.")
+        return self
+
+
 # 요청 하나에 기능이 여러 개라 mode 값으로 어느 모델로 검사할지 고릅니다(discriminated union).
 # RootModel을 쓰는 이유: 라우터는 request_model.model_validate(payload)를 한 번만 부르므로,
 # 모드가 여러 개여도 "모델 하나"로 감싸 두어야 하기 때문.
@@ -118,6 +137,7 @@ AnyRequest = Annotated[
         GrowthRequest,
         HabitRequest,
         SetGoalRequest,
+        StandingRequest,
     ],
     Field(discriminator="mode"),
 ]
