@@ -177,7 +177,7 @@ def sanitize_stage_definition(raw: dict[str, Any]) -> dict[str, Any]:
     """Validate and normalize a stage timeline so enemies, obstacles, and items are fair and playable."""
     stage_num = max(1, int(raw.get("stage_number", 1)))
     title = str(raw.get("title") or f"Stage {stage_num} · 전선 방어").strip()[:120]
-    subtitle = str(raw.get("subtitle") or "괴물 군단의 진격을 막고 95% 이상 섬멸하세요").strip()[:200]
+    subtitle = str(raw.get("subtitle") or "괴물 군단의 진격을 막고 끝까지 생존하세요").strip()[:200]
     source = str(raw.get("source") or "preset")
     ai_note = str(raw.get("ai_note") or "").strip()[:300]
     scroll_speed = max(34.0, min(62.0, float(raw.get("scroll_speed", 42.0))))

@@ -936,7 +936,7 @@ export default function SquadDefenseApp({ service }) {
       }
       s.bullets = aliveBullets;
 
-      // 5) Move monsters: uniform descent; past 90% Y smoothly steer toward allies at similar speed!
+      // 5) Move monsters: always descend straight downward at uniform scrollSpeed
       const survivingMonsters = [];
       for (let i = 0; i < s.monsters.length; i += 1) {
         const m = s.monsters[i];
@@ -944,33 +944,10 @@ export default function SquadDefenseApp({ service }) {
         m.hitFlash = Math.max(0, m.hitFlash - dt);
         m.contactCooldown = Math.max(0, m.contactCooldown - dt);
 
-        if (m.y >= HOMING_Y) {
-          // Gently & slowly curve toward allied squad (slower than descent speed, no sudden dash)
-          const homingSpeed = scrollSpeed * 0.58;
-          const dx = s.squadX - m.x;
-          const dy = Math.max(24, ALLY_BASE_Y + 30 - m.y);
-          const dist = Math.hypot(dx, dy) || 1;
-          const targetVx = Math.max(
-            -scrollSpeed * 0.42,
-            Math.min(scrollSpeed * 0.42, (dx / dist) * homingSpeed)
-          );
-          // Smoothly ease horizontal velocity so the turn feels natural and gradual
-          const curVx = m.vx || 0;
-          const nextVx = curVx + (targetVx - curVx) * Math.min(1, dt * 3.5);
-          m.vx = nextVx;
-          const vy = Math.max(scrollSpeed * 0.38, Math.min(scrollSpeed * 0.55, (dy / dist) * homingSpeed));
-          m.x = Math.max(m.radius + 4, Math.min(ARENA_W - m.radius - 4, m.x + nextVx * dt));
-          m.y += vy * dt;
-          m.homing = true;
-          if (Math.abs(nextVx) > 6) m.facing = nextVx < 0 ? -1 : 1;
-          const stepSpeed = Math.hypot(nextVx, vy);
-          m.walkClock = (m.walkClock || 0) + dt * Math.max(0.65, stepSpeed / 44);
-        } else {
-          m.vx = 0;
-          m.y += scrollSpeed * dt;
-          m.homing = false;
-          m.walkClock = (m.walkClock || 0) + dt * Math.max(0.75, scrollSpeed / 44);
-        }
+        m.vx = 0;
+        m.y += scrollSpeed * dt;
+        m.homing = false;
+        m.walkClock = (m.walkClock || 0) + dt * Math.max(0.75, scrollSpeed / 44);
 
         // Check collision with any individual ally soldier: enemy defense -1, ally dies!
         if (m.contactCooldown <= 0 && allyPositions.length > 0) {
@@ -1144,8 +1121,7 @@ export default function SquadDefenseApp({ service }) {
       }
       const totalEnemies = enemyList.length || 1;
       if (s.spawnedEnemyIdx >= totalEnemies && s.monsters.length === 0) {
-        const survivedRatio = s.escaped / totalEnemies;
-        const cleared = s.squadCount > 0 && (s.escaped === 0 || survivedRatio < 0.05);
+        const cleared = s.squadCount > 0;
         finishStage(s, cleared);
       }
     };
@@ -2076,8 +2052,7 @@ export default function SquadDefenseApp({ service }) {
                       Stage {stage.stage_number} · {stage.title}
                     </h3>
                     <p className="text-xs text-slate-600 leading-relaxed">
-                      처치 {hud.killed}/{hud.totalEnemies}기 · 돌파(생존) {hud.escaped}기 (
-                      {(hud.survivedRatio * 100).toFixed(1)}%, 기준 5% 미만) · 생존 아군 {hud.squadCount}명
+                      처치 {hud.killed}/{hud.totalEnemies}기 · 돌파 {hud.escaped}기 · 생존 아군 {hud.squadCount}명
                     </p>
                   </div>
 
@@ -2256,7 +2231,7 @@ export default function SquadDefenseApp({ service }) {
                   <strong>자동 발사 & 성장:</strong> 아군(최대 20명)은 자동으로 공격하며, 하단 아이템 접촉 시 병종·무기 진화, 연사(최대 3×), 화력(최대 10×), 아군 증원이 적용됩니다.
                 </li>
                 <li>
-                  <strong>승리 조건:</strong> 모든 적이 내려왔을 때 생존 돌파 비율이 5% 미만이면 Stage Clear, 아군이 전멸하면 즉시 스테이지가 종료됩니다.
+                  <strong>승리 조건:</strong> 모든 적이 내려올 때까지 아군이 생존하면 Stage Clear, 아군이 전멸하면 즉시 스테이지가 종료됩니다.
                 </li>
               </ul>
 
