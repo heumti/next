@@ -205,17 +205,69 @@ function Collection({ catalog, collection }) {
   );
 }
 
+// 뱃지 통계 문구 (§13-12). 숫자는 서버가 쉼표 전용 기록으로 계산해 준다.
+function badgeStatsText(b) {
+  const share = b.percent == null ? '아직 함께 키우는 사람이 적어요' : `화분 키우는 사람의 ${b.percent}%`;
+  return [`${b.holders}명이 받았어요`, `나는 ${b.my_rank}번째`, share];
+}
+
+// 뱃지 하나: 마우스를 올리거나 키보드로 고르면 말풍선이 보이고, 누르면 열린 채로 고정·해제된다(휴대폰은 누르기로 토글).
+function BadgeItem({ b }) {
+  const [hover, setHover] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const open = hover || pinned;
+  const key = b.id.replace(':', '-');
+  const grand = b.kind === 'grand';
+  return (
+    <div className="relative" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
+      <button
+        type="button"
+        data-testid={`${T}-badge-${key}`}
+        aria-expanded={open}
+        aria-describedby={open ? `${T}-badge-stats-${key}` : undefined}
+        onClick={() => setPinned((v) => !v)}
+        onFocus={() => setHover(true)}
+        onBlur={() => {
+          setHover(false);
+          setPinned(false);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            setHover(false);
+            setPinned(false);
+          }
+        }}
+        className="flex flex-col items-center rounded-lg px-1 text-[11px] text-slate-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
+      >
+        <BadgeArt badge={b} size={grand ? 84 : 44} />
+        <span className={grand ? 'mt-1 font-semibold text-amber-700' : 'mt-1'}>{b.name}</span>
+      </button>
+      {open && (
+        <div
+          id={`${T}-badge-stats-${key}`}
+          data-testid={`${T}-badge-stats-${key}`}
+          role="tooltip"
+          className="absolute bottom-full left-1/2 z-10 mb-2 w-max max-w-[14rem] -translate-x-1/2 rounded-lg bg-slate-800 px-3 py-2 text-left text-xs leading-5 text-white shadow-lg"
+        >
+          <p className="font-semibold text-amber-200">{b.name}</p>
+          {badgeStatsText(b).map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+          <p className="text-slate-400">받은 날 {b.earned_on}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Badges({ badges }) {
   if (!badges.length) {
     return <p className="text-sm text-slate-400">처음 꽃을 피우면 뱃지를 받아요.</p>;
   }
   return (
-    <div data-testid={`${T}-badges`} className="flex flex-wrap items-end gap-3">
+    <div data-testid={`${T}-badges`} className="flex flex-wrap items-end gap-3 pt-2">
       {badges.map((b) => (
-        <div key={b.id} data-testid={`${T}-badge-${b.id.replace(':', '-')}`} className="flex flex-col items-center text-[11px] text-slate-600" title={`${b.name} · ${b.earned_on}`}>
-          <BadgeArt badge={b} size={b.kind === 'grand' ? 84 : 44} />
-          <span className={b.kind === 'grand' ? 'mt-1 font-semibold text-amber-700' : 'mt-1'}>{b.name}</span>
-        </div>
+        <BadgeItem key={b.id} b={b} />
       ))}
     </div>
   );
