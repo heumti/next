@@ -84,6 +84,9 @@ export default function AppWorkspacePage() {
 
       <div
         className={`${
+          slug === 'app-01' ||
+          slug === 'app-02' ||
+          slug === 'app-05' ||
           slug === 'app-07' ||
           slug === 'app-08' ||
           slug === 'app-09' ||
@@ -92,9 +95,9 @@ export default function AppWorkspacePage() {
           slug === 'app-13' ||
           slug === 'app-14' ||
           slug === 'app-15'
-            ? 'max-w-7xl'
-            : 'max-w-5xl'
-        } mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6`}
+            ? 'max-w-7xl px-3 sm:px-4 lg:px-5'
+            : 'max-w-5xl px-4 sm:px-6 lg:px-8'
+        } mx-auto py-4 sm:py-6`}
       >
         <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
           <button
