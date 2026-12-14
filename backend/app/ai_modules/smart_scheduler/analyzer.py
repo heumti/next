@@ -397,6 +397,8 @@ async def analyze_memo_with_llm(
             return fallback
 
         target_date = _validate_date_str(parsed.get("target_date"), fallback["target_date"])
+        # If the memo explicitly mentions a date or Korean weekday (e.g. '금요일', '내일', '다음주 수요일', '12월 20일'),
+        # verify against deterministic KST calendar parsing so LLM weekday arithmetic mistakes never shift the day.
         parsed_det_date, det_reason = _parse_korean_date(memo_text, now.date())
         if not det_reason.startswith("날짜 미지정"):
             try:

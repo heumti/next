@@ -290,17 +290,25 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
 
   const { pot } = garden;
   const bloomed = pot && pot.stage === 6;
-  const limitReached = garden.today_waters >= garden.daily_limit;
+  // 테스트 모드(미리보기 서버 전용)에서는 서버가 하루 최대·남은 물 제한을 건너뛴다 → 화면도 막지 않는다.
+  const testMode = garden.test_mode;
+  const limitReached = !testMode && garden.today_waters >= garden.daily_limit;
   const empty = garden.water_left <= 0;
   const name = pot && (pot.flower_name || (pot.seed_kind === 'random' ? '무작위 씨앗 · 어떤 꽃일까요?' : ''));
 
-  let waterLabel = `💧 물 주기 (남은 물 ${garden.water_left})`;
+  let waterLabel = testMode ? '💧 물 주기 (테스트: 제한 없음)' : `💧 물 주기 (남은 물 ${garden.water_left})`;
   if (limitReached) waterLabel = '오늘 물은 충분해요';
   else if (empty) waterLabel = '미션을 하면 물을 받을 수 있어요';
 
   return (
     <div data-testid={`${T}-tab`} className="space-y-6">
       <style>{GARDEN_CSS}</style>
+
+      {testMode && (
+        <p data-testid={`${T}-test-mode`} className="rounded-xl border border-dashed border-amber-400 bg-amber-50 px-4 py-2 text-sm text-amber-800">
+          🧪 테스트 모드: 물 주기 횟수 제한이 꺼져 있어요. 꽃이 자라는 모습을 확인하는 미리보기 전용이에요.
+        </p>
+      )}
 
       <p data-testid={`${T}-message`} className="rounded-xl bg-violet-50 px-4 py-3 text-sm text-violet-800">
         {garden.message}
@@ -382,7 +390,9 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
               </p>
             </div>
             <p data-testid={`${T}-today`} className="text-xs text-slate-500">
-              오늘 준 물 {garden.today_waters}/{garden.daily_limit} · 매일 기본 물 {garden.base_water}번, 미션마다 1번 더
+              {testMode
+                ? `오늘 준 물 ${garden.today_waters}번 · 테스트 모드라 횟수 제한 없음`
+                : `오늘 준 물 ${garden.today_waters}/${garden.daily_limit} · 매일 기본 물 ${garden.base_water}번, 미션마다 1번 더`}
             </p>
 
             {bloomed ? (

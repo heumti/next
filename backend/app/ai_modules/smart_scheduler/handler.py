@@ -115,6 +115,7 @@ def _extract_core_keywords(text: str) -> set[str]:
     na = _normalize_compare_text(text)
     toks = set()
     for t in na.split():
+        # Strip common Korean particles at the end of a token
         base = re.sub(r"(에서|에게|까지|부터|으로|로|은|는|이|가|을|를|의|도|와|과|에)$", "", t)
         cand = base if len(base) >= 2 else t
         if len(cand) >= 2 and cand not in _SCHEDULER_STOPWORDS and not cand.isdigit():
@@ -130,6 +131,7 @@ def _core_keyword_overlap(a: str, b: str) -> float:
     inter = ka & kb
     if not inter:
         return 0.0
+    # Overlap coefficient: if one short event ('이사') is fully contained in ('이사 준비'), returns 1.0
     return len(inter) / min(len(ka), len(kb))
 
 

@@ -284,7 +284,7 @@ export default function SmartSchedulerApp({ service }) {
     const cur = mergeDrafts[group.group_id];
     if (!cur) return;
     const exists = cur.selectedIds.includes(itemId);
-    const nextIds = exists
+    let nextIds = exists
       ? cur.selectedIds.filter((id) => id !== itemId)
       : [...cur.selectedIds, itemId];
     if (nextIds.length < 2) return;
@@ -1630,6 +1630,7 @@ export default function SmartSchedulerApp({ service }) {
                       </span>
                     </div>
 
+                    {/* 후보 일정 목록 */}
                     <div className="space-y-2">
                       {group.items.map((item) => {
                         const checked = draft.selectedIds.includes(item.id);
@@ -1693,6 +1694,7 @@ export default function SmartSchedulerApp({ service }) {
                       })}
                     </div>
 
+                    {/* 병합 결과 편집 */}
                     <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2.5">
                       <div className="text-xs font-bold text-slate-700">합쳐질 최종 일정 내용</div>
                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">

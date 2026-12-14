@@ -261,6 +261,7 @@ def test_smart_scheduler_detects_similar_items_and_merges(client, tmp_path, monk
             headers=headers,
         ).json()["result"]
 
+        # Unrelated schedule on another day should NOT be grouped
         c3 = client.post(
             "/api/ai-apps/app-05/run",
             json={
@@ -276,6 +277,7 @@ def test_smart_scheduler_detects_similar_items_and_merges(client, tmp_path, monk
         assert grp_ids == {c1["id"], c2["created"]["id"]}
         assert c3["created"]["id"] not in grp_ids
 
+        # Merge the two similar items into c1
         merged_res = client.post(
             "/api/ai-apps/app-05/run",
             json={
@@ -305,6 +307,7 @@ def test_smart_scheduler_weekday_correction_and_short_core_keyword_similarity(mo
     from app.ai_modules.smart_scheduler import analyzer as sched_analyzer
     from app.ai_modules.smart_scheduler.handler import _find_similar_groups
 
+    # 1) Even if an LLM miscalculates '금요일' onto Saturday (2026-12-19), analyzer corrects it to Friday (2026-12-18)
     monkeypatch.setattr(sched_analyzer, "get_settings", lambda: SimpleNamespace(OPENAI_MOCK_MODE=False))
 
     class WrongWeekdayClient:
@@ -318,16 +321,17 @@ def test_smart_scheduler_weekday_correction_and_short_core_keyword_similarity(mo
             )
 
     monkeypatch.setattr(sched_analyzer, "get_openai_client", lambda: WrongWeekdayClient())
-    base_mon = datetime(2026, 12, 14, 13, 0, tzinfo=sched_analyzer.KST)
+    base_mon = datetime(2026, 12, 14, 13, 0, tzinfo=sched_analyzer.KST)  # Monday
     res = asyncio.run(sched_analyzer.analyze_memo_with_llm("금요일 이사 예정", now_kst=base_mon))
-    assert res["target_date"] == "2026-12-18"
+    assert res["target_date"] == "2026-12-18"  # Friday, NOT Saturday!
 
+    # 2) '이사 준비' and '이사' within a week are detected as similar schedules
     groups = _find_similar_groups(
         [
             {
                 "id": 1,
                 "todo_title": "이사 준비",
-                "memo_text": "목요일 이사 준비",
+                "memo_text": "금요일 이사 준비",
                 "target_date": "2026-12-17",
                 "target_time": "10:00",
                 "status": "시작전",
