@@ -1,6 +1,16 @@
-// 쉼 화분 그림 (설계서 §13-3). 외부 그림 없이 SVG로 직접 그린다 → 라이선스 걱정이 없다.
+// 쉼 화분 그림 (설계서 §13-3). 화분·흙·씨앗은 SVG로 직접 그린다.
 // 꽃 20종을 따로 그리지 않고 "꽃잎 모양 × 개수 × 색" 조합으로 만든다. 꽃 이름표는 서버(catalog)가 주고,
 // 여기서는 id → 모양만 정한다.
+// 새싹(2)~만개(6)는 GPT 이미지 생성으로 만든 식물 그림(garden/<꽃 id>-<단계>.webp)이 있으면 그 그림을 흙 위에 얹는다.
+// 그림이 아직 없는 꽃·단계는 아래 SVG로 그린다 → 그림을 한 장씩 늘려 가도 화면이 깨지지 않는다.
+
+// Vite가 빌드할 때 garden 폴더의 그림 목록을 만들어 준다(파일을 추가하기만 하면 코드 수정 없이 연결됨).
+const PLANT_ART = Object.fromEntries(
+  Object.entries(import.meta.glob('./garden/*.webp', { eager: true, import: 'default' })).map(([path, url]) => [
+    path.slice('./garden/'.length, -'.webp'.length),
+    url,
+  ])
+);
 
 export const FLOWER_STYLES = {
   // 무작위 꽃 10종 (꽃말이 위로가 되는 색으로 그린다, 설계서 §13-3)
@@ -145,6 +155,7 @@ export const GROWTH = {
 const DEFAULT_GROWTH = { habit: 'upright', seed: 'round', leaf: 'oval', height: 1 };
 // 흙 높이: 화분 테두리(y 101~111)보다 위여야 씨앗·새싹이 테두리에 가려지지 않는다.
 const SOIL_Y = 103;
+const ART_SIZE = 100; // 식물 그림 한 변(SVG 단위). 화분 폭 70보다 조금 넓게: 잎이 화분 밖으로 살짝 퍼져도 자연스럽다
 const STAGE_GROWTH = [0, 0, 0.32, 0.6, 0.85, 1, 1]; // 단계별로 다 자란 키의 몇 배인지
 const LEAF_LEN = { oval: 13, narrow: 14, heart: 15, round: 10, feather: 16, needle: 7, spoon: 18 };
 const FAN = { sword: [-22, -8, 9, 23], broad: [-40, 40], spoon: [-72, -38, 36, 70], feather: [-70, -35, 34, 68] };
@@ -344,7 +355,8 @@ export function PotArt({ stage = 0, flower = null, size = 160, className = '' })
   const style = flower ? FLOWER_STYLES[flower] : null;
   const gr = { ...DEFAULT_GROWTH, ...(GROWTH[flower] || {}) };
   const leafColor = gr.leafColor || LEAF;
-  const plant = stage >= 2 ? layout(gr, stage) : null;
+  const art = stage >= 2 && flower ? PLANT_ART[`${flower}-${stage}`] : null;
+  const plant = stage >= 2 && !art ? layout(gr, stage) : null;
   const multi = plant && plant.heads.length > 1;
   return (
     <svg viewBox="0 0 120 150" width={size} height={(size * 150) / 120} className={className} aria-hidden="true">
@@ -354,6 +366,8 @@ export function PotArt({ stage = 0, flower = null, size = 160, className = '' })
       <ellipse cx="60" cy={SOIL_Y + 1} rx="31" ry="4.5" fill="#78350f" />
       {stage === 0 && <Seed kind={gr.seed} />}
       {stage === 1 && <Sprout gr={gr} color={leafColor} />}
+      {/* 식물 그림: 정사각형 그림의 아래 가운데가 밑동이다. 모든 단계를 같은 크기로 얹어야 그림 속 키 차이가 그대로 자라는 모습이 된다. */}
+      {art && <image href={art} x={60 - ART_SIZE / 2} y={SOIL_Y + 1 - ART_SIZE} width={ART_SIZE} height={ART_SIZE} data-plant-art={`${flower}-${stage}`} />}
       {/* 줄기·잎·꽃: 흙 위에서 자라 보이도록 화분·흙 다음에 그린다 */}
       {plant && (
         <g>

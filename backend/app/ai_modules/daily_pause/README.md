@@ -35,7 +35,7 @@
 | `portal_usage.py` | 포털 이용 기록을 코어 `app.core.usage_summary.get_user_service_usage`로만 읽기 (코어 DB 직접 접근 없음, 못 읽으면 포털 미션만 '확인할 수 없음') |
 | `schema.py` | 요청·응답 형식 (`mode`로 구분) |
 
-프론트는 `frontend/src/ai_apps/DailyPauseApp/`에 있습니다. 카드 그림은 `tarot/00.jpg`~`21.jpg`, 쉼 화분 그림은 `GardenArt.jsx`(직접 그린 SVG, 외부 그림 없음)입니다.
+프론트는 `frontend/src/ai_apps/DailyPauseApp/`에 있습니다. 카드 그림은 `tarot/00.jpg`~`21.jpg`입니다. 쉼 화분은 화분·흙·씨앗·발아를 `GardenArt.jsx`의 SVG로 그리고, 새싹~만개 식물은 `garden/<꽃 id>-<단계>.webp`(꽃 20종 × 5단계 100장) 그림을 흙 위에 얹습니다. 그림이 없는 꽃·단계는 SVG로 그립니다.
 
 ## 저장하는 것 (Database-per-Service)
 - 파일: `service_dbs/daily_pause.db` (`DAILY_PAUSE_DATABASE_URL` → `SERVICE_DB_DIR` → 포털 DB 옆 `service_dbs/` 순서로 정함, interview-coach `db.py`와 같은 규칙)
@@ -45,6 +45,12 @@
   - 물 기록의 `pot_id`에는 외래키를 걸지 않았습니다. 팀 E2E 초기화(`resetTestDb`)가 외래키 검사를 켠 채 표를 만든 순서대로 비우기 때문입니다.
 - 새로 저장할 때 30일 지난 타로 기록을 함께 지웁니다(쉼 화분은 성장 기록이라 지우지 않음, 한 사람 하루 최대 10줄).
 - 회원 삭제 때 지울 수 있게 `db.purge_user_data(user_id)`를 둡니다(타로·화분·물·미션·활동 기록 모두). 팀 포털에 서비스별 삭제 훅이 생기면 여기에 등록하면 됩니다(지금은 `users.id`를 재사용하지 않아 기록이 섞이지 않습니다).
+
+## 쉼 화분 식물 그림 출처
+GPT 이미지 생성으로 직접 만든 그림입니다(꽃마다 단계별로 한 장씩, 화분 없이 식물만 투명 배경으로). 원본 1254px PNG를 320px WebP로 줄이고 밑동을 아래 가운데로 맞췄습니다. 원본은 저장소에 넣지 않습니다.
+
+## 테스트 모드 (미리보기 전용)
+환경 변수 `DAILY_PAUSE_GARDEN_TEST_MODE=true`로 서버를 띄우면 쉼 화분의 '하루 최대 10번'·'남은 물' 제한만 건너뜁니다(꽃이 단계마다 자라는 모습을 바로 확인하는 용도). 기본은 꺼짐이고 배포 설정에는 넣지 않습니다. 켜져 있으면 응답의 `test_mode: true`와 화면의 "🧪 테스트 모드" 띠로 알립니다.
 
 ## 카드 그림 출처
 Rider–Waite tarot (1909), 그림 Pamela Colman Smith, public domain — 위키미디어 공용 `File:RWS Tarot 00 Fool.jpg` ~ `File:RWS Tarot 21 World.jpg`의 폭 330px 축소판. 1971년 이후 다시 채색한 판본은 별도 저작권이 있을 수 있어 쓰지 않습니다. 화면 하단에 출처를 표시합니다.
