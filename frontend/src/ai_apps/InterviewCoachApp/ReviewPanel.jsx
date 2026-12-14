@@ -421,7 +421,7 @@ export default function ReviewPanel({ call, loading, onPractice }) {
             data-testid="interview-coach-review-next"
             disabled={loading || !code.trim() || tooLong}
             onClick={() => startReview(code)}
-            className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+            className="shrink-0 whitespace-nowrap rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
           >
             {loading ? '자동 검사 중...' : '다음'}
           </button>
@@ -586,7 +586,9 @@ export default function ReviewPanel({ call, loading, onPractice }) {
       )}
       {aiState === 'failed' && (
         <p data-testid="interview-coach-review-ai-down" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
-          AI 의견을 불러오지 못했어요. 자동 검사 결과만 보여 드려요. 이번 요청은 하루 횟수에 들어가지 않아요.
+          {/* 연결이 끊긴 경우(앞단 서버 시간 초과 포함, 설계서 §23-2) 서버는 끝까지 처리해 횟수를 썼을 수 있어 그렇게 안내합니다. */}
+          AI 의견을 받지 못했어요(연결이 끊겼어요). 자동 검사 결과만 보여 드려요. 서버에서 처리가 끝났다면 하루 횟수 1회가
+          쓰였을 수 있어요.
         </p>
       )}
       {aiState === 'limited' && (

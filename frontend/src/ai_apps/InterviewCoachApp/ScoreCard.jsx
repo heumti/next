@@ -36,9 +36,9 @@ function highlight(text, quotes) {
   return parts;
 }
 
-export default function ScoreCard({ card, answerText }) {
+export default function ScoreCard({ card, answerText, followupText }) {
   return (
-    <div data-testid="interview-coach-score-card" className="space-y-4 rounded-xl border border-slate-200 p-5">
+    <div data-testid="interview-coach-score-card" className="space-y-4 rounded-xl border border-slate-200 p-4 sm:p-5">
       <div className="flex items-baseline gap-3">
         <span data-testid="interview-coach-score" className="text-3xl font-bold text-slate-900">
           {card.score}
@@ -69,9 +69,9 @@ export default function ScoreCard({ card, answerText }) {
                   {p.required && <span className="ml-1 text-xs text-rose-600">(핵심)</span>}
                 </span>
               </div>
-              {p.quote && <p className="ml-14 mt-1 text-xs text-slate-500">근거: “{p.quote}”</p>}
+              {p.quote && <p className="ml-4 sm:ml-14 mt-1 text-xs text-slate-500">근거: “{p.quote}”</p>}
               {p.downgraded && (
-                <p className="ml-14 mt-1 text-xs text-slate-400">AI가 다뤘다고 판단했지만 답변에서 근거 문장을 찾지 못해 인정하지 않았습니다.</p>
+                <p className="ml-4 sm:ml-14 mt-1 text-xs text-slate-400">AI가 다뤘다고 판단했지만 답변에서 근거 문장을 찾지 못해 인정하지 않았습니다.</p>
               )}
             </li>
           );
@@ -130,9 +130,18 @@ export default function ScoreCard({ card, answerText }) {
 
       <details className="text-sm">
         <summary className="cursor-pointer text-slate-500">내 답변 보기 (근거 문장 표시)</summary>
-        <p className="mt-2 whitespace-pre-wrap text-slate-700">
+        <p data-testid="interview-coach-my-answer" className="mt-2 whitespace-pre-wrap text-slate-700">
           {highlight(answerText, card.points.map((p) => p.quote))}
         </p>
+        {/* 꼬리질문 답으로 인정된 포인트의 근거는 이 답에 있으므로 함께 보여 줍니다. */}
+        {followupText && (
+          <div data-testid="interview-coach-my-followup" className="mt-3">
+            <p className="text-xs font-semibold text-slate-500">꼬리질문 답</p>
+            <p className="mt-1 whitespace-pre-wrap text-slate-700">
+              {highlight(followupText, card.points.map((p) => p.quote))}
+            </p>
+          </div>
+        )}
       </details>
     </div>
   );

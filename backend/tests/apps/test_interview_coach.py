@@ -1480,6 +1480,32 @@ def test_resume_after_followup_and_other_users_session(client):
     assert _resume(client, h, "0" * 32).status_code == 404
 
 
+def test_resume_returns_my_saved_answer_text(client):
+    # 설계서 §23-4: 이어 하기 카드에서도 '내 답변 보기'가 채워지게, 이미 저장된 내 답 원문을 돌려줍니다.
+    h = _headers(client, "resume_text_user")
+    sid = _post(client, h, action="start", track="ai", count=3).json()["result"]["session_id"]
+    r = _resume(client, h, sid).json()["result"]
+    assert r["answer_text"] is None and r["followup_answer_text"] is None  # 답하기 전
+
+    card = _post(client, h, action="answer", session_id=sid, index=0, text=WEAK_ANSWER).json()["result"]
+    r = _resume(client, h, sid).json()["result"]
+    assert r["answer_text"].strip() == WEAK_ANSWER.strip()
+    assert r["followup_answer_text"] is None  # 꼬리질문은 아직
+
+    point = bank.get(card["question"]["id"]).point(card["followup"]["point_id"])
+    followup_text = _sentence(point) + " 추가 설명입니다."
+    _post(client, h, action="followup", session_id=sid, index=0, text=followup_text)
+    r = _resume(client, h, sid).json()["result"]
+    assert r["followup_answer_text"].strip() == followup_text.strip()
+
+    # 건너뛴 꼬리질문은 빈 문자열로 저장되지만, 화면에는 '답 없음'으로 돌려줍니다.
+    _post(client, h, action="next", session_id=sid)
+    _post(client, h, action="answer", session_id=sid, index=1, text=WEAK_ANSWER)
+    _post(client, h, action="skip", session_id=sid, index=1)
+    r = _resume(client, h, sid).json()["result"]
+    assert r["card"]["action"] == "skip" and r["followup_answer_text"] is None
+
+
 def test_start_and_resume_carry_the_same_study_terms(client):
     h = _headers(client, "study_terms_user")
     st = _post(client, h, action="start", track="backend", count=3).json()["result"]

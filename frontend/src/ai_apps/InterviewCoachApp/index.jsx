@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import apiClient from '../../api/client';
 import { ServiceBadgeIcon } from '../../components/ServiceIconCard';
+import { drafts } from './drafts';
 import { DROPPED } from './dropped';
 import QuestionPanel from './QuestionPanel';
 import ReportPanel from './ReportPanel';
@@ -69,6 +70,9 @@ export default function InterviewCoachApp({ service }) {
   // 응답 없이 연결이 끊기면(오래 걸려 중간에서 끊긴 경우 등) 오류 화면 대신 null을 돌려 그 자리만 안내합니다.
   // recover: 답변·꼬리질문 채점. 끊기면 DROPPED를 돌려 화면이 저장된 결과를 다시 확인합니다 (설계서 §22-4).
   //          서버가 응답한 오류(5xx)는 지금처럼 오류 화면입니다. 끊김만 복구 대상입니다.
+  // 끊김에는 '앞단 서버가 끊은 경우'도 넣습니다 (설계서 §23-2). 배포 때 앞에 둔 서버(nginx 등)는 1~2분 걸리는
+  // 채점을 60초쯤에서 끊고 502·503·504를 돌려주는데, 우리 서비스는 끝까지 채점해 저장합니다.
+  // 우리 서비스가 직접 낸 502에는 항상 오류 문구(detail)가 있고, 앞단 서버의 응답에는 없습니다(HTML이나 빈 본문).
   const call = async (body, { background = false, recover = false } = {}) => {
     if (!background) setLoading(true);
     setError('');
@@ -79,8 +83,10 @@ export default function InterviewCoachApp({ service }) {
       return result;
     } catch (err) {
       const status = err.response?.status;
-      if (!status && recover) return DROPPED;
-      if (!status && background) return null;
+      const gateway = [502, 503, 504].includes(status) && typeof err.response?.data?.detail !== 'string';
+      const dropped = !status || gateway;
+      if (dropped && recover) return DROPPED;
+      if (dropped && background) return null;
       if (!status || status >= 500) {
         setFatalError(new Error(err.response?.data?.detail || '서비스 오류'));
         return null;
@@ -106,12 +112,14 @@ export default function InterviewCoachApp({ service }) {
     setQuestion({ index: result.index, question: result.question });
     setSummary(null);
     setPhase('question');
+    drafts.clearSession(storedSession); // 이어 하지 않고 새로 시작: 이전 연습의 초안은 버림
     remember(result.session_id);
   };
 
   const finish = (result) => {
     setSummary(result);
     setPhase('summary');
+    drafts.clearSession(storedSession);
     remember(null);
   };
 
@@ -119,6 +127,7 @@ export default function InterviewCoachApp({ service }) {
   const resumeSession = async () => {
     const result = await call({ action: 'resume', session_id: storedSession });
     if (!result) {
+      drafts.clearSession(storedSession);
       remember(null); // 다른 계정이거나 없는 세션(404): 버튼을 지우고 처음 화면에 둡니다
       return;
     }
@@ -129,7 +138,14 @@ export default function InterviewCoachApp({ service }) {
     }
     setQuestion(
       result.state === 'card'
-        ? { index: result.index, question: result.card.question, card: result.card }
+        ? {
+            index: result.index,
+            question: result.card.question,
+            card: result.card,
+            // 서버에 저장된 내 답 원문 (설계서 §23-4): 이어 하기 카드의 '내 답변 보기'를 채웁니다.
+            answerText: result.answer_text,
+            followupAnswerText: result.followup_answer_text,
+          }
         : { index: result.index, question: result.question },
     );
     setPhase('question');
@@ -161,6 +177,7 @@ export default function InterviewCoachApp({ service }) {
   };
 
   const restart = () => {
+    drafts.clearSession(storedSession);
     remember(null);
     setPhase('setup');
     setSession(null);
@@ -170,11 +187,11 @@ export default function InterviewCoachApp({ service }) {
   };
 
   return (
-    <div className="rounded-2xl bg-white border border-slate-200 shadow-sm p-8">
-      <div className="flex items-start gap-4 mb-6">
+    <div className="rounded-2xl bg-white border border-slate-200 shadow-sm p-4 sm:p-8">
+      <div className="flex items-start gap-3 sm:gap-4 mb-6">
         <ServiceBadgeIcon iconKey={service.icon_key} badgeColor={service.badge_color} />
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">{service.name}</h1>
+          <h1 className="text-xl sm:text-2xl font-bold text-slate-900">{service.name}</h1>
           <p className="text-sm text-slate-500 mt-1">{service.description}</p>
         </div>
       </div>
@@ -190,7 +207,7 @@ export default function InterviewCoachApp({ service }) {
             type="button"
             data-testid={`interview-coach-tab-${key}`}
             onClick={onClick}
-            className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium ${
+            className={`-mb-px whitespace-nowrap border-b-2 px-3 sm:px-4 py-2 text-sm font-medium ${
               tab === key
                 ? 'border-emerald-600 text-emerald-700'
                 : 'border-transparent text-slate-500 hover:text-slate-700'
@@ -255,7 +272,7 @@ export default function InterviewCoachApp({ service }) {
             답변은 질문마다 정해 둔 채점표로 평가합니다. 같은 답이면 같은 점수가 나오고, 자주 놓친 주제는 다음 연습에서 먼저 나옵니다.
           </p>
           {storedSession && (
-            <div className="flex items-center gap-3 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">
+            <div className="flex flex-wrap items-center gap-3 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">
               <span>풀던 연습이 있어요.</span>
               <button
                 type="button"
@@ -294,6 +311,8 @@ export default function InterviewCoachApp({ service }) {
           index={question.index}
           question={question.question}
           initialCard={question.card}
+          initialAnswerText={question.answerText}
+          initialFollowupText={question.followupAnswerText}
           studyTerms={session.study_terms}
           call={call}
           loading={loading}
