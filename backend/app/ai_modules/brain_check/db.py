@@ -83,7 +83,7 @@ class GameSet(BrainCheckBase):
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     user_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
     nback_level: Mapped[int] = mapped_column(Integer, nullable=False)
-    status: Mapped[str] = mapped_column(String(16), nullable=False, default="in_progress")  # in_progress/done/expired
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="in_progress")  # in_progress/done/expired/replaced
     report: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)  # AI 종합 해설. 한 번 만들면 저장
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True, nullable=False)
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

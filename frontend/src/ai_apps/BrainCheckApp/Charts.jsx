@@ -1,4 +1,18 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+
+// SVG는 viewBox 기준으로 그린 뒤 화면 폭에 맞춰 통째로 줄어듭니다. 휴대폰처럼 좁은 화면에서는 글자까지 줄어
+// 6px 안팎이 되므로, 실제 그려지는 폭을 재서 "화면에서 보이는 글자 크기"가 일정하게 글자 크기를 거꾸로 계산합니다.
+function useWidth(fallback) {
+  const ref = useRef(null);
+  const [width, setWidth] = useState(fallback);
+  useEffect(() => {
+    if (!ref.current || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width || fallback));
+    ro.observe(ref.current);
+    return () => ro.disconnect();
+  }, [fallback]);
+  return [ref, width];
+}
 
 // 차트 두 개(역량 레이더, 성장 꺾은선). 새 패키지를 넣지 않으려고 SVG로 직접 그립니다(설계서 §11-3).
 // 색은 이번 기록 = 남색, 직전 기록 = 주황(색맹 구분 검사 통과). 색만으로 구분하지 않도록
@@ -24,9 +38,14 @@ export function RadarChart({ scores, previous }) {
   const values = scores.map((s) => s.score);
   const prevValues = previous ? scores.map((s) => previous[s.game] ?? 0) : null;
   const [hover, setHover] = useState(null);
+  const [boxRef, width] = useWidth(380);
+  // 화면에서 이름 13px·점수 13px로 보이도록 viewBox 단위 글자 크기를 정합니다(좁을수록 커짐, 너무 커지지 않게 제한).
+  const scale = 380 / Math.max(260, width);
+  const fs = Math.min(18, 13 * scale);
+  const fsSmall = Math.min(14, 10 * scale);
 
   return (
-    <figure data-testid="brain-check-radar" className="mx-auto w-full max-w-md">
+    <figure ref={boxRef} data-testid="brain-check-radar" className="mx-auto w-full max-w-md">
       <svg viewBox="-190 -150 380 300" className="w-full" role="img" aria-label="역량별 점수 육각형 차트">
         {/* 바탕 눈금: 25·50·75·100점 육각형. 데이터보다 옅게 */}
         {[25, 50, 75, 100].map((t) => (
@@ -42,8 +61,8 @@ export function RadarChart({ scores, previous }) {
           const [x, y] = polar(i, count, 1, radius);
           return <line key={i} x1={0} y1={0} x2={x} y2={y} stroke="#e2e8f0" />;
         })}
-        <text x={4} y={-radius * 0.5 - 2} className="fill-slate-400" fontSize="9">50</text>
-        <text x={4} y={-radius - 2} className="fill-slate-400" fontSize="9">100</text>
+        <text x={4} y={-radius * 0.5 - 2} className="fill-slate-400" fontSize={fsSmall}>50</text>
+        <text x={4} y={-radius - 2} className="fill-slate-400" fontSize={fsSmall}>100</text>
 
         {prevValues && (
           <polygon
@@ -82,13 +101,13 @@ export function RadarChart({ scores, previous }) {
               <circle cx={x} cy={y} r={12} fill="transparent" />
               <circle cx={x} cy={y} r={hover === i ? 5.5 : 4} fill={CURRENT_COLOR} stroke="#fff" strokeWidth="2" />
               {/* 꼭짓점 이름과 점수는 항상 보여 줍니다(마우스를 올리지 않아도 읽히게) */}
-              <text x={lx} y={ly - 4} textAnchor={anchor} fontSize="12" className="fill-slate-700" fontWeight="600">
+              <text x={lx} y={ly - fs * 0.35} textAnchor={anchor} fontSize={fs} className="fill-slate-700" fontWeight="600">
                 {s.competency}
               </text>
-              <text x={lx} y={ly + 11} textAnchor={anchor} fontSize="12" className="fill-slate-900" fontWeight="700">
+              <text x={lx} y={ly + fs * 0.9} textAnchor={anchor} fontSize={fs} className="fill-slate-900" fontWeight="700">
                 {s.score}점
                 {prevValues && (
-                  <tspan className="fill-slate-400" fontWeight="400" fontSize="10">
+                  <tspan className="fill-slate-400" fontWeight="400" fontSize={fsSmall}>
                     {' '}(직전 {prevValues[i]})
                   </tspan>
                 )}
@@ -124,8 +143,10 @@ const fmtDateTime = (iso) =>
 export function GrowthChart({ points, detail }) {
   // points: 오래된 순 [{ created_at, score, set_id, ... }], detail(p): 툴팁에 덧붙일 문장(선택)
   const [hover, setHover] = useState(null);
-  const W = 560;
-  const H = 220;
+  // 그려지는 실제 폭을 그대로 viewBox 폭으로 씁니다. 그러면 글자 크기(px)가 화면 폭과 상관없이 그대로 보입니다.
+  const [boxRef, width] = useWidth(560);
+  const W = Math.max(280, Math.round(width));
+  const H = W < 420 ? 200 : 220;
   const pad = { l: 36, r: 16, t: 14, b: 28 };
   const iw = W - pad.l - pad.r;
   const ih = H - pad.t - pad.b;
@@ -146,10 +167,10 @@ export function GrowthChart({ points, detail }) {
   };
   const hp = hover != null ? points[hover] : null;
   // 날짜 눈금은 많아야 6개만(겹치지 않게)
-  const step = Math.max(1, Math.ceil(points.length / 6));
+  const step = Math.max(1, Math.ceil(points.length / (W < 420 ? 4 : 6)));
 
   return (
-    <div className="relative">
+    <div ref={boxRef} className="relative">
       <svg
         data-testid="brain-check-growth-chart"
         viewBox={`0 0 ${W} ${H}`}

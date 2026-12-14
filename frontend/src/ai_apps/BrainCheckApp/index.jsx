@@ -138,7 +138,28 @@ export default function BrainCheckApp({ service }) {
       setPracticeSummary(null);
       // 연습 문항이 있으면 연습부터 합니다. 연습 결과는 서버에 보내지 않습니다.
       setView(r.practice?.length ? 'practice' : 'play');
+    } else if (err && activeSet) {
+      // 세트 안에서 시작이 거절되면(다른 탭에서 진행했거나 시간이 지나 끝남) 같은 오류를 되풀이하지 않도록
+      // 세트 상태를 다시 읽어 맞는 다음 게임이나 홈으로 안내합니다.
+      const { result: s } = await run({ mode: 'set_status' });
+      const cur = s?.current;
+      if (cur && cur.set_id === activeSet.set_id && cur.next_game) {
+        openSetGame(cur);
+        setError(`세트 진행 상황이 바뀌어 다음 차례인 「${GAME_INFO[cur.next_game].title}」로 안내했어요.`);
+      } else {
+        setActiveSet(null);
+        setView('home');
+        setError('이 세트는 이미 끝났거나 시간이 지나 끝났어요. 홈에서 확인해 주세요.');
+      }
     } else if (err) setError(err);
+  };
+
+  // 게임 도중 그만두기. 제출하지 않으므로 그 판은 기록에 남지 않습니다(세트 진행은 그대로).
+  const quit = () => {
+    const msg = activeSet
+      ? '이번 게임을 그만둘까요? 기록은 남지 않고, 세트는 홈의 「이어 하기」로 이 게임부터 다시 할 수 있어요.'
+      : '이번 게임을 그만둘까요? 기록은 남지 않아요.';
+    if (window.confirm(msg)) setView('home');
   };
 
   // 게임 중에 다른 탭·창으로 가서 이 화면이 숨겨지면 그 판을 멈춥니다.
@@ -257,6 +278,7 @@ export default function BrainCheckApp({ service }) {
         />
       )}
 
+      {(view === 'practice' || view === 'play') && game && <QuitBar onQuit={quit} />}
       {view === 'practice' && game && (
         <>
           <PracticeBanner onSkip={() => setView('play')} />
@@ -312,7 +334,12 @@ const HOME_TABS = [
 function Home({ history, onPick, setStatus, onContinueSet, onNewSet, tab, onTab, run, onOpenReport }) {
   return (
     <div data-testid="brain-check-home-view" className="space-y-8">
-      <SetCard current={setStatus.current} onContinue={onContinueSet} onNew={onNewSet} />
+      <SetCard
+        current={setStatus.current}
+        lastExpired={setStatus.last_expired}
+        onContinue={onContinueSet}
+        onNew={onNewSet}
+      />
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {Object.entries(GAME_INFO).map(([key, info]) => (
           <button
@@ -434,6 +461,21 @@ function RulePreview() {
   return [1, 2, 3].map((n) => (
     <Tile key={n} tile={{ shape: 'circle', count: n, color: 'indigo', rotation: 0 }} size={44} label="" />
   ));
+}
+
+function QuitBar({ onQuit }) {
+  return (
+    <div className="-mt-2 mb-2 flex justify-end">
+      <button
+        type="button"
+        data-testid="brain-check-quit"
+        onClick={onQuit}
+        className="rounded-lg px-3 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+      >
+        그만두기
+      </button>
+    </div>
+  );
 }
 
 function Interrupted({ gameKey, inSet, onRestart, onHome }) {

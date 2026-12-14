@@ -7,8 +7,37 @@ import { GAME_INFO, NBACK_LEVELS, nbackTarget } from './gameInfo';
 export const SET_ORDER = ['nback', 'rule', 'stroop', 'rotation', 'hanoi', 'digits'];
 
 // ---------- 홈의 세트 카드 ----------
-export function SetCard({ current, onContinue, onNew }) {
+// 시간이 지나 끝난 세트 안내를 한 번 닫으면 다시 띄우지 않도록 브라우저에 세트 번호를 기억합니다.
+const SEEN_KEY = 'brain-check-expired-seen';
+
+export function SetCard({ current, lastExpired, onContinue, onNew }) {
+  const [seen, setSeen] = useState(() => window.localStorage.getItem(SEEN_KEY));
+  const showExpired = lastExpired && seen !== lastExpired.set_id;
+  const closeExpired = () => {
+    window.localStorage.setItem(SEEN_KEY, lastExpired.set_id);
+    setSeen(lastExpired.set_id);
+  };
   return (
+    <div className="space-y-2">
+    {showExpired && (
+      <p
+        data-testid="brain-check-set-expired"
+        className="flex items-start justify-between gap-3 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800"
+      >
+        <span>
+          지난 종합 모의 세트({lastExpired.done_count}/6 진행)는 시작한 지 24시간이 지나 끝났어요.
+          새 세트를 시작하면 처음부터 다시 해요. 끝낸 게임 기록은 「최근 기록」과 「성장 그래프」에 남아 있어요.
+        </span>
+        <button
+          type="button"
+          data-testid="brain-check-set-expired-close"
+          onClick={closeExpired}
+          className="shrink-0 text-xs font-semibold text-amber-700 hover:underline"
+        >
+          닫기
+        </button>
+      </p>
+    )}
     <section
       data-testid="brain-check-set-card"
       className="flex flex-col gap-4 rounded-2xl border-2 border-indigo-200 bg-indigo-50/60 p-5 sm:flex-row sm:items-center"
@@ -56,6 +85,7 @@ export function SetCard({ current, onContinue, onNew }) {
         )}
       </div>
     </section>
+    </div>
   );
 }
 
@@ -222,7 +252,16 @@ export function SetReport({ setId, run, onHome }) {
         </p>
       </div>
 
-      <RadarChart scores={report.scores} previous={prev} />
+      {/* 작업기억 점수는 단계에 따라 의미가 달라, 차트 이름에도 단계를 붙입니다 */}
+      <RadarChart
+        scores={report.scores.map((x) =>
+          x.game === 'nback' ? { ...x, competency: `${x.competency}·${report.nback_level}단계` } : x
+        )}
+        previous={prev}
+      />
+      <p className="text-center text-xs text-slate-500">
+        게임마다 난이도가 달라 역량끼리 점수를 바로 비교하기는 어려워요. 같은 역량의 변화를 보는 데 쓰세요.
+      </p>
       {report.level_changed && (
         <p data-testid="brain-check-report-level-note" className="text-center text-xs text-amber-700">
           작업기억은 직전 세트({report.previous.nback_level}단계)와 단계가 달라 직접 비교하기 어려워요.
