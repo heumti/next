@@ -357,6 +357,7 @@ def _garden_state(snap: garden_db.GardenSnapshot) -> GardenState:
         daily_limit=garden.DAILY_LIMIT,
         base_water=garden.BASE_WATER,
         water_left=snap.water_left,
+        test_mode=garden.water_test_mode(),
         missions=[MissionOut(**vars(m)) for m in snap.missions],
         collection=[
             CollectionOut(

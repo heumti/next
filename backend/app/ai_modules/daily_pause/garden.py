@@ -5,6 +5,7 @@ AI는 쓰지 않는다(한마디도 미리 써 둔 문구 표에서 고른다).
 """
 
 import hashlib
+import os
 from dataclasses import dataclass
 from datetime import date
 from typing import Optional
@@ -12,6 +13,16 @@ from typing import Optional
 # 물은 기다려서 충전하지 않고 '기본 물 + 미션으로 받은 물'로 얻는다 (§13-11, 2026-12-10 합의).
 BASE_WATER = 3  # 미션 없이도 매일 받는 물: 미션이 숙제가 되지 않게, 화분만 쓰는 사람도 꽃을 피울 수 있게
 DAILY_LIMIT = 10  # 하루(한국 날짜) 최대 10번 = 기본 3 + 미션 최대 7
+
+# 테스트 모드: 꽃이 자라는 모습을 직접 눌러 보며 확인할 때만 켠다 (미리보기 서버 전용, 기본 꺼짐).
+# 켜면 '하루 최대'와 '남은 물' 제한만 건너뛴다. 나머지 규칙(화분 없음·만개 뒤 물 주기 금지·중복 클릭 차단)은 그대로다.
+# 설정 파일이 아니라 환경 변수로 둔 이유: 배포 설정(.env 예시)에 섞여 실수로 켜지는 일을 막고, 켜려면 실행할 때 일부러 넣어야 하게.
+TEST_MODE_ENV = "DAILY_PAUSE_GARDEN_TEST_MODE"
+TEST_WATER_LEFT = 99  # 테스트 모드에서 화면에 보여 줄 '남은 물' (사실상 무제한)
+
+
+def water_test_mode() -> bool:
+    return os.environ.get(TEST_MODE_ENV, "").strip().lower() == "true"
 BLOOM_DROPS = 30  # 30방울이면 만개
 WELCOME_BACK_DAYS = 3  # 이만큼 안 왔으면 "기다렸어요" 인사
 
