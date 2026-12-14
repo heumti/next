@@ -362,6 +362,9 @@ class ResumeResult(BaseModel):
     question: Optional[QuestionView] = None  # state=question: 현재 문항 (아직 답 없음)
     card: Optional[ScoreCard] = None  # state=card: 현재 문항 점수 카드 (꼬리질문 답·건너뜀 반영)
     summary: Optional[Summary] = None  # state=finished
+    # state=card: 이미 저장된 내 답 원문 (설계서 §23-4). 이어 하기 카드의 '내 답변 보기'·근거 문장 표시에 씁니다.
+    answer_text: Optional[str] = None
+    followup_answer_text: Optional[str] = None  # 꼬리질문에 답했을 때만 (건너뛰었거나 아직이면 없음)
     answers_left_today: int
     study_terms: list[StudyTermView] = []
 

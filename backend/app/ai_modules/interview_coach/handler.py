@@ -339,7 +339,11 @@ def _resume(db: Session, user_id: int, body: ResumeRequest) -> ResumeResult:
         # 보여 줬던 문장을 그대로 씁니다(문항에 도착할 때 저장됨). 혹시 없으면 원래 질문.
         return ResumeResult(state="question", index=idx, question=_question_view(q, _shown_text(s, idx)), **base)
     action = "answer" if a.followup_answer is None else ("skip" if a.followup_answer == "" else "followup")
-    return ResumeResult(state="card", index=idx, card=_card(db, s, a, action), **base)
+    # 답 원문은 채점 때 이미 저장해 둔 것을 돌려줄 뿐입니다(새로 저장하는 것 없음, 남의 세션은 위에서 404).
+    return ResumeResult(
+        state="card", index=idx, card=_card(db, s, a, action),
+        answer_text=a.answer_text, followup_answer_text=a.followup_answer or None, **base,
+    )
 
 
 # ---------- answer ----------

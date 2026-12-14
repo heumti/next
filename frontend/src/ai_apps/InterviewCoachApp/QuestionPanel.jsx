@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { draftKey, drafts } from './drafts';
 import { DROPPED } from './dropped';
 import ScoreCard from './ScoreCard';
 import TermText from './TermText';
@@ -22,8 +23,14 @@ const sleepUnless = async (ms, stopped) => {
   }
 };
 
-export default function QuestionPanel({ session, index, question, initialCard, studyTerms, call, loading, onNext }) {
-  const [text, setText] = useState('');
+export default function QuestionPanel({
+  session, index, question, initialCard, initialAnswerText, initialFollowupText, studyTerms, call, loading, onNext,
+}) {
+  // 쓴 답 임시 보관 키 (설계서 §23-3). 오류 화면 뒤 '이어 하기'로 돌아오면 여기서 다시 채웁니다.
+  const answerKey = draftKey(session.session_id, index, 'answer');
+  const followupKey = draftKey(session.session_id, index, 'followup');
+  // 이어 하기 카드면 서버에 저장된 답 원문, 아니면 임시 보관해 둔 초안으로 시작합니다.
+  const [text, setText] = useState(() => initialAnswerText || drafts.get(answerKey));
   const [card, setCard] = useState(initialCard || null);
   const [waiting, setWaiting] = useState(false); // 채점 요청을 보내고 결과를 기다리는 중
   const [recovering, setRecovering] = useState(null); // { attempt, max }: 끊긴 뒤 다시 확인 중
@@ -33,7 +40,7 @@ export default function QuestionPanel({ session, index, question, initialCard, s
   const stopRef = useRef(false);
   const aliveRef = useRef(true);
   const doneRef = useRef(() => true); // 마지막 채점 요청의 '저장됐다' 판단 (다시 확인 버튼이 씀)
-  const [followupText, setFollowupText] = useState('');
+  const [followupText, setFollowupText] = useState(() => initialFollowupText || drafts.get(followupKey));
   const [activeTerm, setActiveTerm] = useState(null); // 펼쳐 둔 용어 설명
   const [opened, setOpened] = useState([]); // 답하기 전에 열어 본 용어 id (답변과 함께 서버에 보냄)
   const isLast = index + 1 >= session.total;
@@ -50,6 +57,9 @@ export default function QuestionPanel({ session, index, question, initialCard, s
 
   // 결과 도착: 사용자가 기다리는 동안 용어 설명을 펼쳐 읽고 있었으면 바로 바꾸지 않고 '보기' 버튼을 띄웁니다.
   const arrive = (result) => {
+    // 서버에 저장된 답의 초안은 더 필요 없습니다 (점수 카드가 왔다 = 첫 답변 저장, followup_answered = 꼬리질문 답 저장).
+    drafts.remove(answerKey);
+    if (result.followup_answered) drafts.remove(followupKey);
     setWaiting(false);
     setRecovering(null);
     if (readingRef.current) setHeldCard(result);
@@ -125,7 +135,10 @@ export default function QuestionPanel({ session, index, question, initialCard, s
   // 건너뛰기도 서버에 알립니다. 서버가 '꼬리질문을 마쳤다'고 기록해야 모범 답안 요지를 내려 주기 때문입니다.
   const skipFollowup = async () => {
     const result = await call({ action: 'skip', session_id: session.session_id, index });
-    if (result) setCard(result);
+    if (result) {
+      drafts.remove(followupKey);
+      setCard(result);
+    }
   };
 
   const showFollowupForm = card?.followup && !card.followup_answered && !card.followup_skipped;
@@ -185,7 +198,10 @@ export default function QuestionPanel({ session, index, question, initialCard, s
           <textarea
             data-testid="interview-coach-answer"
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              drafts.set(answerKey, e.target.value);
+            }}
             maxLength={ANSWER_MAX}
             rows={7}
             className="w-full rounded-lg border border-slate-300 p-3 text-sm"
@@ -224,7 +240,9 @@ export default function QuestionPanel({ session, index, question, initialCard, s
         </div>
       )}
 
-      {card && <ScoreCard card={card} answerText={text} />}
+      {card && (
+        <ScoreCard card={card} answerText={text} followupText={card.followup_answered ? followupText : ''} />
+      )}
 
       {/* 채점 뒤에는 원래 질문의 용어와 질문이 묻는 개념 설명까지 모아 보여 줍니다 (모범 답안 요지와 같은 시점). */}
       {card && terms.length > 0 && (
@@ -254,7 +272,10 @@ export default function QuestionPanel({ session, index, question, initialCard, s
           <textarea
             data-testid="interview-coach-followup-answer"
             value={followupText}
-            onChange={(e) => setFollowupText(e.target.value)}
+            onChange={(e) => {
+              setFollowupText(e.target.value);
+              drafts.set(followupKey, e.target.value);
+            }}
             maxLength={FOLLOWUP_MAX}
             rows={3}
             className="w-full rounded-lg border border-amber-300 bg-white p-3 text-sm"
