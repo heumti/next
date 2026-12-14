@@ -228,4 +228,27 @@ test.describe('주식 정보 30초 체크 (stock-check)', () => {
     await page.getByTestId(`${ID}-quiz-choice-flat`).click();
     await expect(page.getByTestId(`${ID}-quiz-reveal`)).toContainText('누리소재');
   });
+
+  // 판단 습관 리포트 (§18). 약점 판정·실전 개인 경고는 같은 종류 3문제 이상이 필요해 pytest에서 확인합니다.
+  test('내 습관: 처음엔 기록이 더 필요하다고 안내하고, 문제를 풀면 바로 반영된다', async ({ page }) => {
+    await page.getByTestId(`service-icon-${SLUG}`).first().click();
+    await page.getByTestId(`${ID}-tab-quiz`).click();
+
+    await page.getByTestId(`${ID}-mode-report`).click();
+    await expect(page.getByTestId(`${ID}-report-counts`)).toContainText('0');
+    await expect(page.getByTestId(`${ID}-report-more`)).toBeVisible();
+    await expect(page.getByTestId(`${ID}-report`)).toContainText('추천이 아닙니다');
+
+    // 결과 예상 한 문제를 '상승'으로 답하고 돌아오면, 화면을 열 때 새 기록을 받아 옴
+    await page.getByTestId(`${ID}-mode-quiz`).click();
+    await page.getByTestId(`${ID}-quiz-next`).click();
+    await page.getByTestId(`${ID}-quiz-choice-up`).click();
+    await expect(page.getByTestId(`${ID}-quiz-verdict`)).toHaveText(/정답|오답/);
+
+    await page.getByTestId(`${ID}-mode-report`).click();
+    await expect(page.getByTestId(`${ID}-report-counts`)).toContainText('1문제');
+    await expect(page.getByTestId(`${ID}-report-mine`)).toContainText('상승 100%');
+    await expect(page.getByTestId(`${ID}-report-kind-row`)).toHaveCount(1);
+    await expect(page.getByTestId(`${ID}-report-weakness`)).toHaveCount(0); // 1문제로는 약점을 말하지 않음
+  });
 });

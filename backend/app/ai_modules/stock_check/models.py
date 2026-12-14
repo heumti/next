@@ -129,3 +129,22 @@ class StockCheckSimPlay(Base):
     explanation: Mapped[str] = mapped_column(Text, default="")  # 종료 후 AI 해설 (성공했을 때만 저장)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class StockCheckSimHabit(Base):
+    """끝난 모의 투자 한 판의 습관 표시 코드 (§18-6).
+
+    왜 따로 두나: 습관은 화면에만 보여 주고 저장하지 않았는데, 리포트 때마다 판마다 다시 계산하면 무겁습니다.
+    sim_play에 칸을 더하는 것은 마이그레이션 도구가 없어 하지 않고, 판 번호로 이어지는 작은 테이블을 새로 둡니다.
+    """
+
+    __tablename__ = "app_stock_check_sim_habit"
+
+    play_id: Mapped[str] = mapped_column(
+        String(32), ForeignKey("app_stock_check_sim_play.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    codes: Mapped[str] = mapped_column(String(100), default="")  # 예: "chase,overtrade" (없으면 빈 글자)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

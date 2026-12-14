@@ -1200,3 +1200,129 @@ def unverified_numbers(text: str, payload) -> list[str]:
         if not any(abs(value - a) <= tol + 1e-9 for a in allowed):
             bad.append(raw)
     return bad
+
+
+# ---------------- 판단 습관 리포트·실전 경고 (§18, 2026-12-14) ----------------
+# 기준값은 임시값입니다. 기록이 쌓이면 사람이 조정합니다.
+WEAK_MIN = 3  # 같은 종류 문제(또는 판)가 이 수 이상일 때만 약점으로 판정 (적은 기록으로 단정하지 않기)
+WEAK_RATIO = 0.5  # 그중 이 비율 이상에서 같은 선택을 했을 때
+REPORT_MIN_QUIZ = 5  # 결과 예상 이 수 이상이면 '습관을 말할 만한 기록'
+REPORT_MIN_SIM = 3
+MAX_WEAKNESSES = 3
+MAX_PERSONAL_WARNINGS = 2
+
+GOOD_NEWS_KINDS = ("공급계약 체결", "잠정 실적 발표")
+FUNDING_KINDS = ("유상증자", "전환사채 발행")
+# 공시 전 '과열·경계' 신호: 기술적 신호 중 tone이 down인 것. 이동평균 역배열은 과열이 아니라 하락 추세라 뺌
+OVERHEAT_CODES = {"rsi", "bollinger", "high_52w", "upper_wick"}
+SIM_HABIT_NAMES = {"chase": "결과 추종", "neglect": "손실 방치", "overtrade": "과잉 거래"}
+SIGNAL_NAMES = {
+    "scam_phrase": "과장·사기성 문구",
+    "surge": "급등",
+    "market_warning": "시장경보",
+    "funding": "전환사채·유상증자",
+    "no_disclosure": "근거 공시 없음",
+    "lure_channel": "메신저방·외부 링크 유도",
+    "paid_room": "입금·가입 요구",
+    "unlisted_offer": "비상장·코인 권유",
+    "insider_sell": "임원·주요주주 지분 감소",
+    "owner_change": "최대주주 변경",
+    "thin_volume": "소형주 거래량 급증",
+}
+
+
+def had_overheat(technical: Optional[list[dict]]) -> Optional[bool]:
+    """사례의 공시 전 기술적 신호에 과열·경계 신호가 있었는지. 기술적 신호가 없는 예전 사례는 None (판정에서 뺌)."""
+    if technical is None:
+        return None
+    return any(t.get("code") in OVERHEAT_CODES and t.get("tone") == "down" for t in technical)
+
+
+def find_weaknesses(quiz_rows: list[dict], sim_codes: list[set[str]]) -> list[dict]:
+    """약점 판정 (코드). 근거 숫자를 함께 만들어 화면과 실전 경고가 같은 숫자를 쓰게 합니다.
+
+    quiz_rows: [{"kind": 공시 종류, "choice": 내 선택, "answer": 정답, "overheat": True/False/None}]
+    sim_codes: 끝난 판마다 습관 코드 집합
+    돌려주는 값: [{"code", "title", "evidence", "short"(경고 문구용 짧은 근거), "ratio", "n"}] 강한 순서, 최대 3개
+    """
+    found = []
+
+    def add(code, title, n, hits, evidence, short):
+        if n >= WEAK_MIN and hits / n >= WEAK_RATIO:
+            found.append({"code": code, "title": title, "evidence": evidence, "short": short, "ratio": hits / n, "n": n})
+
+    good = [r for r in quiz_rows if r["kind"] in GOOD_NEWS_KINDS]
+    miss = sum(1 for r in good if r["choice"] == "up" and r["answer"] != "up")
+    add("good_news_overtrust", "호재 공시 과신", len(good), miss,
+        f"공급계약·잠정 실적 {len(good)}문제 중 {miss}문제에서 상승을 골랐지만 실제로는 오르지 않았습니다.",
+        f"{len(good)}문제 중 {miss}")
+
+    funding = [r for r in quiz_rows if r["kind"] in FUNDING_KINDS]
+    ups = sum(1 for r in funding if r["choice"] == "up")
+    downs = sum(1 for r in funding if r["choice"] == "up" and r["answer"] == "down")
+    if downs:  # 상승을 골랐어도 실제로 다 올랐다면 '경시'라고 부르지 않음
+        add("funding_ignored", "자금 조달 경시", len(funding), ups,
+            f"유상증자·전환사채 {len(funding)}문제 중 {ups}문제에서 상승을 골랐습니다 (그중 실제 하락 {downs}).",
+            f"{len(funding)}문제 중 {ups}")
+
+    hot = [r for r in quiz_rows if r["overheat"]]
+    wrong = sum(1 for r in hot if r["choice"] == "up" and r["answer"] != "up")
+    add("overheat_ignored", "과열 신호 무시", len(hot), wrong,
+        f"공시 전 과열·경계 신호가 있던 {len(hot)}문제 중 {wrong}문제에서 상승을 골라 틀렸습니다.",
+        f"{len(hot)}문제 중 {wrong}")
+
+    plays = len(sim_codes)
+    for code, name in SIM_HABIT_NAMES.items():
+        k = sum(1 for codes in sim_codes if code in codes)
+        add(code, name, plays, k, f"모의 투자 {plays}판 중 {k}판에서 '{name}' 표시가 나왔습니다.", f"{plays}판 중 {k}")
+
+    found.sort(key=lambda w: (-w["ratio"], -w["n"]))
+    return found[:MAX_WEAKNESSES]
+
+
+# 약점 → (이 글에서 겹치는 조건, 실전 경고 문구). 문구는 확인 행동만 말합니다 (원칙 2: 매수·매도 권유 없음).
+PERSONAL_WARNING_TEXT = {
+    "funding_ignored": "훈련에서 자금 조달 공시를 가볍게 본 적이 많았습니다 ({short}). "
+    "이 종목에도 전환사채·유상증자 공시가 있으니 발행 규모와 전환 가격을 DART 원문에서 확인하세요.",
+    "good_news_overtrust": "훈련에서 호재 공시 뒤 결과가 기대와 달랐던 적이 많았습니다 ({short}). "
+    "사실인 호재여도 이미 주가에 반영됐는지(최근 급등 여부)를 함께 보세요.",
+    "overheat_ignored": "훈련에서 과열 신호를 지나친 적이 많았습니다 ({short}). "
+    "이 종목은 최근 급등했거나 시장경보가 있으니, 오른 이유가 공시로 확인되는지 먼저 보세요.",
+    "chase": "모의 투자에서 이미 움직인 방향을 따라 주문한 적이 많았습니다 ({short}). "
+    "이 종목은 최근 급등했거나 시장경보가 있으니, 오른 이유가 공시로 확인되는지 먼저 보세요.",
+}
+
+
+def personal_warnings(weaknesses: list[dict], signal_codes: set[str], claims: list[ClaimResult]) -> list[dict]:
+    """내 약점과 이 글의 신호·주장이 겹치는 것만 경고로 만듭니다. 겹치는 게 없으면 빈 목록."""
+    hot_signal = bool(signal_codes & {"surge", "market_warning"})
+    confirmed_good = any(c.kind in ("공시", "실적") and c.grade == "일치" for c in claims)
+    match = {
+        "funding_ignored": "funding" in signal_codes,
+        "good_news_overtrust": confirmed_good,
+        "overheat_ignored": hot_signal,
+        "chase": hot_signal,
+    }
+    out, used_hot = [], False
+    for w in weaknesses:  # 강한 약점부터
+        if not match.get(w["code"]):
+            continue
+        if w["code"] in ("overheat_ignored", "chase"):
+            if used_hot:  # 같은 '급등' 이야기를 두 번 하지 않음
+                continue
+            used_hot = True
+        out.append({"code": w["code"], "text": PERSONAL_WARNING_TEXT[w["code"]].format(short=w["short"])})
+    return out[:MAX_PERSONAL_WARNINGS]
+
+
+def choice_tilt(mine: dict[str, int], actual: dict[str, int]) -> str:
+    """내가 '상승'을 고른 비율과 실제 상승 비율을 비교한 한 줄. 기록이 적으면 빈 글자."""
+    total = sum(mine.values())
+    if total < REPORT_MIN_QUIZ:
+        return ""
+    gap = (mine.get("up", 0) - actual.get("up", 0)) / total * 100
+    if gap >= 20:
+        return f"실제보다 상승을 {gap:.0f}%p 더 많이 고르는 편입니다. 호재 쪽으로 읽는 경향이 있습니다."
+    if gap <= -20:
+        return f"실제보다 상승을 {-gap:.0f}%p 덜 고르는 편입니다. 조심스럽게 읽는 경향이 있습니다."
+    return "고른 방향의 비율이 실제 결과와 비슷합니다."
