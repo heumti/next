@@ -769,4 +769,78 @@ def test_translate_en_to_ko_retries_when_model_echoes_english(monkeypatch):
     assert exc_info.value.status_code == 502
 
 
+def test_reading_club_custom_selected_participants(client):
+    headers = _register_and_login(client, "reader_pick_members")
+    chapter = {"chapter_index": 1, "title": "Chapter 1", "text": "The ship left at dawn."}
+    book_payload = {
+        "title": "Dawn Voyage",
+        "language_mode": "ko",
+        "participant_count": 3,
+        "selected_participant_ids": ["ai_2", "ai_4"],
+    }
+
+    started = client.post(
+        "/api/ai-apps/app-10/run",
+        json={
+            "action": "start_chapter",
+            "participant_count": 3,
+            "selected_participant_ids": ["ai_2", "ai_4"],
+            "book": book_payload,
+            "chapter": chapter,
+            "chapters_meta": [chapter],
+            "previous_chapters": [],
+            "existing_messages": [],
+            "same_book_memories": [],
+        },
+        headers=headers,
+    ).json()["result"]
+    assert [p["id"] for p in started["participants"]] == ["ai_2", "ai_4"]
+    assert started["opening_message"]["speaker"]["id"] == "ai_2"
+
+    reply = client.post(
+        "/api/ai-apps/app-10/run",
+        json={
+            "action": "send_message",
+            "participant_count": 3,
+            "selected_participant_ids": ["ai_2", "ai_4"],
+            "book": book_payload,
+            "chapter": chapter,
+            "chapters_meta": [chapter],
+            "previous_chapters": [],
+            "chapter_messages": [started["opening_message"]],
+            "chapter_state": started["chapter_state"],
+            "same_book_memories": [],
+            "message": "두 분은 이 시작 장면이 어땠나요?",
+        },
+        headers=headers,
+    ).json()["result"]
+    assert reply["addressed_mode"] == "everyone"
+    assert reply["responded_speaker_ids"] == ["ai_2", "ai_4"]
+
+    # Answering the last speaker's (ai_4) question without naming anyone or asking a new question -> ai_4 replies automatically
+    last_msg = reply["assistant_messages"][-1]
+    assert last_msg["speaker"]["id"] == "ai_4"
+    answer_reply = client.post(
+        "/api/ai-apps/app-10/run",
+        json={
+            "action": "send_message",
+            "participant_count": 3,
+            "selected_participant_ids": ["ai_2", "ai_4"],
+            "book": book_payload,
+            "chapter": chapter,
+            "chapters_meta": [chapter],
+            "previous_chapters": [],
+            "chapter_messages": [started["opening_message"], reply["user_message"], *reply["assistant_messages"]],
+            "chapter_state": reply["chapter_state"],
+            "same_book_memories": [],
+            "message": "저는 새벽 항구의 고요한 분위기가 가장 인상 깊었어요.",
+        },
+        headers=headers,
+    ).json()["result"]
+    assert answer_reply["addressed_mode"] == "targeted"
+    assert answer_reply["responded_speaker_ids"] == ["ai_4"]
+
+
+
+
 

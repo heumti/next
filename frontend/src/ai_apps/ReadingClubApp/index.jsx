@@ -20,6 +20,7 @@ import {
   RefreshCw,
   Search,
   Send,
+  Settings,
   ShieldCheck,
   Smile,
   Sparkles,
@@ -31,7 +32,7 @@ import {
   X,
 } from 'lucide-react';
 import { callReadingClub } from './api';
-import { ChapterReadAloudPanel, useReadAloud } from './ReadAloud';
+import { useReadAloud } from './ReadAloud';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -231,12 +232,14 @@ export default function ReadingClubApp({ service }) {
   const [selectedLens, setSelectedLens] = useState('');
   const [aiParticipants, setAiParticipants] = useState(DEFAULT_AI_PARTICIPANTS);
   const [participantCount, setParticipantCount] = useState(2);
-  const [targetParticipantIds, setTargetParticipantIds] = useState([]);
+  const [selectedParticipantIds, setSelectedParticipantIds] = useState(['ai_1']);
+  const [settingsPanelOpen, setSettingsPanelOpen] = useState(false);
   const [draftMessage, setDraftMessage] = useState('');
   const [sendingMsg, setSendingMsg] = useState(false);
   const [translatingIds, setTranslatingIds] = useState({});
   const [visibleTranslations, setVisibleTranslations] = useState({});
   const [togglingComplete, setTogglingComplete] = useState(false);
+  const [resettingChapter, setResettingChapter] = useState(false);
 
   const fileInputRef = useRef(null);
   const messagesEndRef = useRef(null);
@@ -253,10 +256,9 @@ export default function ReadingClubApp({ service }) {
     }));
   }, []);
 
-  // 챕터 전체 읽어주기 · 토론 메시지 읽어주기 (영어 공부와 같은 TTS API)
+  // 토론 메시지 읽어주기 (영어 공부와 같은 TTS API)
   const readAloud = useReadAloud(slug, applyModelInfo);
   const stopReadAloud = readAloud.stop;
-  const [activeChapterText, setActiveChapterText] = useState('');
   useEffect(() => {
     stopReadAloud();
   }, [selectedChapterIdx, stopReadAloud]);
@@ -312,32 +314,56 @@ export default function ReadingClubApp({ service }) {
     }
   }, [slug, applyModelInfo]);
 
+  const normalizeSelectedParticipantIds = useCallback((count, currentIds, roster) => {
+    const needed = Math.max(1, Math.min(roster.length, count - 1));
+    const validMap = new Map(roster.map((p) => [p.id, p]));
+    const next = [];
+    for (const id of currentIds || []) {
+      if (validMap.has(id) && !next.includes(id)) {
+        next.push(id);
+        if (next.length >= needed) break;
+      }
+    }
+    for (const p of roster) {
+      if (next.length >= needed) break;
+      if (!next.includes(p.id)) next.push(p.id);
+    }
+    return next;
+  }, []);
+
   const activeAiParticipants = useMemo(() => {
-    const aiCount = Math.max(1, Math.min(aiParticipants.length, participantCount - 1));
-    return aiParticipants.slice(0, aiCount);
-  }, [aiParticipants, participantCount]);
+    const ids = normalizeSelectedParticipantIds(
+      participantCount,
+      selectedParticipantIds,
+      aiParticipants
+    );
+    const byId = new Map(aiParticipants.map((p) => [p.id, p]));
+    return ids.map((id) => byId.get(id)).filter(Boolean);
+  }, [aiParticipants, participantCount, selectedParticipantIds, normalizeSelectedParticipantIds]);
 
   useEffect(() => {
     const savedCount = Number(activeBook?.participant_count);
-    if (savedCount >= 2 && savedCount <= 5) {
-      setParticipantCount(savedCount);
-    }
-  }, [activeBook?.book_id, activeBook?.participant_count]);
+    const nextCount = savedCount >= 2 && savedCount <= 5 ? savedCount : 2;
+    setParticipantCount(nextCount);
+    const savedIds = Array.isArray(activeBook?.selected_participant_ids)
+      ? activeBook.selected_participant_ids
+      : [];
+    setSelectedParticipantIds(normalizeSelectedParticipantIds(nextCount, savedIds, aiParticipants));
+  }, [
+    activeBook?.book_id,
+    activeBook?.participant_count,
+    activeBook?.selected_participant_ids,
+    aiParticipants,
+    normalizeSelectedParticipantIds,
+  ]);
 
-  useEffect(() => {
-    const validIds = new Set(activeAiParticipants.map((p) => p.id));
-    setTargetParticipantIds((prev) => prev.filter((id) => validIds.has(id)));
-  }, [activeAiParticipants]);
-
-  const handleChangeParticipantCount = async (nextCount) => {
-    const clamped = Math.max(2, Math.min(5, Number(nextCount) || 2));
-    setParticipantCount(clamped);
-    setTargetParticipantIds([]);
+  const persistParticipantSettings = async (nextCount, nextSelectedIds) => {
     if (activeBook && clientDirHandle) {
       try {
         const updatedBook = await saveBookMetaToLocalDirectory(clientDirHandle, {
           ...activeBook,
-          participant_count: clamped,
+          participant_count: nextCount,
+          selected_participant_ids: nextSelectedIds,
         });
         syncBookInList(updatedBook);
       } catch {
@@ -346,10 +372,33 @@ export default function ReadingClubApp({ service }) {
     }
   };
 
-  const handleToggleTargetParticipant = (pid) => {
-    setTargetParticipantIds((prev) =>
-      prev.includes(pid) ? prev.filter((id) => id !== pid) : [...prev, pid]
-    );
+  const handleChangeParticipantCount = async (nextCount) => {
+    const clamped = Math.max(2, Math.min(5, Number(nextCount) || 2));
+    const nextIds = normalizeSelectedParticipantIds(clamped, selectedParticipantIds, aiParticipants);
+    setParticipantCount(clamped);
+    setSelectedParticipantIds(nextIds);
+    await persistParticipantSettings(clamped, nextIds);
+  };
+
+  const handleToggleSelectParticipant = async (pid) => {
+    const needed = Math.max(1, Math.min(aiParticipants.length, participantCount - 1));
+    const isSelected = selectedParticipantIds.includes(pid);
+    let nextIds;
+    if (isSelected) {
+      if (selectedParticipantIds.length <= 1) return;
+      nextIds = selectedParticipantIds.filter((id) => id !== pid);
+    } else if (needed === 1) {
+      nextIds = [pid];
+    } else if (selectedParticipantIds.length < needed) {
+      nextIds = [...selectedParticipantIds, pid];
+    } else {
+      nextIds = [...selectedParticipantIds.slice(1), pid];
+    }
+    setSelectedParticipantIds(nextIds);
+    const finalIds = normalizeSelectedParticipantIds(participantCount, nextIds, aiParticipants);
+    if (nextIds.length === needed) {
+      await persistParticipantSettings(participantCount, finalIds);
+    }
   };
 
   useEffect(() => {
@@ -565,7 +614,6 @@ export default function ReadingClubApp({ service }) {
         buildPreviousChaptersPayload(activeBook, chapterIndex, ''),
       ]);
 
-      setActiveChapterText(chapterText || '');
       const existingChapterMsgs = (discData.messages || []).filter(
         (m) => Number(m.chapter_index) === chapterIndex
       );
@@ -578,12 +626,14 @@ export default function ReadingClubApp({ service }) {
       const res = await callReadingClub(slug, 'start_chapter', {
         reader_name: readerName || undefined,
         participant_count: participantCount,
+        selected_participant_ids: activeAiParticipants.map((p) => p.id),
         book: {
           title: activeBook.title,
           author: activeBook.author,
           source_mode: activeBook.source_mode,
           language_mode: activeBook.language_mode || 'en',
           participant_count: participantCount,
+          selected_participant_ids: activeAiParticipants.map((p) => p.id),
         },
         chapter: {
           chapter_index: targetCh.chapter_index,
@@ -738,6 +788,66 @@ export default function ReadingClubApp({ service }) {
     }
   };
 
+  const handleResetChapterDiscussion = async () => {
+    if (!activeBook || !activeChapter || !clientDirHandle || resettingChapter) return;
+    const chIdx = activeChapter.chapter_index;
+    const confirmed = window.confirm(
+      `Chapter ${chIdx} (${activeChapter.title})의 토론 내역과 진행 상태를 초기화하고 처음부터 다시 시작할까요?`
+    );
+    if (!confirmed) return;
+
+    stopReadAloud();
+    setResettingChapter(true);
+    setErrorMsg('');
+    setNoticeMsg('');
+    try {
+      const discData = await loadDiscussionsFromLocalDirectory(
+        clientDirHandle,
+        activeBook.folder_name
+      );
+      const remainingMessages = (discData.messages || []).filter(
+        (m) => Number(m.chapter_index) !== chIdx
+      );
+      const remainingMemories = (discData.memories || []).filter(
+        (m) => Number(m.chapter_index) !== chIdx
+      );
+      const nextChapterStates = { ...(discData.chapter_states || {}) };
+      delete nextChapterStates[String(chIdx)];
+
+      await saveDiscussionsToLocalDirectory(clientDirHandle, activeBook.folder_name, {
+        ...discData,
+        book_id: activeBook.book_id,
+        messages: remainingMessages,
+        memories: remainingMemories,
+        chapter_states: nextChapterStates,
+      });
+
+      const resetChapters = (activeBook.chapters || []).map((c) =>
+        c.chapter_index === chIdx
+          ? { ...c, status: 'not_started', has_been_discussed: false }
+          : c
+      );
+      const updatedBook = await saveBookMetaToLocalDirectory(clientDirHandle, {
+        ...activeBook,
+        chapters: resetChapters,
+        discussion_memory_count: remainingMemories.length,
+      });
+      syncBookInList(updatedBook);
+
+      setMessages([]);
+      setVisibleTranslations({});
+      setDraftMessage('');
+      setSelectedLens('');
+
+      await handleStartChapter(chIdx);
+      setNoticeMsg(`Chapter ${chIdx} 토론이 초기화되어 처음부터 다시 시작되었습니다.`);
+    } catch {
+      setErrorMsg('챕터 토론을 초기화하지 못했습니다.');
+    } finally {
+      setResettingChapter(false);
+    }
+  };
+
   const submitChatMessage = async (textToSend, lensOverride = undefined) => {
     if (!activeBook || !selectedChapterIdx || !textToSend.trim() || !clientDirHandle) return;
     const targetCh = (activeBook.chapters || []).find(
@@ -767,13 +877,14 @@ export default function ReadingClubApp({ service }) {
       const res = await callReadingClub(slug, 'send_message', {
         reader_name: readerName || undefined,
         participant_count: participantCount,
-        target_participant_ids: targetParticipantIds.length > 0 ? targetParticipantIds : undefined,
+        selected_participant_ids: activeAiParticipants.map((p) => p.id),
         book: {
           title: activeBook.title,
           author: activeBook.author,
           source_mode: activeBook.source_mode,
           language_mode: activeBook.language_mode || 'en',
           participant_count: participantCount,
+          selected_participant_ids: activeAiParticipants.map((p) => p.id),
         },
         chapter: {
           chapter_index: targetCh.chapter_index,
@@ -977,16 +1088,16 @@ export default function ReadingClubApp({ service }) {
 
   return (
     <div className="space-y-5 text-base" data-testid="reading-club-app">
-      {/* 1. 상단 헤더 & 접속자 PC 로컬 저장소 바 */}
+      {/* 1. 상단 헤더 (호스트·모델 설정 정보는 오른쪽 설정 아이콘 클릭 시 표시) */}
       <div className="rounded-2xl bg-white border border-slate-200 shadow-sm p-5 sm:p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3.5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3.5 min-w-0">
             <img
               src="/service-icons/app-10.svg"
               alt="독서 토론"
               className="w-14 h-14 rounded-xl object-cover ring-1 ring-teal-200 shadow-xs shrink-0"
             />
-            <div>
+            <div className="min-w-0">
               <h1
                 data-testid="reading-club-title"
                 className="text-2xl sm:text-3xl font-bold text-slate-900"
@@ -994,85 +1105,116 @@ export default function ReadingClubApp({ service }) {
                 독서 토론
               </h1>
               <p className="text-sm text-slate-600 mt-0.5">
-                접속자 내 PC 로컬 전용 저장(호스트 미저장) · TXT 목차/챕터/30KB 자동 분리 · 스포일러 방지 · 영어 기본/한국어 번역 · 동일 도서 임베딩 기억
+                TXT 목차/챕터 자동 분리 · 스포일러 방지 · 영어/한국어 다인원 독서 토론
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-mono">
-            <span
-              data-testid="reading-local-only-badge"
-              className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 border border-indigo-200 px-3 py-1 text-indigo-800 font-semibold font-sans"
-            >
-              <HardDrive className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>호스트 미저장 · 내 PC 로컬 전용</span>
-            </span>
-            <span
-              data-testid="reading-text-model-badge"
-              className="inline-flex items-center gap-1.5 rounded-full bg-teal-50 border border-teal-200 px-3 py-1 text-teal-800 font-semibold"
-            >
-              <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>
-                Chat: {(modelInfo.provider || 'openai').toUpperCase()} · {modelInfo.model}
-              </span>
-            </span>
-            <span
-              data-testid="reading-embed-model-badge"
-              className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-emerald-800 font-semibold"
-            >
-              <Layers className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>
-                Embed: {(modelInfo.embedding_provider || 'openai').toUpperCase()} ·{' '}
-                {modelInfo.embedding_model}
-              </span>
-            </span>
-            {modelInfo.speech_model && (
-              <span
-                data-testid="reading-speech-model-badge"
-                className="inline-flex items-center gap-1.5 rounded-full bg-sky-50 border border-sky-200 px-3 py-1 text-sky-800 font-semibold"
-              >
-                <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>
-                  Speech: {(modelInfo.speech_provider || 'kokoro').toUpperCase()} ·{' '}
-                  {modelInfo.speech_model}
-                </span>
-              </span>
-            )}
-          </div>
+          <button
+            type="button"
+            onClick={() => setSettingsPanelOpen((prev) => !prev)}
+            data-testid="reading-settings-toggle-btn"
+            aria-expanded={settingsPanelOpen}
+            aria-label="호스트 및 모델 설정 정보"
+            title="호스트 및 모델 설정 정보 보기"
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-sm font-bold shrink-0 transition-colors ${
+              settingsPanelOpen
+                ? 'border-teal-600 bg-teal-600 text-white shadow-xs'
+                : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            <Settings className="w-4 h-4" aria-hidden="true" />
+            <span>설정</span>
+          </button>
         </div>
 
-        {/* 저장 위치: 메인 화면 데이터 폴더의 bookclub 하위 폴더 */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+        {/* 폴더 미설정 경고는 설정 패널이 닫혀 있어도 즉시 안내 */}
+        {!dataDir.isReady && (
           <DataDirectoryNotice subdir={BOOKCLUB_SUBDIR} appLabel="독서토론" testIdPrefix="reading-local" />
-          {clientDirHandle && (
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => loadBooksFromHandle(clientDirHandle, activeBook?.book_id)}
-                disabled={loadingLocalFolder}
-                title="로컬 폴더 도서 목록 새로고침"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+        )}
+
+        {/* 설정 아이콘 클릭 시 표시되는 호스트·모델·로컬 저장 정보 패널 */}
+        {settingsPanelOpen && (
+          <div
+            data-testid="reading-settings-panel"
+            className="rounded-xl border border-slate-200 bg-slate-50/80 p-4 space-y-3"
+          >
+            <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-mono">
+              <span
+                data-testid="reading-local-only-badge"
+                className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 border border-indigo-200 px-3 py-1 text-indigo-800 font-semibold font-sans"
               >
-                <RefreshCw
-                  className={`w-4 h-4 ${loadingLocalFolder ? 'animate-spin' : ''}`}
-                  aria-hidden="true"
-                />
-                <span>새로고침</span>
-              </button>
-              {activeBook && (
-                <button
-                  type="button"
-                  onClick={() => downloadBookBackupJson(clientDirHandle, activeBook)}
-                  data-testid="reading-download-json-btn"
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                <HardDrive className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>호스트 미저장 · 내 PC 로컬 전용</span>
+              </span>
+              <span
+                data-testid="reading-text-model-badge"
+                className="inline-flex items-center gap-1.5 rounded-full bg-teal-50 border border-teal-200 px-3 py-1 text-teal-800 font-semibold"
+              >
+                <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  Chat: {(modelInfo.provider || 'openai').toUpperCase()} · {modelInfo.model}
+                </span>
+              </span>
+              <span
+                data-testid="reading-embed-model-badge"
+                className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-emerald-800 font-semibold"
+              >
+                <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  Embed: {(modelInfo.embedding_provider || 'openai').toUpperCase()} ·{' '}
+                  {modelInfo.embedding_model}
+                </span>
+              </span>
+              {modelInfo.speech_model && (
+                <span
+                  data-testid="reading-speech-model-badge"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-sky-50 border border-sky-200 px-3 py-1 text-sky-800 font-semibold"
                 >
-                  <Download className="w-4 h-4" aria-hidden="true" />
-                  <span>JSON 백업</span>
-                </button>
+                  <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>
+                    Speech: {(modelInfo.speech_provider || 'kokoro').toUpperCase()} ·{' '}
+                    {modelInfo.speech_model}
+                  </span>
+                </span>
               )}
             </div>
-          )}
-        </div>
+
+            {dataDir.isReady && (
+              <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-slate-200/80">
+                <DataDirectoryNotice subdir={BOOKCLUB_SUBDIR} appLabel="독서토론" testIdPrefix="reading-local" />
+                {clientDirHandle && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => loadBooksFromHandle(clientDirHandle, activeBook?.book_id)}
+                      disabled={loadingLocalFolder}
+                      title="로컬 폴더 도서 목록 새로고침"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${loadingLocalFolder ? 'animate-spin' : ''}`}
+                        aria-hidden="true"
+                      />
+                      <span>새로고침</span>
+                    </button>
+                    {activeBook && (
+                      <button
+                        type="button"
+                        onClick={() => downloadBookBackupJson(clientDirHandle, activeBook)}
+                        data-testid="reading-download-json-btn"
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>JSON 백업</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* 등록된 도서 선택 바 + 새 도서 등록 버튼 (로컬 폴더 연결 시 표시) */}
         {clientDirHandle && (
@@ -1332,54 +1474,14 @@ export default function ReadingClubApp({ service }) {
         <div className="w-full space-y-4">
           {/* 상단 풀와이드: 도서 분석 정보 + 토론할 챕터 선택 버튼 */}
           <div className="w-full rounded-2xl bg-white border border-slate-200 shadow-sm p-5 space-y-3.5">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="space-y-1.5 min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <h2 className="text-lg sm:text-xl font-bold text-slate-900 leading-snug">
-                    {activeBook.title}
-                  </h2>
-                  <span
-                    data-testid="reading-source-mode-badge"
-                    className="shrink-0 rounded-full bg-teal-50 border border-teal-200 px-2.5 py-0.5 text-xs font-bold text-teal-800"
-                  >
-                    {sourceModeLabel(activeBook.source_mode)}
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-slate-600">
-                  {activeBook.author && (
-                    <>
-                      <span>저자: {activeBook.author}</span>
-                      <span>·</span>
-                    </>
-                  )}
-                  <span>총 {activeBook.chapter_count}개 챕터</span>
-                  <span>·</span>
-                  <span>완료 {activeBook.completed_chapters}개</span>
-                  <span>·</span>
-                  <span>로컬 기억 {activeBook.discussion_memory_count || 0}건</span>
-                  {activeBook.total_bytes > 0 && (
-                    <>
-                      <span>·</span>
-                      <span className="text-slate-500">
-                        원문 {formatKb(activeBook.total_bytes)} (초기 목차 스캔{' '}
-                        {formatKb(activeBook.initial_scan_bytes)})
-                      </span>
-                    </>
-                  )}
-                </div>
-                <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                  {activeBook.excluded_sections?.length > 0 && (
-                    <span
-                      data-testid="reading-excluded-sections"
-                      className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1"
-                    >
-                      제외된 섹션: {activeBook.excluded_sections.join(', ')}
-                    </span>
-                  )}
-                  <span className="text-xs font-mono text-slate-500 truncate">
-                    내 PC: {clientFolderName}/{activeBook.folder_name}
-                  </span>
-                </div>
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 min-w-0 flex-1">
+                <h2 className="text-lg sm:text-xl font-bold text-slate-900 leading-snug">
+                  {activeBook.title}
+                </h2>
+                {activeBook.author && (
+                  <span className="text-sm text-slate-500">저자: {activeBook.author}</span>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5 shrink-0">
@@ -1427,7 +1529,7 @@ export default function ReadingClubApp({ service }) {
               </div>
             </div>
 
-            {/* 참가자 수 설정 (2~5명: 사용자 1명 + AI 챗봇 1~4명) */}
+            {/* 참가자 수 설정 및 참여할 AI 챗봇 선택 (2~5명: 사용자 1명 + 선택한 AI 챗봇 1~4명) */}
             <div
               data-testid="reading-participants-bar"
               className="border-t border-slate-100 pt-3 flex flex-wrap items-center justify-between gap-2.5"
@@ -1460,26 +1562,45 @@ export default function ReadingClubApp({ service }) {
                     );
                   })}
                 </div>
+                <span className="text-xs text-slate-500">
+                  (AI {selectedParticipantIds.length}/{participantCount - 1}명 선택)
+                </span>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                <span className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-slate-100 px-2.5 py-0.5 font-bold text-slate-800">
+              <div
+                data-testid="reading-participant-picker"
+                className="flex flex-wrap items-center gap-1.5 text-xs"
+              >
+                <span className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-slate-100 px-2.5 py-1 font-bold text-slate-800">
                   <span>{readerName || '나'} (사용자)</span>
                 </span>
-                {activeAiParticipants.map((p) => {
+                {aiParticipants.map((p) => {
+                  const isSelected = selectedParticipantIds.includes(p.id);
                   const style = SPEAKER_COLOR_STYLE[p.color] || SPEAKER_COLOR_STYLE.teal;
                   return (
-                    <span
+                    <button
                       key={p.id}
-                      data-testid={`reading-participant-pill-${p.id}`}
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-bold ${style.badge}`}
+                      type="button"
+                      onClick={() => handleToggleSelectParticipant(p.id)}
+                      data-testid={`reading-select-participant-${p.id}`}
+                      aria-pressed={isSelected}
+                      title={`${p.name_ko} (${p.name_en}) · ${p.role_ko} — 클릭해 참여 선택/해제`}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-bold transition-all ${
+                        isSelected
+                          ? `${style.badge} ring-1 ring-offset-1 ring-current`
+                          : 'border-slate-200 bg-white text-slate-400 hover:border-slate-300 hover:text-slate-700'
+                      }`}
                     >
-                      <span className={`w-1.5 h-1.5 rounded-full ${style.dot}`} aria-hidden="true" />
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${isSelected ? style.dot : 'bg-slate-300'}`}
+                        aria-hidden="true"
+                      />
                       <span>
+                        {isSelected ? '✓ ' : ''}
                         {p.name_ko} ({p.name_en})
                       </span>
                       <span className="hidden sm:inline font-normal opacity-80">· {p.role_ko}</span>
-                    </span>
+                    </button>
                   );
                 })}
               </div>
@@ -1568,55 +1689,26 @@ export default function ReadingClubApp({ service }) {
                       </h3>
                     </div>
 
-                    {activeAiParticipants.length > 1 && (
-                    <div
-                      data-testid="reading-target-selector"
-                      className="flex flex-wrap items-center gap-1.5"
-                    >
-                      <span className="text-sm font-bold text-slate-600 mr-1">대화 대상:</span>
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => setTargetParticipantIds([])}
-                        data-testid="reading-target-everyone"
-                        className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs sm:text-sm font-bold transition-colors ${
-                          targetParticipantIds.length === 0
-                            ? 'border-slate-900 bg-slate-900 text-white'
-                            : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                        }`}
+                        onClick={handleResetChapterDiscussion}
+                        disabled={resettingChapter || loadingChapter || sendingMsg}
+                        data-testid="reading-reset-chapter-btn"
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-sm font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50 transition-colors"
                       >
-                        <Users className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>전체 (돌아가며 답변)</span>
+                        {resettingChapter ? (
+                          <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <RefreshCw className="w-4 h-4" aria-hidden="true" />
+                        )}
+                        <span>토론 초기화</span>
                       </button>
-                      {activeAiParticipants.map((p) => {
-                        const selected = targetParticipantIds.includes(p.id);
-                        const style = SPEAKER_COLOR_STYLE[p.color] || SPEAKER_COLOR_STYLE.teal;
-                        return (
-                          <button
-                            key={p.id}
-                            type="button"
-                            onClick={() => handleToggleTargetParticipant(p.id)}
-                            data-testid={`reading-target-${p.id}`}
-                            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs sm:text-sm font-bold transition-colors ${
-                              selected ? style.activeChip : style.chip
-                            }`}
-                          >
-                            <span>
-                              @{p.name_ko} ({p.name_en})
-                            </span>
-                          </button>
-                        );
-                      })}
-                      <span className="text-xs text-slate-400">
-                        (이름을 직접 입력해도 해당 참가자만 답변)
-                      </span>
-                    </div>
-                  )}
 
-                  <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={handleToggleChapterComplete}
-                        disabled={togglingComplete}
+                        disabled={togglingComplete || resettingChapter}
                         data-testid="reading-complete-chapter-btn"
                         className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-sm font-bold transition-colors ${
                           activeChapter.status === 'completed'
@@ -1692,14 +1784,6 @@ export default function ReadingClubApp({ service }) {
                     </div>
                   )}
 
-                  {/* 챕터 전체 읽어주기 (한 문장씩) */}
-                  {!loadingChapter && (
-                    <ChapterReadAloudPanel
-                      player={readAloud}
-                      chapterText={activeChapterText}
-                      chapterKey={`${activeBook?.folder_name || ''}-${selectedChapterIdx}`}
-                    />
-                  )}
                   {readAloud.notice && (
                     <div
                       data-testid="reading-readaloud-notice"
@@ -2011,50 +2095,6 @@ export default function ReadingClubApp({ service }) {
                       </div>
                     )}
 
-                  {activeAiParticipants.length > 1 && (
-                    <div
-                      data-testid="reading-target-selector"
-                      className="flex flex-wrap items-center gap-1.5"
-                    >
-                      <span className="text-sm font-bold text-slate-600 mr-1">대화 대상:</span>
-                      <button
-                        type="button"
-                        onClick={() => setTargetParticipantIds([])}
-                        data-testid="reading-target-everyone"
-                        className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs sm:text-sm font-bold transition-colors ${
-                          targetParticipantIds.length === 0
-                            ? 'border-slate-900 bg-slate-900 text-white'
-                            : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                        }`}
-                      >
-                        <Users className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>전체 (돌아가며 답변)</span>
-                      </button>
-                      {activeAiParticipants.map((p) => {
-                        const selected = targetParticipantIds.includes(p.id);
-                        const style = SPEAKER_COLOR_STYLE[p.color] || SPEAKER_COLOR_STYLE.teal;
-                        return (
-                          <button
-                            key={p.id}
-                            type="button"
-                            onClick={() => handleToggleTargetParticipant(p.id)}
-                            data-testid={`reading-target-${p.id}`}
-                            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs sm:text-sm font-bold transition-colors ${
-                              selected ? style.activeChip : style.chip
-                            }`}
-                          >
-                            <span>
-                              @{p.name_ko} ({p.name_en})
-                            </span>
-                          </button>
-                        );
-                      })}
-                      <span className="text-xs text-slate-400">
-                        (이름을 직접 입력해도 해당 참가자만 답변)
-                      </span>
-                    </div>
-                  )}
-
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-bold text-slate-600 mr-1">토론 관점:</span>
                     {LENS_ITEMS.map((lens) => {
@@ -2131,14 +2171,49 @@ export default function ReadingClubApp({ service }) {
         >
           <div className="w-full max-w-3xl max-h-[85vh] rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden flex flex-col">
             <div className="flex items-start justify-between gap-3 px-6 py-4 bg-teal-50/90 border-b border-teal-100">
-              <div className="min-w-0">
-                <p className="text-xs sm:text-sm font-bold text-teal-700">
-                  {activeBook.title} · 총 {activeBook.chapter_count}개 챕터 (완료{' '}
-                  {activeBook.completed_chapters}개)
-                </p>
-                <h2 className="text-lg sm:text-xl font-bold text-slate-900 mt-0.5">
-                  토론할 챕터를 선택하세요
-                </h2>
+              <div className="min-w-0 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-lg sm:text-xl font-bold text-slate-900">
+                    토론할 챕터를 선택하세요
+                  </h2>
+                  <span
+                    data-testid="reading-source-mode-badge"
+                    className="shrink-0 rounded-full bg-white border border-teal-200 px-2.5 py-0.5 text-xs font-bold text-teal-800"
+                  >
+                    {sourceModeLabel(activeBook.source_mode)}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs sm:text-sm text-teal-900/90 font-medium">
+                  <span>{activeBook.title}</span>
+                  <span>·</span>
+                  <span>총 {activeBook.chapter_count}개 챕터</span>
+                  <span>·</span>
+                  <span>완료 {activeBook.completed_chapters}개</span>
+                  <span>·</span>
+                  <span>로컬 기억 {activeBook.discussion_memory_count || 0}건</span>
+                  {activeBook.total_bytes > 0 && (
+                    <>
+                      <span>·</span>
+                      <span className="text-slate-600">
+                        원문 {formatKb(activeBook.total_bytes)} (초기 목차 스캔{' '}
+                        {formatKb(activeBook.initial_scan_bytes)})
+                      </span>
+                    </>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  {activeBook.excluded_sections?.length > 0 && (
+                    <span
+                      data-testid="reading-excluded-sections"
+                      className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-0.5"
+                    >
+                      제외된 섹션: {activeBook.excluded_sections.join(', ')}
+                    </span>
+                  )}
+                  <span className="text-xs font-mono text-slate-500 truncate">
+                    내 PC: {clientFolderName}/{activeBook.folder_name}
+                  </span>
+                </div>
               </div>
               <button
                 type="button"

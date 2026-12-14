@@ -77,9 +77,29 @@ def _normalize_participant_count(raw_count: Any) -> int:
     return max(MIN_PARTICIPANTS, min(MAX_PARTICIPANTS, val))
 
 
-def _get_active_ai_participants(participant_count: int) -> list[dict[str, str]]:
-    count = _normalize_participant_count(participant_count)
-    return [dict(p) for p in AI_PARTICIPANT_PROFILES[: count - 1]]
+def _get_active_ai_participants(
+    participant_count: int,
+    selected_participant_ids: Any = None,
+) -> list[dict[str, str]]:
+    needed = _normalize_participant_count(participant_count) - 1
+    by_id = {p["id"]: p for p in AI_PARTICIPANT_PROFILES}
+    chosen: list[dict[str, str]] = []
+    seen: set[str] = set()
+    if isinstance(selected_participant_ids, list):
+        for pid in selected_participant_ids:
+            key = str(pid or "").strip()
+            if key in by_id and key not in seen:
+                chosen.append(dict(by_id[key]))
+                seen.add(key)
+                if len(chosen) >= needed:
+                    break
+    for p in AI_PARTICIPANT_PROFILES:
+        if len(chosen) >= needed:
+            break
+        if p["id"] not in seen:
+            chosen.append(dict(p))
+            seen.add(p["id"])
+    return chosen
 
 
 def _speaker_from_profile(p: dict[str, str]) -> dict[str, str]:
@@ -116,17 +136,66 @@ def _detect_mentioned_participant_ids(
     return found
 
 
+_GROUP_ADDRESS_RE = re.compile(
+    r"(여러분|다들|모두|다같이|전부|\beveryone\b|\beverybody\b|\ball of you\b|\bguys\b|\bfolks\b)",
+    re.IGNORECASE,
+)
+_USER_QUESTION_RE = re.compile(
+    r"([?？]|어땠나요|어때요|어떻게\s*생각|궁금해요|어떨까요|인가요|할까요|맞나요|있나요|없나요|보시나요|느끼셨나요|\bwhat do you\b|\bhow did you\b|\bwhy did\b|\bdo you think\b)",
+    re.IGNORECASE,
+)
+
+
+def _find_question_asker_to_reply_to(
+    chapter_messages: Any,
+    active_ai: list[dict[str, str]],
+    raw_message: str,
+    delivered_text: str,
+) -> Optional[str]:
+    """If the user is answering the previous AI speaker's question (without calling a name
+    and without asking a new question or addressing the whole group), return that speaker's id."""
+    if len(active_ai) <= 1 or not isinstance(chapter_messages, list) or not chapter_messages:
+        return None
+
+    combined = f"{raw_message or ''} {delivered_text or ''}".strip()
+    if not combined:
+        return None
+    if _GROUP_ADDRESS_RE.search(combined) or _USER_QUESTION_RE.search(combined):
+        return None
+
+    last_assistant = None
+    for msg in reversed(chapter_messages):
+        if isinstance(msg, dict) and msg.get("role") == "assistant":
+            last_assistant = msg
+            break
+    if not last_assistant:
+        return None
+
+    last_text = str(last_assistant.get("text") or "")
+    if "?" not in last_text and "？" not in last_text:
+        return None
+
+    speaker = last_assistant.get("speaker")
+    speaker_id = str(speaker.get("id") or "").strip() if isinstance(speaker, dict) else ""
+    active_ids = {p["id"] for p in active_ai}
+    if speaker_id in active_ids:
+        return speaker_id
+    return None
+
+
 def _resolve_responders(
     active_ai: list[dict[str, str]],
     target_participant_ids: Any,
     raw_message: str,
     delivered_text: str,
     next_speaker_index: int = 0,
+    chapter_messages: Any = None,
 ) -> tuple[list[dict[str, str]], bool, int]:
     """Choose which AI participants reply and in what order.
 
-    - If specific participant(s) are selected or mentioned: ONLY those participant(s) reply.
-    - If addressed to everyone: ALL active AI participants take turns replying one by one in rotating order.
+    1. Explicit target_participant_ids or name/@mention in message -> ONLY those participant(s) reply.
+    2. Answering the previous AI speaker's question (no name called, not a group question) -> that speaker replies.
+    3. Otherwise -> addressed to everyone: ALL active AI participants take turns replying one by one in rotating order.
     """
     by_id = {p["id"]: p for p in active_ai}
     ordered_target_ids: list[str] = []
@@ -143,6 +212,12 @@ def _resolve_responders(
     if ordered_target_ids:
         responders = [by_id[tid] for tid in ordered_target_ids]
         return responders, True, next_speaker_index % len(active_ai)
+
+    asker_id = _find_question_asker_to_reply_to(
+        chapter_messages, active_ai, raw_message, delivered_text
+    )
+    if asker_id and asker_id in by_id:
+        return [by_id[asker_id]], True, next_speaker_index % len(active_ai)
 
     start = int(next_speaker_index or 0) % len(active_ai)
     responders = active_ai[start:] + active_ai[:start]
@@ -1253,7 +1328,10 @@ async def run_reading_club(payload: dict[str, Any], user_id: int) -> dict[str, A
         participant_count = _normalize_participant_count(
             payload.get("participant_count") or book.get("participant_count")
         )
-        active_ai = _get_active_ai_participants(participant_count)
+        active_ai = _get_active_ai_participants(
+            participant_count,
+            payload.get("selected_participant_ids") or book.get("selected_participant_ids"),
+        )
         opener_profile = active_ai[0]
 
         spoiler_policy = _compute_spoiler_policy(chapters_meta, chapter_index)
@@ -1470,13 +1548,17 @@ async def run_reading_club(payload: dict[str, Any], user_id: int) -> dict[str, A
         participant_count = _normalize_participant_count(
             payload.get("participant_count") or book.get("participant_count")
         )
-        active_ai = _get_active_ai_participants(participant_count)
+        active_ai = _get_active_ai_participants(
+            participant_count,
+            payload.get("selected_participant_ids") or book.get("selected_participant_ids"),
+        )
         responders, is_targeted, next_speaker_idx = _resolve_responders(
             active_ai=active_ai,
             target_participant_ids=payload.get("target_participant_ids"),
             raw_message=raw_message,
             delivered_text=delivered_text,
             next_speaker_index=chapter_state.get("next_speaker_index", 0),
+            chapter_messages=chapter_messages,
         )
         chapter_state["next_speaker_index"] = next_speaker_idx
 
