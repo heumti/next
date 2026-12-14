@@ -9,10 +9,11 @@ const ANSWER_MIN = 20;
 const ANSWER_MAX = 2000;
 const FOLLOWUP_MIN = 10;
 const FOLLOWUP_MAX = 1000;
-// 연결이 끊긴 뒤 저장된 결과를 다시 확인하는 간격·횟수 (설계서 §22-8: 15초 × 8번, 약 2분).
+// 연결이 끊긴 뒤 저장된 결과를 다시 확인하는 간격·횟수 (설계서 §22-8: 15초 × 12번, 약 3분).
+// 처음엔 8번(약 2분)이었지만 실제 모델 채점이 약 110초 걸려 7번째에야 찾은 일이 있어 늘렸습니다.
 // 첫 확인은 바로 합니다. 서버가 이미 저장을 끝냈으면 기다릴 필요가 없기 때문입니다.
 const RECOVER_INTERVAL_MS = 15000;
-const RECOVER_MAX = 8;
+const RECOVER_MAX = 12;
 
 // 기다리다가도 '그만'을 누르면 바로 깨어나도록 짧게 나눠 잡니다.
 const sleepUnless = async (ms, stopped) => {

@@ -425,7 +425,7 @@ test.describe('기술 면접 모의 코치 (interview-coach)', () => {
     await page.getByTestId(`${ID}-start`).click();
     await page.getByTestId(`${ID}-answer`).fill(WEAK_ANSWER);
     await page.getByTestId(`${ID}-submit`).click();
-    await expect(page.getByTestId(`${ID}-recovering`)).toContainText('(1/8)');
+    await expect(page.getByTestId(`${ID}-recovering`)).toContainText('(1/12)');
     await page.getByTestId(`${ID}-recover-stop`).click();
     await expect(page.getByTestId(`${ID}-notice`)).toContainText('확인을 멈췄어요');
     await expect(page.getByTestId(`${ID}-answer`)).toHaveValue(WEAK_ANSWER);
