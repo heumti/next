@@ -331,15 +331,15 @@ def test_smart_scheduler_weekday_correction_and_short_core_keyword_similarity(mo
             {
                 "id": 1,
                 "todo_title": "이사 준비",
-                "memo_text": "목요일 이사 준비",
+                "memo_text": "금요일 이사 준비",
                 "target_date": "2026-12-17",
                 "target_time": "10:00",
                 "status": "시작전",
             },
             {
                 "id": 2,
-                "todo_title": "이사",
-                "memo_text": "금요일 이사 예정",
+                "todo_title": "동백동 이사 예정",
+                "memo_text": "금요일 동백동 이사 예정",
                 "target_date": "2026-12-18",
                 "target_time": "09:00",
                 "status": "시작예정",
@@ -348,5 +348,57 @@ def test_smart_scheduler_weekday_correction_and_short_core_keyword_similarity(mo
     )
     assert len(groups) == 1
     assert {it["id"] for it in groups[0]["items"]} == {1, 2}
+
+
+def test_smart_scheduler_kakao_place_auto_lookup_and_search(client, monkeypatch):
+    from app.ai_modules.smart_scheduler import handler as sched_handler
+    from app.ai_modules.smart_scheduler.kakao_place import extract_place_query
+
+    assert extract_place_query("정초손만두 인계본점 식사 24일 12시 예정") == "정초손만두 인계본점"
+    assert extract_place_query("오늘 오후 2시 분기 보고서 작성") == ""
+
+    mock_place = {
+        "name": "정초손만두 인계본점",
+        "phone": "031-234-5678",
+        "address": "경기 수원시 팔달구 인계로 123",
+        "category": "음식점 > 한식 > 만두",
+        "link": "https://place.map.kakao.com/12345678",
+    }
+
+    async def _fake_lookup(*args, **kwargs):
+        return mock_place, ""
+
+    async def _fake_search(query: str, size: int = 5):
+        return [mock_place], ""
+
+    monkeypatch.setattr(sched_handler, "lookup_best_kakao_place_with_status", _fake_lookup)
+    monkeypatch.setattr(sched_handler, "search_kakao_local_places_with_status", _fake_search)
+
+    headers = _register_and_login(client, "sched_kakao_user")
+    res = client.post(
+        "/api/ai-apps/app-05/run",
+        json={
+            "action": "create_from_memo",
+            "memo_text": "정초손만두 인계본점 식사 24일 12시 예정",
+        },
+        headers=headers,
+    )
+    assert res.status_code == 200
+    created = res.json()["result"]["created"]
+    assert created["place_name"] == "정초손만두 인계본점"
+    assert created["place_phone"] == "031-234-5678"
+    assert created["place_address"] == "경기 수원시 팔달구 인계로 123"
+    assert "031-234-5678" in created["analysis_detail"]
+
+    search_res = client.post(
+        "/api/ai-apps/app-05/run",
+        json={"action": "search_place", "query": "정초손만두 인계본점"},
+        headers=headers,
+    )
+    assert search_res.status_code == 200
+    payload = search_res.json()["result"]
+    assert payload["error"] == ""
+    assert len(payload["places"]) == 1
+    assert payload["places"][0]["phone"] == "031-234-5678"
 
 

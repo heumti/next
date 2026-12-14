@@ -90,6 +90,22 @@ def _parse_korean_date(text: str, base_date: date) -> tuple[date, str]:
         delta = int(m.group(1))
         return base_date + timedelta(days=delta), f"상대 표현('{m.group(0)}')"
 
+    # 5b) Standalone D일 (e.g. '24일 12시 예정') -> current month (or next month if already past)
+    m = re.search(r"(?<!\d)(\d{1,2})\s*일(?!\s*(?:후|뒤|간|동안))", text)
+    if m:
+        day_num = int(m.group(1))
+        if 1 <= day_num <= 31:
+            year, month = base_date.year, base_date.month
+            try:
+                candidate = date(year, month, day_num)
+                if candidate < base_date:
+                    next_m = month + 1 if month < 12 else 1
+                    next_y = year if month < 12 else year + 1
+                    candidate = date(next_y, next_m, day_num)
+                return candidate, f"명시된 일자('{m.group(0)}')"
+            except ValueError:
+                pass
+
     # 6) 다음주 X요일 / 이번주 X요일 / X요일
     m = re.search(r"(다음\s*주|이번\s*주)?\s*([월화수목금토일])요일", text)
     if m:
@@ -349,7 +365,8 @@ async def analyze_memo_with_llm(
         '  "status": "시작전" | "진행중" | "시작예정" | "지연중" | "미완료종료",\n'
         '  "todo_title": "할일 핵심 제목 (50자 이내)",\n'
         '  "todo_summary": "일정 핵심 요약 (1~2문장)",\n'
-        '  "analysis_detail": "목표 시각 해석 근거, 진행 상태 판단 이유, 실행 체크리스트를 포함한 상세 분석"\n'
+        '  "analysis_detail": "목표 시각 해석 근거, 진행 상태 판단 이유, 실행 체크리스트를 포함한 상세 분석",\n'
+        '  "place_query": "메모에 상점·식당·병원·미용실 등 예약/방문할 실제 매장·장소명이 있으면 지역명+매장명 검색어 (예: 정초손만두 인계본점), 없으면 빈 문자열"\n'
         "}\n"
         "규칙:\n"
         "1. '내일', '모레', '다음주 수요일' 등 상대 날짜는 현재 기준 시각(KST)으로 정확히 계산하세요.\n"
@@ -402,6 +419,7 @@ async def analyze_memo_with_llm(
         analysis_detail = (
             str(parsed.get("analysis_detail") or "").strip() or fallback["analysis_detail"]
         )
+        place_query = str(parsed.get("place_query") or "").strip()[:80]
         return {
             "target_date": target_date,
             "target_time": target_time,
@@ -409,6 +427,7 @@ async def analyze_memo_with_llm(
             "todo_title": todo_title,
             "todo_summary": todo_summary,
             "analysis_detail": analysis_detail,
+            "place_query": place_query,
             "provider": client.provider,
             "model": target_model,
         }

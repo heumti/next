@@ -13,6 +13,12 @@ from app.ai_modules.smart_scheduler.analyzer import (
     resolve_scheduler_model,
 )
 from app.ai_modules.smart_scheduler.db import ScheduleMemo, get_smart_scheduler_session
+from app.ai_modules.smart_scheduler.kakao_place import (
+    is_kakao_local_configured,
+    lookup_best_kakao_place,
+    lookup_best_kakao_place_with_status,
+    search_kakao_local_places_with_status,
+)
 from app.core.openai_client import get_openai_client
 
 
@@ -39,6 +45,11 @@ def _serialize_item(item: ScheduleMemo, now_kst=None) -> dict[str, Any]:
         "todo_title": item.todo_title,
         "todo_summary": item.todo_summary,
         "analysis_detail": item.analysis_detail,
+        "place_name": item.place_name or "",
+        "place_phone": item.place_phone or "",
+        "place_address": item.place_address or "",
+        "place_category": item.place_category or "",
+        "place_link": item.place_link or "",
         "provider": item.provider,
         "model": item.model,
         "created_at": item.created_at.isoformat() if item.created_at else None,
@@ -330,6 +341,20 @@ async def run_smart_scheduler(payload: dict[str, Any], user_id: int) -> dict[str
                 )
 
             analyzed = await analyze_memo_with_llm(memo_text)
+            place, place_error = await lookup_best_kakao_place_with_status(
+                memo_text,
+                todo_title=analyzed["todo_title"],
+                explicit_place=analyzed.get("place_query", ""),
+            )
+            analysis_detail = analyzed["analysis_detail"]
+            if place.get("name"):
+                place_line = f"• 카카오 장소 자동 조회: {place['name']}"
+                if place.get("phone"):
+                    place_line += f" (전화: {place['phone']})"
+                if place.get("address"):
+                    place_line += f" · {place['address']}"
+                analysis_detail = f"{analysis_detail}\n{place_line}".strip()
+
             record = ScheduleMemo(
                 user_id=user_id,
                 memo_text=memo_text,
@@ -338,7 +363,12 @@ async def run_smart_scheduler(payload: dict[str, Any], user_id: int) -> dict[str
                 status=analyzed["status"],
                 todo_title=analyzed["todo_title"],
                 todo_summary=analyzed["todo_summary"],
-                analysis_detail=analyzed["analysis_detail"],
+                analysis_detail=analysis_detail,
+                place_name=place.get("name", ""),
+                place_phone=place.get("phone", ""),
+                place_address=place.get("address", ""),
+                place_category=place.get("category", ""),
+                place_link=place.get("link", ""),
                 provider=analyzed["provider"],
                 model=analyzed["model"],
             )
@@ -349,6 +379,7 @@ async def run_smart_scheduler(payload: dict[str, Any], user_id: int) -> dict[str
             items = _query_user_items(db, user_id)
             return {
                 "created": _serialize_item(record),
+                "place_error": place_error,
                 "items": items,
                 "dates_summary": _build_dates_summary(items),
                 "similar_groups": _find_similar_groups(items),
@@ -399,6 +430,21 @@ async def run_smart_scheduler(payload: dict[str, Any], user_id: int) -> dict[str
                     )
                 record.todo_title = new_title[:200]
 
+            has_explicit_place = any(
+                k in payload for k in ("place_name", "place_phone", "place_address", "place_category", "place_link")
+            )
+            if has_explicit_place:
+                if "place_name" in payload and payload["place_name"] is not None:
+                    record.place_name = str(payload["place_name"]).strip()[:200]
+                if "place_phone" in payload and payload["place_phone"] is not None:
+                    record.place_phone = str(payload["place_phone"]).strip()[:64]
+                if "place_address" in payload and payload["place_address"] is not None:
+                    record.place_address = str(payload["place_address"]).strip()[:300]
+                if "place_category" in payload and payload["place_category"] is not None:
+                    record.place_category = str(payload["place_category"]).strip()[:160]
+                if "place_link" in payload and payload["place_link"] is not None:
+                    record.place_link = str(payload["place_link"]).strip()[:500]
+
             if "memo_text" in payload and payload["memo_text"] is not None:
                 new_memo = str(payload["memo_text"]).strip()
                 if not new_memo:
@@ -428,12 +474,24 @@ async def run_smart_scheduler(payload: dict[str, Any], user_id: int) -> dict[str
                     record.analysis_detail = analyzed["analysis_detail"]
                     record.provider = analyzed["provider"]
                     record.model = analyzed["model"]
+                    place_error = ""
+                    if not has_explicit_place:
+                        place, place_error = await lookup_best_kakao_place_with_status(
+                            new_memo,
+                            todo_title=record.todo_title,
+                            explicit_place=analyzed.get("place_query", ""),
+                        )
+                        if place.get("name"):
+                            record.place_name = place.get("name", "")
+                            record.place_phone = place.get("phone", "")
+                            record.place_address = place.get("address", "")
+                            record.place_category = place.get("category", "")
+                            record.place_link = place.get("link", "")
 
             db.add(record)
             db.commit()
             db.refresh(record)
 
-            # Respect explicit status choice on update_item without immediately overriding it
             items = _query_user_items(
                 db,
                 user_id,
@@ -441,6 +499,7 @@ async def run_smart_scheduler(payload: dict[str, Any], user_id: int) -> dict[str
             )
             return {
                 "updated": _serialize_item(record),
+                "place_error": place_error if "place_error" in locals() else "",
                 "items": items,
                 "dates_summary": _build_dates_summary(items),
                 "similar_groups": _find_similar_groups(items),
@@ -549,6 +608,20 @@ async def run_smart_scheduler(payload: dict[str, Any], user_id: int) -> dict[str
             primary.analysis_detail = _merge_unique_lines(
                 [merge_note, *[r.analysis_detail for r in ordered_rows]], sep="\n", max_len=1500
             )
+            if not primary.place_name:
+                for r in ordered_rows:
+                    if r.place_name:
+                        primary.place_name = r.place_name
+                        primary.place_phone = r.place_phone
+                        primary.place_address = r.place_address
+                        primary.place_category = r.place_category
+                        primary.place_link = r.place_link
+                        break
+            elif not primary.place_phone:
+                for r in ordered_rows:
+                    if r.place_phone:
+                        primary.place_phone = r.place_phone
+                        break
 
             removed_ids: list[int] = []
             for r in ordered_rows:
@@ -573,6 +646,21 @@ async def run_smart_scheduler(payload: dict[str, Any], user_id: int) -> dict[str
                 "today_kst": today_kst,
                 "provider": client.provider,
                 "model": active_model,
+            }
+
+        if action == "search_place":
+            query = str(payload.get("query") or "").strip()
+            if not query:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="검색할 상점 또는 장소명을 입력해 주세요.",
+                )
+            places, kakao_error = await search_kakao_local_places_with_status(query, size=5)
+            return {
+                "query": query,
+                "places": places,
+                "error": kakao_error,
+                "kakao_configured": is_kakao_local_configured(),
             }
 
         raise HTTPException(

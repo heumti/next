@@ -6,12 +6,16 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  ExternalLink,
   FileText,
   GitMerge,
   ListTodo,
   Loader2,
+  MapPin,
   Pencil,
+  Phone,
   Save,
+  Search,
   Settings,
   Sparkles,
   Trash2,
@@ -109,6 +113,13 @@ export default function SmartSchedulerApp({ service }) {
   const [isEditingMemo, setIsEditingMemo] = useState(false);
   const [editMemoText, setEditMemoText] = useState('');
 
+  // Kakao local place search state in the detail panel
+  const [placeSearchQuery, setPlaceSearchQuery] = useState('');
+  const [placeSearchResults, setPlaceSearchResults] = useState([]);
+  const [searchingPlace, setSearchingPlace] = useState(false);
+  const [placeErrorMsg, setPlaceErrorMsg] = useState('');
+  const [placeNoticeMsg, setPlaceNoticeMsg] = useState('');
+
   const applyListResponse = useCallback((res, focusItem = null) => {
     const nextItems = res?.items || [];
     const nextGroups = Array.isArray(res?.similar_groups) ? res.similar_groups : [];
@@ -193,11 +204,19 @@ export default function SmartSchedulerApp({ service }) {
       setEditTime(selectedItem.target_time);
       setEditMemoText(selectedItem.memo_text);
       setIsEditingMemo(false);
+      setPlaceSearchQuery(selectedItem.place_name || selectedItem.todo_title || '');
+      setPlaceSearchResults([]);
+      setPlaceErrorMsg('');
+      setPlaceNoticeMsg('');
     } else {
       setEditDate('');
       setEditTime('');
       setEditMemoText('');
       setIsEditingMemo(false);
+      setPlaceSearchQuery('');
+      setPlaceSearchResults([]);
+      setPlaceErrorMsg('');
+      setPlaceNoticeMsg('');
     }
   }, [selectedItem]);
 
@@ -216,14 +235,23 @@ export default function SmartSchedulerApp({ service }) {
       const created = res?.created;
       applyListResponse(res, created);
       setMemoInput('');
+      if (res?.place_error) {
+        setErrorMsg(res.place_error);
+        setPlaceErrorMsg(res.place_error);
+      }
       if (created) {
         const hasMatch = (res?.similar_groups || []).some((g) =>
           (g.items || []).some((it) => it.id === created.id)
         );
+        const placeNote = created.place_name
+          ? created.place_phone
+            ? ` (매장: ${created.place_name} · ${created.place_phone})`
+            : ` (매장: ${created.place_name})`
+          : '';
         setNoticeMsg(
           hasMatch
-            ? `일정이 등록되었으나, 기존 일정과 동일하거나 유사한 일정이 발견되었습니다. 상단의 [확인 및 하나로 합치기]에서 병합할 수 있습니다.`
-            : `AI가 메모를 분석해 ${created.target_date} ${created.target_time} (${created.status}) 일정으로 자동 등록했습니다.`
+            ? `일정이 등록되었으나, 기존 일정과 동일하거나 유사한 일정이 발견되었습니다. 상단의 [확인 및 하나로 합치기]에서 병합할 수 있습니다.${placeNote}`
+            : `AI가 메모를 분석해 ${created.target_date} ${created.target_time} (${created.status}) 일정으로 자동 등록했습니다.${placeNote}`
         );
       }
     } catch (err) {
@@ -338,6 +366,10 @@ export default function SmartSchedulerApp({ service }) {
       const updated = res?.updated;
       applyListResponse(res, updated);
       setIsEditingMemo(false);
+      if (res?.place_error) {
+        setErrorMsg(res.place_error);
+        setPlaceErrorMsg(res.place_error);
+      }
       if (updated) {
         setNoticeMsg(
           `메모 변경이 저장되었으며 스케줄러 일정이 ${updated.target_date} ${updated.target_time} (${getStatusStyle(updated.status).label})로 자동 업데이트되었습니다.`
@@ -368,6 +400,68 @@ export default function SmartSchedulerApp({ service }) {
       setNoticeMsg(`목표 시각이 ${editDate} ${editTime}(으)로 수정되었습니다.`);
     } catch (err) {
       setErrorMsg(err.response?.data?.detail || '목표 시각 수정에 실패했습니다.');
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  const handleSearchKakaoPlace = async (e) => {
+    e.preventDefault();
+    const q = placeSearchQuery.trim();
+    if (!q || searchingPlace) return;
+    setSearchingPlace(true);
+    setErrorMsg('');
+    setNoticeMsg('');
+    setPlaceErrorMsg('');
+    setPlaceNoticeMsg('');
+    try {
+      const res = await callSmartScheduler(slug, 'search_place', { query: q });
+      const places = Array.isArray(res?.places) ? res.places : [];
+      setPlaceSearchResults(places);
+      if (res?.error) {
+        setErrorMsg(res.error);
+        setPlaceErrorMsg(res.error);
+      } else if (places.length === 0) {
+        const msg = `'${q}'에 대한 카카오 로컬 검색 결과가 없습니다.`;
+        setNoticeMsg(msg);
+        setPlaceNoticeMsg(msg);
+      }
+    } catch (err) {
+      const msg = err.response?.data?.detail || '카카오 매장 검색에 실패했습니다.';
+      setErrorMsg(msg);
+      setPlaceErrorMsg(msg);
+    } finally {
+      setSearchingPlace(false);
+    }
+  };
+
+  const handleApplyPlaceToItem = async (place) => {
+    if (!selectedItem || updating) return;
+    setUpdating(true);
+    setErrorMsg('');
+    setNoticeMsg('');
+    setPlaceErrorMsg('');
+    setPlaceNoticeMsg('');
+    try {
+      const res = await callSmartScheduler(slug, 'update_item', {
+        item_id: selectedItem.id,
+        place_name: place.name || '',
+        place_phone: place.phone || '',
+        place_address: place.address || '',
+        place_category: place.category || '',
+        place_link: place.link || '',
+      });
+      applyListResponse(res, res?.updated);
+      setPlaceSearchResults([]);
+      const msg = place.phone
+        ? `매장 정보(${place.name} · ${place.phone})가 일정에 저장되었습니다.`
+        : `매장 정보(${place.name})가 일정에 저장되었습니다.`;
+      setNoticeMsg(msg);
+      setPlaceNoticeMsg(msg);
+    } catch (err) {
+      const msg = err.response?.data?.detail || '매장 정보 저장에 실패했습니다.';
+      setErrorMsg(msg);
+      setPlaceErrorMsg(msg);
     } finally {
       setUpdating(false);
     }
@@ -454,7 +548,7 @@ export default function SmartSchedulerApp({ service }) {
 
   return (
     <div className="space-y-6" data-testid="smart-scheduler-app">
-      {/* 1. 상단 헤더 & 상태별 색상 범례 */}
+      {/* 1. 상단 헤더 */}
       <div className="rounded-2xl bg-white border border-slate-200 shadow-sm p-5 space-y-4">
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-3.5 min-w-0">
@@ -962,6 +1056,20 @@ export default function SmartSchedulerApp({ service }) {
                         <div className="text-sm font-bold text-slate-900">
                           {item.todo_title}
                         </div>
+                        {item.place_name && (
+                          <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] font-semibold text-emerald-700">
+                            <span className="inline-flex items-center gap-1">
+                              <MapPin className="w-3 h-3 shrink-0" aria-hidden="true" />
+                              <span>{item.place_name}</span>
+                            </span>
+                            {item.place_phone && (
+                              <span className="inline-flex items-center gap-1 font-mono text-emerald-800">
+                                <Phone className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                <span>{item.place_phone}</span>
+                              </span>
+                            )}
+                          </div>
+                        )}
                         <p className="text-xs text-slate-600 mt-1 line-clamp-2">
                           {item.todo_summary || item.memo_text}
                         </p>
@@ -1232,6 +1340,184 @@ export default function SmartSchedulerApp({ service }) {
                     >
                       {selectedItem.analysis_detail}
                     </p>
+                  </div>
+
+                  {/* 예약 매장 · 전화번호 (카카오 로컬 검색 + 지도/플레이스 링크) */}
+                  <div
+                    data-testid="detail-place-panel"
+                    className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3.5 space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-emerald-900 inline-flex items-center gap-1.5">
+                        <MapPin className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                        <span>예약 매장 · 전화번호</span>
+                      </span>
+                      {(selectedItem.place_name || placeSearchQuery.trim()) && (() => {
+                        const mapQuery = (selectedItem.place_name || placeSearchQuery).trim();
+                        const encodedQuery = encodeURIComponent(mapQuery);
+                        const kakaoUrl =
+                          selectedItem.place_link || `https://map.kakao.com/?q=${encodedQuery}`;
+                        const naverMapUrl = `https://map.naver.com/p/search/${encodedQuery}`;
+                        const naverPlaceUrl = `https://m.place.naver.com/place/list?query=${encodedQuery}`;
+                        return (
+                          <div
+                            data-testid="detail-place-external-links"
+                            className="flex flex-wrap items-center gap-1.5"
+                          >
+                            <a
+                              href={kakaoUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              data-testid="detail-link-kakao-map"
+                              className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                            >
+                              <span>카카오맵</span>
+                              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                            </a>
+                            <a
+                              href={naverMapUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              data-testid="detail-link-naver-map"
+                              className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                            >
+                              <span>네이버 지도</span>
+                              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                            </a>
+                            <a
+                              href={naverPlaceUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              data-testid="detail-link-naver-place"
+                              className="inline-flex items-center gap-1 rounded-md border border-green-300 bg-green-50 px-2 py-0.5 text-[11px] font-semibold text-green-800 hover:bg-green-100"
+                            >
+                              <span>네이버 플레이스</span>
+                              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                            </a>
+                          </div>
+                        );
+                      })()}
+                    </div>
+
+                    {selectedItem.place_name ? (
+                      <div className="rounded-lg border border-emerald-200 bg-white p-2.5 space-y-1 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span
+                            data-testid="detail-place-name"
+                            className="font-bold text-slate-900"
+                          >
+                            {selectedItem.place_name}
+                          </span>
+                          {selectedItem.place_category && (
+                            <span className="text-[11px] text-slate-500">
+                              {selectedItem.place_category}
+                            </span>
+                          )}
+                        </div>
+                        {selectedItem.place_phone ? (
+                          <div className="flex items-center gap-1.5 text-emerald-700 font-semibold">
+                            <Phone className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <a
+                              href={`tel:${selectedItem.place_phone}`}
+                              data-testid="detail-place-phone"
+                              className="font-mono hover:underline"
+                            >
+                              {selectedItem.place_phone}
+                            </a>
+                          </div>
+                        ) : (
+                          <div className="text-[11px] text-slate-500">
+                            등록된 전화번호 정보가 없습니다.
+                          </div>
+                        )}
+                        {selectedItem.place_address && (
+                          <div className="text-[11px] text-slate-600">
+                            {selectedItem.place_address}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-slate-500">
+                        연결된 매장 정보가 없습니다. 아래에서 매장명을 카카오로 검색해 전화번호를 바로 추가할 수 있습니다.
+                      </p>
+                    )}
+
+                    <form onSubmit={handleSearchKakaoPlace} className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={placeSearchQuery}
+                        onChange={(e) => setPlaceSearchQuery(e.target.value)}
+                        placeholder="예: 정초손만두 인계본점"
+                        data-testid="detail-place-search-input"
+                        className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-emerald-500 focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        disabled={searchingPlace || !placeSearchQuery.trim()}
+                        data-testid="detail-place-search-btn"
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 shrink-0"
+                      >
+                        {searchingPlace ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Search className="w-3.5 h-3.5" aria-hidden="true" />
+                        )}
+                        <span>카카오 검색</span>
+                      </button>
+                    </form>
+
+                    {placeErrorMsg && (
+                      <div
+                        role="alert"
+                        data-testid="detail-place-error"
+                        className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-2 text-[11px] font-medium text-red-700"
+                      >
+                        {placeErrorMsg}
+                      </div>
+                    )}
+
+                    {placeNoticeMsg && !placeErrorMsg && (
+                      <div
+                        data-testid="detail-place-notice"
+                        className="rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-emerald-800"
+                      >
+                        {placeNoticeMsg}
+                      </div>
+                    )}
+
+                    {placeSearchResults.length > 0 && (
+                      <div
+                        data-testid="detail-place-results"
+                        className="space-y-1.5 max-h-44 overflow-y-auto pt-1"
+                      >
+                        {placeSearchResults.map((place, idx) => (
+                          <button
+                            key={`${place.name}-${idx}`}
+                            type="button"
+                            disabled={updating}
+                            onClick={() => handleApplyPlaceToItem(place)}
+                            className="w-full text-left rounded-lg border border-slate-200 bg-white px-2.5 py-2 hover:border-emerald-400 hover:bg-emerald-50/50 transition-colors"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-slate-900 truncate">
+                                {place.name}
+                              </span>
+                              <span className="text-[11px] font-semibold text-emerald-700 shrink-0">
+                                선택 적용
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 mt-0.5 text-[11px] text-slate-600">
+                              {place.phone && (
+                                <span className="font-mono font-semibold text-emerald-700">
+                                  {place.phone}
+                                </span>
+                              )}
+                              {place.address && <span className="truncate">{place.address}</span>}
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   {/* 목표 날짜/시각 직접 보정 */}

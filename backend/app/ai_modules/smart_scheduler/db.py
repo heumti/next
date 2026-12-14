@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from sqlalchemy import DateTime, Integer, String, Text, create_engine, event
+from sqlalchemy import DateTime, Integer, String, Text, create_engine, event, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 BACKEND_DIR = Path(__file__).resolve().parents[3]
@@ -28,6 +28,11 @@ class ScheduleMemo(SmartSchedulerBase):
     todo_title: Mapped[str] = mapped_column(String(200), nullable=False)
     todo_summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
     analysis_detail: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    place_name: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    place_phone: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    place_address: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    place_category: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    place_link: Mapped[str] = mapped_column(String(500), default="", nullable=False)
     provider: Mapped[str] = mapped_column(String(32), default="openai", nullable=False)
     model: Mapped[str] = mapped_column(String(128), default="", nullable=False)
     created_at: Mapped[datetime] = mapped_column(
@@ -82,6 +87,20 @@ def _ensure_engine():
             cursor.close()
 
     SmartSchedulerBase.metadata.create_all(bind=eng)
+    if target_url.startswith("sqlite"):
+        with eng.begin() as conn:
+            existing_cols = {
+                row[1] for row in conn.execute(text("PRAGMA table_info(schedule_memos)")).fetchall()
+            }
+            for col_name, ddl in (
+                ("place_name", "VARCHAR(200) NOT NULL DEFAULT ''"),
+                ("place_phone", "VARCHAR(64) NOT NULL DEFAULT ''"),
+                ("place_address", "VARCHAR(300) NOT NULL DEFAULT ''"),
+                ("place_category", "VARCHAR(160) NOT NULL DEFAULT ''"),
+                ("place_link", "VARCHAR(500) NOT NULL DEFAULT ''"),
+            ):
+                if col_name not in existing_cols:
+                    conn.execute(text(f"ALTER TABLE schedule_memos ADD COLUMN {col_name} {ddl}"))
     _cached_url = target_url
     _cached_engine = eng
     _cached_session_factory = sessionmaker(autocommit=False, autoflush=False, bind=eng)
