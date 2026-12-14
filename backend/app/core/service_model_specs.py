@@ -291,6 +291,19 @@ SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
         ],
     },
     {
+        "service_key": "app-16",
+        "service_name": "PLANA",
+        "description": "업무 기획서 생성, AI Tutor 상담·도우미 카드·자동 분석, 문장 다듬기에 사용할 모델을 설정합니다.",
+        "slots": [
+            {
+                "slot_key": "text",
+                "label": "기획서 작성 · AI Tutor 모델",
+                "kind": "text",
+                "description": "기획서 초안 생성, 맞춤법·문장 다듬기, AI Tutor 대화 및 자동 점검에 사용됩니다.",
+            },
+        ],
+    },
+    {
         "service_key": "assistant",
         "service_name": "비서 챗봇",
         "description": "로그인 브리핑 인사와 비서 대화에 사용할 모델을 설정합니다.",

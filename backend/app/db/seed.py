@@ -30,6 +30,7 @@ SERVICE_CATEGORY_MAP: dict[str, list[str]] = {
     "app-13": ["역량강화"],
     "app-14": ["역량강화"],
     "app-15": ["역량강화"],
+    "app-16": ["일상생활", "역량강화"],
 }
 
 
@@ -212,6 +213,16 @@ DEFAULT_SERVICES = [
         "route_path": "/apps/app-15",
         "is_active": True,
         "default_order": 15,
+    },
+    {
+        "slug": "app-16",
+        "name": "PLANA",
+        "description": "회사 업무 기획서 작성·현황 분석·추진 일정·담당자 관리와 AI Tutor·PDF/Word 내보내기를 지원합니다",
+        "icon_key": "FileText",
+        "badge_color": "indigo",
+        "route_path": "/apps/app-16",
+        "is_active": True,
+        "default_order": 16,
     },
 ]
 
