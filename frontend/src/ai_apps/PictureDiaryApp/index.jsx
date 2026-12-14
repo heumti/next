@@ -15,6 +15,7 @@ import {
   Plus,
   Save,
   Search,
+  Settings,
   Sparkles,
   Unlock,
   X,
@@ -85,6 +86,7 @@ export default function PictureDiaryApp({ service }) {
   const [showPassword, setShowPassword] = useState(false);
 
   // AI model info
+  const [settingsPanelOpen, setSettingsPanelOpen] = useState(false);
   const [modelInfo, setModelInfo] = useState({
     provider: 'openai',
     model: '',
@@ -620,27 +622,49 @@ export default function PictureDiaryApp({ service }) {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+          <button
+            type="button"
+            onClick={() => setSettingsPanelOpen((prev) => !prev)}
+            data-testid="diary-settings-toggle-btn"
+            aria-expanded={settingsPanelOpen}
+            aria-label="모델 설정 정보"
+            title="모델 설정 정보 보기"
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs sm:text-sm font-bold shrink-0 transition-colors ${
+              settingsPanelOpen
+                ? 'border-amber-600 bg-amber-600 text-white shadow-xs'
+                : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            <Settings className="w-4 h-4" aria-hidden="true" />
+            <span>설정</span>
+          </button>
+        </div>
+
+        {settingsPanelOpen && (
+          <div
+            data-testid="diary-settings-panel"
+            className="rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-3 flex flex-wrap items-center gap-2 text-xs font-mono"
+          >
             <span
               data-testid="diary-embedding-model-badge"
-              className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-emerald-800 font-semibold"
+              className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-emerald-800 font-semibold"
             >
-              <Layers className="w-3 h-3" aria-hidden="true" />
+              <Layers className="w-3.5 h-3.5" aria-hidden="true" />
               <span>
                 Embed: {(modelInfo.embedding_provider || 'openai').toUpperCase()} · {modelInfo.embedding_model}
               </span>
             </span>
             <span
               data-testid="diary-image-model-badge"
-              className="inline-flex items-center gap-1 rounded-full bg-violet-50 border border-violet-200 px-2.5 py-1 text-violet-800 font-semibold"
+              className="inline-flex items-center gap-1.5 rounded-full bg-violet-50 border border-violet-200 px-3 py-1 text-violet-800 font-semibold"
             >
-              <ImageIcon className="w-3 h-3" aria-hidden="true" />
+              <ImageIcon className="w-3.5 h-3.5" aria-hidden="true" />
               <span>
                 Image: {(modelInfo.image_provider || 'openai').toUpperCase()} · {modelInfo.image_model}
               </span>
             </span>
           </div>
-        </div>
+        )}
 
         {/* 저장 위치(메인 화면 데이터 폴더/diary) + 사용자 암호 (SHA-256 해시 대칭키) 설정 영역 */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 pt-3 border-t border-slate-100">

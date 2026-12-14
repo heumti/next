@@ -12,6 +12,7 @@ import {
   Plus,
   RefreshCw,
   Send,
+  Settings,
   Shuffle,
   SlidersHorizontal,
   Sparkles,
@@ -77,6 +78,7 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
   const learnerName = (user?.name_en || user?.name || user?.username || '').trim();
   const profileIncomplete = Boolean(user) && (!user.name_en || !user.gender);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [settingsPanelOpen, setSettingsPanelOpen] = useState(false);
   const closeProfileModal = useCallback(() => setProfileModalOpen(false), []);
 
   const [loadingInit, setLoadingInit] = useState(true);
@@ -854,44 +856,44 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
     <div className="space-y-5 text-base" data-testid="english-study-app">
       {/* 상단 헤더 */}
       <div className="rounded-2xl bg-white border border-slate-200 shadow-sm p-5 sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3.5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3.5 min-w-0">
             <img
               src={L.icon}
               alt={L.serviceName}
               className="w-14 h-14 rounded-xl object-cover ring-1 ring-blue-200 shadow-xs shrink-0"
             />
-            <div>
-              <h1
-                data-testid="english-study-title"
-                className="text-2xl sm:text-3xl font-bold text-slate-900"
-              >
-                {L.serviceName}
-              </h1>
-              <p className="text-sm text-slate-600 mt-0.5">
-                장소와 상황을 선택해 실전 {L.ko} 대화를 연습하고, 어색한 표현은 자연스러운 {L.ko} 예시문으로 바로 교정받으세요.
-              </p>
-            </div>
+            <h1
+              data-testid="english-study-title"
+              className="text-2xl sm:text-3xl font-bold text-slate-900 truncate"
+            >
+              {L.serviceName}
+            </h1>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-mono">
-            {mode === 'setup' && (
-              <button
-                type="button"
-                onClick={handleOpenReview}
-                data-testid="english-review-btn"
-                className="inline-flex items-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-600 px-4 py-2 text-sm font-sans font-bold text-white shadow-sm transition-colors"
-              >
-                <BookMarked className="w-4 h-4" aria-hidden="true" />
-                <span>복습하기</span>
-                <span
-                  data-testid="english-review-count-badge"
-                  className="rounded-full bg-white/25 px-2 py-0.5 text-xs font-extrabold text-white"
-                >
-                  {reviewCount7d}
-                </span>
-              </button>
-            )}
+          <button
+            type="button"
+            onClick={() => setSettingsPanelOpen((prev) => !prev)}
+            data-testid="english-settings-toggle-btn"
+            aria-expanded={settingsPanelOpen}
+            aria-label="모델 설정 정보"
+            title="모델 설정 정보 보기"
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-sm font-bold shrink-0 transition-colors ${
+              settingsPanelOpen
+                ? 'border-blue-600 bg-blue-600 text-white shadow-xs'
+                : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            <Settings className="w-4 h-4" aria-hidden="true" />
+            <span>설정</span>
+          </button>
+        </div>
+
+        {settingsPanelOpen && (
+          <div
+            data-testid="english-settings-panel"
+            className="mt-4 rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-3 flex flex-wrap items-center gap-2 text-xs sm:text-sm font-mono"
+          >
             <span
               data-testid="english-model-badge"
               className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 border border-blue-200 px-3 py-1 text-blue-800 font-semibold"
@@ -926,7 +928,7 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
               </span>
             )}
           </div>
-        </div>
+        )}
 
         {profileIncomplete && (
           <div
@@ -1205,10 +1207,29 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
           {/* 1단계: 장소 선택 (13개 장소) */}
           <div className="rounded-2xl bg-white border border-slate-200 shadow-sm p-5 sm:p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-lg sm:text-xl font-bold text-slate-900 inline-flex items-center gap-2">
-                <MapPin className="w-5 h-5 text-blue-600" aria-hidden="true" />
-                <span>장소 선택</span>
-              </h2>
+              <div className="flex flex-wrap items-center gap-3">
+                <h2 className="text-lg sm:text-xl font-bold text-slate-900 inline-flex items-center gap-2">
+                  <MapPin className="w-5 h-5 text-blue-600" aria-hidden="true" />
+                  <span>장소 선택</span>
+                </h2>
+                {reviewCount7d > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleOpenReview}
+                    data-testid="english-review-btn"
+                    className="inline-flex items-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-600 px-3.5 py-1.5 text-sm font-sans font-bold text-white shadow-sm transition-colors"
+                  >
+                    <BookMarked className="w-4 h-4" aria-hidden="true" />
+                    <span>복습하기</span>
+                    <span
+                      data-testid="english-review-count-badge"
+                      className="rounded-full bg-white/25 px-2 py-0.5 text-xs font-extrabold text-white"
+                    >
+                      {reviewCount7d}
+                    </span>
+                  </button>
+                )}
+              </div>
               <span className="text-xs sm:text-sm text-slate-500">
                 총 {locations.length}개 장소 (사용자 지정 포함)
               </span>
