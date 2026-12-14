@@ -78,6 +78,20 @@ export default function ResultCard({ result }) {
       {/* 30초 결론: 맨 위. 예전에 저장된 결과에는 summary가 없을 수 있음 */}
       {result.summary && <SummaryCard summary={result.summary} />}
 
+      {/* 내 훈련 약점과 이 글이 겹칠 때만 (§18-5). 확인 행동만 말하고 매수·매도는 권하지 않습니다 */}
+      {result.personal_warnings?.length > 0 && (
+        <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-3">
+          <p className="text-xs font-semibold text-indigo-800">내 판단 습관에서 본 주의점</p>
+          <ul className="mt-1 space-y-1">
+            {result.personal_warnings.map((w) => (
+              <li key={w.code} data-testid="stock-check-personal-warning" className="text-sm text-indigo-900">
+                {w.text}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {/* 외부 조회 일부가 실패해 건너뛴 판정 안내 (실패해도 나머지 결과는 보여 줌) */}
       {result.notices?.length > 0 && (
         <ul className="space-y-1 rounded-xl border border-slate-200 bg-slate-50 p-3">

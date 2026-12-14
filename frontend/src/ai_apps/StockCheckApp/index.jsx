@@ -11,7 +11,10 @@ const MAX_LENGTH = 4000; // 서버 스키마(text 최대 4000자)와 같은 값
 // 판단 훈련 화면은 파일이 있을 때만 붙입니다.
 // 왜: 팀 포털에는 실전 체크 → 결과 예상 → 모의 투자 대응 순서로 나눠 보내므로, 아직 없는 화면 파일 때문에 빌드가 깨지면 안 됩니다.
 // import.meta.glob은 Vite가 빌드할 때 실제로 있는 파일만 모아 주는 기능입니다 (eager: 따로 나눠 받지 않고 함께 묶음).
-const PANELS = import.meta.glob(['./QuizPanel.jsx', './SimPanel.jsx', './CaptureUpload.jsx'], { eager: true });
+const PANELS = import.meta.glob(
+  ['./QuizPanel.jsx', './SimPanel.jsx', './ReportPanel.jsx', './CaptureUpload.jsx'],
+  { eager: true }
+);
 // 캡처 업로드(§17)도 같은 이유로 파일이 없으면 입력 폼만 그대로 보여 줍니다.
 const CaptureUpload = PANELS['./CaptureUpload.jsx']?.default ?? (({ children }) => children);
 
@@ -19,6 +22,7 @@ const CaptureUpload = PANELS['./CaptureUpload.jsx']?.default ?? (({ children }) 
 const MODES = [
   ['quiz', '결과 예상', PANELS['./QuizPanel.jsx']?.default],
   ['sim', '모의 투자 대응', PANELS['./SimPanel.jsx']?.default],
+  ['report', '내 습관', PANELS['./ReportPanel.jsx']?.default], // §18: 훈련 기록에서 찾은 습관
 ].filter(([, , Panel]) => Panel);
 
 const TABS = [
@@ -154,7 +158,8 @@ export default function StockCheckApp({ service }) {
         {/* 방식을 바꿔도 진행 중인 문제가 사라지지 않게 모두 두고 숨기기만 합니다 */}
         {MODES.map(([key, , Panel]) => (
           <div key={key} hidden={mode !== key}>
-            <Panel slug={service.slug} onFatal={setFatalError} />
+            {/* active: 지금 보이는 화면인지. 리포트는 열릴 때마다 새 기록을 받아 옴 */}
+            <Panel slug={service.slug} onFatal={setFatalError} active={tab === 'quiz' && mode === key} />
           </div>
         ))}
       </div>
