@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
-import { Eye, EyeOff, Sparkles } from 'lucide-react';
+import { Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import NextBrandIcon from '../components/NextBrandIcon';
 
 export default function LoginPage() {
   const { user, login } = useAuth();
@@ -46,12 +47,10 @@ export default function LoginPage() {
     <main className="min-h-screen flex items-center justify-center bg-slate-50 px-4 py-12">
       <div className="w-full max-w-md bg-white rounded-2xl shadow-sm border border-slate-200 p-8">
         <div className="flex items-center gap-3 mb-6">
-          <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center">
-            <Sparkles className="w-5 h-5" aria-hidden="true" />
-          </div>
+          <NextBrandIcon className="w-10 h-10 rounded-xl shadow-xs shrink-0" />
           <div>
-            <h1 className="text-xl font-bold text-slate-900">Next App Portal</h1>
-            <p className="text-sm text-slate-500">로그인 후 모든 AI 서비스를 이용하세요.</p>
+            <h1 className="text-xl font-extrabold tracking-wider text-slate-900">NEXT</h1>
+            <p className="text-sm text-slate-500">로그인 후 모든 서비스를 이용하세요.</p>
           </div>
         </div>
 

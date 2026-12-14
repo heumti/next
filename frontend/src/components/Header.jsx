@@ -1,11 +1,12 @@
 import { useCallback, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { AlertTriangle, FolderCog, FolderOpen, LogOut, MapPin, Settings, Sliders, Sparkles, User as UserIcon } from 'lucide-react';
+import { AlertTriangle, FolderCog, FolderOpen, LogOut, MapPin, Settings, Sliders, User as UserIcon } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useDataDirectory } from '../context/DataDirectoryContext';
 import AiModelSettingsModal, { PROVIDER_LABELS } from './AiModelSettingsModal';
 import DataDirectorySettings from './DataDirectorySettings';
 import LocationSettingsModal from './LocationSettingsModal';
+import NextBrandIcon from './NextBrandIcon';
 import ProfileModal from './ProfileModal';
 
 export default function Header() {
@@ -56,12 +57,10 @@ export default function Header() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
           <Link
             to="/"
-            className="flex items-center gap-2.5 text-slate-900 font-bold text-lg hover:text-indigo-600 transition-colors"
+            className="flex items-center gap-2.5 text-slate-900 font-extrabold text-xl tracking-wider hover:text-red-600 transition-colors"
           >
-            <span className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
-              <Sparkles className="w-5 h-5" aria-hidden="true" />
-            </span>
-            <span>Next App Portal</span>
+            <NextBrandIcon className="w-9 h-9 rounded-xl shadow-xs shrink-0" />
+            <span>NEXT</span>
           </Link>
 
           {user && (
