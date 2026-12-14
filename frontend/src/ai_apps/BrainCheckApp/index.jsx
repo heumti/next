@@ -141,6 +141,19 @@ export default function BrainCheckApp({ service }) {
     } else if (err) setError(err);
   };
 
+  // 게임 중에 다른 탭·창으로 가서 이 화면이 숨겨지면 그 판을 멈춥니다.
+  // 왜: 숨은 탭에서는 브라우저가 타이머를 늦추고, 이용자는 지나간 도형·숫자를 못 봅니다.
+  // 그대로 두면 점수와 반응 시간이 실제 실력과 상관없이 망가지므로, 기록을 남기지 않고 다시 하게 합니다.
+  // (서버에는 제출하지 않으므로 그 판은 기록에 남지 않습니다. 세트라면 같은 게임을 새 문제로 다시 합니다.)
+  useEffect(() => {
+    if (view !== 'play' && view !== 'practice') return undefined;
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') setView('interrupted');
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [view]);
+
   const finishPractice = useCallback((_answers, summary) => {
     setPracticeSummary(summary ?? null);
     setView('practice-done');
@@ -252,6 +265,15 @@ export default function BrainCheckApp({ service }) {
       )}
       {view === 'practice-done' && <PracticeDone summary={practiceSummary} onStart={() => setView('play')} />}
       {view === 'play' && game && renderGame(false)}
+
+      {view === 'interrupted' && game && (
+        <Interrupted
+          gameKey={game.game}
+          inSet={Boolean(activeSet)}
+          onRestart={() => (activeSet ? openSetGame(activeSet) : openIntro(game.game, game.config?.n))}
+          onHome={() => setView('home')}
+        />
+      )}
 
       {view === 'submitting' && (
         <p data-testid="brain-check-submitting" className="py-16 text-center text-slate-500">
@@ -414,6 +436,38 @@ function RulePreview() {
   ));
 }
 
+function Interrupted({ gameKey, inSet, onRestart, onHome }) {
+  return (
+    <div data-testid="brain-check-interrupted" className="space-y-5 py-8 text-center">
+      <p className="text-4xl" aria-hidden="true">⏸</p>
+      <h2 className="text-xl font-bold text-slate-900">게임을 멈췄어요</h2>
+      <p className="text-sm text-slate-600">
+        게임 중에 다른 탭이나 창으로 이동했어요. 시간 기록이 정확하지 않아 이번 판은 기록하지 않아요.
+        <br />
+        {inSet ? '세트는 그대로예요. 같은 게임을 새 문제로 다시 할 수 있어요.' : '새 문제로 다시 해 보세요.'}
+      </p>
+      <div className="flex justify-center gap-3">
+        <button
+          type="button"
+          data-testid="brain-check-interrupted-restart"
+          onClick={onRestart}
+          className="rounded-xl bg-indigo-600 px-6 py-3 text-sm font-semibold text-white"
+        >
+          {GAME_INFO[gameKey].title} 다시 하기
+        </button>
+        <button
+          type="button"
+          data-testid="brain-check-home"
+          onClick={onHome}
+          className="rounded-xl border border-slate-300 px-6 py-3 text-sm font-semibold text-slate-700"
+        >
+          처음으로
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function Intro({ gameKey, activeSet, level, onLevel, busy, onStart, onBack }) {
   const info = GAME_INFO[gameKey];
   const isNback = gameKey === 'nback';
@@ -464,6 +518,10 @@ function Intro({ gameKey, activeSet, level, onLevel, busy, onStart, onBack }) {
             <span>{r}</span>
           </li>
         ))}
+        <li className="flex gap-2 text-slate-500">
+          <span className="text-indigo-500">•</span>
+          <span>게임 중에 다른 탭이나 창으로 이동하면 그 판은 멈추고 기록하지 않아요.</span>
+        </li>
       </ul>
       <div className="flex gap-3">
         <button

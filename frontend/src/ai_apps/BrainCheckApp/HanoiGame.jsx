@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PracticeFeedback, TimerBar } from './PracticeParts';
+import useGameKeys from './useGameKeys';
 
 // 원판 옮기기 진행 화면. 막대를 눌러 맨 위 원판을 집고, 다른 막대를 눌러 내려놓습니다.
 // 화면은 규칙을 어기는 이동을 막지만, 채점은 서버가 이동 목록을 처음부터 다시 둬 보고 합니다(hanoi.replay).
@@ -180,15 +181,13 @@ export default function HanoiGame({ game, practice = false, onFinish }) {
     [move, pegs, selected]
   );
 
-  useEffect(() => {
-    // 키보드 1·2·3으로 막대를 고를 수 있습니다.
-    const onKey = (e) => {
-      const n = Number(e.key);
-      if (n >= 1 && n <= 3) onPeg(n - 1);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onPeg]);
+  // 키보드 1·2·3으로 막대를 고를 수 있습니다.
+  useGameKeys((key) => {
+    const n = Number(key);
+    if (!(n >= 1 && n <= 3)) return false;
+    onPeg(n - 1);
+    return true;
+  });
 
   const undo = () => {
     // 되돌리기도 실제 한 수로 셉니다(서버는 이동 목록만 보고 다시 두기 때문).

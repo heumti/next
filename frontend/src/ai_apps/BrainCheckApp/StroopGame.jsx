@@ -1,6 +1,7 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback } from 'react';
 import { PracticeFeedback, TimerBar } from './PracticeParts';
 import useQuestionRunner from './useQuestionRunner';
+import useGameKeys from './useGameKeys';
 
 // 색 글자 집중(스트룹) 진행 화면. 버튼 순서는 서버 stroop.COLORS와 같아야 합니다(choice = 색 번호).
 // 어두운 바탕에 밝은 잉크를 쓰는 이유: 흰 바탕에서는 노랑 글자가 잘 안 보여서 색마다 읽기 난이도가 달라지기 때문.
@@ -32,15 +33,13 @@ export default function StroopGame({ game, practice = false, onFinish }) {
     onFinish,
   });
 
-  useEffect(() => {
-    // 키보드 1~4로도 고를 수 있습니다. 마우스로 버튼을 찾아가는 시간이 반응 시간에 섞이지 않게.
-    const onKey = (e) => {
-      const n = Number(e.key);
-      if (n >= 1 && n <= 4) choose(n - 1);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [choose]);
+  // 키보드 1~4로도 고를 수 있습니다. 마우스로 버튼을 찾아가는 시간이 반응 시간에 섞이지 않게.
+  useGameKeys((key) => {
+    const n = Number(key);
+    if (!(n >= 1 && n <= 4)) return false;
+    choose(n - 1);
+    return true;
+  });
 
   const ink = STROOP_COLORS.find((c) => c.key === q.ink);
 

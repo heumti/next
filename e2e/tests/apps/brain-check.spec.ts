@@ -351,6 +351,52 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     await expect(page.getByTestId('brain-check-report-item')).toHaveCount(1);
   });
 
+  test('키 입력: 한글 입력 상태에서도 F·J가 먹히고, 길게 눌러 반복된 키는 무시한다', async ({ page }) => {
+    await page.goto(`/apps/${SLUG}`);
+    await page.getByTestId('brain-check-game-rotation').click();
+    await page.getByTestId('brain-check-start').click();
+    await page.getByTestId('brain-check-practice-skip').click();
+    await expect(page.getByTestId('brain-check-progress')).toHaveText('1 / 20');
+
+    // 한글 입력 상태의 F: 글자(key)는 'ㄹ'이지만 자판 위치(code)는 KeyF
+    const sendKey = (init: KeyboardEventInit) =>
+      page.evaluate((i) => window.dispatchEvent(new KeyboardEvent('keydown', i)), init);
+    await sendKey({ key: 'ㄹ', code: 'KeyF' });
+    await expect(page.getByTestId('brain-check-progress')).toHaveText('2 / 20');
+    // 길게 눌러 생긴 반복 입력(repeat)은 다음 문항에 답하지 않습니다.
+    await sendKey({ key: 'ㄹ', code: 'KeyF', repeat: true });
+    await sendKey({ key: 'ㅓ', code: 'KeyJ', repeat: true });
+    await page.waitForTimeout(300);
+    await expect(page.getByTestId('brain-check-progress')).toHaveText('2 / 20');
+    await sendKey({ key: 'ㅓ', code: 'KeyJ' });
+    await expect(page.getByTestId('brain-check-progress')).toHaveText('3 / 20');
+  });
+
+  test('게임 중 다른 탭으로 가면 그 판을 멈추고 기록하지 않는다', async ({ page }) => {
+    await page.goto(`/apps/${SLUG}?speed=fast`);
+    await page.getByTestId('brain-check-game-stroop').click();
+    await page.getByTestId('brain-check-start').click();
+    await page.getByTestId('brain-check-practice-skip').click();
+    await expect(page.getByTestId('brain-check-progress')).toHaveText('1 / 24');
+
+    // 탭이 숨겨진 상황을 흉내 냅니다(Playwright 창은 항상 보이는 상태라 값을 바꿔 이벤트를 보냄).
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await expect(page.getByTestId('brain-check-interrupted')).toBeVisible();
+    await expect(page.getByTestId('brain-check-stroop')).toHaveCount(0);
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    });
+
+    // 다시 하기 → 같은 게임 안내 화면. 멈춘 판은 기록에 없습니다.
+    await page.getByTestId('brain-check-interrupted-restart').click();
+    await expect(page.getByTestId('brain-check-intro')).toContainText('색 글자 집중');
+    await page.getByRole('button', { name: '뒤로' }).click();
+    await expect(page.getByTestId('brain-check-history-item')).toHaveCount(0);
+  });
+
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {
     await page.route('**/api/ai-apps/brain-check/**', (route) =>
       route.fulfill({
