@@ -28,7 +28,29 @@ def _norm(text: str) -> str:
 FUZZY_MIN_RATIO = 0.85  # 인용문 글자의 85% 이상이 같은 순서로 답변 한 구간에 있으면 같은 문장으로 봅니다
 
 
+# 문장 끝(. ? ! 。) 뒤 공백, 또는 AI가 생략 표시로 쓰는 '…'·'...'에서 근거를 나눕니다.
+_QUOTE_SPLIT = re.compile(r"(?<=[.!?。])\s+|\s*(?:…|\.{3})\s*")
+QUOTE_JOIN = " … "  # 여러 문장을 찾았을 때 화면에 이어 보이는 구분 표시
+
+
 def find_quote(quote: str, answer_text: str) -> Optional[str]:
+    """AI 인용문을 답변에서 찾습니다. 통째로 못 찾으면 문장마다 따로 찾습니다 (설계서 §20).
+
+    왜 문장별로도 보나: 실제 AI가 답변의 1번째와 3번째 문장을 이어 붙여 근거 하나로 보낸 일이 있었습니다.
+    두 문장 모두 답변에 있는데도 한 구간으로는 맞지 않아 '근거 없음'으로 깎였고, 같은 답이 회차마다 75점·62점을 오갔습니다.
+    나눈 문장이 '모두' 답변에 있어야 인정하므로, 지어낸 문장이 하나라도 섞이면 지금처럼 내려갑니다.
+    """
+    found = _find_span(quote, answer_text)
+    if found:
+        return found
+    pieces = [x for x in (part.strip(" \"'“”‘’") for part in _QUOTE_SPLIT.split(quote or "")) if x]
+    if len(pieces) < 2:
+        return None
+    spans = [_find_span(piece, answer_text) for piece in pieces]
+    return QUOTE_JOIN.join(spans) if all(spans) else None
+
+
+def _find_span(quote: str, answer_text: str) -> Optional[str]:
     """AI가 준 인용문이 답변 속 어느 구간인지 찾아 그 구간(답변 쪽 글자)을 돌려줍니다. 없으면 None.
 
     왜 '거의 같음'까지 인정하나: 실제 AI는 인용할 때 조사·띄어쓰기를 살짝 바꾸는 일이 잦습니다.
@@ -142,7 +164,7 @@ def choose_target(candidates: list[str], ai_choice: Optional[str]) -> Optional[s
     return ai_choice if ai_choice in candidates else candidates[0]
 
 
-MAX_NOTES = 3
+MAX_NOTES = 2  # 프롬프트의 '최대 2개'와 같은 값 (설계서 §19)
 
 
 def verify_notes(items: Iterable[Any], answer_text: str, limit: int = MAX_NOTES) -> list[dict]:
@@ -254,6 +276,43 @@ def visible_terms(question: Question, shown_text: str, answered: bool) -> list[T
         if t not in terms:
             terms.append(t)
     return terms
+
+
+STUDY_TERMS_LIMIT = 6
+
+
+def study_terms(
+    track_questions: list[Question], session_questions: list[Question], missed: dict[str, int],
+    limit: int = STUDY_TERMS_LIMIT,
+) -> list[tuple[Term, Question]]:
+    """채점을 기다리는 동안 보여 줄 용어와 그 용어가 나온 문항 (설계서 §22-5).
+
+    기다리는 동안에는 꼬리질문과 이번 연습의 다음 문항이 아직 남아 있어, 아무 용어나 보여 주면 정답을 흘립니다.
+    1. 후보: 이번 연습에 '없는' 같은 트랙 문항의 질문 문장(원래 질문 + 상황 질문)에 나오는 용어
+    2. 그 문항 기준으로 답하기 전에 숨기는 용어(개념 용어·채점 단어와 겹침)는 뺌: 나중 연습에서 그 문항이 나올 때 대비
+    3. 이번 연습의 모든 문항 기준으로도 숨김 대상이거나 설명이 채점 단어를 흘리면 뺌
+    자주 빠뜨린 포인트가 있는 문항의 용어를 먼저, 나머지는 문항 은행 순서. 무작위가 없어 같은 입력이면 늘 같은 결과입니다.
+    """
+    in_session = {q.id for q in session_questions}
+    candidates = [q for q in track_questions if q.id not in in_session]
+    order = {q.id: i for i, q in enumerate(candidates)}
+    candidates.sort(key=lambda q: (-missed.get(q.id, 0), order[q.id]))
+
+    def leaks_now(term: Term) -> bool:
+        return any(term_hidden_before_answer(sq, term) or term_leaks(sq, term, sq.text) for sq in session_questions)
+
+    picked: list[tuple[Term, Question]] = []
+    seen: set[str] = set()
+    for q in candidates:
+        # 원래 질문과 직접 써 둔 상황 질문 문장 모두에서 찾습니다(원래 질문만으로는 트랙당 1~3개뿐이었음).
+        for t in find_terms(" ".join((q.text, *q.scenarios))):
+            if t.id in seen or term_hidden_before_answer(q, t) or leaks_now(t):
+                continue
+            seen.add(t.id)
+            picked.append((t, q))
+            if len(picked) >= limit:
+                return picked
+    return picked
 
 
 def term_leaks(question: Question, term: Term, shown_text: str) -> list[str]:

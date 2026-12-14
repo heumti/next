@@ -105,6 +105,52 @@ def test_quote_match_tolerates_small_paraphrase_but_not_invention():
     assert scoring.find_quote("격리 수준을 조정해 동시성 문제를 막습니다", answer) is None
 
 
+PROCESS_ANSWER = (
+    "크롬은 탭마다 별도 프로세스를 써서 한 탭이 멈추거나 죽어도 다른 탭은 그대로 동작합니다. "
+    "프로세스는 메모리 공간을 각자 따로 가져서 서로 침범하지 못해 안전합니다. "
+    "스레드는 한 프로세스 안에서 메모리를 공유해 가볍지만, 하나가 잘못되면 같은 프로세스 전체가 영향을 받습니다."
+)
+
+
+def test_quote_joining_separate_sentences_is_found_sentence_by_sentence():
+    # 설계서 §20: 실제 AI가 1번째와 3번째 문장을 이어 붙여 보내 '근거 없음'으로 깎인 일이 있었습니다.
+    joined = ("크롬은 탭마다 별도 프로세스를 써서 한 탭이 멈추거나 죽어도 다른 탭은 그대로 동작합니다. "
+              "스레드는 한 프로세스 안에서 메모리를 공유해 가볍지만, 하나가 잘못되면 같은 프로세스 전체가 영향을 받습니다.")
+    found = scoring.find_quote(joined, PROCESS_ANSWER)
+    assert found and found.count(scoring.QUOTE_JOIN) == 1
+    # AI가 생략 표시(…)로 이어 붙인 경우도 같음
+    assert scoring.find_quote("다른 탭은 그대로 동작합니다 … 같은 프로세스 전체가 영향을 받습니다", PROCESS_ANSWER)
+
+
+def test_joined_quote_with_one_invented_sentence_is_rejected():
+    # 문장 하나라도 답변에 없으면 전체를 인정하지 않습니다 (환각 방지는 그대로).
+    mixed = "한 탭이 멈추거나 죽어도 다른 탭은 그대로 동작합니다. 그래서 락으로 경쟁 상태를 막아야 합니다."
+    assert scoring.find_quote(mixed, PROCESS_ANSWER) is None
+    # 너무 짧은 조각("네.")이 섞여도 인정하지 않습니다
+    short = "크롬은 탭마다 별도 프로세스를 써서 한 탭이 멈추거나 죽어도 다른 탭은 그대로 동작합니다. 네. 스레드는 한 프로세스 안에서 메모리를 공유해 가볍지만"
+    assert scoring.find_quote(short, PROCESS_ANSWER) is None
+
+
+def test_evaluate_prompt_keeps_partial_strict():
+    # 설계서 §21: 같은 답변이 '동기화' 포인트를 회차마다 missing·partial로 오가 75점·88점이 섞였습니다.
+    # 관련 낱말만 나온 경우를 partial로 주지 않게 하는 기준이 프롬프트에서 빠지지 않도록 지킵니다.
+    from app.ai_modules.interview_coach import prompt
+
+    system = prompt.EVALUATE_SYSTEM
+    assert "핵심 개념을 직접 말했지만" in system
+    assert "partial이 아니라 missing" in system
+    assert "한 문장이 여러 포인트의 근거가 될 수는 있다" in system  # 엄격하게 하되 정당한 공유 근거는 막지 않음
+
+
+def test_joined_quote_keeps_the_point_covered():
+    q = next(x for x in bank.QUESTIONS if x.id == "be-process-thread")
+    joined = ("크롬은 탭마다 별도 프로세스를 써서 한 탭이 멈추거나 죽어도 다른 탭은 그대로 동작합니다. "
+              "스레드는 한 프로세스 안에서 메모리를 공유해 가볍지만, 하나가 잘못되면 같은 프로세스 전체가 영향을 받습니다.")
+    results = scoring.verify(q, [PointJudgment(point_id="isolation", status="covered", quote=joined)], PROCESS_ANSWER)
+    iso = next(r for r in results if r["id"] == "isolation")
+    assert iso["status"] == "covered" and not iso["downgraded"]
+
+
 def test_candidates_and_choice():
     results = _results("be-transaction", {"atomic": "missing", "example": "partial"})
     assert scoring.followup_candidates(results) == ["atomic", "acid"]
@@ -124,6 +170,15 @@ def test_notes_without_real_quote_are_dropped():
     ]
     kept = scoring.verify_notes(notes, answer)
     assert kept == [{"quote": "모든 컬럼에 걸면 좋습니다", "note": "쓰기 비용이 늘어 오히려 손해입니다."}]
+
+
+def test_notes_are_capped_at_two():
+    from app.ai_modules.interview_coach.schema import Note
+
+    # 설계서 §19: 채점표 밖 언급·틀린 설명은 2개까지만 보여 줍니다 (AI가 더 보내도 코드가 자름).
+    answer = "첫째 문장입니다 확실히. 둘째 문장입니다 확실히. 셋째 문장입니다 확실히."
+    notes = [Note(quote=q, note="설명") for q in ("첫째 문장입니다", "둘째 문장입니다", "셋째 문장입니다")]
+    assert len(scoring.verify_notes(notes, answer)) == 2
 
 
 def test_probes_never_reveal_the_answer():
@@ -532,6 +587,60 @@ def test_rate_limit_returns_429_and_keeps_nothing(client, monkeypatch):
     assert r.status_code == 200
 
 
+def test_daily_answer_limit_per_user_global_and_next_day(client, monkeypatch):
+    # 설계서 §14: 공유 무료 키를 지키려고 '성공한 답변 수'를 한국 시간 하루 단위로 셉니다
+    from app.ai_modules.interview_coach import handler as coach_handler
+
+    monkeypatch.setattr(coach_handler, "DAILY_ANSWER_LIMIT", 2)
+    monkeypatch.setattr(coach_handler, "GLOBAL_DAILY_ANSWER_LIMIT", 3)
+    a, b = _headers(client, "coach_limit_a"), _headers(client, "coach_limit_b")
+    st = _post(client, a, action="start", track="ai", count=3).json()["result"]
+    assert st["answers_left_today"] == 2
+    card = _post(client, a, action="answer", session_id=st["session_id"], index=0, text=WEAK_ANSWER).json()["result"]
+    assert card["answers_left_today"] == 1
+    _post(client, a, action="next", session_id=st["session_id"])
+    card = _post(client, a, action="answer", session_id=st["session_id"], index=1, text=WEAK_ANSWER).json()["result"]
+    assert card["answers_left_today"] == 0
+    # 사용자 한도: 답변도, 새 연습 시작도 429 (작성한 답변이 화면에 남도록 문구만)
+    _post(client, a, action="next", session_id=st["session_id"])
+    r = _post(client, a, action="answer", session_id=st["session_id"], index=2, text=WEAK_ANSWER)
+    assert r.status_code == 429 and r.json()["detail"] == coach_handler.ANSWER_LIMIT_MESSAGE
+    r = _post(client, a, action="start", track="ai")
+    assert r.status_code == 429 and r.json()["detail"] == coach_handler.ANSWER_LIMIT_MESSAGE
+    # 한도에 걸려도 기록 보기는 됨
+    assert _post(client, a, action="report").status_code == 200
+    # 전체 한도: b는 자기 몫이 남아도 전체 3개를 채운 뒤에는 막힘
+    sb = _post(client, b, action="start", track="ai", count=3).json()["result"]
+    assert _post(client, b, action="answer", session_id=sb["session_id"], index=0, text=WEAK_ANSWER).status_code == 200
+    _post(client, b, action="next", session_id=sb["session_id"])
+    r = _post(client, b, action="answer", session_id=sb["session_id"], index=1, text=WEAK_ANSWER)
+    assert r.status_code == 429 and r.json()["detail"] == coach_handler.GLOBAL_LIMIT_MESSAGE
+    # 한국 시간으로 다음 날이 되면 다시 열림
+    tomorrow = datetime.now(timezone.utc) + timedelta(days=1)
+    monkeypatch.setattr(code_review, "now_utc", lambda: tomorrow)
+    r = _post(client, a, action="answer", session_id=st["session_id"], index=2, text=WEAK_ANSWER)
+    # (저장 시각은 실제 '오늘'이라, 시계를 하루 앞당긴 이 테스트에서는 남은 수가 다시 줄지 않습니다)
+    assert r.status_code == 200 and r.json()["result"]["answers_left_today"] == 2
+
+
+def test_failed_ai_answer_does_not_use_daily_limit(client, monkeypatch):
+    from app.ai_modules.interview_coach import handler as coach_handler, mock
+
+    monkeypatch.setattr(coach_handler, "DAILY_ANSWER_LIMIT", 1)
+    h = _headers(client)
+    st = _post(client, h, action="start", track="ai").json()["result"]
+    real_evaluate = mock.evaluate
+
+    def broken(*_a):
+        raise RuntimeError("provider down")
+
+    monkeypatch.setattr(mock, "evaluate", broken)
+    assert _post(client, h, action="answer", session_id=st["session_id"], index=0, text=WEAK_ANSWER).status_code == 502
+    monkeypatch.setattr(mock, "evaluate", real_evaluate)
+    r = _post(client, h, action="answer", session_id=st["session_id"], index=0, text=WEAK_ANSWER)
+    assert r.status_code == 200 and r.json()["result"]["answers_left_today"] == 0
+
+
 # ---------- 3. 전용 DB · 팀 입구 ----------
 # ---------- 용어 사전 (설계서 §11) ----------
 def test_term_matching_uses_word_boundaries():
@@ -556,8 +665,11 @@ def test_glossary_is_well_formed():
         for tid in term_ids:
             # 개념 용어는 원래 질문 문장에 실제로 나와야 합니다 (오타·잘못된 연결 방지)
             assert any(appears(n, q.text) for n in GLOSSARY[tid].names), (qid, tid)
-    # 어느 질문에도 나오지 않는 용어는 보일 일이 없으니 두지 않습니다.
+    # 어느 질문에도, 코드 점검 설명(설계서 §13-10)에도 나오지 않는 용어는 보일 일이 없으니 두지 않습니다.
+    from app.ai_modules.interview_coach.review_rules import RULES
+
     all_text = "\n".join(t for q in bank.QUESTIONS for t in (q.text, *q.scenarios))
+    all_text += "\n" + "\n".join(f"{r.title} {r.impact} {r.direction}" for r in RULES)
     unused = [t.id for t in GLOSSARY_TERMS if not any(appears(n, all_text) for n in t.names)]
     assert not unused
 
@@ -697,3 +809,711 @@ def test_service_error_is_isolated_as_502(client, monkeypatch):
     with pytest.raises(HTTPException) as exc:
         asyncio.run(run_team({"action": "start", "track": "ai"}, 1))
     assert exc.value.status_code == 502 and "sk-should" not in str(exc.value.detail)
+
+
+# ---------- 코드 점검 탭 (설계서 §13) ----------
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+from app.ai_modules.interview_coach import code_review, review_mock, review_prompt, review_rules  # noqa: E402
+from app.ai_modules.interview_coach.schema import AIOpinion, ReviewAI, SelfFeedback, TailoredNote  # noqa: E402
+
+# 규칙마다 '걸려야 하는 코드'와 '걸리면 안 되는 코드'. 규칙을 고치다 이 표가 깨지면 규칙을 다시 봅니다.
+# 대원칙은 '잘못 잡느니 놓친다'이므로, 걸리면 안 되는 예에는 헷갈리기 쉬운 코드를 일부러 넣습니다.
+RULE_CASES = {
+    "py-sql-concat": (
+        ['cur.execute("SELECT * FROM t WHERE id = " + uid)',
+         "cur.execute(\n    f\"SELECT * FROM t WHERE name = '{name}'\"\n)",
+         'cur.execute("SELECT * FROM t WHERE id = %s" % uid)'],
+        ['cur.execute("SELECT * FROM t WHERE id = ?", (uid,))',
+         'sql = "SELECT 1"\ncur.execute(sql)',
+         '# cur.execute("SELECT " + x)'],
+    ),
+    "py-eval": (
+        ["x = eval(text)", "exec(code_str)"],
+        ["model.eval()", "import ast\nv = ast.literal_eval(text)", 'msg = "eval(x) is bad"'],
+    ),
+    "py-hardcoded-secret": (
+        ['API_KEY = "sk-live-1234567890abcd"', 'client = OpenAI(api_key="abcd1234efgh5678")',
+         'conf = {"password": "hunter2hunter2"}',
+         # 이름 규칙에 안 걸려도 값이 키 모양이면 잡음 (실제 AI 점검에서 놓쳤던 사례)
+         'OPENAI_KEY = "sk-proj-abcdefghijklmnop1234"', "# 예전 키: AKIA" + "ABCDEFGHIJKLMNOP"],
+        ['import os\napi_key = os.environ["OPENAI_API_KEY"]', 'sort_key = "created_at_desc"', 'hint = "sk-..."',
+         'TOKEN_ENV = "OPENAI_API_KEY"', "max_tokens = 1000", 'password = ""'],
+    ),
+    "py-silent-except": (
+        ["try:\n    f()\nexcept:\n    log()", "try:\n    f()\nexcept ValueError:\n    pass"],
+        ['try:\n    f()\nexcept ValueError:\n    logger.warning("x")',
+         "try:\n    f()\nexcept (KeyError, ValueError) as e:\n    raise RuntimeError() from e"],
+    ),
+    "py-requests-no-timeout": (
+        ["requests.get(url)", "requests.post(url, json=data)"],
+        ["requests.get(url, timeout=5)", "requests.get(url, **opts)", "session.get(url)"],
+    ),
+    "py-mutable-default": (
+        ["def f(a, items=[]):\n    pass", "async def g(*, opts={}):\n    pass"],
+        ["def f(a, items=None):\n    pass", "def f(a=(1, 2)):\n    pass"],
+    ),
+    "js-inner-html": (
+        ["el.innerHTML = html;", "const A = () => <div dangerouslySetInnerHTML={{ __html: html }} />;"],
+        ["el.textContent = html;", "// el.innerHTML = html", 'if (el.innerHTML === "") {}'],
+    ),
+    "js-eval": (
+        ["const v = eval(text);", 'const fn = new Function("a", body);'],
+        ["model.eval();", 'const s = "eval(x)";', "evaluate(x);"],
+    ),
+    "js-hardcoded-secret": (
+        ['const apiKey = "AIzaSy123456789abcdefg";', 'const cfg = { clientSecret: "abcdefgh12345678" };',
+         'const openaiKey = "sk-proj-abcdefghijklmnop1234";'],
+        ["const apiKey = process.env.API_KEY;", 'const tokenType = "Bearer-token-x";',
+         "const accessToken = `${prefix}-abcdefgh`;"],
+    ),
+    "js-token-in-storage": (
+        ['localStorage.setItem("token", t);', "localStorage.setItem('accessToken', res.jwt);"],
+        ['localStorage.setItem("theme", "dark");', 'sessionStorage.setItem("token", t);'],
+    ),
+    "js-effect-no-deps": (
+        ["useEffect(() => {\n  load();\n});", "React.useEffect(() => { document.title = name })"],
+        ["useEffect(() => { load(a, b) }, [a]);", "useEffect(() => {\n  sub();\n}, []);",
+         "// useEffect(() => {})", 'const s = "useEffect(() => {})";'],
+    ),
+}
+
+
+def _rule_ids(language, code):
+    return [f.rule.id for f in review_rules.check(language, code).findings]
+
+
+@pytest.mark.parametrize("rule_id", sorted(RULE_CASES))
+def test_each_review_rule_catches_positives_and_ignores_negatives(rule_id):
+    rule = review_rules.RULE_BY_ID[rule_id]
+    positives, negatives = RULE_CASES[rule_id]
+    assert len(positives) >= 2 and len(negatives) >= 2  # 설계서 §13-4: 규칙마다 양성 2·음성 2 이상
+    for code in positives:
+        assert rule_id in _rule_ids(rule.language, code), code
+    for code in negatives:
+        assert rule_id not in _rule_ids(rule.language, code), code
+
+
+def test_every_rule_has_cases_and_valid_links():
+    assert set(RULE_CASES) == set(review_rules.RULE_BY_ID)
+    for r in review_rules.RULES:
+        assert r.category in review_rules.AI_CATEGORIES
+        assert r.example.count("\n") <= 2  # 예시는 3줄까지
+    for _label, target in review_rules.AI_CATEGORIES.values():
+        if target:  # 연결된 면접 질문과 포인트가 실제로 있어야 함
+            bank.get(target[0]).point(target[1])
+
+
+def test_key_shape_and_name_rule_hits_on_same_line_are_one_spot():
+    # 이름 규칙과 키 모양 검사가 같은 줄을 둘 다 잡아도 '한 곳'으로 셉니다 (다시 점검의 곳 수 비교가 흔들리지 않게)
+    [f] = review_rules.check("python", 'x = 1\nAPI_KEY = "sk-abcdefghijklmnop1234"\n').findings
+    assert f.rule.id == "py-hardcoded-secret" and f.spans == [(2, 2)]
+
+
+def test_ai_categories_all_have_prompt_guides():
+    # 분류마다 '언제 쓰는지' 설명이 프롬프트에 들어가야 AI가 이름만 보고 잘못 고르지 않습니다
+    assert set(review_prompt.CATEGORY_GUIDE) == set(review_rules.AI_CATEGORIES)
+    system = review_prompt.review_messages("python", ["x = 1"], [], [], 3)[0]["content"]
+    for key, guide in review_prompt.CATEGORY_GUIDE.items():
+        assert f"{key}: {guide}" in system
+    assert "resource" in review_rules.AI_CATEGORIES and review_rules.linked_question("resource") is None
+
+
+def test_rule_spans_cover_multiline_code_and_group_repeats():
+    code = "cur.execute(\n    f\"SELECT {a}\"\n)\ncur.execute('x' + b)\n"
+    [f] = review_rules.check("python", code).findings
+    assert f.spans == [(1, 3), (4, 4)] and f.count == 2 and f.contains(2) and not f.contains(5)
+    [f] = review_rules.check("javascript", "useEffect(() => {\n  load();\n});").findings
+    assert f.spans == [(1, 3)]
+
+
+def test_python_syntax_error_reports_line_without_findings():
+    result = review_rules.check("python", "x = 1\ndef f(:\n    pass")
+    assert result.syntax_error[0] == 2 and result.findings == []
+
+
+def test_mask_secrets_hides_values_and_keeps_line_numbers():
+    py = 'API_KEY = "sk-abcdefghijklmnop1234"\nname = "plain-value-here"\nhdr = "ghp_' + "a" * 24 + '"\n'
+    masked = review_rules.mask_secrets("python", py)
+    assert "sk-abcdefghijklmnop1234" not in masked and "ghp_" not in masked
+    assert '"plain-value-here"' in masked and masked.count("\n") == py.count("\n")
+    js = 'const apiKey = "abcdefgh12345678";\nconst x = { secretKey: "zzzzzzzz9999" };'
+    masked = review_rules.mask_secrets("javascript", js)
+    assert "abcdefgh12345678" not in masked and "zzzzzzzz9999" not in masked and masked.count("\n") == 1
+
+
+def test_day_starts_at_korean_midnight():
+    # 한국 시간 12월 9일 08:59(= UTC 12월 8일 23:59)는 12월 9일이고, 하루의 시작은 UTC 12월 8일 15:00입니다.
+    now = datetime(2026, 12, 8, 23, 59, tzinfo=timezone.utc)
+    assert code_review.day_start_utc(now) == datetime(2026, 12, 8, 15, 0, tzinfo=timezone.utc)
+    assert code_review.day_start_utc(datetime(2026, 12, 8, 14, 59, tzinfo=timezone.utc)) == datetime(
+        2026, 12, 7, 15, 0, tzinfo=timezone.utc)
+
+
+def _opinion(**kw):
+    base = dict(category="readability", severity="note", line_start=1, line_end=1, snippet="total = 0",
+                title="이름을 더 구체적으로", impact="읽기 쉬워져요.", direction="하는 일을 이름에 담으세요.", example="a\nb\nc\nd")
+    base.update(kw)
+    return AIOpinion(**base)
+
+
+def test_ai_opinions_are_verified_by_code():
+    code = "total = 0\ncur.execute('SELECT ' + q)\nfor x in items:\n    total += x\n"
+    lines = review_rules.split_lines(code)
+    findings = review_rules.check("python", code).findings
+    ops = [
+        _opinion(category="unknown"),  # 정해진 분류 밖
+        _opinion(snippet="this code does not exist"),  # 코드에 없는 조각 (환각)
+        _opinion(line_start=9, line_end=9),  # 코드 밖 줄
+        _opinion(category="injection", line_start=2, line_end=2, snippet="cur.execute"),  # 확정 지적과 중복
+        _opinion(severity="must", line_start=3, line_end=4, snippet="total += x", category="performance"),
+        _opinion(category="performance", line_start=4, line_end=4, snippet="total += x"),  # 앞 의견과 중복
+        _opinion(),
+    ]
+    kept = code_review.verify_opinions(ops, lines, findings, limit=5)
+    assert [(o.category, o.span) for o in kept] == [("performance", (3, 4)), ("readability", (1, 1))]
+    assert kept[0].severity == "should"  # AI는 '꼭 고치기'를 쓸 수 없음
+    assert kept[1].example == "a\nb"  # 예시는 2줄까지 (§19)
+    assert code_review.verify_opinions(ops, lines, findings, limit=0) == []
+
+
+REVIEW_CODE = (
+    "import sqlite3\n"
+    "UNIQUE_MARKER_42 = 1\n"
+    "def find(cur, name, seen=[]):\n"
+    "    cur.execute(\"SELECT * FROM users WHERE name = '\" + name + \"'\")\n"
+    "    return cur.fetchall()\n"
+)
+
+
+def _full_review(client, h, self_notes=(), range=None, **body):  # noqa: A002 - 요청 필드 이름과 맞춤
+    """화면처럼 1단계(review) 뒤 2단계(review_ai)를 이어 부르고, 화면이 하듯 두 응답을 합칩니다 (설계서 §16·§17).
+
+    범위를 주지 않으면 1단계가 골라 둔 범위(suggested_range)를 씁니다. 짚어 보기는 범위를 고른 뒤라 2단계로 보냅니다.
+    """
+    first = _post(client, h, action="review", **body)
+    assert first.status_code == 200, first.text
+    res = first.json()["result"]
+    if res["syntax_error"]:
+        return res
+    second = _post(client, h, action="review_ai", review_id=res["review_id"], self_notes=list(self_notes),
+                   range=range or res["suggested_range"], **body)
+    assert second.status_code == 200, second.text
+    ai = second.json()["result"]
+    if ai["ai_available"]:
+        res.update(findings=ai["findings"], ai_opinions=ai["ai_opinions"])
+    res.update(ai_available=ai["ai_available"], remaining_today=ai["remaining_today"],
+               limited=ai["limited"] or res["limited"], self_review=ai["self_review"], missed=ai["missed"],
+               self_review_used=ai["self_review_used"])
+    return res
+
+
+def test_review_flow_with_self_review(client, isolated_service_db):
+    h = _headers(client)
+    res = _full_review(client, h, language="python", code=REVIEW_CODE,
+                       self_notes=[{"line": 4, "note": "문자열을 이어 붙여서 위험해 보여요"},
+                                   {"line": 5, "note": "결과가 많으면 느릴 것 같아요"}])
+    # 확정 지적: 꼭 고치기(SQL) 먼저, 고치면 좋음(가변 기본값) 다음
+    assert [f["rule_id"] for f in res["findings"]] == ["py-sql-concat", "py-mutable-default"]
+    sql = res["findings"][0]
+    assert sql["spans"] == [[4, 4]] and sql["severity_label"] == "꼭 고치기"
+    assert sql["tailored"] == "이 코드에서는 4번째 줄이 해당돼요."
+    assert sql["linked_question"]["question_id"] == "be-validation"
+    assert "sql-injection" in [t["id"] for t in sql["terms"]]
+    # 먼저 짚어 보기: 4번째 줄은 확정 지적과 같은 곳(코드 판정), 5번째 줄은 내 관찰
+    assert [(s["status"], s["rule_id"], s["verdict"]) for s in res["self_review"]] == [
+        ("matched", "py-sql-concat", "reason_ok"), ("observation", None, "valid")]
+    assert res["missed"] == ["py-mutable-default"]
+    assert res["ai_available"] and len(res["ai_opinions"]) == 1 and res["ai_opinions"][0]["severity"] == "note"
+    assert res["remaining_today"] == code_review.DAILY_REVIEW_LIMIT - 1 and res["rechecks_left"] == 5
+    # 코드 원문은 어디에도 저장하지 않음 (서비스 DB 파일 전체에서 코드 속 표식을 찾음)
+    assert b"UNIQUE_MARKER_42" not in isolated_service_db.read_bytes()
+
+
+def test_review_first_stage_is_rules_only_and_free(client, monkeypatch):
+    # 1단계는 AI를 부르지 않고 바로 돌려주며, 하루 횟수도 줄지 않음 (설계서 §16)
+    monkeypatch.setattr(review_mock, "review", lambda *_a: pytest.fail("1단계에서는 AI를 부르지 않아야 합니다"))
+    h = _headers(client)
+    res = _post(client, h, action="review", language="python", code=REVIEW_CODE).json()["result"]
+    assert res["ai_pending"] and not res["ai_available"] and res["ai_opinions"] == []
+    assert [f["rule_id"] for f in res["findings"]] == ["py-sql-concat", "py-mutable-default"]
+    assert res["findings"][0]["tailored"] == ""
+    assert res["self_review"] == [] and res["remaining_today"] == code_review.DAILY_REVIEW_LIMIT
+    # 짧은 코드는 범위를 고를 필요 없이 전체 (설계서 §17)
+    assert not res["needs_range"] and res["suggested_range"] == [1, 5]
+    assert [(o["name"], o["start"], o["end"], o["finding_count"]) for o in res["outline"]] == [("find", 3, 5, 2)]
+
+
+def test_review_ai_checks_owner_same_code_and_runs_once(client):
+    h, other = _headers(client), _headers(client, "coach_review_ai_other")
+    body = {"language": "python", "code": REVIEW_CODE, "range": [1, 5],
+            "self_notes": [{"line": 4, "note": "이어 붙여요"}]}
+    rid = _post(client, h, action="review", language="python", code=REVIEW_CODE).json()["result"]["review_id"]
+    # 남의 점검은 없는 것처럼
+    assert _post(client, other, action="review_ai", review_id=rid, **body).status_code == 404
+    # 1단계와 다른 코드·언어로는 AI 의견을 받을 수 없음 (규칙 결과를 기록과 대조)
+    for changed in ({**body, "code": "x = 1\n", "range": [1, 1], "self_notes": []},
+                    {**body, "code": REVIEW_CODE + "requests.get(u)\n"},
+                    {**body, "language": "javascript"}):
+        assert _post(client, h, action="review_ai", review_id=rid, **changed).status_code == 409, changed
+    ok = _post(client, h, action="review_ai", review_id=rid, **body)
+    assert ok.status_code == 200 and ok.json()["result"]["ai_available"]
+    assert ok.json()["result"]["remaining_today"] == code_review.DAILY_REVIEW_LIMIT - 1
+    # 같은 점검에 두 번은 안 됨
+    assert _post(client, h, action="review_ai", review_id=rid, **body).status_code == 409
+
+
+def test_review_reports_every_checked_rule_with_counts(client):
+    # 설계서 §15-B: '찾은 게 없다'가 '안 봤다'로 읽히지 않게, 그 언어의 자동 검사 항목 전체를 곳 수와 함께 돌려줍니다
+    h = _headers(client)
+    code = "import requests\nrequests.get(a)\nrequests.get(b)\n"
+    res = _post(client, h, action="review", language="python", code=code).json()["result"]
+    py_rules = [r for r in review_rules.RULES if r.language == "python"]
+    assert [c["rule_id"] for c in res["checks"]] == [r.id for r in py_rules]
+    found = {c["rule_id"]: c["found"] for c in res["checks"]}
+    assert found["py-requests-no-timeout"] == 2 and sum(found.values()) == 2
+    assert all(c["label"] for c in res["checks"])
+    js = _post(client, h, action="review", language="javascript", code="const a = 1;\n").json()["result"]
+    assert {c["rule_id"] for c in js["checks"]} == {r.id for r in review_rules.RULES if r.language == "javascript"}
+    assert all(c["found"] == 0 for c in js["checks"])
+    # 문법 오류면 검사를 못 했으므로 범위도 보여 주지 않음
+    broken = _post(client, h, action="review", language="python", code="def f(:\n    pass").json()["result"]
+    assert broken["checks"] == []
+
+
+def test_every_rule_has_a_short_unique_label():
+    for lang in ("python", "javascript"):
+        labels = [r.label for r in review_rules.RULES if r.language == lang]
+        assert all(0 < len(x) <= 30 for x in labels) and len(set(labels)) == len(labels)
+
+
+def test_review_without_self_notes_has_no_comparison(client):
+    h = _headers(client)
+    res = _full_review(client, h, language="javascript",
+                       code="el.innerHTML = text;\nuseEffect(() => { load() });")
+    assert [f["rule_id"] for f in res["findings"]] == ["js-inner-html", "js-effect-no-deps"]
+    assert not res["self_review_used"] and res["missed"] == [] and res["self_review"] == []
+    assert res["findings"][0]["linked_question"]["question_id"] == "fe-xss"
+
+
+_AI = {"action": "review_ai", "review_id": "x" * 32, "language": "python"}
+
+
+@pytest.mark.parametrize("body", [
+    {"action": "review", "language": "python", "code": "x = 1\n" * 1001},
+    {"action": "review", "language": "python", "code": "x" * 40001},
+    {"action": "review", "language": "python", "code": "   \n "},
+    {"action": "review", "language": "go", "code": "x := 1"},
+    # 2단계: 범위는 코드 안·200줄·6,000자 이하, 짚은 줄은 범위 안 (설계서 §17)
+    {**_AI, "code": "x = 1\n" * 300, "range": [1, 201]},
+    {**_AI, "code": "x = 1\n" * 3, "range": [2, 4]},
+    {**_AI, "code": "x = 1\n" * 3, "range": [3, 2]},
+    {**_AI, "code": "x" * 70 + "\n" + ("y" * 90 + "\n") * 80, "range": [1, 80]},
+    {**_AI, "code": "x = 1\n" * 9, "range": [1, 5], "self_notes": [{"line": 6, "note": "?"}]},
+    {**_AI, "code": "x = 1", "range": [1, 1], "self_notes": [{"line": 1, "note": "a"}] * 4},
+])
+def test_review_rejects_invalid_input(client, body):
+    assert client.post(RUN_URL, headers=_headers(client), json=body).status_code == 422
+
+
+def test_secrets_are_masked_before_ai(client, monkeypatch):
+    sent = {}
+    real = review_mock.review
+
+    def spy(lines, findings, notes, rng):
+        sent["code"] = "\n".join(lines)
+        return real(lines, findings, notes, rng)
+
+    monkeypatch.setattr(review_mock, "review", spy)
+    h = _headers(client)
+    res = _full_review(client, h, language="python",
+                       code='OPENAI_KEY = "x"\nclient = OpenAI(api_key="sk-proj-abcdefghijklmnop")\n')
+    assert "sk-proj-abcdefghijklmnop" not in sent["code"] and review_rules.MASK in sent["code"]
+    assert [f["rule_id"] for f in res["findings"]] == ["py-hardcoded-secret"]  # 지적은 원본 기준
+
+
+def test_ai_failure_keeps_findings_and_is_not_counted(client, monkeypatch):
+    def broken(*_a):
+        raise RuntimeError("provider down sk-should-not-leak")
+
+    monkeypatch.setattr(review_mock, "review", broken)
+    h = _headers(client)
+    res = _full_review(client, h, language="python", code="x = eval(text)\n",
+                       self_notes=[{"line": 1, "note": "eval이 위험해 보여요"}])
+    assert not res["ai_available"]
+    assert [f["rule_id"] for f in res["findings"]] == ["py-eval"] and res["findings"][0]["tailored"] == ""
+    assert res["ai_opinions"] == [] and res["self_review"][0]["status"] == "matched"
+    assert res["self_review"][0]["verdict"] is None
+    assert res["remaining_today"] == code_review.DAILY_REVIEW_LIMIT  # AI 실패는 차감하지 않음
+    assert res["review_id"]  # 다시 확인은 할 수 있게 기록은 남김
+
+
+def test_ai_self_feedback_must_agree_with_code_judgment(client, monkeypatch):
+    def contrary(lines, findings, notes, rng):
+        # 코드가 '같은 곳'이라 판정한 메모에 'fine'(괜찮음)을, 다른 곳에 'reason_ok'를 붙인 엉뚱한 응답
+        return ReviewAI(opinions=[], tailored=[TailoredNote(rule_id="py-unknown", text="x")],
+                        self_feedback=[SelfFeedback(index=0, verdict="fine", text="괜찮아요"),
+                                       SelfFeedback(index=1, verdict="reason_ok", text="맞아요"),
+                                       SelfFeedback(index=7, verdict="valid", text="없는 메모")])
+
+    monkeypatch.setattr(review_mock, "review", contrary)
+    h = _headers(client)
+    res = _full_review(client, h, language="python", code="x = eval(text)\ny = 2\n",
+                       self_notes=[{"line": 1, "note": "a"}, {"line": 2, "note": "b"}])
+    assert [s["verdict"] for s in res["self_review"]] == [None, None]
+    assert res["findings"][0]["tailored"] == ""
+
+
+def test_syntax_error_review_skips_ai_and_is_not_counted(client, monkeypatch):
+    monkeypatch.setattr(review_mock, "review", lambda *_a: pytest.fail("문법 오류면 AI를 부르지 않아야 합니다"))
+    h = _headers(client)
+    res = _post(client, h, action="review", language="python", code="def f(:\n    pass").json()["result"]
+    assert res["syntax_error"]["line"] == 1 and res["review_id"] is None
+    assert res["remaining_today"] == code_review.DAILY_REVIEW_LIMIT
+
+
+def test_daily_limits_per_user_and_global(client, monkeypatch):
+    monkeypatch.setattr(code_review, "DAILY_REVIEW_LIMIT", 2)
+    monkeypatch.setattr(code_review, "GLOBAL_DAILY_REVIEW_LIMIT", 3)
+    a, b = _headers(client, "coach_review_a"), _headers(client, "coach_review_b")
+    body = {"language": "python", "code": "x = eval(t)\n"}
+    assert [_full_review(client, a, **body)["remaining_today"] for _ in range(2)] == [1, 0]
+    # 한도에 걸려도 규칙 검사 결과는 받음 (AI만 건너뜀, 설계서 §16)
+    limited = _full_review(client, a, **body)
+    assert limited["limited"] == "user" and not limited["ai_pending"] and limited["review_id"]
+    assert not limited["ai_available"]
+    assert [f["rule_id"] for f in limited["findings"]] == ["py-eval"]
+    assert _full_review(client, b, **body)["limited"] is None  # 전체 3번째
+    assert _full_review(client, b, **body)["limited"] == "global"
+    # 한국 시간으로 다음 날이 되면 다시 쓸 수 있음
+    tomorrow = datetime.now(timezone.utc) + timedelta(days=1)
+    monkeypatch.setattr(code_review, "now_utc", lambda: tomorrow)
+    assert _full_review(client, a, **body)["limited"] is None
+
+
+def test_recheck_compares_with_stored_result_and_updates_report(client):
+    h, other = _headers(client), _headers(client, "coach_review_other")
+    first = _full_review(client, h, language="python", code=REVIEW_CODE + "requests.get(url)\n",
+                         self_notes=[{"line": 4, "note": "SQL을 이어 붙여요"}])
+    rid = first["review_id"]
+    fixed = (
+        "def find(cur, name, seen=None):\n"
+        "    cur.execute(\"SELECT * FROM users WHERE name = ?\", (name,))\n"
+        "    requests.get(a)\n"
+        "    requests.get(b)\n"
+        "    return eval(name)\n"
+    )
+    r = _post(client, h, action="recheck", review_id=rid, code=fixed).json()["result"]
+    assert sorted(x["rule_id"] for x in r["resolved"]) == ["py-mutable-default", "py-sql-concat"]
+    assert [(x["rule_id"], x["before"], x["after"]) for x in r["remaining"]] == [("py-requests-no-timeout", 1, 2)]
+    assert [x["rule_id"] for x in r["new"]] == ["py-eval"] and r["rechecks_left"] == 4
+    # 문법 오류도 다시 확인 횟수에 들어감 (남용 방지)
+    assert _post(client, h, action="recheck", review_id=rid, code="def (").json()["result"]["syntax_error"]
+    # 남의 점검은 없는 것처럼
+    assert _post(client, other, action="recheck", review_id=rid, code=fixed).status_code == 404
+    for _ in range(3):
+        assert _post(client, h, action="recheck", review_id=rid, code=fixed).status_code == 200
+    assert _post(client, h, action="recheck", review_id=rid, code=fixed).status_code == 409
+
+    report = _post(client, h, action="report").json()["result"]
+    mistakes = {m["rule_id"]: m for m in report["code_mistakes"]}
+    assert list(mistakes)[0] == "py-sql-concat"  # 같은 횟수면 중요도 순
+    assert mistakes["py-sql-concat"]["self_found_rate"] == 100 and mistakes["py-sql-concat"]["resolved_rate"] == 100
+    assert mistakes["py-mutable-default"]["self_found_rate"] == 0
+    assert mistakes["py-requests-no-timeout"]["resolved_rate"] == 0
+    assert mistakes["py-sql-concat"]["linked_question"]["point_id"] == "injection"
+    assert _post(client, other, action="report").json()["result"]["code_mistakes"] == []
+
+
+def test_purge_user_data_removes_code_reviews(client):
+    h = _headers(client, "coach_review_purge")
+    _post(client, h, action="review", language="python", code=REVIEW_CODE)
+    user_id = client.get("/api/auth/me", headers=h).json()["id"]
+    coach_db.purge_user_data(user_id)
+    assert _post(client, h, action="report").json()["result"]["code_mistakes"] == []
+    from app.ai_modules.interview_coach.db import CoachReview, service_session
+
+    with service_session(None) as s:
+        assert s.query(CoachReview).filter(CoachReview.user_id == user_id).count() == 0
+
+
+# ---------- 코드 지도와 AI 범위 선택 (설계서 §17) ----------
+from app.ai_modules.interview_coach import outline  # noqa: E402
+
+DEEP_PY = (
+    "import os\n"                      # 1
+    "from db import conn\n"            # 2
+    "\n"                               # 3
+    "@app.get('/x')\n"                 # 4
+    "def handler(a):\n"                # 5
+    "    if a:\n"                      # 6
+    "        for i in a:\n"            # 7
+    "            while i:\n"           # 8
+    "                with open(i) as f:\n"  # 9
+    "                    pass\n"       # 10
+    "    return helper(a)\n"           # 11
+    "\n"                               # 12
+    "def helper(x):\n"                 # 13
+    "    def inner():\n"               # 14
+    "        pass\n"                   # 15
+    "    return x\n"                   # 16
+    "\n"                               # 17
+    "class Repo:\n"                    # 18
+    "    def find(self, n):\n"         # 19
+    "        return n\n"               # 20
+)
+
+
+def test_python_outline_lists_functions_classes_methods_with_notes():
+    items, exact = outline.build("python", DEEP_PY)
+    assert exact
+    # 데코레이터 줄부터 함수, 함수 안의 함수(inner)는 지도에 따로 올리지 않음
+    assert [(i.name, i.kind, i.start, i.end, i.depth) for i in items] == [
+        ("handler", "function", 4, 11, 4), ("helper", "function", 13, 16, 0),
+        ("Repo", "class", 18, 20, 0), ("Repo.find", "method", 19, 20, 0)]
+    assert items[0].notes == [outline.NOTE_DEEP] and items[1].notes == []
+    long_code = "def big():\n" + "    x = 1\n" * 60
+    assert outline.build("python", long_code)[0][0].notes == [outline.NOTE_LONG]
+
+
+def test_javascript_outline_is_approximate_and_ignores_strings_and_comments():
+    js = (
+        'import React from "react";\n'                         # 1
+        "// function fake() {}\n"                               # 2
+        'const s = "function alsoFake() {}";\n'                 # 3
+        "export function load(id) {\n"                          # 4
+        "  if (id) { return fetch(id); }\n"                     # 5
+        "}\n"                                                   # 6
+        "const View = ({ a }) => (\n"                           # 7
+        "  <div>{a}</div>\n"                                    # 8
+        ");\n"                                                  # 9
+        "const add = async x => { return x + 1; };\n"           # 10
+        "const total = (a + b);\n"                              # 11
+        "let h = function inner(y) { return y; };\n"            # 12
+        "class Store extends Base {\n"                          # 13
+        "  static create(a) { return new Store(a); }\n"         # 14
+        "  async save() {\n"                                    # 15
+        "    if (this.x) { this.y(); }\n"                       # 16
+        "  }\n"                                                 # 17
+        "}\n"                                                   # 18
+        "items.forEach(function (x) { console.log(x); });\n"    # 19
+    )
+    items, exact = outline.build("javascript", js)
+    assert not exact  # 화면에 '대략적인 구분' 표시
+    assert [(i.name, i.kind, i.start, i.end) for i in items] == [
+        ("load", "function", 4, 6), ("View", "function", 7, 9), ("add", "function", 10, 10),
+        ("h", "function", 12, 12), ("Store", "class", 13, 18),
+        ("Store.create", "method", 14, 14), ("Store.save", "method", 15, 17)]
+
+
+def _big_python(functions: int = 6, body: int = 40) -> str:
+    out = ["import requests", ""]
+    for n in range(functions):
+        out.append(f"def f{n}(url):")
+        out += ["    x = 1"] * body
+        out.append("    return requests.get(url)" if n == 3 else "    return x")
+        out.append("")
+    return "\n".join(out) + "\n"
+
+
+def test_suggested_range_picks_heaviest_function_and_respects_limits():
+    code = _big_python()  # 6개 × 43줄 ≈ 260줄 > 200줄
+    lines = code.rstrip("\n").split("\n")
+    items, _ = outline.build("python", code)
+    findings = review_rules.check("python", code).findings
+    assert outline.needs_range(lines)
+    f3 = next(i for i in items if i.name == "f3")
+    assert outline.suggest_range(items, findings, lines) == (f3.start, f3.end)  # 지적이 있는 함수
+    # 지적이 없으면 가장 긴 함수, 함수가 없으면 앞 200줄
+    assert outline.suggest_range(items, [], lines)[0] == items[0].start
+    flat = ["x = 1"] * 300
+    assert outline.suggest_range([], [], flat) == (1, 200)
+    # 글자 수 상한(6,000자)에 맞춰 끝 줄을 당김
+    wide = ["y" * 99] * 150
+    start, end = outline.fit_range(wide, 1, 150)
+    assert outline.range_ok(wide, start, end) and not outline.range_ok(wide, start, end + 1)
+
+
+def test_context_lines_are_imports_and_called_function_heads_only():
+    items, _ = outline.build("python", DEEP_PY)
+    lines = DEEP_PY.rstrip("\n").split("\n")
+    # handler(4~11)는 helper를 부름 → import 두 줄과 helper의 첫 줄만
+    assert outline.context_lines("python", lines, (4, 11), items) == [1, 2, 13]
+    msgs = review_prompt.review_messages("python", lines, [], [], 3, rng=(4, 11), context=[1, 2, 13])
+    system, user = msgs[0]["content"], msgs[1]["content"]
+    assert "4~11번째 줄만" in system
+    assert "<context>\n 1|import os\n 2|from db import conn\n13|def helper(x):\n</context>" in user
+    assert " 5|def handler(a):" in user and "class Repo" not in user
+    # 전체를 볼 때는 지금처럼 범위 안내와 참고 줄 없이
+    whole = review_prompt.review_messages("python", lines, [], [], 3, rng=(1, len(lines)), context=[1])
+    assert "<context>" not in whole[1]["content"] and "번째 줄만" not in whole[0]["content"]
+
+
+def test_big_file_reviews_only_the_chosen_range(client, monkeypatch):
+    sent = {}
+    real = review_mock.review
+
+    def spy(lines, findings, notes, rng):
+        sent["rules"] = [f.rule.id for f in findings]
+        return real(lines, findings, notes, rng)
+
+    monkeypatch.setattr(review_mock, "review", spy)
+    h = _headers(client)
+    # f3에 꼭 고치기(eval, 무게 3), f0에 고치면 좋음(가변 기본값, 무게 1) → f3를 골라 둠
+    code = (_big_python().replace("def f0(url):\n    x = 1", "def f0(url, seen=[]):\n    x = 1", 1)
+            .replace("return requests.get(url)", "return eval(url)"))
+    first = _post(client, h, action="review", language="python", code=code).json()["result"]
+    assert first["needs_range"] and first["outline_exact"]
+    assert {f["rule_id"] for f in first["findings"]} == {"py-eval", "py-mutable-default"}
+    by_name = {o["name"]: o for o in first["outline"]}
+    f3 = by_name["f3"]
+    assert first["suggested_range"] == [f3["start"], f3["end"]] and f3["finding_count"] == 1
+
+    res = _full_review(client, h, language="python", code=code,
+                       self_notes=[{"line": f3["end"], "note": "eval이 위험해요"}])
+    assert sent["rules"] == ["py-eval"]  # AI에는 범위 안 지적만
+    tailored = {f["rule_id"]: f["tailored"] for f in res["findings"]}
+    assert tailored["py-eval"] and tailored["py-mutable-default"] == ""  # 범위 밖은 규칙 설명만
+    assert all(f3["start"] <= o["span"][0] <= f3["end"] for o in res["ai_opinions"]) and res["ai_opinions"]
+    # 짚어 보기 판정은 2단계에서 기록되고, 놓친 것은 범위 안 지적만 셈
+    assert res["self_review"][0]["status"] == "matched" and res["missed"] == []
+    mistakes = {m["rule_id"]: m for m in _post(client, h, action="report").json()["result"]["code_mistakes"]}
+    assert mistakes["py-eval"]["self_found_rate"] == 100
+
+
+def test_ai_opinions_outside_range_are_dropped():
+    lines = ["a = 1", "b = 2", "c = 3"]
+    op = lambda n: AIOpinion(category="readability", severity="note", line_start=n, line_end=n,  # noqa: E731
+                             snippet=lines[n - 1], title="t", impact="i", direction="d", example="")
+    kept = code_review.verify_opinions([op(1), op(2), op(3)], lines, [], 5, rng=(2, 3))
+    assert [k.span for k in kept] == [(2, 2), (3, 3)]
+
+
+# ---------- AI 의견 칸 보장 (설계서 §18) ----------
+FIVE_RULES_CODE = (
+    "import requests\n"
+    'OPENAI_KEY = "sk-proj-abcdefghijklmnop"\n'
+    "def find(cur, name, cache={}):\n"
+    "    cur.execute(\"SELECT * FROM users WHERE name = '\" + name + \"'\")\n"
+    "    try:\n"
+    "        return requests.get(name)\n"
+    "    except:\n"
+    "        pass\n"
+)
+
+
+def test_opinion_limit_keeps_room_for_ai_even_when_findings_fill_the_list():
+    assert [code_review.opinion_limit(n) for n in (0, 2, 3, 4, 5, 9)] == [3, 3, 2, 2, 2, 2]
+
+
+def test_many_findings_do_not_drop_ai_opinions(client, monkeypatch):
+    # 실제 측정에서 확정 지적이 5종이면 AI가 만든 의견을 모두 버렸습니다 (칸 0개). 이제 최소 2개는 싣습니다.
+    sent = {}
+    real_messages = review_prompt.review_messages
+
+    def spy(*args, **kwargs):
+        sent["max_opinions"] = args[4]
+        return real_messages(*args, **kwargs)
+
+    monkeypatch.setattr(review_prompt, "review_messages", spy)
+    res = _full_review(client, _headers(client), language="python", code=FIVE_RULES_CODE)
+    assert len(res["findings"]) == 5
+    assert sent["max_opinions"] == code_review.MIN_OPINIONS
+    assert res["ai_available"] and len(res["ai_opinions"]) == 1  # Mock은 1번째 줄에 의견 하나
+
+
+# ---------- 설계서 §22: 끊김·새로고침 복구(resume)와 기다리는 동안 용어 ----------
+def _resume(client, h, sid):
+    return _post(client, h, action="resume", session_id=sid)
+
+
+def test_resume_follows_every_state_of_a_session(client):
+    h = _headers(client, "resume_user")
+    st = _post(client, h, action="start", track="ai", count=3).json()["result"]
+    sid = st["session_id"]
+
+    # 답하기 전: 같은 문항·같은 문장
+    r = _resume(client, h, sid).json()["result"]
+    assert r["state"] == "question" and r["index"] == 0 and r["card"] is None
+    assert r["question"]["id"] == st["question"]["id"] and r["question"]["text"] == st["question"]["text"]
+    assert r["answers_left_today"] == st["answers_left_today"]
+
+    # 채점 뒤(연결이 끊겨 화면은 못 받았다고 가정): resume이 같은 점수 카드를 돌려줌
+    card = _post(client, h, action="answer", session_id=sid, index=0, text=WEAK_ANSWER).json()["result"]
+    r = _resume(client, h, sid).json()["result"]
+    assert r["state"] == "card" and r["card"]["action"] == "answer"
+    for key in ("score", "grade", "points", "feedback", "followup", "model_answer"):
+        assert r["card"][key] == card[key]
+    assert r["answers_left_today"] == card["answers_left_today"]  # 조회만: 하루 답변 수가 줄지 않음
+
+    # 꼬리질문 건너뜀 뒤
+    skipped = _post(client, h, action="skip", session_id=sid, index=0).json()["result"]
+    r = _resume(client, h, sid).json()["result"]
+    assert r["card"]["action"] == "skip" and r["card"]["followup_skipped"] is True
+    assert r["card"]["model_answer"] == skipped["model_answer"]
+
+    # 다음 문항으로 넘어간 뒤: 새 문항, 답 없음
+    nxt = _post(client, h, action="next", session_id=sid).json()["result"]
+    r = _resume(client, h, sid).json()["result"]
+    assert r["state"] == "question" and r["index"] == 1 and r["question"]["id"] == nxt["question"]["id"]
+
+    # 끝까지 풀고 나면 요약
+    for i in (1, 2):
+        _post(client, h, action="answer", session_id=sid, index=i, text=WEAK_ANSWER)
+        _post(client, h, action="skip", session_id=sid, index=i)
+        done = _post(client, h, action="next", session_id=sid).json()["result"]
+    r = _resume(client, h, sid).json()["result"]
+    assert r["state"] == "finished" and r["summary"] == done["summary"]
+
+
+def test_resume_after_followup_and_other_users_session(client):
+    h = _headers(client, "resume_owner")
+    sid = _post(client, h, action="start", track="ai", count=3).json()["result"]["session_id"]
+    card = _post(client, h, action="answer", session_id=sid, index=0, text=WEAK_ANSWER).json()["result"]
+    point = bank.get(card["question"]["id"]).point(card["followup"]["point_id"])
+    fu = _post(client, h, action="followup", session_id=sid, index=0, text=_sentence(point) + " 추가 설명입니다.")
+    r = _resume(client, h, sid).json()["result"]
+    assert r["card"]["action"] == "followup" and r["card"]["followup_answered"] is True
+    assert r["card"]["score"] == fu.json()["result"]["score"]
+    # 남의 세션·없는 세션은 404 (세션 id를 알아도 다른 사람 기록을 볼 수 없음)
+    assert _resume(client, _headers(client, "resume_other"), sid).status_code == 404
+    assert _resume(client, h, "0" * 32).status_code == 404
+
+
+def test_start_and_resume_carry_the_same_study_terms(client):
+    h = _headers(client, "study_terms_user")
+    st = _post(client, h, action="start", track="backend", count=3).json()["result"]
+    assert len(st["study_terms"]) <= scoring.STUDY_TERMS_LIMIT  # 개수는 이번 연습 문항에 따라 달라짐
+    assert all(t["word"] and t["short"] and t["topic"] for t in st["study_terms"])
+    assert _resume(client, h, st["session_id"]).json()["result"]["study_terms"] == st["study_terms"]
+
+
+def test_study_terms_never_leak_into_this_session():
+    # 설계서 §22-5: 기다리는 동안 꼬리질문·다음 문항이 남아 있으니, 이번 연습 어느 문항 기준으로도
+    # 숨김 대상이거나 채점 단어를 흘리는 용어가 나오면 안 됩니다. 트랙마다 여러 조합으로 확인합니다.
+    for track in bank.TRACK_LABELS:
+        questions = bank.by_track(track)
+        for seed in range(8):
+            session = scoring.order_questions(questions, {}, set(), seed=seed, count=5)
+            session_qs = [bank.get(i) for i in session]
+            picked = scoring.study_terms(questions, session_qs, {})
+            for term, source in picked:
+                assert source.id not in session  # 이번 연습 밖 문항에서만
+                assert not scoring.term_hidden_before_answer(source, term)
+                for sq in session_qs:
+                    assert not scoring.term_hidden_before_answer(sq, term), (track, sq.id, term.id)
+                    assert not scoring.term_leaks(sq, term, sq.text), (track, sq.id, term.id)
+            assert len({t.id for t, _ in picked}) == len(picked)  # 같은 용어는 한 번만
+
+
+def test_study_terms_prefer_often_missed_questions_and_are_deterministic():
+    questions = bank.by_track("backend")
+    session_qs = questions[:3]
+    plain = scoring.study_terms(questions, session_qs, {})
+    assert plain == scoring.study_terms(questions, session_qs, {})  # 같은 입력이면 같은 결과
+    # 바깥 문항 중 용어가 있는 뒤쪽 문항을 '자주 빠뜨림'으로 두면 그 문항의 용어가 맨 앞에 옴
+    target = next(src for _, src in reversed(plain))
+    weighted = scoring.study_terms(questions, session_qs, {target.id: 3})
+    assert weighted[0][1].id == target.id
+    # 후보 문항이 없으면 빈 목록 (트랙 문항이 모두 이번 연습에 들어간 경우)
+    assert scoring.study_terms(questions, questions, {}) == []

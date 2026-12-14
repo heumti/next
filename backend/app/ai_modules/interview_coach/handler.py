@@ -12,10 +12,10 @@ import uuid
 from typing import Optional
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import bank, glossary, mock, prompt, scoring
+from . import bank, code_review, glossary, mock, prompt, scoring
 from ._compat import ServiceContext, with_json_chat
 from .db import CoachAnswer, CoachSession, CoachTermOpen, service_session, utcnow
 from .schema import (
@@ -32,12 +32,18 @@ from .schema import (
     PointView,
     QuestionView,
     RecentSession,
+    RecheckRequest,
     ReportRequest,
     ReportResult,
+    ResumeRequest,
+    ResumeResult,
+    ReviewAIRequest,
+    ReviewRequest,
     ScoreCard,
     SkipRequest,
     StartRequest,
     StartResult,
+    StudyTermView,
     Summary,
     TermView,
     TrackStat,
@@ -49,6 +55,35 @@ logger = logging.getLogger(__name__)
 
 
 RATE_LIMIT_MESSAGE = "AI 요청이 잠시 몰렸습니다. 10초쯤 뒤에 같은 버튼을 다시 눌러 주세요. 작성한 답변은 그대로 있습니다."
+
+# ---------- 하루 답변 한도 (설계서 §14) ----------
+# AI 키는 팀 서비스가 함께 쓰는 무료 키라, 한 사람이 한도를 다 쓰면 다른 서비스까지 멈춥니다.
+# 답변 1개 = AI 호출 최대 2번(채점 + 꼬리질문 1회)이라 '성공한 답변 수'만 세도 호출 수 상한이 정해집니다.
+# AI 호출이 실패하면 답변이 저장되지 않으므로(롤백) 자연히 세지 않습니다.
+DAILY_ANSWER_LIMIT = 30  # 사용자 한 명 (5문항 연습 6번)
+GLOBAL_DAILY_ANSWER_LIMIT = 600  # 모든 사용자 합계 (계정을 여러 개 만들어 우회하는 것 대비)
+ANSWER_LIMIT_MESSAGE = "오늘 답변 횟수를 다 썼어요. 한국 시간 0시에 다시 열려요. 지난 기록은 '내 기록' 탭에서 볼 수 있어요."
+GLOBAL_LIMIT_MESSAGE = "오늘은 전체 사용량이 많아 연습을 잠시 닫았어요. 한국 시간 0시에 다시 열려요."
+
+
+def _answers_today(db: Session, user_id: Optional[int] = None) -> int:
+    since = code_review.day_start_utc(code_review.now_utc())  # 코드 점검과 같은 '한국 시간 하루' 기준
+    stmt = select(func.count()).select_from(CoachAnswer).where(CoachAnswer.created_at >= since)
+    if user_id is not None:
+        stmt = stmt.where(CoachAnswer.user_id == user_id)
+    return db.execute(stmt).scalar_one()
+
+
+def answers_left(db: Session, user_id: int) -> int:
+    return max(0, DAILY_ANSWER_LIMIT - _answers_today(db, user_id))
+
+
+def _check_answer_limit(db: Session, user_id: int) -> None:
+    """AI를 부르기 전에 확인합니다. 429는 화면이 문구만 띄우므로 작성한 답변이 지워지지 않습니다."""
+    if answers_left(db, user_id) <= 0:
+        raise HTTPException(status_code=429, detail=ANSWER_LIMIT_MESSAGE)
+    if _answers_today(db) >= GLOBAL_DAILY_ANSWER_LIMIT:
+        raise HTTPException(status_code=429, detail=GLOBAL_LIMIT_MESSAGE)
 
 
 def is_rate_limited(exc: BaseException) -> bool:
@@ -70,6 +105,8 @@ def is_rate_limited(exc: BaseException) -> bool:
 async def run(req: InterviewCoachRequest, ctx: ServiceContext):
     try:
         return await _run(req, ctx)
+    except HTTPException:
+        raise  # 서비스가 직접 정한 응답(404·409·하루 한도 429 등)은 문구를 그대로 둡니다
     except Exception as exc:
         if is_rate_limited(exc):
             # 502(오류 화면)로 보내면 화면이 바뀌며 입력한 답변이 사라집니다. 429는 화면이 안내 문구만 띄웁니다.
@@ -93,8 +130,17 @@ async def _run(req: InterviewCoachRequest, ctx: ServiceContext):
             return _skip(db, ctx.user.id, body)
         if isinstance(body, NextRequest):
             return await _next(db, ctx, body)
+        if isinstance(body, ResumeRequest):
+            return _resume(db, ctx.user.id, body)
         if isinstance(body, ReportRequest):
             return _report(db, ctx.user.id, body)
+        # ReviewAIRequest는 ReviewRequest를 물려받아 만든 형식이라 먼저 확인해야 합니다 (isinstance가 둘 다 참)
+        if isinstance(body, ReviewAIRequest):  # 코드 점검 2단계: AI 의견 (설계서 §16)
+            return await code_review.review_ai(db, ctx, body)
+        if isinstance(body, ReviewRequest):  # 코드 점검 탭 (설계서 §13, code_review.py)
+            return await code_review.review(db, ctx, body)
+        if isinstance(body, RecheckRequest):
+            return code_review.recheck(db, ctx.user.id, body)
     raise HTTPException(status_code=422, detail="알 수 없는 action입니다.")  # 스키마가 막아 실제로는 오지 않음
 
 
@@ -223,6 +269,7 @@ def _card(
         model_answer=_model_answer(q) if (followup is None or a.followup_answer is not None) else None,
         improved=improved,
         term_help=bool(_opened_terms(db, s.id).get(a.idx)),
+        answers_left_today=answers_left(db, s.user_id),
     )
 
 
@@ -233,8 +280,10 @@ def _model_answer(q: bank.Question) -> list[ModelPoint]:
 # ---------- start ----------
 async def _start(db: Session, ctx: ServiceContext, body: StartRequest) -> StartResult:
     user_id = ctx.user.id
+    # 남은 답변이 0이면 시작부터 막습니다. 1개 이상이면 시작은 허용하고 답변 때 다시 확인합니다.
+    _check_answer_limit(db, user_id)
     history = _answers_of(db, user_id, body.track)
-    missed = scoring.missed_by_question((a.question_id, a.final_judgments) for _, a in history)
+    missed = _missed(history)
     last_session_id = history[-1][0].id if history else None
     recent = {a.question_id for s, a in history if s.id == last_session_id}
 
@@ -252,7 +301,45 @@ async def _start(db: Session, ctx: ServiceContext, body: StartRequest) -> StartR
         total=len(order),
         index=0,
         question=_question_view(bank.get(order[0]), shown),
+        answers_left_today=answers_left(db, user_id),
+        study_terms=_study_terms(body.track, order, missed),
     )
+
+
+def _missed(history: list[tuple[CoachSession, CoachAnswer]]) -> dict[str, int]:
+    return scoring.missed_by_question((a.question_id, a.final_judgments) for _, a in history)
+
+
+def _study_terms(track: str, question_ids: list[str], missed: dict[str, int]) -> list[StudyTermView]:
+    """기다리는 화면용 용어 (설계서 §22-5). 고르는 규칙은 scoring.study_terms에 순수 함수로 둡니다."""
+    picked = scoring.study_terms(bank.by_track(track), [bank.get(i) for i in question_ids], missed)
+    return [StudyTermView(id=t.id, word=t.word, short=t.short, topic=q.topic) for t, q in picked]
+
+
+# ---------- resume ----------
+def _resume(db: Session, user_id: int, body: ResumeRequest) -> ResumeResult:
+    """끊김·새로고침 뒤 저장된 상태를 다시 만듭니다 (설계서 §22-3).
+
+    AI를 부르지 않고 하루 한도도 건드리지 않습니다(조회만). 세션·답변 표에 필요한 것이 이미 다 있어
+    컬럼을 더하지 않았습니다. 서버가 채점을 저장한 뒤에 연결이 끊긴 경우, 여기서 그 결과를 그대로 돌려받습니다.
+    """
+    s = _load_session(db, user_id, body.session_id)
+    total = len(s.question_ids)
+    base = dict(
+        session_id=s.id, track=s.track, track_label=bank.TRACK_LABELS[s.track], total=total,
+        answers_left_today=answers_left(db, user_id),
+        study_terms=_study_terms(s.track, s.question_ids, _missed(_answers_of(db, user_id, s.track))),
+    )
+    if s.finished:
+        return ResumeResult(state="finished", index=total - 1, summary=_summary(db, s), **base)
+    idx = s.current_index
+    a = _answer_row(db, s.id, idx)
+    if a is None:
+        q = bank.get(s.question_ids[idx])
+        # 보여 줬던 문장을 그대로 씁니다(문항에 도착할 때 저장됨). 혹시 없으면 원래 질문.
+        return ResumeResult(state="question", index=idx, question=_question_view(q, _shown_text(s, idx)), **base)
+    action = "answer" if a.followup_answer is None else ("skip" if a.followup_answer == "" else "followup")
+    return ResumeResult(state="card", index=idx, card=_card(db, s, a, action), **base)
 
 
 # ---------- answer ----------
@@ -264,6 +351,7 @@ async def _answer(db: Session, ctx: ServiceContext, body: AnswerRequest) -> Scor
         raise _conflict("지금 답할 문항이 아닙니다.")
     if _answer_row(db, s.id, body.index) is not None:
         raise _conflict("이미 답한 문항입니다.")
+    _check_answer_limit(db, ctx.user.id)  # 순서 검사 뒤에 둬야 잘못된 요청에 한도 문구가 나가지 않음
 
     q = bank.get(s.question_ids[body.index])
     asked = _shown_text(s, body.index)
@@ -422,4 +510,6 @@ def _report(db: Session, user_id: int, body: ReportRequest) -> ReportResult:
         by_track=track_stats,
         weak_points=[WeakPoint(**w) for w in weak],
         recent=recent,
+        # 코드 점검 실수는 트랙과 상관없이 모아 보여 줍니다 (코드 점검에는 트랙이 없음)
+        code_mistakes=code_review.code_mistakes(db, user_id),
     )
