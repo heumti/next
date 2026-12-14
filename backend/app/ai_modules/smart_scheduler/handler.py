@@ -1,5 +1,6 @@
 import re
 from datetime import date
+from difflib import SequenceMatcher
 from typing import Any
 
 from fastapi import HTTPException, status
@@ -86,6 +87,181 @@ def _query_user_items(db, user_id: int, auto_mark_overdue: bool = True) -> list[
     return [_serialize_item(r, now) for r in rows]
 
 
+def _normalize_compare_text(text: str) -> str:
+    cleaned = re.sub(r"[^0-9A-Za-z가-힣\s]", " ", (text or "").lower())
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+_SCHEDULER_STOPWORDS: set[str] = {
+    "오늘", "내일", "모레", "글피", "이번주", "다음주",
+    "월요일", "화요일", "수요일", "목요일", "금요일", "토요일", "일요일",
+    "오전", "오후", "저녁", "아침", "점심", "예정", "시작예정", "시작전",
+    "진행중", "진행", "준비", "완료", "일정", "관련", "하기", "예약", "방문",
+}
+
+
+def _extract_core_keywords(text: str) -> set[str]:
+    na = _normalize_compare_text(text)
+    toks = set()
+    for t in na.split():
+        # Strip common Korean particles at the end of a token
+        base = re.sub(r"(에서|에게|까지|부터|으로|로|은|는|이|가|을|를|의|도|와|과|에)$", "", t)
+        cand = base if len(base) >= 2 else t
+        if len(cand) >= 2 and cand not in _SCHEDULER_STOPWORDS and not cand.isdigit():
+            toks.add(cand)
+    return toks
+
+
+def _core_keyword_overlap(a: str, b: str) -> float:
+    ka = _extract_core_keywords(a)
+    kb = _extract_core_keywords(b)
+    if not ka or not kb:
+        return 0.0
+    inter = ka & kb
+    if not inter:
+        return 0.0
+    # Overlap coefficient: if one short event ('이사') is fully contained in ('이사 준비'), returns 1.0
+    return len(inter) / min(len(ka), len(kb))
+
+
+def _text_similarity(a: str, b: str) -> float:
+    na = _normalize_compare_text(a)
+    nb = _normalize_compare_text(b)
+    if not na or not nb:
+        return 0.0
+    if na == nb:
+        return 1.0
+    seq_ratio = SequenceMatcher(None, na, nb).ratio()
+    toks_a = set(t for t in na.split() if len(t) >= 2)
+    toks_b = set(t for t in nb.split() if len(t) >= 2)
+    tok_jaccard = (len(toks_a & toks_b) / len(toks_a | toks_b)) if (toks_a and toks_b) else 0.0
+    ca = na.replace(" ", "")
+    cb = nb.replace(" ", "")
+    bi_a = {ca[i : i + 2] for i in range(max(0, len(ca) - 1))} if len(ca) >= 2 else {ca}
+    bi_b = {cb[i : i + 2] for i in range(max(0, len(cb) - 1))} if len(cb) >= 2 else {cb}
+    bi_jaccard = (len(bi_a & bi_b) / len(bi_a | bi_b)) if (bi_a and bi_b) else 0.0
+    core_overlap = _core_keyword_overlap(a, b)
+    return max(seq_ratio, 0.5 * tok_jaccard + 0.5 * bi_jaccard, 0.85 * core_overlap)
+
+
+def _minutes_of_day(hhmm: str) -> int:
+    try:
+        hh, mm = str(hhmm or "00:00").split(":", 1)
+        return int(hh) * 60 + int(mm)
+    except Exception:
+        return 0
+
+
+def _merge_unique_lines(values: list[str], sep: str = "\n", max_len: int = 2000) -> str:
+    seen: set[str] = set()
+    parts: list[str] = []
+    for raw in values:
+        txt = str(raw or "").strip()
+        if not txt:
+            continue
+        key = _normalize_compare_text(txt)
+        if key and key not in seen:
+            seen.add(key)
+            parts.append(txt)
+    return sep.join(parts)[:max_len]
+
+
+def _find_similar_groups(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Detect groups of identical or similar schedules so the user can review and merge them."""
+    n = len(items)
+    if n < 2:
+        return []
+
+    parent = list(range(n))
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    pair_meta: dict[tuple[int, int], tuple[float, str]] = {}
+
+    for i in range(n):
+        for j in range(i + 1, n):
+            a, b = items[i], items[j]
+            title_sim = _text_similarity(a.get("todo_title", ""), b.get("todo_title", ""))
+            memo_sim = _text_similarity(a.get("memo_text", ""), b.get("memo_text", ""))
+            combined_sim = max(title_sim, memo_sim, 0.65 * title_sim + 0.35 * memo_sim)
+
+            try:
+                day_diff = abs(
+                    (date.fromisoformat(a["target_date"]) - date.fromisoformat(b["target_date"])).days
+                )
+            except Exception:
+                day_diff = 999
+            time_diff = abs(_minutes_of_day(a.get("target_time", "")) - _minutes_of_day(b.get("target_time", "")))
+
+            reason = ""
+            matched = False
+            if combined_sim >= 0.96:
+                matched = True
+                reason = "제목/내용이 동일한 일정"
+            elif day_diff == 0 and time_diff <= 120 and combined_sim >= 0.42:
+                matched = True
+                reason = "같은 날짜·비슷한 시각의 유사 일정"
+            elif day_diff == 0 and combined_sim >= 0.52:
+                matched = True
+                reason = "같은 날짜의 유사 일정"
+            elif day_diff <= 7 and combined_sim >= 0.68:
+                matched = True
+                reason = "핵심 내용이 유사한 일정"
+
+            if matched:
+                union(i, j)
+                pair_meta[(i, j)] = (combined_sim, reason)
+
+    buckets: dict[int, list[int]] = {}
+    for idx in range(n):
+        root = find(idx)
+        buckets.setdefault(root, []).append(idx)
+
+    groups: list[dict[str, Any]] = []
+    for idxs in buckets.values():
+        if len(idxs) < 2:
+            continue
+        group_items = [items[k] for k in idxs]
+        best_sim = 0.0
+        best_reason = "유사한 일정"
+        for a_idx in range(len(idxs)):
+            for b_idx in range(a_idx + 1, len(idxs)):
+                key = (min(idxs[a_idx], idxs[b_idx]), max(idxs[a_idx], idxs[b_idx]))
+                if key in pair_meta:
+                    sim, rsn = pair_meta[key]
+                    if sim > best_sim:
+                        best_sim = sim
+                        best_reason = rsn
+        primary = group_items[0]
+        merged_memo = _merge_unique_lines([it["memo_text"] for it in group_items], sep="\n---\n", max_len=2000)
+        groups.append(
+            {
+                "group_id": "grp-" + "-".join(str(it["id"]) for it in group_items),
+                "similarity_percent": int(round(min(1.0, best_sim) * 100)),
+                "reason": best_reason,
+                "items": group_items,
+                "suggested_primary_id": primary["id"],
+                "suggested_title": primary["todo_title"],
+                "suggested_date": primary["target_date"],
+                "suggested_time": primary["target_time"],
+                "suggested_status": primary["status"],
+                "suggested_memo": merged_memo,
+            }
+        )
+
+    groups.sort(key=lambda g: (-g["similarity_percent"], g["items"][0]["target_date"], g["items"][0]["target_time"]))
+    return groups
+
+
 def _validate_target_date(raw: str) -> str:
     val = (raw or "").strip()
     if not re.fullmatch(r"20\d{2}-\d{2}-\d{2}", val):
@@ -134,6 +310,7 @@ async def run_smart_scheduler(payload: dict[str, Any], user_id: int) -> dict[str
             return {
                 "items": items,
                 "dates_summary": _build_dates_summary(items),
+                "similar_groups": _find_similar_groups(items),
                 "today_kst": today_kst,
                 "provider": client.provider,
                 "model": active_model,
@@ -174,6 +351,7 @@ async def run_smart_scheduler(payload: dict[str, Any], user_id: int) -> dict[str
                 "created": _serialize_item(record),
                 "items": items,
                 "dates_summary": _build_dates_summary(items),
+                "similar_groups": _find_similar_groups(items),
                 "today_kst": today_kst,
                 "provider": client.provider,
                 "model": active_model,
@@ -265,6 +443,7 @@ async def run_smart_scheduler(payload: dict[str, Any], user_id: int) -> dict[str
                 "updated": _serialize_item(record),
                 "items": items,
                 "dates_summary": _build_dates_summary(items),
+                "similar_groups": _find_similar_groups(items),
                 "today_kst": today_kst,
                 "provider": client.provider,
                 "model": active_model,
@@ -295,6 +474,102 @@ async def run_smart_scheduler(payload: dict[str, Any], user_id: int) -> dict[str
                 "deleted_id": item_id,
                 "items": items,
                 "dates_summary": _build_dates_summary(items),
+                "similar_groups": _find_similar_groups(items),
+                "today_kst": today_kst,
+                "provider": client.provider,
+                "model": active_model,
+            }
+
+        if action == "merge_items":
+            raw_ids = payload.get("item_ids")
+            if not isinstance(raw_ids, list):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="병합할 일정들의 item_ids 목록이 필요합니다.",
+                )
+            unique_ids: list[int] = []
+            for rid in raw_ids:
+                if isinstance(rid, int) and rid not in unique_ids:
+                    unique_ids.append(rid)
+            if len(unique_ids) < 2:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="하나로 합치려면 2개 이상의 일정을 선택해야 합니다.",
+                )
+
+            rows = (
+                db.query(ScheduleMemo)
+                .filter(ScheduleMemo.user_id == user_id, ScheduleMemo.id.in_(unique_ids))
+                .all()
+            )
+            by_id = {r.id: r for r in rows}
+            if len(by_id) != len(unique_ids):
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="선택한 일정 중 일부를 찾을 수 없습니다.",
+                )
+
+            ordered_rows = [by_id[i] for i in unique_ids]
+            primary_id = payload.get("primary_id")
+            primary = by_id.get(primary_id) if isinstance(primary_id, int) else ordered_rows[0]
+            if primary is None:
+                primary = ordered_rows[0]
+
+            if payload.get("target_date"):
+                primary.target_date = _validate_target_date(str(payload["target_date"]))
+            if payload.get("target_time"):
+                primary.target_time = _validate_target_time(str(payload["target_time"]))
+            if payload.get("status"):
+                raw_st = re.sub(r"\s+", "", str(payload["status"]))
+                if raw_st not in VALID_ALL_STATUSES:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"상태는 {', '.join(VALID_ALL_STATUSES)} 중 하나여야 합니다.",
+                    )
+                primary.status = normalize_status(raw_st, allow_done=True)
+
+            if payload.get("todo_title"):
+                new_title = str(payload["todo_title"]).strip()
+                if new_title:
+                    primary.todo_title = new_title[:200]
+
+            if payload.get("memo_text"):
+                new_memo = str(payload["memo_text"]).strip()
+                if new_memo:
+                    primary.memo_text = new_memo[:2000]
+            else:
+                primary.memo_text = _merge_unique_lines(
+                    [r.memo_text for r in ordered_rows], sep="\n---\n", max_len=2000
+                )
+
+            primary.todo_summary = _merge_unique_lines(
+                [r.todo_summary for r in ordered_rows], sep=" / ", max_len=600
+            )
+            merge_note = f"[병합됨] 동일·유사 일정 {len(ordered_rows)}건이 하나로 통합되었습니다."
+            primary.analysis_detail = _merge_unique_lines(
+                [merge_note, *[r.analysis_detail for r in ordered_rows]], sep="\n", max_len=1500
+            )
+
+            removed_ids: list[int] = []
+            for r in ordered_rows:
+                if r.id != primary.id:
+                    removed_ids.append(r.id)
+                    db.delete(r)
+            db.add(primary)
+            db.commit()
+            db.refresh(primary)
+
+            items = _query_user_items(
+                db,
+                user_id,
+                auto_mark_overdue=(not bool(payload.get("status"))),
+            )
+            return {
+                "merged": _serialize_item(primary),
+                "removed_ids": removed_ids,
+                "items": items,
+                "dates_summary": _build_dates_summary(items),
+                "similar_groups": _find_similar_groups(items),
                 "today_kst": today_kst,
                 "provider": client.provider,
                 "model": active_model,
