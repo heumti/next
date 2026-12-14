@@ -51,7 +51,8 @@ export function StudyTermCard({ terms, testid, onRead }) {
 }
 
 // recovering: 연결이 끊겨 저장된 결과를 다시 확인하는 중 ({ attempt, max })
-export default function WaitingPanel({ studyTerms, recovering, onStop, onRead }) {
+// onShowResult: 용어를 읽는 사이 결과가 도착했으면 '보기' 버튼으로 보여 줌
+export default function WaitingPanel({ studyTerms, recovering, onStop, onRead, onShowResult }) {
   const [seconds, setSeconds] = useState(0);
 
   useEffect(() => {
@@ -61,7 +62,16 @@ export default function WaitingPanel({ studyTerms, recovering, onStop, onRead })
 
   return (
     <div data-testid="interview-coach-waiting" className="space-y-3 rounded-xl border border-sky-200 bg-sky-50 p-4">
-      {recovering ? (
+      {onShowResult ? (
+        <button
+          type="button"
+          data-testid="interview-coach-show-result"
+          onClick={onShowResult}
+          className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white"
+        >
+          결과가 나왔어요 · 보기
+        </button>
+      ) : recovering ? (
         <div className="space-y-2 text-sm text-sky-900">
           <p data-testid="interview-coach-recovering">
             연결이 끊겼어요. 서버에 저장된 결과를 확인하고 있어요 ({recovering.attempt}/{recovering.max})

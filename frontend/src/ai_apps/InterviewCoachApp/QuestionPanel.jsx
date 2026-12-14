@@ -129,11 +129,19 @@ export default function QuestionPanel({ session, index, question, initialCard, s
   };
 
   const showFollowupForm = card?.followup && !card.followup_answered && !card.followup_skipped;
-  const busy = loading || waiting;
-  const waitingPanel = waiting && (
+  const busy = loading || waiting || Boolean(heldCard);
+  const showHeld = () => {
+    setCard(heldCard);
+    setHeldCard(null);
+    readingRef.current = false;
+  };
+  // 결과가 먼저 와도(heldCard) 대기 화면을 같은 자리에 그대로 둡니다. 읽던 용어 카드가 사라지거나
+  // 화면이 위로 튀지 않게, 지난 시간 줄만 '보기' 버튼으로 바뀝니다.
+  const waitingPanel = (waiting || heldCard) && (
     <WaitingPanel
       studyTerms={studyTerms}
       recovering={recovering}
+      onShowResult={heldCard ? showHeld : null}
       onStop={() => {
         stopRef.current = true;
       }}
@@ -172,7 +180,7 @@ export default function QuestionPanel({ session, index, question, initialCard, s
         </details>
       )}
 
-      {!card && !heldCard && (
+      {!card && (
         <form onSubmit={submit} className="space-y-2">
           <textarea
             data-testid="interview-coach-answer"
@@ -193,7 +201,7 @@ export default function QuestionPanel({ session, index, question, initialCard, s
               disabled={busy || trimmed < ANSWER_MIN}
               className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
             >
-              {busy ? '채점 중...' : '답변 제출'}
+              {heldCard ? '채점 완료' : busy ? '채점 중...' : '답변 제출'}
             </button>
           </div>
         </form>
@@ -214,20 +222,6 @@ export default function QuestionPanel({ session, index, question, initialCard, s
             </button>
           </p>
         </div>
-      )}
-      {heldCard && (
-        <button
-          type="button"
-          data-testid="interview-coach-show-result"
-          onClick={() => {
-            setCard(heldCard);
-            setHeldCard(null);
-            readingRef.current = false;
-          }}
-          className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white"
-        >
-          결과가 나왔어요 · 보기
-        </button>
       )}
 
       {card && <ScoreCard card={card} answerText={text} />}

@@ -170,11 +170,11 @@ export default function InterviewCoachApp({ service }) {
   };
 
   return (
-    <div className="rounded-2xl bg-white border border-slate-200 shadow-sm p-8">
-      <div className="flex items-start gap-4 mb-6">
+    <div className="rounded-2xl bg-white border border-slate-200 shadow-sm p-4 sm:p-8">
+      <div className="flex items-start gap-3 sm:gap-4 mb-6">
         <ServiceBadgeIcon iconKey={service.icon_key} badgeColor={service.badge_color} />
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">{service.name}</h1>
+          <h1 className="text-xl sm:text-2xl font-bold text-slate-900">{service.name}</h1>
           <p className="text-sm text-slate-500 mt-1">{service.description}</p>
         </div>
       </div>
@@ -190,7 +190,7 @@ export default function InterviewCoachApp({ service }) {
             type="button"
             data-testid={`interview-coach-tab-${key}`}
             onClick={onClick}
-            className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium ${
+            className={`-mb-px whitespace-nowrap border-b-2 px-3 sm:px-4 py-2 text-sm font-medium ${
               tab === key
                 ? 'border-emerald-600 text-emerald-700'
                 : 'border-transparent text-slate-500 hover:text-slate-700'
@@ -255,7 +255,7 @@ export default function InterviewCoachApp({ service }) {
             답변은 질문마다 정해 둔 채점표로 평가합니다. 같은 답이면 같은 점수가 나오고, 자주 놓친 주제는 다음 연습에서 먼저 나옵니다.
           </p>
           {storedSession && (
-            <div className="flex items-center gap-3 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">
+            <div className="flex flex-wrap items-center gap-3 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">
               <span>풀던 연습이 있어요.</span>
               <button
                 type="button"
