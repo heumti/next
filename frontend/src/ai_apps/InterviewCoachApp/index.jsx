@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import apiClient from '../../api/client';
 import { ServiceBadgeIcon } from '../../components/ServiceIconCard';
+import { DROPPED } from './dropped';
 import QuestionPanel from './QuestionPanel';
 import ReportPanel from './ReportPanel';
 import ReviewPanel from './ReviewPanel';
@@ -9,6 +10,33 @@ import SummaryPanel from './SummaryPanel';
 // 기술 면접 모의 코치 전용 UI. 이 폴더 밖의 다른 AI 앱, pages/, context/ 는 참조하지 않습니다.
 // 화면 흐름: 트랙 선택(setup) → 문항 풀이(question) → 세션 요약(summary). '내 기록' 탭은 누를 때만 불러옵니다.
 // '코드 점검' 탭(설계서 §13)은 점수 없이 내 코드를 함께 살펴보는 학습용 화면입니다.
+// 진행 중인 연습 id (설계서 §22-4). 화면에 들어올 때 API를 부르지 않는 팀 규칙 때문에, 새로고침 뒤에는 이 값으로
+// '이어 하기' 버튼만 보여 주고 누를 때 resume을 부릅니다. sessionStorage라 탭을 닫으면 지워지고 다른 탭과 섞이지 않습니다.
+const STORED_SESSION = 'interview-coach:session';
+const storage = {
+  get: () => {
+    try {
+      return window.sessionStorage.getItem(STORED_SESSION);
+    } catch {
+      return null; // 저장소를 막아 둔 브라우저: 이어 하기만 못 쓰고 나머지는 그대로 동작
+    }
+  },
+  set: (id) => {
+    try {
+      window.sessionStorage.setItem(STORED_SESSION, id);
+    } catch {
+      /* 위와 같음 */
+    }
+  },
+  clear: () => {
+    try {
+      window.sessionStorage.removeItem(STORED_SESSION);
+    } catch {
+      /* 위와 같음 */
+    }
+  },
+};
+
 const TRACKS = [
   ['ai', 'AI 서비스 개발', 'LLM 호출 설계, 환각·비용·보안 대응'],
   ['backend', '백엔드', 'DB·트랜잭션, HTTP, 인증, 성능'],
@@ -29,6 +57,7 @@ export default function InterviewCoachApp({ service }) {
   // 오늘 남은 답변 수. 시작·채점 응답에 함께 오며, 한도에 갑자기 막히지 않게 미리 보여 줍니다 (설계서 §14).
   const [answersLeft, setAnswersLeft] = useState(null);
   const [fatalError, setFatalError] = useState(null);
+  const [storedSession, setStoredSession] = useState(() => storage.get());
 
   if (fatalError) {
     throw fatalError; // ServiceErrorBoundary가 이 앱 안에서만 격리 처리
@@ -38,7 +67,9 @@ export default function InterviewCoachApp({ service }) {
   // 4xx(입력 오류, 순서 위반 등)는 이 화면에 문구로 보여 줍니다.
   // background: 코드 점검의 AI 의견처럼 화면 뒤에서 오래 기다리는 요청. 버튼을 잠그지 않고(loading 그대로),
   // 응답 없이 연결이 끊기면(오래 걸려 중간에서 끊긴 경우 등) 오류 화면 대신 null을 돌려 그 자리만 안내합니다.
-  const call = async (body, { background = false } = {}) => {
+  // recover: 답변·꼬리질문 채점. 끊기면 DROPPED를 돌려 화면이 저장된 결과를 다시 확인합니다 (설계서 §22-4).
+  //          서버가 응답한 오류(5xx)는 지금처럼 오류 화면입니다. 끊김만 복구 대상입니다.
+  const call = async (body, { background = false, recover = false } = {}) => {
     if (!background) setLoading(true);
     setError('');
     try {
@@ -48,6 +79,7 @@ export default function InterviewCoachApp({ service }) {
       return result;
     } catch (err) {
       const status = err.response?.status;
+      if (!status && recover) return DROPPED;
       if (!status && background) return null;
       if (!status || status >= 500) {
         setFatalError(new Error(err.response?.data?.detail || '서비스 오류'));
@@ -61,6 +93,12 @@ export default function InterviewCoachApp({ service }) {
     }
   };
 
+  const remember = (id) => {
+    if (id) storage.set(id);
+    else storage.clear();
+    setStoredSession(id);
+  };
+
   const start = async () => {
     const result = await call({ action: 'start', track, count });
     if (!result) return;
@@ -68,14 +106,40 @@ export default function InterviewCoachApp({ service }) {
     setQuestion({ index: result.index, question: result.question });
     setSummary(null);
     setPhase('question');
+    remember(result.session_id);
+  };
+
+  const finish = (result) => {
+    setSummary(result);
+    setPhase('summary');
+    remember(null);
+  };
+
+  // 새로고침 뒤 '이어 하기': 저장된 상태(state)에 맞는 화면으로 돌아갑니다.
+  const resumeSession = async () => {
+    const result = await call({ action: 'resume', session_id: storedSession });
+    if (!result) {
+      remember(null); // 다른 계정이거나 없는 세션(404): 버튼을 지우고 처음 화면에 둡니다
+      return;
+    }
+    setSession(result);
+    if (result.state === 'finished') {
+      finish(result.summary);
+      return;
+    }
+    setQuestion(
+      result.state === 'card'
+        ? { index: result.index, question: result.card.question, card: result.card }
+        : { index: result.index, question: result.question },
+    );
+    setPhase('question');
   };
 
   const goNext = async () => {
     const result = await call({ action: 'next', session_id: session.session_id });
     if (!result) return;
     if (result.done) {
-      setSummary(result.summary);
-      setPhase('summary');
+      finish(result.summary);
     } else {
       setQuestion({ index: result.index, question: result.question });
     }
@@ -97,6 +161,7 @@ export default function InterviewCoachApp({ service }) {
   };
 
   const restart = () => {
+    remember(null);
     setPhase('setup');
     setSession(null);
     setQuestion(null);
@@ -189,6 +254,20 @@ export default function InterviewCoachApp({ service }) {
           <p className="text-xs text-slate-500">
             답변은 질문마다 정해 둔 채점표로 평가합니다. 같은 답이면 같은 점수가 나오고, 자주 놓친 주제는 다음 연습에서 먼저 나옵니다.
           </p>
+          {storedSession && (
+            <div className="flex items-center gap-3 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">
+              <span>풀던 연습이 있어요.</span>
+              <button
+                type="button"
+                data-testid="interview-coach-resume"
+                onClick={resumeSession}
+                disabled={loading}
+                className="rounded-lg bg-emerald-600 px-3 py-1 text-xs font-medium text-white disabled:opacity-50"
+              >
+                진행 중인 연습 이어 하기
+              </button>
+            </div>
+          )}
           <button
             type="button"
             data-testid="interview-coach-start"
@@ -214,6 +293,8 @@ export default function InterviewCoachApp({ service }) {
           session={session}
           index={question.index}
           question={question.question}
+          initialCard={question.card}
+          studyTerms={session.study_terms}
           call={call}
           loading={loading}
           onNext={goNext}

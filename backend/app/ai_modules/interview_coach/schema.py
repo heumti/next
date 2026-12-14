@@ -55,6 +55,11 @@ class NextRequest(BaseModel):
     session_id: SessionId
 
 
+class ResumeRequest(BaseModel):
+    action: Literal["resume"]  # 끊김·새로고침 뒤 저장된 상태 다시 받기 (설계서 §22-3, AI 호출 없음)
+    session_id: SessionId
+
+
 class ReportRequest(BaseModel):
     action: Literal["report"]
     track: Optional[Track] = None
@@ -144,7 +149,7 @@ class RecheckRequest(BaseModel):
 class InterviewCoachRequest(
     RootModel[
         Annotated[
-            Union[StartRequest, AnswerRequest, FollowupRequest, SkipRequest, NextRequest, ReportRequest,
+            Union[StartRequest, AnswerRequest, FollowupRequest, SkipRequest, NextRequest, ResumeRequest, ReportRequest,
                   ReviewRequest, ReviewAIRequest, RecheckRequest],
             # action 값만 보고 바로 형식을 고릅니다. 틀리면 "어느 action의 어느 필드"가 틀렸는지 오류에 나옵니다.
             Field(discriminator="action"),
@@ -275,6 +280,15 @@ class FollowupView(BaseModel):
     question: str
 
 
+class StudyTermView(BaseModel):
+    """채점을 기다리는 동안 보여 줄 용어 (설계서 §22-5). 이번 연습 밖 문항에서 고릅니다."""
+
+    id: str
+    word: str
+    short: str
+    topic: str  # 이 용어가 나온 문항의 주제 (화면에 "○○ 질문에 나오는 용어"로 표시)
+
+
 class StartResult(BaseModel):
     action: Literal["start"] = "start"
     session_id: str
@@ -284,6 +298,7 @@ class StartResult(BaseModel):
     index: int
     question: QuestionView
     answers_left_today: int  # 오늘 남은 답변 수 (설계서 §14)
+    study_terms: list[StudyTermView] = []
 
 
 class ScoreCard(BaseModel):
@@ -332,6 +347,23 @@ class NextResult(BaseModel):
     index: Optional[int] = None
     question: Optional[QuestionView] = None
     summary: Optional[Summary] = None
+
+
+class ResumeResult(BaseModel):
+    """저장된 상태 (설계서 §22-3). state에 따라 question·card·summary 중 하나만 채웁니다."""
+
+    action: Literal["resume"] = "resume"
+    state: Literal["question", "card", "finished"]
+    session_id: str
+    track: Track
+    track_label: str
+    total: int
+    index: int
+    question: Optional[QuestionView] = None  # state=question: 현재 문항 (아직 답 없음)
+    card: Optional[ScoreCard] = None  # state=card: 현재 문항 점수 카드 (꼬리질문 답·건너뜀 반영)
+    summary: Optional[Summary] = None  # state=finished
+    answers_left_today: int
+    study_terms: list[StudyTermView] = []
 
 
 class TrackStat(BaseModel):

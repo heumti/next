@@ -374,6 +374,83 @@ test.describe('기술 면접 모의 코치 (interview-coach)', () => {
     await expect(page.getByTestId('service-error-fallback')).toHaveCount(0);
   });
 
+  // ---------- 설계서 §22: 긴 채점 대기 ----------
+  test('채점을 기다리는 동안 용어를 보여 주고, 읽는 중에 결과가 오면 보기 버튼을 띄운다', async ({ page }) => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route('**/api/ai-apps/app-04/**', async (route) => {
+      if (route.request().postDataJSON()?.action !== 'answer') return route.continue();
+      await held;
+      return route.continue();
+    });
+    await openApp(page);
+    await page.getByTestId(`${ID}-start`).click();
+    await page.getByTestId(`${ID}-answer`).fill(WEAK_ANSWER);
+    await page.getByTestId(`${ID}-submit`).click();
+    await expect(page.getByTestId(`${ID}-waiting-time`)).toContainText('채점 중이에요');
+    // 이번 연습 밖 문항의 용어 (서버가 고름). 펼쳐 읽는 중으로 표시됩니다.
+    await expect(page.getByTestId(`${ID}-study-term-word`)).toBeVisible();
+    await page.getByTestId(`${ID}-study-term-word`).click();
+    await expect(page.getByTestId(`${ID}-study-term-short`)).not.toBeEmpty();
+    release();
+    // 읽던 설명을 갑자기 지우지 않고 버튼으로 알림
+    await expect(page.getByTestId(`${ID}-show-result`)).toBeVisible();
+    await expect(page.getByTestId(`${ID}-score-card`)).toHaveCount(0);
+    await page.getByTestId(`${ID}-show-result`).click();
+    await expect(page.getByTestId(`${ID}-score-card`)).toBeVisible();
+  });
+
+  test('채점 중 연결이 끊겨도 서버에 저장된 결과를 다시 불러온다', async ({ page }) => {
+    // 서버는 채점·저장을 끝냈지만 응답이 화면에 닿기 전에 연결이 끊긴 상황
+    await page.route('**/api/ai-apps/app-04/**', async (route) => {
+      if (route.request().postDataJSON()?.action !== 'answer') return route.continue();
+      await route.fetch();
+      return route.abort('connectionreset');
+    });
+    await openApp(page);
+    await page.getByTestId(`${ID}-start`).click();
+    await expect(page.getByTestId(`${ID}-answers-left`)).toHaveText('오늘 남은 답변 30개');
+    await answerWeakly(page);
+    await expect(page.getByTestId('service-error-fallback')).toHaveCount(0);
+    await expect(page.getByTestId(`${ID}-grade`)).toHaveText('보완 필요');
+    await expect(page.getByTestId(`${ID}-answers-left`)).toHaveText('오늘 남은 답변 29개');
+  });
+
+  test('끊긴 채점이 저장되지 않았으면 확인을 멈추고 쓴 답으로 다시 제출할 수 있다', async ({ page }) => {
+    await page.route('**/api/ai-apps/app-04/**', (route) => {
+      if (route.request().postDataJSON()?.action !== 'answer') return route.continue();
+      return route.abort('connectionreset'); // 서버에 닿지도 않음 → 저장 없음
+    });
+    await openApp(page);
+    await page.getByTestId(`${ID}-start`).click();
+    await page.getByTestId(`${ID}-answer`).fill(WEAK_ANSWER);
+    await page.getByTestId(`${ID}-submit`).click();
+    await expect(page.getByTestId(`${ID}-recovering`)).toContainText('(1/8)');
+    await page.getByTestId(`${ID}-recover-stop`).click();
+    await expect(page.getByTestId(`${ID}-notice`)).toContainText('확인을 멈췄어요');
+    await expect(page.getByTestId(`${ID}-answer`)).toHaveValue(WEAK_ANSWER);
+    await page.unroute('**/api/ai-apps/app-04/**');
+    await page.getByTestId(`${ID}-submit`).click();
+    await expect(page.getByTestId(`${ID}-score-card`)).toBeVisible();
+  });
+
+  test('새로고침해도 진행 중인 연습을 이어 한다', async ({ page }) => {
+    await openApp(page);
+    await page.getByTestId(`${ID}-start`).click();
+    const asked = await page.getByTestId(`${ID}-question`).innerText();
+    await page.reload();
+    // 진입만으로는 API를 부르지 않고, 이어 하기 버튼만 보여 줍니다.
+    await page.getByTestId(`${ID}-resume`).click();
+    await expect(page.getByTestId(`${ID}-progress`)).toContainText('문항 1 / 3');
+    await expect(page.getByTestId(`${ID}-question`)).toHaveText(asked);
+    // 답한 뒤 새로고침 → 점수 카드와 꼬리질문으로 돌아옴
+    await answerWeakly(page);
+    await page.reload();
+    await page.getByTestId(`${ID}-resume`).click();
+    await expect(page.getByTestId(`${ID}-score-card`)).toBeVisible();
+    await expect(page.getByTestId(`${ID}-followup-question`)).not.toBeEmpty();
+  });
+
   test('기록이 없으면 내 기록 탭에 안내가 나온다', async ({ page }) => {
     await openApp(page);
     await page.getByTestId(`${ID}-tab-report`).click();

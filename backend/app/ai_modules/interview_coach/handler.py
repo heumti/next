@@ -35,12 +35,15 @@ from .schema import (
     RecheckRequest,
     ReportRequest,
     ReportResult,
+    ResumeRequest,
+    ResumeResult,
     ReviewAIRequest,
     ReviewRequest,
     ScoreCard,
     SkipRequest,
     StartRequest,
     StartResult,
+    StudyTermView,
     Summary,
     TermView,
     TrackStat,
@@ -127,6 +130,8 @@ async def _run(req: InterviewCoachRequest, ctx: ServiceContext):
             return _skip(db, ctx.user.id, body)
         if isinstance(body, NextRequest):
             return await _next(db, ctx, body)
+        if isinstance(body, ResumeRequest):
+            return _resume(db, ctx.user.id, body)
         if isinstance(body, ReportRequest):
             return _report(db, ctx.user.id, body)
         # ReviewAIRequest는 ReviewRequest를 물려받아 만든 형식이라 먼저 확인해야 합니다 (isinstance가 둘 다 참)
@@ -278,7 +283,7 @@ async def _start(db: Session, ctx: ServiceContext, body: StartRequest) -> StartR
     # 남은 답변이 0이면 시작부터 막습니다. 1개 이상이면 시작은 허용하고 답변 때 다시 확인합니다.
     _check_answer_limit(db, user_id)
     history = _answers_of(db, user_id, body.track)
-    missed = scoring.missed_by_question((a.question_id, a.final_judgments) for _, a in history)
+    missed = _missed(history)
     last_session_id = history[-1][0].id if history else None
     recent = {a.question_id for s, a in history if s.id == last_session_id}
 
@@ -297,7 +302,44 @@ async def _start(db: Session, ctx: ServiceContext, body: StartRequest) -> StartR
         index=0,
         question=_question_view(bank.get(order[0]), shown),
         answers_left_today=answers_left(db, user_id),
+        study_terms=_study_terms(body.track, order, missed),
     )
+
+
+def _missed(history: list[tuple[CoachSession, CoachAnswer]]) -> dict[str, int]:
+    return scoring.missed_by_question((a.question_id, a.final_judgments) for _, a in history)
+
+
+def _study_terms(track: str, question_ids: list[str], missed: dict[str, int]) -> list[StudyTermView]:
+    """기다리는 화면용 용어 (설계서 §22-5). 고르는 규칙은 scoring.study_terms에 순수 함수로 둡니다."""
+    picked = scoring.study_terms(bank.by_track(track), [bank.get(i) for i in question_ids], missed)
+    return [StudyTermView(id=t.id, word=t.word, short=t.short, topic=q.topic) for t, q in picked]
+
+
+# ---------- resume ----------
+def _resume(db: Session, user_id: int, body: ResumeRequest) -> ResumeResult:
+    """끊김·새로고침 뒤 저장된 상태를 다시 만듭니다 (설계서 §22-3).
+
+    AI를 부르지 않고 하루 한도도 건드리지 않습니다(조회만). 세션·답변 표에 필요한 것이 이미 다 있어
+    컬럼을 더하지 않았습니다. 서버가 채점을 저장한 뒤에 연결이 끊긴 경우, 여기서 그 결과를 그대로 돌려받습니다.
+    """
+    s = _load_session(db, user_id, body.session_id)
+    total = len(s.question_ids)
+    base = dict(
+        session_id=s.id, track=s.track, track_label=bank.TRACK_LABELS[s.track], total=total,
+        answers_left_today=answers_left(db, user_id),
+        study_terms=_study_terms(s.track, s.question_ids, _missed(_answers_of(db, user_id, s.track))),
+    )
+    if s.finished:
+        return ResumeResult(state="finished", index=total - 1, summary=_summary(db, s), **base)
+    idx = s.current_index
+    a = _answer_row(db, s.id, idx)
+    if a is None:
+        q = bank.get(s.question_ids[idx])
+        # 보여 줬던 문장을 그대로 씁니다(문항에 도착할 때 저장됨). 혹시 없으면 원래 질문.
+        return ResumeResult(state="question", index=idx, question=_question_view(q, _shown_text(s, idx)), **base)
+    action = "answer" if a.followup_answer is None else ("skip" if a.followup_answer == "" else "followup")
+    return ResumeResult(state="card", index=idx, card=_card(db, s, a, action), **base)
 
 
 # ---------- answer ----------
