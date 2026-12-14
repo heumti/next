@@ -13,6 +13,11 @@ const CATEGORY_LABELS = {
   incongruent: '뜻과 색이 다른 글자',
   rot_small: '0·90·270° 회전',
   rot_180: '180° 회전',
+  easy: '쉬운 문제',
+  mid: '보통 문제',
+  hard: '어려운 문제',
+  forward: '바로 따라 하기',
+  backward: '거꾸로 따라 하기',
 };
 
 // 게임마다 다른 추가 지표. 숫자는 모두 서버(코드)가 계산한 값입니다.
@@ -36,6 +41,51 @@ function ExtraStats({ result }) {
             <p>같은 글자 {(extra.congruent_rt_ms / 1000).toFixed(2)}초 · 다른 글자 {(extra.incongruent_rt_ms / 1000).toFixed(2)}초</p>
           </div>
         )}
+      </section>
+    );
+  }
+  if (result.game === 'hanoi') {
+    return (
+      <section data-testid="brain-check-hanoi-summary" className="rounded-2xl border border-slate-200 p-5">
+        <h3 className="text-sm font-semibold text-slate-700">문제별 이동 수</h3>
+        <p className="mt-1 text-xs text-slate-500">
+          {extra.solved}문제를 풀었어요
+          {extra.avg_plan_ms != null ? ` · 첫 이동까지 평균 ${(extra.avg_plan_ms / 1000).toFixed(1)}초 생각했어요` : ''}
+        </p>
+        <div className="mt-3 space-y-2">
+          {result.items.map((it) => (
+            <div key={it.index} className="flex items-center gap-3 text-sm">
+              <span className="w-12 shrink-0 text-slate-600">{it.index + 1}번</span>
+              <div className="relative h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
+                <div
+                  className={`h-full ${it.correct ? 'bg-emerald-400' : 'bg-rose-300'}`}
+                  style={{ width: `${Math.min(100, (it.used / (it.min_moves * 3)) * 100)}%` }}
+                />
+              </div>
+              <span className="w-28 text-right tabular-nums text-slate-500">
+                {it.correct ? `${it.used}수 / 최소 ${it.min_moves}` : `못 풂 (최소 ${it.min_moves})`}
+              </span>
+            </div>
+          ))}
+        </div>
+      </section>
+    );
+  }
+  if (result.game === 'digits') {
+    return (
+      <section data-testid="brain-check-spans" className="grid grid-cols-2 gap-3">
+        {[
+          ['바로 따라 하기', extra.forward_span],
+          ['거꾸로 따라 하기', extra.backward_span],
+        ].map(([label, span]) => (
+          <div key={label} className="rounded-2xl border border-slate-200 p-4 text-center">
+            <p className="text-xs font-semibold text-slate-500">{label}</p>
+            <p className="mt-1 text-3xl font-extrabold text-slate-900">
+              {span}
+              <span className="text-base font-semibold text-slate-400">자리</span>
+            </p>
+          </div>
+        ))}
       </section>
     );
   }
@@ -63,7 +113,8 @@ function ExtraStats({ result }) {
   return null;
 }
 
-export default function ResultView({ result, run, onRetry, onHome }) {
+// footer: 종합 세트 안의 게임이면 「다음 게임 / 잠깐 쉬기」 버튼으로 바꿔 끼웁니다(SetViews.jsx).
+export default function ResultView({ result, run, onRetry, onHome, footer }) {
   const [explanation, setExplanation] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -192,6 +243,7 @@ export default function ResultView({ result, run, onRetry, onHome }) {
         이 결과는 연습용 참고 자료이며 실제 채용 평가 결과를 예측하지 않습니다.
       </p>
 
+      {footer ?? (
       <div className="flex gap-3">
         <button
           type="button"
@@ -210,6 +262,7 @@ export default function ResultView({ result, run, onRetry, onHome }) {
           처음으로
         </button>
       </div>
+      )}
     </div>
   );
 }

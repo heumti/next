@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import {
   loginViaUI,
   registerUserViaApi,
@@ -46,6 +46,49 @@ conn.close()
     );
 }
 
+// 원판 옮기기 최단 풀이(테스트 전용). 서버는 풀이를 보내지 않으므로, 화면이 받은 시작·목표 모양으로 직접 찾습니다.
+// 막대 표현: [[아래→위 원판 크기], [...], [...]]
+type Pegs = number[][];
+function solveHanoi(start: Pegs, goal: Pegs): [number, number][] {
+  const key = (p: Pegs) => JSON.stringify(p);
+  const target = key(goal);
+  const prev = new Map<string, { from: string; move: [number, number] } | null>([[key(start), null]]);
+  const queue: Pegs[] = [start];
+  while (queue.length) {
+    const cur = queue.shift()!;
+    if (key(cur) === target) break;
+    for (let s = 0; s < 3; s += 1) {
+      for (let d = 0; d < 3; d += 1) {
+        const disc = cur[s][cur[s].length - 1];
+        const top = cur[d][cur[d].length - 1];
+        if (s === d || disc === undefined || (top !== undefined && top < disc)) continue;
+        const next = cur.map((p) => [...p]);
+        next[s].pop();
+        next[d].push(disc);
+        if (!prev.has(key(next))) {
+          prev.set(key(next), { from: key(cur), move: [s, d] });
+          queue.push(next);
+        }
+      }
+    }
+  }
+  const moves: [number, number][] = [];
+  let k = target;
+  while (prev.get(k)) {
+    const step = prev.get(k)!;
+    moves.unshift(step.move);
+    k = step.from;
+  }
+  return moves;
+}
+
+async function playHanoi(page: Page, puzzle: { start: Pegs; goal: Pegs }) {
+  for (const [s, d] of solveHanoi(puzzle.start, puzzle.goal)) {
+    await page.getByTestId(`brain-check-hanoi-peg-${s}`).click();
+    await page.getByTestId(`brain-check-hanoi-peg-${d}`).click();
+  }
+}
+
 test.describe('역량 게임 연습장 (brain-check)', () => {
   test.beforeEach(async ({ page, request }) => {
     resetTestDb();
@@ -59,8 +102,8 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     await expect(page).toHaveURL(new RegExp(`/apps/${SLUG}`));
     await expect(page.getByTestId(`app-workspace-${SLUG}`)).toBeVisible();
 
-    // 홈에는 게임 4개가 있습니다.
-    for (const key of ['nback', 'rule', 'stroop', 'rotation']) {
+    // 홈에는 게임 6개가 있습니다.
+    for (const key of ['nback', 'rule', 'stroop', 'rotation', 'hanoi', 'digits']) {
       await expect(page.getByTestId(`brain-check-game-${key}`)).toBeVisible();
     }
     await page.getByTestId('brain-check-game-rule').click();
@@ -151,6 +194,209 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     await expect(page.getByTestId('brain-check-result')).toBeVisible();
     await expect(page.getByTestId('brain-check-result')).toContainText('도형 회전 판단');
     await expect(page.getByTestId('brain-check-angle-times')).toBeVisible();
+  });
+
+  test('원판 옮기기: 연습을 풀고 본 게임 6문제를 최소 이동으로 푼다', async ({ page }) => {
+    await page.goto(`/apps/${SLUG}`);
+    await page.getByTestId('brain-check-game-hanoi').click();
+    // 시작 응답에서 문제(시작·목표 모양)를 읽습니다. 화면 DOM에 풀이를 심지 않기 위해서입니다.
+    const startRes = page.waitForResponse((r) => r.url().includes(`/api/ai-apps/${SLUG}/run`) && r.request().postData()?.includes('"start"') === true);
+    await page.getByTestId('brain-check-start').click();
+    const game = (await (await startRes).json()).result;
+
+    await expect(page.getByTestId('brain-check-practice')).toBeVisible();
+    await playHanoi(page, game.practice[0]);
+    await expect(page.getByTestId('brain-check-practice-feedback')).toContainText('최소 이동으로 풀었어요');
+    await page.getByTestId('brain-check-practice-next').click();
+    await page.getByTestId('brain-check-main-start').click();
+
+    for (let i = 0; i < 6; i += 1) {
+      await expect(page.getByTestId('brain-check-progress')).toHaveText(`${i + 1} / 6`);
+      await expect(page.getByTestId('brain-check-hanoi-moves')).toHaveText('0');
+      await playHanoi(page, game.items[i]);
+    }
+    await expect(page.getByTestId('brain-check-result')).toBeVisible();
+    await expect(page.getByTestId('brain-check-score')).toHaveText('100');
+    await expect(page.getByTestId('brain-check-hanoi-summary')).toContainText('6문제를 풀었어요');
+  });
+
+  test('숫자 순서 기억: 두 번 모두 틀리면 그 단계를 마치고 기억폭을 본다', async ({ page }) => {
+    // ?speed=fast: 숫자를 0.3초 간격으로 보여 줍니다(채점 방식은 같음).
+    await page.goto(`/apps/${SLUG}?speed=fast`);
+    await page.getByTestId('brain-check-game-digits').click();
+    const startRes = page.waitForResponse((r) => r.url().includes(`/api/ai-apps/${SLUG}/run`) && r.request().postData()?.includes('"start"') === true);
+    await page.getByTestId('brain-check-start').click();
+    const game = (await (await startRes).json()).result;
+    await page.getByTestId('brain-check-practice-skip').click();
+
+    const answer = (it: { direction: string; digits: string }) =>
+      it.direction === 'forward' ? it.digits : [...it.digits].reverse().join('');
+    // 바로: 3자리 2번 맞힘 → 4자리 2번 틀림(멈춤) / 거꾸로: 2자리 2번 맞힘 → 3자리 2번 틀림(멈춤)
+    const plan: [number, boolean][] = [];
+    for (const it of game.items) {
+      if ((it.direction === 'forward' && it.length <= 4) || (it.direction === 'backward' && it.length <= 3)) {
+        plan.push([it.index, it.direction === 'forward' ? it.length === 3 : it.length === 2]);
+      }
+    }
+    expect(plan).toHaveLength(8);
+    for (const [index, correct] of plan) {
+      const display = page.getByTestId('brain-check-digits-display');
+      await expect(display).toHaveAttribute('data-index', String(index));
+      await expect(display).toHaveAttribute('data-phase', 'input', { timeout: 10_000 });
+      await page.keyboard.type(correct ? answer(game.items[index]) : '0');
+      await page.keyboard.press('Enter');
+    }
+    await expect(page.getByTestId('brain-check-result')).toBeVisible();
+    await expect(page.getByTestId('brain-check-spans')).toContainText('3자리');
+    await expect(page.getByTestId('brain-check-spans')).toContainText('2자리');
+    await expect(page.getByTestId('brain-check-score')).toHaveText(String(Math.round((5 / 17) * 100)));
+  });
+
+  test('종합 모의 세트: 중간에 쉬었다 이어 하고, 6개를 끝내면 역량 리포트와 성장 그래프를 본다', async ({ page }) => {
+    test.setTimeout(180_000); // 게임 6개를 실제로 진행하므로 기본 시간보다 길게
+    await page.goto(`/apps/${SLUG}?speed=fast`);
+    await page.getByTestId('brain-check-set-new').click();
+    await page.getByTestId('brain-check-set-level-1').click();
+    await page.getByTestId('brain-check-set-start').click();
+
+    const startGame = async () => {
+      // 시작 응답에서 문제를 읽습니다(원판 옮기기는 화면이 받은 모양으로 풀이를 계산).
+      const res = page.waitForResponse(
+        (r) => r.url().includes(`/api/ai-apps/${SLUG}/run`) && r.request().postData()?.includes('"start"') === true
+      );
+      await page.getByTestId('brain-check-start').click();
+      const game = (await (await res).json()).result;
+      expect(game.practice).toEqual([]); // 세트 안에서는 연습이 없습니다
+      return game;
+    };
+    const nextGame = async () => {
+      await expect(page.getByTestId('brain-check-result')).toBeVisible({ timeout: 20_000 });
+      await page.getByTestId('brain-check-set-next').click();
+      await expect(page.getByTestId('brain-check-set-banner')).toBeVisible();
+    };
+
+    // 1/6 기억 짝 찾기(세트에서 고른 1단계). 아무것도 누르지 않고 끝까지 기다립니다.
+    await expect(page.getByTestId('brain-check-set-banner')).toContainText('1/6');
+    await expect(page.getByTestId('brain-check-level-1')).toHaveCount(0); // 세트 안에서는 단계를 바꾸지 않음
+    const nback = await startGame();
+    expect(nback.config.n).toBe(1);
+    await expect(page.getByTestId('brain-check-result')).toBeVisible({ timeout: 20_000 });
+
+    // 잠깐 쉬기 → 홈에서 이어 하기(1/6)
+    await page.getByTestId('brain-check-set-rest').click();
+    await expect(page.getByTestId('brain-check-set-continue')).toHaveText(/1\/6/);
+    await page.getByTestId('brain-check-set-continue').click();
+    await expect(page.getByTestId('brain-check-set-banner')).toContainText('2/6');
+    await expect(page.getByTestId('brain-check-intro')).toContainText('규칙 찾기');
+
+    // 2/6 규칙 찾기
+    await startGame();
+    for (let i = 1; i <= 10; i += 1) {
+      await expect(page.getByTestId('brain-check-progress')).toHaveText(`${i} / 10`);
+      await page.getByTestId('brain-check-rule-option-0').click();
+    }
+    await nextGame();
+
+    // 3/6 색 글자 집중
+    await startGame();
+    for (let i = 1; i <= 24; i += 1) {
+      await expect(page.getByTestId('brain-check-progress')).toHaveText(`${i} / 24`);
+      await page.getByTestId('brain-check-stroop-option-0').click();
+    }
+    await nextGame();
+
+    // 4/6 도형 회전 판단
+    await startGame();
+    for (let i = 1; i <= 20; i += 1) {
+      await expect(page.getByTestId('brain-check-progress')).toHaveText(`${i} / 20`);
+      await page.keyboard.press('f');
+    }
+    await nextGame();
+
+    // 5/6 원판 옮기기: 최소 이동으로 풀기
+    const hanoi = await startGame();
+    for (let i = 0; i < 6; i += 1) {
+      await expect(page.getByTestId('brain-check-progress')).toHaveText(`${i + 1} / 6`);
+      await playHanoi(page, hanoi.items[i]);
+    }
+    await expect(page.getByTestId('brain-check-score')).toHaveText('100');
+    await nextGame();
+
+    // 6/6 숫자 순서 기억: 바로 3자리·거꾸로 2자리를 두 번씩 틀려 4문항 만에 끝냅니다.
+    await startGame();
+    // 바로 3자리는 0·1번, 두 번 틀리면 거꾸로 2자리(14·15번)로 건너뜁니다(바로 7단계 × 2번 = 14문항).
+    for (const index of [0, 1, 14, 15]) {
+      const display = page.getByTestId('brain-check-digits-display');
+      await expect(display).toHaveAttribute('data-index', String(index));
+      await expect(display).toHaveAttribute('data-phase', 'input', { timeout: 10_000 });
+      await page.keyboard.type('0');
+      await page.keyboard.press('Enter');
+    }
+
+    // 리포트: 육각형 차트, 표(원판 옮기기 100점), AI 종합 해설
+    await expect(page.getByTestId('brain-check-result')).toBeVisible();
+    await page.getByTestId('brain-check-set-report-open').click();
+    await expect(page.getByTestId('brain-check-radar')).toBeVisible();
+    await expect(page.getByTestId('brain-check-report-table')).toContainText('계획');
+    await expect(page.getByTestId('brain-check-report-table').getByRole('row', { name: /계획/ })).toContainText('100');
+    await expect(page.getByTestId('brain-check-report-explanation')).toContainText('평균 점수는');
+
+    // 홈: 세트 카드는 다시 「세트 시작」, 성장 그래프·세트 리포트 탭
+    await page.getByTestId('brain-check-home').click();
+    await expect(page.getByTestId('brain-check-set-continue')).toHaveCount(0);
+    await page.getByTestId('brain-check-tab-growth').click();
+    await page.getByTestId('brain-check-growth-game-hanoi').click();
+    await expect(page.getByTestId('brain-check-growth-chart')).toBeVisible();
+    await page.getByTestId('brain-check-growth-chart').hover();
+    await expect(page.getByTestId('brain-check-growth-tooltip')).toContainText('100점');
+    await page.getByTestId('brain-check-tab-reports').click();
+    await expect(page.getByTestId('brain-check-report-item')).toHaveCount(1);
+  });
+
+  test('키 입력: 한글 입력 상태에서도 F·J가 먹히고, 길게 눌러 반복된 키는 무시한다', async ({ page }) => {
+    await page.goto(`/apps/${SLUG}`);
+    await page.getByTestId('brain-check-game-rotation').click();
+    await page.getByTestId('brain-check-start').click();
+    await page.getByTestId('brain-check-practice-skip').click();
+    await expect(page.getByTestId('brain-check-progress')).toHaveText('1 / 20');
+
+    // 한글 입력 상태의 F: 글자(key)는 'ㄹ'이지만 자판 위치(code)는 KeyF
+    const sendKey = (init: KeyboardEventInit) =>
+      page.evaluate((i) => window.dispatchEvent(new KeyboardEvent('keydown', i)), init);
+    await sendKey({ key: 'ㄹ', code: 'KeyF' });
+    await expect(page.getByTestId('brain-check-progress')).toHaveText('2 / 20');
+    // 길게 눌러 생긴 반복 입력(repeat)은 다음 문항에 답하지 않습니다.
+    await sendKey({ key: 'ㄹ', code: 'KeyF', repeat: true });
+    await sendKey({ key: 'ㅓ', code: 'KeyJ', repeat: true });
+    await page.waitForTimeout(300);
+    await expect(page.getByTestId('brain-check-progress')).toHaveText('2 / 20');
+    await sendKey({ key: 'ㅓ', code: 'KeyJ' });
+    await expect(page.getByTestId('brain-check-progress')).toHaveText('3 / 20');
+  });
+
+  test('게임 중 다른 탭으로 가면 그 판을 멈추고 기록하지 않는다', async ({ page }) => {
+    await page.goto(`/apps/${SLUG}?speed=fast`);
+    await page.getByTestId('brain-check-game-stroop').click();
+    await page.getByTestId('brain-check-start').click();
+    await page.getByTestId('brain-check-practice-skip').click();
+    await expect(page.getByTestId('brain-check-progress')).toHaveText('1 / 24');
+
+    // 탭이 숨겨진 상황을 흉내 냅니다(Playwright 창은 항상 보이는 상태라 값을 바꿔 이벤트를 보냄).
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await expect(page.getByTestId('brain-check-interrupted')).toBeVisible();
+    await expect(page.getByTestId('brain-check-stroop')).toHaveCount(0);
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    });
+
+    // 다시 하기 → 같은 게임 안내 화면. 멈춘 판은 기록에 없습니다.
+    await page.getByTestId('brain-check-interrupted-restart').click();
+    await expect(page.getByTestId('brain-check-intro')).toContainText('색 글자 집중');
+    await page.getByRole('button', { name: '뒤로' }).click();
+    await expect(page.getByTestId('brain-check-history-item')).toHaveCount(0);
   });
 
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {

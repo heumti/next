@@ -9,7 +9,10 @@
 import pytest
 from sqlalchemy import inspect
 
-from app.ai_modules.brain_check import MODULE, _compat, db as bc_db, games, rotation, stroop
+from datetime import timedelta
+
+from app.ai_modules.brain_check import MODULE, _compat, db as bc_db, digits, games, hanoi, rotation, sets, stroop
+from app.ai_modules.brain_check.prompt import mock_set_report
 from app.ai_modules.brain_check.prompt import mock_explanation
 from app.ai_modules.brain_check.team_entry import TEAM_SLUG
 
@@ -274,7 +277,7 @@ def test_other_users_session_looks_missing(client):
     "payload",
     [
         {},
-        {"mode": "start", "game": "hanoi"},  # 아직 없는 게임
+        {"mode": "start", "game": "chess"},  # 없는 게임
         {"mode": "start", "game": "stroop", "level": 2},  # 단계는 기억 짝 찾기에만
         {"mode": "submit", "session_id": "not-hex", "answers": []},
         {"mode": "submit", "session_id": "a" * 32, "answers": [{"index": 0, "choice": 9, "rt_ms": 1}]},
@@ -320,7 +323,7 @@ def test_explain_falls_back_when_ai_fails(client, monkeypatch):
 def test_service_db_is_separate_file(client, isolated_service_db):
     _post(client, _headers(client), {"mode": "start", "game": "rule"})
     tables = inspect(bc_db._engine).get_table_names()
-    assert set(tables) == {"app_brain_check_sessions", "app_brain_check_results"}
+    assert set(tables) == {"app_brain_check_sessions", "app_brain_check_results", "app_brain_check_sets"}
     assert isolated_service_db.exists()
 
 
@@ -410,7 +413,8 @@ def test_practice_differs_from_main_and_has_answers():
         practice = games.make_practice(game, 123, 3 if game == "nback" else None)
         assert practice and practice != main[: len(practice)]
         # 연습은 바로 맞음·틀림을 보여 주므로 정답을 포함합니다.
-        key = "is_target" if game == "nback" else "answer"
+        # 원판 옮기기는 목표 모양(goal), 숫자 기억은 숫자열 자체가 판정 기준입니다.
+        key = {"nback": "is_target", "hanoi": "goal", "digits": "digits"}.get(game, "answer")
         assert all(key in it for it in practice)
     nback_practice = games.make_practice("nback", 9, 4)
     assert sum(it["judged"] for it in nback_practice) == 8
@@ -461,3 +465,299 @@ def test_stroop_mock_explanation_mentions_interference():
     # 간섭 문항이 오히려 빨랐으면 "더 걸렸다"고 쓰지 않습니다.
     faster = mock_explanation("stroop", {**result, "extra": {**result["extra"], "interference_ms": -30}}, [92])
     assert "-30ms" not in faster.summary and "늦어지지 않았습니다" in faster.summary
+
+
+# ---------- 3차: 원판 옮기기 · 숫자 순서 기억 (설계서 §10) ----------
+def _solve(item):
+    """테스트용 최단 풀이: BFS로 경로까지 찾아 [src, dst] 목록을 돌려줍니다."""
+    from collections import deque
+
+    start, goal = tuple(item["start"]), tuple(item["goal"])
+    prev = {start: None}
+    queue = deque([start])
+    while queue:
+        state = queue.popleft()
+        if state == goal:
+            break
+        for src in range(3):
+            for dst in range(3):
+                nxt = hanoi.apply_move(state, src, dst)
+                if nxt is not None and nxt not in prev:
+                    prev[nxt] = (state, [src, dst])
+                    queue.append(nxt)
+    moves, cur = [], goal
+    while prev[cur] is not None:
+        cur, move = prev[cur]
+        moves.append(move)
+    return list(reversed(moves))
+
+
+def test_hanoi_min_moves_known_values():
+    # 원판 n개를 한 막대에서 다른 막대로 모두 옮기는 최소 이동 수는 2^n - 1 (고전 하노이 결과)
+    for n in range(1, 6):
+        assert hanoi.min_moves((0,) * n, (2,) * n) == 2**n - 1
+    # 규칙: 작은 원판(0) 위에 큰 원판(1)을 올릴 수 없음
+    assert hanoi.apply_move((0, 1), 1, 0) is None
+    assert hanoi.apply_move((1, 0), 1, 2) == (2, 0)  # 막대 1의 맨 위는 원판 0(가장 작음) → 막대 2로
+
+
+def test_hanoi_generation_ranges():
+    for seed in range(30):
+        config, items = hanoi.make(seed)
+        assert config["questions"] == len(items) == 6
+        for it in items:
+            _, discs, low, high = next(lv for lv in hanoi.LEVELS if lv[0] == it["category"])
+            assert it["discs"] == discs and low <= it["min_moves"] <= high
+            assert it["min_moves"] == hanoi.min_moves(tuple(it["start"]), tuple(it["goal"]))
+    assert hanoi.make(3) == hanoi.make(3)
+    # 화면용 막대 표현: 아래(큰 것)부터 위(작은 것) 순서
+    assert hanoi.to_pegs((0, 0, 1)) == [[2, 1], [3], []]
+
+
+def test_hanoi_score_replays_moves():
+    _, items = hanoi.make(8)
+    perfect = {it["index"]: {"moves": _solve(it), "plan_ms": 2000, "rt_ms": 9000} for it in items}
+    res = hanoi.score(items, perfect)
+    assert res["score"] == 100 and res["extra"]["solved"] == 6 and res["extra"]["avg_plan_ms"] == 2000
+    assert res["extra"]["avg_efficiency_percent"] == 100
+
+    first = items[0]
+    detour = _solve(first)
+    # 한 원판을 갔다가 바로 되돌리는 두 수를 앞에 붙이면 최소보다 2수 더 씀
+    src, dst = detour[0]
+    extra_moves = [[src, dst], [dst, src]] + detour
+    res2 = hanoi.score(items, {first["index"]: {"moves": extra_moves, "plan_ms": 500, "rt_ms": 9000}})
+    m = first["min_moves"]
+    assert res2["items"][0]["point"] == round(100 * m / (m + 2)) and res2["items"][1]["correct"] is False
+
+    # 규칙 위반(빈 막대에서 꺼내기 등)이 섞이면 그 문제는 0점 + 표시
+    empty = next(p for p in range(3) if p not in first["start"]) if len(set(first["start"])) < 3 else None
+    bad = [[empty, (empty + 1) % 3]] if empty is not None else [[0, 0]]
+    res3 = hanoi.score(items, {first["index"]: {"moves": bad + detour, "plan_ms": 500, "rt_ms": 9000}})
+    assert res3["items"][0]["correct"] is False and res3["flags"] == [{"index": first["index"], "reason": "illegal_move"}]
+
+
+def test_digits_generation_and_span():
+    config, items = digits.make(4)
+    assert config["questions"] == len(items) == 28
+    for it in items:
+        assert len(it["digits"]) == it["length"]
+        assert all(a != b for a, b in zip(it["digits"], it["digits"][1:]))  # 같은 숫자 연달아 없음
+    by = {(it["direction"], it["length"], i % 2): it for i, it in enumerate(items)}
+
+    def ans(it, ok):
+        return {"digits": digits.expected(it) if ok else "0", "rt_ms": 3000}
+
+    answers = {}
+    # 바로: 3~6자리는 한 번씩 맞히고, 7자리 두 번 모두 틀림 → 기억폭 6
+    for n in range(3, 7):
+        answers[by[("forward", n, 0)]["index"]] = ans(by[("forward", n, 0)], True)
+        answers[by[("forward", n, 1)]["index"]] = ans(by[("forward", n, 1)], False)
+    for t in (0, 1):
+        answers[by[("forward", 7, t)]["index"]] = ans(by[("forward", 7, t)], False)
+    # 거꾸로: 2자리 맞힘, 3자리 둘 다 틀림, 4자리는 맞혔더라도 세지 않음 → 기억폭 2
+    answers[by[("backward", 2, 0)]["index"]] = ans(by[("backward", 2, 0)], True)
+    for t in (0, 1):
+        answers[by[("backward", 3, t)]["index"]] = ans(by[("backward", 3, t)], False)
+    answers[by[("backward", 4, 0)]["index"]] = ans(by[("backward", 4, 0)], True)
+    res = digits.score(items, answers)
+    assert res["extra"] == {"forward_span": 6, "backward_span": 2}
+    assert res["score"] == round(8 / 17 * 100)
+    # 보여 주지 않은(답이 없는) 시도는 정확도 계산에서 뺌
+    assert res["by_category"]["forward"]["total"] == 10
+
+
+def test_hanoi_flow(client):
+    h = _headers(client, "bc_hanoi")
+    body = _post(client, h, {"mode": "start", "game": "hanoi"}).json()["result"]
+    assert len(body["items"]) == 6 and body["practice"]
+    first = body["items"][0]
+    assert {"start", "goal", "min_moves", "discs"} <= set(first) and "category" not in first
+    items = _stored_items(body["session_id"])
+    answers = [{"index": it["index"], "moves": _solve(it), "plan_ms": 1500, "rt_ms": 8000} for it in items]
+    res = _post(client, h, {"mode": "submit", "session_id": body["session_id"], "answers": answers}).json()["result"]
+    assert res["score"] == 100 and res["extra"]["solved"] == 6
+    ex = _post(client, h, {"mode": "explain", "session_id": body["session_id"]}).json()["result"]
+    assert "원판 옮기기" in ex["summary"]
+
+
+def test_digits_flow(client):
+    h = _headers(client, "bc_digits")
+    body = _post(client, h, {"mode": "start", "game": "digits"}).json()["result"]
+    assert len(body["items"]) == 28 and len(body["practice"]) == 2
+    items = _stored_items(body["session_id"])
+    answers = [{"index": it["index"], "digits": digits.expected(it), "rt_ms": 4000} for it in items]
+    res = _post(client, h, {"mode": "submit", "session_id": body["session_id"], "answers": answers}).json()["result"]
+    assert res["score"] == 100 and res["extra"] == {"forward_span": 9, "backward_span": 8}
+    ex = _post(client, h, {"mode": "explain", "session_id": body["session_id"]}).json()["result"]
+    assert "9자리" in ex["summary"]
+
+
+@pytest.mark.parametrize(
+    "game,answer",
+    [
+        ("hanoi", {"index": 0, "choice": 1, "rt_ms": 900}),  # 원판에 보기 번호
+        ("hanoi", {"index": 0, "moves": [[0, 1]], "digits": "1", "rt_ms": 900}),  # 칸이 섞임
+        ("digits", {"index": 0, "moves": [[0, 1]], "rt_ms": 900}),
+        ("digits", {"index": 0, "digits": "123", "plan_ms": 10, "rt_ms": 900}),  # plan_ms는 원판 전용
+        ("rule", {"index": 0, "digits": "1", "rt_ms": 900}),  # 보기형 게임에 숫자
+        ("rule", {"index": 0, "rt_ms": 900}),  # choice 없음
+    ],
+)
+def test_answer_fields_must_match_game(client, game, answer):
+    h = _headers(client)
+    sid = _post(client, h, {"mode": "start", "game": game}).json()["result"]["session_id"]
+    r = _post(client, h, {"mode": "submit", "session_id": sid, "answers": [answer]})
+    assert r.status_code == 422
+
+
+# ---------- 4차: 종합 모의 세트 · 역량 리포트 · 성장 그래프 (설계서 §11) ----------
+def _perfect_answers(game, items):
+    """테스트용: DB의 원본 문제로 모두 맞히는 답안을 만듭니다."""
+    if game == "nback":
+        return [{"index": it["index"], "choice": 1, "rt_ms": 600} for it in items if it["judged"] and it["is_target"]]
+    if game == "hanoi":
+        return [{"index": it["index"], "moves": _solve(it), "plan_ms": 1200, "rt_ms": 7000} for it in items]
+    if game == "digits":
+        return [{"index": it["index"], "digits": digits.expected(it), "rt_ms": 3000} for it in items]
+    return [{"index": it["index"], "choice": it["answer"], "rt_ms": 900} for it in items]
+
+
+def _play(client, h, game, set_id=None, wrong=False):
+    payload = {"mode": "start", "game": game}
+    if set_id:
+        payload["set_id"] = set_id
+    start = _post(client, h, payload)
+    assert start.status_code == 200, start.text
+    body = start.json()["result"]
+    answers = [] if wrong else _perfect_answers(game, _stored_items(body["session_id"]))
+    sub = _post(client, h, {"mode": "submit", "session_id": body["session_id"], "answers": answers})
+    assert sub.status_code == 200, sub.text
+    return body, sub.json()["result"]
+
+
+def test_set_flow_report_and_cache(client):
+    h = _headers(client, "bc_set")
+    st = _post(client, h, {"mode": "set_start", "nback_level": 3}).json()["result"]
+    assert st["order"] == sets.SET_ORDER and st["next_game"] == "nback" and st["nback_level"] == 3
+    sid = st["set_id"]
+
+    # 세트 안에서는 연습이 없고, 기억 짝 찾기 단계는 세트 값(3)을 씁니다.
+    body, res = _play(client, h, "nback", sid)
+    assert body["practice"] == [] and body["config"]["n"] == 3 and res["set_id"] == sid
+    # 리포트는 6개를 다 끝내야 볼 수 있습니다.
+    assert _post(client, h, {"mode": "set_report", "set_id": sid}).status_code == 409
+    for game in sets.SET_ORDER[1:]:
+        _play(client, h, game, sid)
+
+    status = _post(client, h, {"mode": "set_status"}).json()["result"]
+    assert status["current"] is None and status["finished"][0]["set_id"] == sid
+
+    rep = _post(client, h, {"mode": "set_report", "set_id": sid}).json()["result"]
+    assert [x["competency"] for x in rep["scores"]] == list(sets.COMPETENCY.values())
+    assert all(x["score"] == 100 for x in rep["scores"]) and rep["previous"] is None
+    assert rep["source"] == "ai" and rep["cached"] is False and "평균 점수는 100점" in rep["explanation"]["summary"]
+    again = _post(client, h, {"mode": "set_report", "set_id": sid}).json()["result"]
+    assert again["cached"] is True and again["explanation"] == rep["explanation"]
+
+    # 세트 안 게임도 평소 기록에 그대로 남습니다.
+    hist = _post(client, h, {"mode": "history", "limit": 30}).json()["result"]["items"]
+    assert len(hist) == 6
+
+
+def test_set_order_and_replay_are_blocked(client):
+    h = _headers(client, "bc_set_order")
+    sid = _post(client, h, {"mode": "set_start"}).json()["result"]["set_id"]
+    # 순서 건너뛰기 409
+    r = _post(client, h, {"mode": "start", "game": "rule", "set_id": sid})
+    assert r.status_code == 409
+    _play(client, h, "nback", sid, wrong=True)
+    # 끝낸 게임 다시 하기 409 (점수를 골라 담지 못하게)
+    r2 = _post(client, h, {"mode": "start", "game": "nback", "set_id": sid})
+    assert r2.status_code == 409
+    st = _post(client, h, {"mode": "set_status"}).json()["result"]["current"]
+    assert st["done"] == ["nback"] and st["next_game"] == "rule"
+    # 남의 세트는 없음과 똑같이 404
+    other = _headers(client, "bc_set_other")
+    assert _post(client, other, {"mode": "start", "game": "rule", "set_id": sid}).status_code == 404
+    assert _post(client, other, {"mode": "set_report", "set_id": sid}).status_code == 404
+
+
+def test_set_default_level_and_restart_expires_old(client):
+    h = _headers(client, "bc_set_level")
+    _post(client, h, {"mode": "start", "game": "nback", "level": 5})  # 시작만 한 판은 기록이 아님
+    _play(client, h, "nback")  # 2단계 기록 하나
+    body = _post(client, h, {"mode": "start", "game": "nback", "level": 4}).json()["result"]
+    _post(client, h, {"mode": "submit", "session_id": body["session_id"], "answers": []})
+    first = _post(client, h, {"mode": "set_start"}).json()["result"]
+    assert first["nback_level"] == 4  # 가장 최근 기록의 단계
+    second = _post(client, h, {"mode": "set_start"}).json()["result"]
+    assert _post(client, h, {"mode": "set_status"}).json()["result"]["current"]["set_id"] == second["set_id"]
+    r = _post(client, h, {"mode": "start", "game": "nback", "set_id": first["set_id"]})
+    assert r.status_code == 409  # 새 세트를 시작하면 이전 세트는 만료
+
+
+def test_set_expires_after_ttl(client):
+    h = _headers(client, "bc_set_ttl")
+    sid = _post(client, h, {"mode": "set_start"}).json()["result"]["set_id"]
+    with bc_db.service_session(None) as s:
+        row = s.get(bc_db.GameSet, sid)
+        row.created_at = row.created_at - sets.SET_TTL - timedelta(minutes=1)
+    assert _post(client, h, {"mode": "set_status"}).json()["result"]["current"] is None
+    assert _post(client, h, {"mode": "start", "game": "nback", "set_id": sid}).status_code == 409
+
+
+def test_set_report_compares_previous_set(client):
+    h = _headers(client, "bc_set_prev")
+    first = _post(client, h, {"mode": "set_start", "nback_level": 2}).json()["result"]["set_id"]
+    for game in sets.SET_ORDER:
+        _play(client, h, game, first, wrong=True)
+    second = _post(client, h, {"mode": "set_start", "nback_level": 3}).json()["result"]["set_id"]
+    for game in sets.SET_ORDER:
+        _play(client, h, game, second)
+    rep = _post(client, h, {"mode": "set_report", "set_id": second}).json()["result"]
+    assert rep["previous"]["set_id"] == first and rep["level_changed"] is True
+    assert rep["previous"]["scores"]["rule"] == 0
+    assert "단계가 달라" in rep["explanation"]["summary"]
+
+
+def test_mock_set_report_is_deterministic():
+    payload = {
+        "nback_level": 2,
+        "level_changed": False,
+        "previous": None,
+        "scores": [
+            {"game": g, "competency": sets.COMPETENCY[g], "score": v}
+            for g, v in zip(sets.SET_ORDER, [80, 60, 90, 60, 40, 70])
+        ],
+    }
+    a, b = mock_set_report(payload), mock_set_report(payload)
+    assert a == b
+    assert "주의력" in a.strengths[0] and "계획(40점)" in a.improvements[0]
+    assert "원판 옮기기" in a.practice_tip and "평균 점수는 67점" in a.summary
+
+
+def test_growth_points_by_game_and_level(client):
+    h = _headers(client, "bc_growth")
+    for level in (2, 3, 3):
+        body = _post(client, h, {"mode": "start", "game": "nback", "level": level}).json()["result"]
+        _post(client, h, {"mode": "submit", "session_id": body["session_id"], "answers": []})
+    _play(client, h, "rule")
+    g = _post(client, h, {"mode": "growth", "game": "nback"}).json()["result"]
+    assert g["levels"] == [2, 3] and g["level"] == 3 and len(g["points"]) == 2  # 가장 최근 단계(3) 기본
+    assert g["points"][0]["created_at"] <= g["points"][1]["created_at"]  # 오래된 순
+    g2 = _post(client, h, {"mode": "growth", "game": "nback", "level": 2}).json()["result"]
+    assert len(g2["points"]) == 1 and g2["points"][0]["score"] == 50
+    r = _post(client, h, {"mode": "growth", "game": "rule"}).json()["result"]
+    assert [p["score"] for p in r["points"]] == [100] and r["level"] is None
+    assert _post(client, h, {"mode": "growth", "game": "rule", "level": 2}).status_code == 422
+
+
+def test_purge_removes_sets(client):
+    h = _headers(client, "bc_set_purge")
+    _post(client, h, {"mode": "set_start"})
+    with bc_db.service_session(None) as s:
+        user_id = s.query(bc_db.GameSet.user_id).first()[0]
+    bc_db.purge_user_data(user_id)
+    with bc_db.service_session(None) as s:
+        assert s.query(bc_db.GameSet).count() == 0

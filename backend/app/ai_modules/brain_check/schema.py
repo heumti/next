@@ -2,7 +2,7 @@ from typing import Annotated, Literal, Optional, Union
 
 from pydantic import BaseModel, Field, RootModel, model_validator
 
-Game = Literal["nback", "rule", "stroop", "rotation"]
+Game = Literal["nback", "rule", "stroop", "rotation", "hanoi", "digits"]
 SessionId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
 
 
@@ -11,6 +11,8 @@ class StartRequest(BaseModel):
     game: Game
     # 기억 짝 찾기의 N(몇 칸 전과 비교할지). 없으면 2단계로 시작합니다. 규칙 찾기에는 단계가 없습니다.
     level: Optional[int] = Field(default=None, ge=1, le=6)
+    # 종합 모의 세트 안에서 시작할 때만. 세트의 "다음 차례 게임"만 시작할 수 있습니다(설계서 §11-4).
+    set_id: Optional[SessionId] = None
 
     @model_validator(mode="after")
     def _level_only_for_nback(self):
@@ -19,12 +21,23 @@ class StartRequest(BaseModel):
         return self
 
 
+Peg = Annotated[int, Field(ge=0, le=2)]
+
+
 class Answer(BaseModel):
+    """게임마다 쓰는 칸이 다릅니다. 어느 칸이 꼭 있어야 하는지는 핸들러가 games.ANSWER_FIELD로 확인합니다(없거나 남는 칸이면 422)."""
+
     index: int = Field(ge=0, le=99)
-    # nback: 1=같아요 0=넘김 / rule: 보기 0~3 / stroop: 색 0~3 / rotation: 0=같음 1=뒤집힘. -1=시간 초과.
+    # 보기형 게임: nback 1=같아요 0=넘김 / rule 보기 0~3 / stroop 색 0~3 / rotation 0=같음 1=뒤집힘. -1=시간 초과.
     # 게임별 범위는 핸들러가 games.CHOICE_RANGE로 한 번 더 확인합니다.
-    choice: int = Field(ge=-1, le=3)
-    rt_ms: int = Field(ge=0, le=60000)
+    choice: Optional[int] = Field(default=None, ge=-1, le=3)
+    # 원판 옮기기: [출발 막대, 도착 막대] 목록과 첫 이동까지 걸린 시간
+    moves: Optional[list[tuple[Peg, Peg]]] = Field(default=None, max_length=60)
+    plan_ms: Optional[int] = Field(default=None, ge=0, le=600000)
+    # 숫자 순서 기억: 입력한 숫자
+    digits: Optional[str] = Field(default=None, pattern=r"^[0-9]{0,12}$")
+    # 원판 옮기기는 문제당 90초라 60초 한도를 넘을 수 있어 넉넉히 둡니다.
+    rt_ms: int = Field(ge=0, le=120000)
 
 
 class SubmitRequest(BaseModel):
@@ -52,11 +65,46 @@ class ExplainRequest(BaseModel):
     session_id: SessionId
 
 
+class SetStartRequest(BaseModel):
+    mode: Literal["set_start"]
+    nback_level: Optional[int] = Field(default=None, ge=1, le=6)  # 없으면 가장 최근에 한 단계(없으면 2)
+
+
+class SetStatusRequest(BaseModel):
+    mode: Literal["set_status"]
+
+
+class SetReportRequest(BaseModel):
+    mode: Literal["set_report"]
+    set_id: SessionId
+
+
+class GrowthRequest(BaseModel):
+    mode: Literal["growth"]
+    game: Game
+    level: Optional[int] = Field(default=None, ge=1, le=6)
+
+    @model_validator(mode="after")
+    def _level_only_for_nback(self):
+        if self.game != "nback" and self.level is not None:
+            raise ValueError("단계(level)는 기억 짝 찾기에서만 고를 수 있습니다.")
+        return self
+
+
 # 요청 하나에 기능이 여러 개라 mode 값으로 어느 모델로 검사할지 고릅니다(discriminated union).
 # RootModel을 쓰는 이유: 라우터는 request_model.model_validate(payload)를 한 번만 부르므로,
 # 모드가 여러 개여도 "모델 하나"로 감싸 두어야 하기 때문.
 AnyRequest = Annotated[
-    Union[StartRequest, SubmitRequest, HistoryRequest, ExplainRequest],
+    Union[
+        StartRequest,
+        SubmitRequest,
+        HistoryRequest,
+        ExplainRequest,
+        SetStartRequest,
+        SetStatusRequest,
+        SetReportRequest,
+        GrowthRequest,
+    ],
     Field(discriminator="mode"),
 ]
 
