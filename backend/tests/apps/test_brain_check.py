@@ -11,7 +11,9 @@ from sqlalchemy import inspect
 
 from datetime import timedelta
 
-from app.ai_modules.brain_check import MODULE, _compat, db as bc_db, digits, games, hanoi, rotation, sets, stroop
+from app.ai_modules.brain_check import (
+    MODULE, _compat, db as bc_db, digits, games, habit, hanoi, rotation, sets, standing, stroop,
+)
 from app.ai_modules.brain_check.prompt import mock_set_report
 from app.ai_modules.brain_check.prompt import mock_explanation
 from app.ai_modules.brain_check.team_entry import TEAM_SLUG
@@ -323,7 +325,9 @@ def test_explain_falls_back_when_ai_fails(client, monkeypatch):
 def test_service_db_is_separate_file(client, isolated_service_db):
     _post(client, _headers(client), {"mode": "start", "game": "rule"})
     tables = inspect(bc_db._engine).get_table_names()
-    assert set(tables) == {"app_brain_check_sessions", "app_brain_check_results", "app_brain_check_sets"}
+    assert set(tables) == {
+        "app_brain_check_sessions", "app_brain_check_results", "app_brain_check_sets", "app_brain_check_goals",
+    }
     assert isolated_service_db.exists()
 
 
@@ -803,3 +807,197 @@ def test_mock_set_report_considers_nback_level():
     assert "난이도가 달라" in high.summary
     low = mock_set_report(payload(1))
     assert low.improvements[0] == "작업기억(30점)을 더 연습해 보세요."
+
+
+# ---------- 5차: 꾸준함 (설계서 §13) ----------
+from datetime import date, datetime, timezone  # noqa: E402
+
+KST = timedelta(minutes=540)
+
+
+def test_local_day_uses_timezone_boundary():
+    # 한국 자정 = UTC 전날 15시. 그 전후 1분이 서로 다른 날로 갈라져야 합니다.
+    assert habit._local_day(datetime(2026, 12, 13, 14, 59, tzinfo=timezone.utc), KST) == date(2026, 12, 13)
+    assert habit._local_day(datetime(2026, 12, 13, 15, 0, tzinfo=timezone.utc), KST) == date(2026, 12, 14)
+    # SQLite가 돌려주는 시간대 없는 값도 UTC로 봅니다.
+    assert habit._local_day(datetime(2026, 12, 13, 15, 0), KST) == date(2026, 12, 14)
+    assert habit._week_start(date(2026, 12, 13)) == date(2026, 12, 7)  # 일요일 → 그 주 월요일
+    assert habit._week_start(date(2026, 12, 14)) == date(2026, 12, 14)
+
+
+def test_streaks_keep_yesterday_and_find_best():
+    today = date(2026, 12, 14)
+    d = lambda n: today - timedelta(days=n)  # noqa: E731
+    assert habit._streaks(set(), today) == (0, 0)
+    assert habit._streaks({d(0), d(1), d(2)}, today) == (3, 3)
+    assert habit._streaks({d(1), d(2)}, today) == (2, 2)  # 오늘 아직 안 함 → 어제까지 이어진 기록 유지
+    assert habit._streaks({d(2), d(3)}, today) == (0, 2)  # 어제를 빠뜨리면 현재 연속은 0
+    assert habit._streaks({d(0), d(5), d(6), d(7), d(8)}, today) == (1, 4)
+
+
+def _add_results(user_id, stamps):
+    with bc_db.service_session(None) as s:
+        for i, at in enumerate(stamps):
+            s.add(bc_db.GameResult(
+                session_id=f"habit{user_id}x{i}", user_id=user_id, game="rule", score=50, accuracy=0.5,
+                avg_rt_ms=900, answers=[], details={}, flags=[], created_at=at,
+            ))
+
+
+def test_habit_summary_counts_days_weeks_and_goal(monkeypatch):
+    now = datetime(2026, 12, 16, 3, 0, tzinfo=timezone.utc)  # 한국 12월 16일(수) 정오
+    monkeypatch.setattr(habit, "utcnow", lambda: now)
+    _add_results(1, [
+        datetime(2026, 12, 14, 1, 0, tzinfo=timezone.utc),   # 월
+        datetime(2026, 12, 14, 2, 0, tzinfo=timezone.utc),   # 월 두 번째 판(날 수는 그대로 1)
+        datetime(2026, 12, 15, 16, 0, tzinfo=timezone.utc),  # 한국 16일(수) 새벽 1시
+        datetime(2026, 12, 9, 1, 0, tzinfo=timezone.utc),    # 지난주 수
+    ])
+    _add_results(2, [now])  # 다른 사람 기록은 섞이지 않아야 함
+    with bc_db.service_session(None) as s:
+        habit.set_goal(s, 1, 2)
+        out = habit.summary(s, 1, 540)
+    assert out["today"] == "2026-12-16" and out["today_games"] == 1
+    assert [x["games"] for x in out["this_week"]] == [2, 0, 1, 0, 0, 0, 0]
+    assert out["week_days"] == 2 and out["goal_days"] == 2
+    assert out["streak"] == 1 and out["best_streak"] == 1  # 화요일을 건너뜀
+    assert len(out["recent_weeks"]) == 8 and out["recent_weeks"][-1] == {"week_start": "2026-12-14", "days": 2, "met": True}
+    assert out["recent_weeks"][-2] == {"week_start": "2026-12-07", "days": 1, "met": False}
+    # 같은 기록도 UTC 기준(시간대 0)이면 16시 판이 15일(화)로 잡혀 연속 3일이 됩니다.
+    with bc_db.service_session(None) as s:
+        utc = habit.summary(s, 1, 0)
+    assert [x["games"] for x in utc["this_week"]][:3] == [2, 1, 0] and utc["streak"] == 2
+
+
+def test_habit_api_goal_flow_and_purge(client):
+    h = _headers(client, "bc_habit")
+    empty = _post(client, h, {"mode": "habit"}).json()["result"]
+    assert empty["goal_days"] is None and empty["streak"] == 0 and empty["week_days"] == 0
+    _play(client, h, "rule")
+    after = _post(client, h, {"mode": "habit", "tz_offset_min": 540}).json()["result"]
+    assert after["today_games"] == 1 and after["streak"] == 1 and after["week_days"] == 1
+    goal = _post(client, h, {"mode": "set_goal", "goal_days": 1}).json()["result"]
+    assert goal["goal_days"] == 1 and goal["recent_weeks"][-1]["met"] is True
+    assert _post(client, h, {"mode": "set_goal", "goal_days": 3}).json()["result"]["goal_days"] == 3
+    assert _post(client, h, {"mode": "set_goal", "goal_days": None}).json()["result"]["goal_days"] is None
+    # 다른 사람은 내 기록·목표를 보지 않습니다.
+    other = _post(client, _headers(client, "bc_habit_other"), {"mode": "habit"}).json()["result"]
+    assert other["today_games"] == 0 and other["goal_days"] is None
+    _post(client, h, {"mode": "set_goal", "goal_days": 2})
+    with bc_db.service_session(None) as s:
+        user_id = s.query(bc_db.HabitGoal.user_id).first()[0]
+    bc_db.purge_user_data(user_id)
+    with bc_db.service_session(None) as s:
+        assert s.query(bc_db.HabitGoal).count() == 0
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"mode": "set_goal", "goal_days": 0},
+        {"mode": "set_goal", "goal_days": 8},
+        {"mode": "set_goal"},  # 목표를 빠뜨린 요청은 끄기로 보지 않고 거절
+        {"mode": "habit", "tz_offset_min": 900},
+    ],
+)
+def test_habit_rejects_invalid_payload(client, payload):
+    assert _post(client, _headers(client), payload).status_code == 422
+
+
+# ---------- 6차: 참여자 중 내 위치 구간 (설계서 §14) ----------
+_seq = iter(range(10**6))
+
+
+def _result(user_id, score, game="rule", level=None, too_fast=0):
+    with bc_db.service_session(None) as s:
+        row = bc_db.GameResult(
+            session_id=f"st{next(_seq)}", user_id=user_id, game=game, score=score, accuracy=score / 100,
+            avg_rt_ms=900, answers=[], details={"level": level} if level else {},
+            flags=[{"index": i, "reason": "too_fast"} for i in range(too_fast)],
+        )
+        s.add(row)
+        s.flush()
+        return row.session_id
+
+
+def _standing_of(session_id, user_id):
+    with bc_db.service_session(None) as s:
+        row = s.query(bc_db.GameResult).filter_by(session_id=session_id).one()
+        return standing.for_result(s, row, user_id)
+
+
+def test_band_boundaries_and_ties():
+    others = list(range(100))  # 0~99점 100명
+    assert standing._band(99, others) == "top10"   # 높은 사람 0%
+    assert standing._band(90, others) == "top10"   # 9% (91~99)
+    assert standing._band(89, others) == "top25"   # 10% → 경계는 다음 구간
+    assert standing._band(75, others) == "top25"   # 24%
+    assert standing._band(74, others) == "top50"   # 25%
+    assert standing._band(50, others) == "top50"   # 49%
+    assert standing._band(49, others) == "rest"    # 50%
+    assert standing._band(70, [70] * 20) == "top10"  # 모두 동점이면 아무도 나보다 높지 않음
+
+
+def test_standing_uses_each_users_best_and_excludes_me():
+    for uid in range(100, 120):  # 다른 참여자 20명: 각자 낮은 판 하나 + 최고 판 하나
+        _result(uid, 10)
+        _result(uid, uid - 100 + 50)  # 최고 점수 50~69
+    _result(1, 100)  # 내 예전 최고 기록은 비교 대상에 들어가지 않아야 함
+    sid = _result(1, 65)
+    out = _standing_of(sid, 1)
+    assert out["participants"] == 20 and out["score"] == 65
+    assert out["band"] == "top25" and out["reason"] is None  # 66~69 넷 = 20%
+    assert set(out) == {"game", "level", "score", "participants", "band", "reason"}  # 남의 정보는 없음
+
+
+def test_standing_needs_twenty_others_and_excludes_fast_plays():
+    for uid in range(200, 219):  # 19명
+        _result(uid, 50)
+    _result(219, 99, too_fast=3)  # 20번째 사람은 대충 누른 판뿐 → 빠짐
+    _result(220, 99, too_fast=2, game="hanoi")  # 다른 게임은 섞이지 않음
+    sid = _result(1, 60)
+    out = _standing_of(sid, 1)
+    assert out["participants"] == 19 and out["band"] is None and out["reason"] == "few_participants"
+    _result(221, 40, too_fast=2)  # 2개는 빼지 않음 → 20명
+    assert _standing_of(sid, 1)["band"] == "top10"
+    fast = _result(1, 90, too_fast=3)
+    assert _standing_of(fast, 1)["reason"] == "excluded" and _standing_of(fast, 1)["band"] is None
+
+
+def test_standing_separates_nback_levels_and_best_lookup():
+    for uid in range(300, 320):
+        _result(uid, 80, game="nback", level=2)
+        _result(uid, 40, game="nback", level=4)
+    sid = _result(1, 60, game="nback", level=4)
+    assert _standing_of(sid, 1)["band"] == "top10" and _standing_of(sid, 1)["level"] == 4
+    with bc_db.service_session(None) as s:
+        assert standing.for_best(s, 1, "nback", 4)["score"] == 60
+        assert standing.for_best(s, 1, "nback", 2)["reason"] == "no_record"
+        assert standing.for_best(s, 1, "rule", None)["reason"] == "no_record"
+
+
+def test_standing_api(client):
+    h = _headers(client, "bc_standing")
+    body, _ = _play(client, h, "rule")
+    out = _post(client, h, {"mode": "standing", "session_id": body["session_id"]}).json()["result"]
+    assert out["reason"] == "few_participants" and out["participants"] == 0
+    best = _post(client, h, {"mode": "standing", "game": "rule"}).json()["result"]
+    assert best["score"] == out["score"]
+    # 남의 판은 없는 판과 같게 404, 제출 전 판은 409
+    other = _headers(client, "bc_standing_other")
+    assert _post(client, other, {"mode": "standing", "session_id": body["session_id"]}).status_code == 404
+    started = _post(client, h, {"mode": "start", "game": "rule"}).json()["result"]["session_id"]
+    assert _post(client, h, {"mode": "standing", "session_id": started}).status_code == 409
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"mode": "standing"},
+        {"mode": "standing", "session_id": "a" * 32, "game": "rule"},
+        {"mode": "standing", "game": "nback"},
+        {"mode": "standing", "game": "rule", "level": 2},
+    ],
+)
+def test_standing_rejects_invalid_payload(client, payload):
+    assert _post(client, _headers(client), payload).status_code == 422

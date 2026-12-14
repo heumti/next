@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from . import games, sets
+from . import games, habit, sets, standing
 from ._compat import ServiceContext, with_json_chat
 from .db import GameResult, GameSession, GameSet, service_session, utcnow
 from .prompt import build_facts, build_messages, build_set_messages, mock_explanation, mock_set_report
@@ -16,10 +16,13 @@ from .schema import (
     ExplainRequest,
     Explanation,
     GrowthRequest,
+    HabitRequest,
     HistoryRequest,
+    SetGoalRequest,
     SetReportRequest,
     SetStartRequest,
     SetStatusRequest,
+    StandingRequest,
     StartRequest,
     SubmitRequest,
 )
@@ -77,6 +80,19 @@ async def run(req: BrainCheckRequest, ctx: ServiceContext) -> dict[str, Any]:
             return _submit(db, body, user_id)
         if isinstance(body, HistoryRequest):
             return _history(db, body, user_id)
+        if isinstance(body, StandingRequest):
+            if body.game is not None:
+                return standing.for_best(db, user_id, body.game, body.level)
+            session = _get_session(db, body.session_id, user_id)  # 남의 판은 404
+            row = db.query(GameResult).filter(GameResult.session_id == session.id).one_or_none()
+            if row is None:
+                raise HTTPException(status_code=409, detail="게임을 제출한 뒤에 위치를 볼 수 있습니다.")
+            return standing.for_result(db, row, user_id)
+        if isinstance(body, HabitRequest):
+            return habit.summary(db, user_id, body.tz_offset_min)
+        if isinstance(body, SetGoalRequest):
+            habit.set_goal(db, user_id, body.goal_days)
+            return habit.summary(db, user_id, body.tz_offset_min)
     raise HTTPException(status_code=422, detail="알 수 없는 mode입니다.")  # 스키마가 막아 실제로는 오지 않음
 
 

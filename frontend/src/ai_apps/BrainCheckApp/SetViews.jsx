@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { GrowthChart, PREVIOUS_COLOR, RadarChart, fmtDateTime } from './Charts';
 import { GAME_INFO, NBACK_LEVELS, nbackTarget } from './gameInfo';
+import { StandingLine } from './StandingViews';
 
 // 종합 모의 세트·역량 리포트·성장 그래프 화면 (설계서 §11).
 // 세트 순서와 진행 판단은 서버가 하고(set_status), 화면은 받은 값을 보여 주기만 합니다.
@@ -408,6 +409,13 @@ export function GrowthPanel({ run }) {
         </p>
       ) : (
         <>
+          {(game !== 'nback' || data.level) && (
+            <StandingLine
+              run={run}
+              target={game === 'nback' ? { game, level: data.level } : { game }}
+              label="내 최고 점수는"
+            />
+          )}
           <GrowthChart points={points} detail={detail} />
           <details className="text-sm">
             <summary className="cursor-pointer text-xs text-slate-500">표로 보기</summary>

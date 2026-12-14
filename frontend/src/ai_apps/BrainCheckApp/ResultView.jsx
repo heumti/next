@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { GAME_INFO } from './gameInfo';
+import { StandingLine } from './StandingViews';
 
 // 결과 화면. 점수는 서버(코드)가 매긴 값을 그대로 보여 주고, AI 해설은 사용자가 원할 때만 부릅니다(호출 비용 절약).
 const CATEGORY_LABELS = {
@@ -145,6 +146,8 @@ export default function ResultView({ result, run, onRetry, onHome, footer }) {
           <span>평균 반응 {result.avg_rt_ms != null ? `${(result.avg_rt_ms / 1000).toFixed(2)}초` : '—'}</span>
         </div>
       </div>
+
+      <StandingLine run={run} target={{ session_id: result.session_id }} label="이번 점수는" />
 
       {result.next_level && (
         <p
