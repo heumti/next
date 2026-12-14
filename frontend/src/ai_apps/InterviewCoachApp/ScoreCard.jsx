@@ -38,7 +38,7 @@ function highlight(text, quotes) {
 
 export default function ScoreCard({ card, answerText }) {
   return (
-    <div data-testid="interview-coach-score-card" className="space-y-4 rounded-xl border border-slate-200 p-5">
+    <div data-testid="interview-coach-score-card" className="space-y-4 rounded-xl border border-slate-200 p-4 sm:p-5">
       <div className="flex items-baseline gap-3">
         <span data-testid="interview-coach-score" className="text-3xl font-bold text-slate-900">
           {card.score}
@@ -69,9 +69,9 @@ export default function ScoreCard({ card, answerText }) {
                   {p.required && <span className="ml-1 text-xs text-rose-600">(핵심)</span>}
                 </span>
               </div>
-              {p.quote && <p className="ml-14 mt-1 text-xs text-slate-500">근거: “{p.quote}”</p>}
+              {p.quote && <p className="ml-4 sm:ml-14 mt-1 text-xs text-slate-500">근거: “{p.quote}”</p>}
               {p.downgraded && (
-                <p className="ml-14 mt-1 text-xs text-slate-400">AI가 다뤘다고 판단했지만 답변에서 근거 문장을 찾지 못해 인정하지 않았습니다.</p>
+                <p className="ml-4 sm:ml-14 mt-1 text-xs text-slate-400">AI가 다뤘다고 판단했지만 답변에서 근거 문장을 찾지 못해 인정하지 않았습니다.</p>
               )}
             </li>
           );

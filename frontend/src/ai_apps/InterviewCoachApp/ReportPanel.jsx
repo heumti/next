@@ -80,7 +80,7 @@ export default function ReportPanel({ report, loading }) {
         <p className="mb-2 text-sm font-semibold text-slate-700">최근 연습</p>
         <ul className="space-y-1 text-sm text-slate-700">
           {report.recent.map((r, i) => (
-            <li key={i} className="flex justify-between">
+            <li key={i} className="flex justify-between gap-3">
               <span>
                 {r.date} · {r.track_label} · {r.answered}문항
               </span>

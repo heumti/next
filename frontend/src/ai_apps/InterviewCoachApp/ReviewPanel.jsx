@@ -421,7 +421,7 @@ export default function ReviewPanel({ call, loading, onPractice }) {
             data-testid="interview-coach-review-next"
             disabled={loading || !code.trim() || tooLong}
             onClick={() => startReview(code)}
-            className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+            className="shrink-0 whitespace-nowrap rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
           >
             {loading ? '자동 검사 중...' : '다음'}
           </button>
