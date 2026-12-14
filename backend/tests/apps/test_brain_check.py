@@ -761,3 +761,45 @@ def test_purge_removes_sets(client):
     bc_db.purge_user_data(user_id)
     with bc_db.service_session(None) as s:
         assert s.query(bc_db.GameSet).count() == 0
+
+
+def test_expired_set_notice_only_for_time_expiry(client):
+    h = _headers(client, "bc_set_notice")
+    # 새로 시작해서 그만둔 세트는 "만료" 안내를 띄우지 않습니다.
+    _post(client, h, {"mode": "set_start"})
+    second = _post(client, h, {"mode": "set_start"}).json()["result"]["set_id"]
+    _play(client, h, "nback", second, wrong=True)
+    st = _post(client, h, {"mode": "set_status"}).json()["result"]
+    assert st["current"]["set_id"] == second and st["last_expired"] is None
+
+    # 24시간이 지나면 진행 중 세트는 없어지고, 몇 개까지 했는지와 함께 안내합니다.
+    with bc_db.service_session(None) as s:
+        row = s.get(bc_db.GameSet, second)
+        row.created_at = row.created_at - sets.SET_TTL - timedelta(minutes=1)
+    st = _post(client, h, {"mode": "set_status"}).json()["result"]
+    assert st["current"] is None
+    assert st["last_expired"]["set_id"] == second and st["last_expired"]["done_count"] == 1
+
+    # 아주 오래전(7일 넘게) 만료된 세트는 더 이상 알리지 않습니다.
+    with bc_db.service_session(None) as s:
+        row = s.get(bc_db.GameSet, second)
+        row.created_at = row.created_at - timedelta(days=sets.EXPIRED_NOTICE_DAYS + 1)
+    assert _post(client, h, {"mode": "set_status"}).json()["result"]["last_expired"] is None
+
+
+def test_mock_set_report_considers_nback_level():
+    def payload(level):
+        return {
+            "nback_level": level,
+            "level_changed": False,
+            "previous": None,
+            "scores": [
+                {"game": g, "competency": sets.COMPETENCY[g], "score": v}
+                for g, v in zip(sets.SET_ORDER, [30, 80, 90, 70, 60, 75])
+            ],
+        }
+    high = mock_set_report(payload(4))
+    assert "4단계 기준" in high.improvements[0] and "약" not in high.improvements[0]
+    assert "난이도가 달라" in high.summary
+    low = mock_set_report(payload(1))
+    assert low.improvements[0] == "작업기억(30점)을 더 연습해 보세요."

@@ -399,6 +399,39 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     await expect(page.getByTestId('brain-check-history-item')).toHaveCount(0);
   });
 
+  test('게임 중 그만두기: 확인하면 홈으로 가고 기록은 남지 않는다', async ({ page }) => {
+    await page.goto(`/apps/${SLUG}`);
+    await page.getByTestId('brain-check-game-rule').click();
+    await page.getByTestId('brain-check-start').click();
+    await page.getByTestId('brain-check-practice-skip').click();
+    await page.getByTestId('brain-check-rule-option-0').click();
+    await expect(page.getByTestId('brain-check-progress')).toHaveText('2 / 10');
+
+    page.once('dialog', (d) => d.accept()); // 「그만둘까요?」 확인 창
+    await page.getByTestId('brain-check-quit').click();
+    await expect(page.getByTestId('brain-check-home-view')).toBeVisible();
+    await expect(page.getByTestId('brain-check-history-item')).toHaveCount(0);
+  });
+
+  test('휴대폰: 기억 짝 찾기에서 도형 칸을 탭하면 「같아요」로 처리된다', async ({ page }) => {
+    await page.goto(`/apps/${SLUG}?speed=fast`);
+    await page.getByTestId('brain-check-game-nback').click();
+    await page.getByTestId('brain-check-level-1').click();
+    await page.getByTestId('brain-check-start').click();
+    await page.getByTestId('brain-check-practice-skip').click();
+    await expect(page.getByTestId('brain-check-nback-shape')).toHaveAttribute('data-index', /^([1-9]|1\d|20)$/);
+
+    const submit = page.waitForRequest(
+      (r) => r.url().includes(`/api/ai-apps/${SLUG}/run`) && r.postData()?.includes('"submit"') === true,
+      { timeout: 20_000 }
+    );
+    // 손가락 탭(pointerType: touch)을 도형 칸에 보냅니다. 마우스 클릭은 실수 방지를 위해 무시합니다.
+    await page.getByTestId('brain-check-nback-tap').dispatchEvent('pointerdown', { pointerType: 'touch', isPrimary: true });
+    const body = JSON.parse((await submit).postData() ?? '{}');
+    expect(body.answers.length).toBe(1);
+    expect(body.answers[0].choice).toBe(1);
+  });
+
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {
     await page.route('**/api/ai-apps/app-12/**', (route) =>
       route.fulfill({

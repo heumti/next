@@ -94,7 +94,15 @@ export default function NbackGame({ game, showMs, practice = false, onFinish }) 
           {Math.max(0, index + 1)} / {items.length}
         </span>
       </div>
-      <div className="flex h-56 w-56 items-center justify-center rounded-3xl border-2 border-slate-200 bg-slate-50">
+      {/* 휴대폰에서는 도형 칸 자체를 눌러도 「같아요」로 처리합니다. 눈이 보는 곳과 손가락이 누르는 곳을 같게 해서
+          아래 버튼까지 손을 옮기느라 늦어지지 않게 합니다(touch-manipulation: 두 번 탭 확대 지연 없앰). */}
+      <div
+        data-testid="brain-check-nback-tap"
+        onPointerDown={(e) => {
+          if (e.pointerType === 'touch') press();
+        }}
+        className="flex h-56 w-56 touch-manipulation select-none items-center justify-center rounded-3xl border-2 border-slate-200 bg-slate-50"
+      >
         {index < 0 && <span className="text-lg font-semibold text-slate-400">준비…</span>}
         {current && visible && (
           <svg
@@ -116,9 +124,9 @@ export default function NbackGame({ game, showMs, practice = false, onFinish }) 
         data-testid="brain-check-nback-match"
         onClick={press}
         disabled={!canPress}
-        className="w-56 rounded-2xl bg-indigo-600 py-4 text-lg font-bold text-white shadow-sm transition active:scale-95 disabled:bg-slate-300"
+        className="w-56 touch-manipulation rounded-2xl bg-indigo-600 py-4 text-lg font-bold text-white shadow-sm transition active:scale-95 disabled:bg-slate-300"
       >
-        {pressed[index] !== undefined ? '눌렀어요' : '같아요 (Space)'}
+        {pressed[index] !== undefined ? '눌렀어요' : <>같아요<span className="hidden sm:inline"> (Space)</span></>}
       </button>
       {practice && (
         <p
