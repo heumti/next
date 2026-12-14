@@ -39,26 +39,26 @@
 | `app-11` | **영어 공부**              | 일상생활, 기타 |    `english_study.db`    | 공항·버스정류장·택시정류장·길 물어보기·관광지·식당·술집·호텔·버스·택시·비행기·놀이동산·영화관·체육관·공원·마트·백화점·병원·약국·렌트카·부동산·사용자 지정 등 **22개 장소**와 각 장소별 **기본 6개 상황(모든 장소 이성친구 데이트 상황 포함, 3열 그리드·마우스 오버 시 상세 설명) + AI 추가 상황 선정 + 사용자 직접 상황 입력** 지원. 대화 시작 시 상단에 **장소·상황 맞춤 장면 그림 배너**(기본 21개 장소 전용 일러스트 + **사용자 지정 장소는 AI 이미지 모델로 자동 생성**, 그림일기와 동일한 기본 이미지 모델) 표시, **대화 중 특별 상황(매진·연속 좌석 없음·품절 등 돌발 변수) 실시간 추가·변경**, **1.5배 확대 대화 글자**, **교정·추천 표현 아이콘 클릭 토글**, **교정·더 자연스러운 표현 자동 저장 및 첫 화면 `복습하기`(최근 7일 랜덤 플래시카드 복습)** 지원(텍스트 기본 모델은 독서 토론과 동일) |
 |  대시보드  | **비서 챗봇**              | 포털 공통      |     `user_cache.db`     | 로그인 시 오늘의 날씨·주요 뉴스 브리핑과 자유 대화 제공, 서비스 화면 이용 후 메인 대시보드 복귀 시 당일 대화 내역 유지(날짜 변경 시 자동 초기화)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
-### 1.3 서비스별 상세 README 문서 (`docs/`)
+### 1.3 서비스별 상세 README 문서 (`documents/`)
 
 각 서비스의 **개요 · 구조 · 필요한 env 및 기타 설정 · 주요 구현내용 · 실행 방법 및 주의할 점**은 아래 개별 문서에서 확인할 수 있습니다.
 
-- `app-01` [스토리북 스튜디오_Readme.md](./docs/스토리북%20스튜디오_Readme.md)
-- `app-02` [그림·명화 해설 도슨트_Readme.md](./docs/그림·명화%20해설%20도슨트_Readme.md)
-- `app-03` [주식 정보 30초 체크_Readme.md](./docs/주식%20정보%2030초%20체크_Readme.md)
-- `app-04` [기술 면접 모의 코치_Readme.md](./docs/기술%20면접%20모의%20코치_Readme.md)
-- `app-05` [스마트 일정 스케줄러_Readme.md](./docs/스마트%20일정%20스케줄러_Readme.md)
-- `app-06` [오늘의 쉼표_Readme.md](./docs/오늘의%20쉼표_Readme.md)
-- `app-07` [몬스터 디펜스_Readme.md](./docs/몬스터%20디펜스_Readme.md)
-- `app-08` [초원의 개구리_Readme.md](./docs/초원의%20개구리_Readme.md)
-- `app-09` [그림일기_Readme.md](./docs/그림일기_Readme.md)
-- `app-10` [독서 토론_Readme.md](./docs/독서%20토론_Readme.md)
-- `app-11` [영어 공부_Readme.md](./docs/영어%20공부_Readme.md)
-- `app-12` [역량 게임 연습장_Readme.md](./docs/역량%20게임%20연습장_Readme.md)
-- `app-13` [프랑스어 공부_Readme.md](./docs/프랑스어%20공부_Readme.md)
-- `app-14` [일본어 공부_Readme.md](./docs/일본어%20공부_Readme.md)
-- `app-15` [스페인어 공부_Readme.md](./docs/스페인어%20공부_Readme.md)
-- `대시보드` [비서 챗봇_Readme.md](./docs/비서%20챗봇_Readme.md)
+- `app-01` [스토리북 스튜디오_Readme.md](./documents/스토리북%20스튜디오_Readme.md)
+- `app-02` [그림·명화 해설 도슨트_Readme.md](./documents/그림·명화%20해설%20도슨트_Readme.md)
+- `app-03` [주식 정보 30초 체크_Readme.md](./documents/주식%20정보%2030초%20체크_Readme.md)
+- `app-04` [기술 면접 모의 코치_Readme.md](./documents/기술%20면접%20모의%20코치_Readme.md)
+- `app-05` [스마트 일정 스케줄러_Readme.md](./documents/스마트%20일정%20스케줄러_Readme.md)
+- `app-06` [오늘의 쉼표_Readme.md](./documents/오늘의%20쉼표_Readme.md)
+- `app-07` [몬스터 디펜스_Readme.md](./documents/몬스터%20디펜스_Readme.md)
+- `app-08` [초원의 개구리_Readme.md](./documents/초원의%20개구리_Readme.md)
+- `app-09` [그림일기_Readme.md](./documents/그림일기_Readme.md)
+- `app-10` [독서 토론_Readme.md](./documents/독서%20토론_Readme.md)
+- `app-11` [영어 공부_Readme.md](./documents/영어%20공부_Readme.md)
+- `app-12` [역량 게임 연습장_Readme.md](./documents/역량%20게임%20연습장_Readme.md)
+- `app-13` [프랑스어 공부_Readme.md](./documents/프랑스어%20공부_Readme.md)
+- `app-14` [일본어 공부_Readme.md](./documents/일본어%20공부_Readme.md)
+- `app-15` [스페인어 공부_Readme.md](./documents/스페인어%20공부_Readme.md)
+- `대시보드` [비서 챗봇_Readme.md](./documents/비서%20챗봇_Readme.md)
 
 ---
 
