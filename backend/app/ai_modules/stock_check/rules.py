@@ -165,6 +165,24 @@ def price_change_pct(closes: list[float], period_days: int) -> Optional[float]:
     return (closes[-1] / closes[-1 - period_days] - 1) * 100
 
 
+# 미래 주가 주장을 알아보는 말. AI가 "이번 주 안에 30% 오릅니다"를 '주가'로 분류한 일이 있어(2026-12-14 실제 모드),
+# 과거 등락률과 비교해 '불일치'가 나오지 않게 코드가 한 번 더 거릅니다. 판정은 코드가 한다는 원칙 1의 안전장치입니다.
+FUTURE_PRICE_WORDS = (
+    "오릅니다", "오를", "오른다", "갑니다", "간다", "갈 것", "갈거", "될 것", "됩니다", "터집니다", "터진다",
+    "내립니다", "내릴", "빠질", "떨어질", "보장", "예정", "예상", "전망", "목표", "임박",
+    "안에", "이내", "내일", "다음 주", "다음주", "곧", "앞으로",
+)
+# 이미 일어난 일을 말하는 표현이 있으면 과거 주장으로 봅니다 (예: "이번 주 안에 30% 올랐다")
+PAST_PRICE_WORDS = ("올랐", "내렸", "빠졌", "떨어졌", "급등했", "급락했", "했다", "했습니다", "였", "됐")
+
+
+def is_future_price_claim(text: str) -> bool:
+    """주가 주장이 앞으로의 예측인지. 과거 표현이 하나라도 있으면 과거 주장으로 봅니다."""
+    if any(w in text for w in PAST_PRICE_WORDS):
+        return False
+    return any(w in text for w in FUTURE_PRICE_WORDS)
+
+
 def grade_price(claimed_pct: float, actual_pct: float, period_stated: bool) -> Grade:
     """주가 주장 판정: 3%p 이내 + 기간 명시 → 일치, 기간 없음 → 맥락 누락, 그 밖 → 불일치."""
     if abs(claimed_pct - actual_pct) > PRICE_TOLERANCE_PCT:
@@ -240,16 +258,25 @@ def unlisted_offer(text: str, stock_found: bool) -> Optional[str]:
 # ---------- 내부자 매도 · 최대주주 변경 (§16-5) ----------
 INSIDER_DAYS = 90  # 이 기간 안의 임원·주요주주 지분 감소 보고를 봅니다
 INSIDER_NEAR_DAYS = 30  # 급등 시작일 앞뒤 이 기간 안이면 '급등 전후'로 표시
+# 회사 전체 주식의 0.01%p 이상 줄어든 보고만 셉니다.
+# 왜: 삼성전자처럼 큰 회사는 임원 수십 명이 수백~수천 주씩 파는 보고가 90일에 십여 건씩 있어(2026-12-14 실제 확인),
+# 주식 수로 세면 늘 경고가 떠서 의미가 없어집니다. 작은 회사의 1만 주 매도는 0.01%p를 쉽게 넘어 그대로 잡힙니다.
+INSIDER_MIN_RATE_PCT = 0.01
+# 지분율 증감이 이보다 크면 입력 오류로 보고 셈에서 뺍니다 (삼성전자 부사장 1,618주 매도가 -100.0%p로 온 실제 사례)
+INSIDER_MAX_RATE_PCT = 50.0
 OWNER_CHANGE_WORDS = ("최대주주변경",)
 
 
 def recent_insider_sells(reports: list, today: date) -> list:
-    """최근 90일 안의 지분 감소 보고 (최신순). reports는 providers.InsiderReport 목록."""
+    """최근 90일 안의 '의미 있는 규모'(지분율 0.01%p 이상) 지분 감소 보고 (최신순). reports는 providers.InsiderReport 목록."""
     out = []
     for r in reports:
         try:
             day = date(int(r.date[:4]), int(r.date[4:6]), int(r.date[6:8]))
         except (ValueError, IndexError):
+            continue
+        # 지분율은 크기만 봅니다: 총 주식 수가 함께 바뀐 보고는 주식 수가 줄어도 지분율 부호가 +로 오는 일이 있어서(카카오 실제 사례)
+        if r.rate_change is not None and not (INSIDER_MIN_RATE_PCT <= abs(r.rate_change) <= INSIDER_MAX_RATE_PCT):
             continue
         if r.change < 0 and 0 <= (today - day).days <= INSIDER_DAYS:
             out.append(r)
