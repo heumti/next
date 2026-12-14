@@ -72,7 +72,7 @@ export default function DailyPauseApp({ service }) {
           >
             <PotArt stage={garden.pot?.stage ?? 0} flower={garden.pot?.flower ?? null} size={40} />
             <span data-testid="daily-pause-minipot-today">
-              {garden.pot ? `💧 ${garden.water_left}` : '씨앗 심기'}
+              {garden.pot ? (garden.test_mode ? '💧 ∞' : `💧 ${garden.water_left}`) : '씨앗 심기'}
             </span>
           </button>
         )}

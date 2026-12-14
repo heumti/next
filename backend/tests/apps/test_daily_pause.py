@@ -840,6 +840,30 @@ def test_garden_base_water_then_no_water_and_next_day(client, clock):
     assert nxt["garden"]["pot"]["drops"] == 4  # 남은 물은 넘어가지 않지만 자란 방울은 그대로
 
 
+def test_garden_test_mode_is_off_by_default(client, clock, monkeypatch):
+    """테스트 모드는 환경 변수를 일부러 넣었을 때만 켜진다 (실서비스에서 실수로 제한이 풀리지 않게)."""
+    monkeypatch.delenv(gd.TEST_MODE_ENV, raising=False)
+    h = _headers(client)
+    g = _garden(client, h)["garden"]
+    assert g["test_mode"] is False and g["water_left"] == gd.BASE_WATER
+
+
+def test_garden_test_mode_waters_without_limit(client, clock, monkeypatch):
+    """테스트 모드: 하루 최대·남은 물 제한만 풀리고, 만개 뒤 물 금지 같은 나머지 규칙은 그대로다."""
+    monkeypatch.setenv(gd.TEST_MODE_ENV, "true")
+    h = _headers(client)
+    _garden(client, h, "garden_plant", seed="chosen", flower="tulip")
+    for n in range(1, gd.BLOOM_DROPS + 1):  # 같은 날, 미션 없이 만개까지 (하루 최대 10번을 넘어간다)
+        res = _garden(client, h, "garden_water")
+        assert res["ok"], (n, res.get("reason"))
+    g = res["garden"]
+    assert g["test_mode"] is True and g["water_left"] == gd.TEST_WATER_LEFT
+    assert g["today_waters"] == gd.BLOOM_DROPS > gd.DAILY_LIMIT
+    assert g["pot"]["stage"] == gd.BLOOM_STAGE
+    more = _garden(client, h, "garden_water")
+    assert more["ok"] is False and more["reason"] == "bloomed"
+
+
 def test_garden_grows_through_stages_and_stops_at_bloom(client, clock):
     h = _headers(client)
     _garden(client, h, "garden_plant", seed="chosen", flower="sunflower")
