@@ -44,7 +44,14 @@ async def run_ai_app(
     if slug == "app-10":
         effective_payload = dict(payload or {})
         if not str(effective_payload.get("reader_name") or "").strip():
-            effective_payload["reader_name"] = current_user.name or current_user.username
+            book_info = effective_payload.get("book") or {}
+            lang_mode = str(book_info.get("language_mode") or "en").strip().lower()
+            if lang_mode == "en":
+                effective_payload["reader_name"] = (
+                    current_user.name_en or current_user.name or current_user.username
+                )
+            else:
+                effective_payload["reader_name"] = current_user.name or current_user.username
     elif slug in ("app-11", "app-13", "app-14", "app-15"):
         effective_payload = dict(payload or {})
         # Language study apps address the learner by the English name given at sign-up

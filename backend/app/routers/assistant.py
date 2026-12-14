@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, Request
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.orm import Session
 
 from app.core.openai_client import use_active_ai_config
@@ -60,6 +62,7 @@ async def delete_assistant_history(
 @router.get("/greeting", response_model=AssistantGreetingResponse)
 async def get_assistant_greeting(
     request: Request,
+    city: Optional[str] = Query(default=None, max_length=60),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -70,7 +73,7 @@ async def get_assistant_greeting(
     )
     # Reuse user's per-user hourly SQLite DB cache for both weather and news
     weather = await fetch_today_weather(
-        city=None,
+        city=city,
         client_ip=client_ip,
         force_refresh=False,
         user_id=current_user.id,
@@ -109,7 +112,7 @@ async def chat_with_assistant(
         remote_host=request.client.host if request.client else None,
     )
     weather = await fetch_today_weather(
-        city=None,
+        city=payload.city,
         client_ip=client_ip,
         force_refresh=False,
         user_id=current_user.id,

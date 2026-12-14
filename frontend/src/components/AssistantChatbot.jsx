@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import apiClient from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { getSavedWeatherCity } from './LocationSettingsModal';
 import {
   DEFAULT_MAX_BYTES,
   DEFAULT_MAX_MESSAGES,
@@ -111,7 +112,10 @@ export default function AssistantChatbot() {
     }
 
     try {
-      const res = await apiClient.get('/api/assistant/greeting');
+      const savedCity = getSavedWeatherCity();
+      const res = await apiClient.get('/api/assistant/greeting', {
+        params: savedCity ? { city: savedCity } : undefined,
+      });
       const data = res.data;
       const nextMeta = {
         login_status: data.login_status || 'returning',
@@ -179,9 +183,11 @@ export default function AssistantChatbot() {
     setErrorMsg('');
 
     try {
+      const savedCity = getSavedWeatherCity();
       const res = await apiClient.post('/api/assistant/chat', {
         message: trimmed,
         history: historyPayload,
+        ...(savedCity ? { city: savedCity } : {}),
       });
       const assistantMsg = {
         id: `assistant-${Date.now()}`,

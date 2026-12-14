@@ -37,6 +37,7 @@ class AssistantHistoryResponse(BaseModel):
 class AssistantChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=2000)
     history: list[ChatHistoryItem] = Field(default_factory=list, max_length=20)
+    city: Optional[str] = Field(default=None, max_length=60)
 
 
 class AssistantChatResponse(BaseModel):

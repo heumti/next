@@ -6,10 +6,11 @@ import {
   FilePlus2,
   GitBranch,
   Layers,
+  Settings,
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { ServiceBadgeIcon } from '../../components/ServiceIconCard';
+import { getServiceImageUrl } from '../../components/ServiceIconCard';
 import { callStoryTree } from './api';
 import AiGenerationProgress from './AiGenerationProgress';
 import AutoStoryStageView from './AutoStoryStageView';
@@ -24,6 +25,7 @@ export default function StoryTreeApp({ service }) {
   const slug = service.slug;
 
   const [projects, setProjects] = useState([]);
+  const [settingsPanelOpen, setSettingsPanelOpen] = useState(false);
   const [activeProject, setActiveProject] = useState(null);
   const [baseSentences, setBaseSentences] = useState([]);
   const [roundItems, setRoundItems] = useState([]);
@@ -614,36 +616,22 @@ export default function StoryTreeApp({ service }) {
       <div className="rounded-2xl bg-white border border-slate-200 shadow-sm p-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
-            <ServiceBadgeIcon
-              iconKey={service.icon_key}
-              badgeColor={service.badge_color}
+            <img
+              src={getServiceImageUrl(service.slug)}
+              alt="스토리북 스튜디오"
+              data-testid="storybook-service-icon"
+              className="w-14 h-14 rounded-xl object-cover ring-1 ring-violet-200 shadow-xs shrink-0"
             />
             <div>
-              <div className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2.5 py-0.5 text-[11px] font-semibold text-violet-700 mb-1">
-                <BookOpen className="w-3 h-3" aria-hidden="true" />
-                <span>AI Storybook Studio · 독립 DB(story_tree.db)</span>
-              </div>
               <h1
                 data-testid="storybook-service-title"
-                className="text-xl font-bold text-slate-900"
+                className="text-xl sm:text-2xl font-bold text-slate-900"
               >
                 스토리북 스튜디오
               </h1>
-              {activeAi && (
-                <div
-                  data-testid="storybook-active-ai-badge"
-                  className="mt-1 inline-flex flex-wrap items-center gap-1.5 rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-[11px] font-mono text-slate-700"
-                >
-                  <Sparkles className="w-3 h-3 text-violet-600" aria-hidden="true" />
-                  <span>
-                    스토리: {(activeAi.provider || 'openai').toUpperCase()} ·{' '}
-                    <strong>{activeAi.story_model}</strong>
-                    {' / '}
-                    삽화: {(activeAi.image_provider || activeAi.provider || 'openai').toUpperCase()} ·{' '}
-                    <strong>{activeAi.image_model}</strong>
-                  </span>
-                </div>
-              )}
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                초안 문장 확장 · 트리 편집 · 삽화 생성까지 한 번에 만드는 스토리북
+              </p>
             </div>
           </div>
 
@@ -707,8 +695,52 @@ export default function StoryTreeApp({ service }) {
                 </button>
               </>
             )}
+
+            <button
+              type="button"
+              onClick={() => setSettingsPanelOpen((prev) => !prev)}
+              data-testid="storybook-settings-toggle-btn"
+              aria-expanded={settingsPanelOpen}
+              aria-label="모델 및 저장 설정 정보"
+              title="모델 및 저장 설정 정보 보기"
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold transition-colors ${
+                settingsPanelOpen
+                  ? 'border-violet-600 bg-violet-600 text-white shadow-xs'
+                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <Settings className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>설정</span>
+            </button>
           </div>
         </div>
+
+        {settingsPanelOpen && (
+          <div
+            data-testid="storybook-settings-panel"
+            className="mt-3.5 rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-3 flex flex-wrap items-center gap-2"
+          >
+            <div className="inline-flex items-center gap-1 rounded-full bg-violet-50 border border-violet-200 px-2.5 py-1 text-xs font-semibold text-violet-700">
+              <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Storybook Studio · 독립 DB(story_tree.db)</span>
+            </div>
+            {activeAi && (
+              <div
+                data-testid="storybook-active-ai-badge"
+                className="inline-flex flex-wrap items-center gap-1.5 rounded-full bg-white border border-slate-200 px-3 py-1 text-xs font-mono text-slate-700"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-violet-600" aria-hidden="true" />
+                <span>
+                  스토리: {(activeAi.provider || 'openai').toUpperCase()} ·{' '}
+                  <strong>{activeAi.story_model}</strong>
+                  {' / '}
+                  삽화: {(activeAi.image_provider || activeAi.provider || 'openai').toUpperCase()} ·{' '}
+                  <strong>{activeAi.image_model}</strong>
+                </span>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* 보기 모드 전환 탭 (3단계 자동 확장·삽화 <-> 좌/우 1:1 문장 대응 편집 <-> 트리 계보 보기) */}
         {activeProject && !showDraftForm && (

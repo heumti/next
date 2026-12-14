@@ -224,12 +224,45 @@ def localize_locations(locations: list[dict[str, Any]], profile: dict[str, Any])
 
 
 def build_mock_opening_localized(
-    profile: dict[str, Any], location_name_en: str, partner_role: str, learner_name: str = ""
+    profile: dict[str, Any],
+    location_name_en: str,
+    partner_role: str,
+    learner_name: str = "",
+    partner_tone: str = "default",
 ) -> dict[str, Any]:
     m = profile["mock"]
     name_part = f" {learner_name}" if learner_name else ""
     if profile["code"] == "ja":
         name_part = f"、{learner_name}様" if learner_name else ""
+    is_date = partner_tone == "date" or "date partner" in (partner_role or "").lower()
+    if is_date:
+        date_openings = {
+            "ja": (
+                f"ねえ{f'、{learner_name}' if learner_name else ''}！一緒に{location_name_en}に来られてすごく嬉しいな。楽しみだね！",
+                f"안녕{f' {learner_name}' if learner_name else ''}! 같이 {location_name_en}에 오니까 정말 좋다. 설레네!",
+            ),
+            "es": (
+                f"¡Hola{name_part}! Qué alegría estar aquí juntos en {location_name_en}. ¿Emocionado por hoy?",
+                f"안녕{f' {learner_name}' if learner_name else ''}! 같이 {location_name_en}에 오니까 정말 좋다. 오늘 기대되지?",
+            ),
+            "fr": (
+                f"Coucou{name_part} ! Je suis trop content(e) qu'on soit ensemble à {location_name_en}. Tu as hâte ?",
+                f"안녕{f' {learner_name}' if learner_name else ''}! 같이 {location_name_en}에 오니까 정말 좋다. 기대되지?",
+            ),
+            "de": (
+                f"Hey{name_part}! Ich freue mich so, dass wir zusammen am {location_name_en} sind. Bist du schon aufgeregt?",
+                f"안녕{f' {learner_name}' if learner_name else ''}! 같이 {location_name_en}에 오니까 정말 좋다. 설레지 않아?",
+            ),
+        }
+        if profile["code"] in date_openings:
+            reply, ko = date_openings[profile["code"]]
+            exprs = _expr_list(m["opening_exprs"])
+            return {
+                "reply": reply,
+                "korean_translation": ko,
+                "suggested_replies": [e["en"] for e in exprs[:3]],
+                "recommended_expressions": exprs,
+            }
     reply = m["opening"].format(name=name_part, role=partner_role, place=location_name_en)
     ko = (
         f"안녕하세요{f' {learner_name}님' if learner_name else ''}, 어서 오세요! "
