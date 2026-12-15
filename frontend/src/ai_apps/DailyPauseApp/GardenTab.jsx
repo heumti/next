@@ -1,17 +1,21 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BadgeArt, FlowerIcon, PotArt, WateringCan } from './GardenArt';
+import { BadgeArt, FlowerIcon, PotArt, PouringCan } from './GardenArt';
 
 const T = 'daily-pause-garden';
-const POUR_MS = 1500;
+const POUR_MS = 1800;
 
 const reducedMotion = () =>
   typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-// 물조리개가 기울어 물방울이 떨어지는 모습. keyframes 이름은 다른 앱과 겹치지 않게 dp- 접두사를 붙였다.
+// 물조리개: 숙임(0~22%) → 숙인 채 물 주기(~68%) → 들어 올림(~90%). 물줄기는 숙인 동안에만 보인다.
+// 식물은 물줄기가 닿는 동안(30~78%) 좌우로 흔들리다 점점 잦아든다(만화식 표현).
+// keyframes 이름은 다른 앱과 겹치지 않게 dp- 접두사를 붙였다.
 const GARDEN_CSS = `
-@keyframes dp-can-tilt { 0% { transform: rotate(0) } 25%,75% { transform: rotate(-28deg) } 100% { transform: rotate(0) } }
-@keyframes dp-drop-fall { 0% { transform: translateY(0); opacity: 0 } 20% { opacity: 1 } 100% { transform: translateY(66px); opacity: 0 } }
+@keyframes dp-can-pour { 0% { transform: translate(24px,-42px) rotate(0) } 22%,68% { transform: translate(24px,-42px) rotate(-35deg) } 90%,100% { transform: translate(24px,-42px) rotate(0) } }
+@keyframes dp-plant-sway { 0%,30% { transform: rotate(0) } 38% { transform: rotate(4deg) } 46% { transform: rotate(-3.5deg) } 54% { transform: rotate(2.5deg) } 62% { transform: rotate(-1.5deg) } 70% { transform: rotate(0.6deg) } 78%,100% { transform: rotate(0) } }
+@keyframes dp-water-on { 0%,20% { opacity: 0 } 28%,62% { opacity: 1 } 70%,100% { opacity: 0 } }
+@keyframes dp-water-flow { from { stroke-dashoffset: 12 } to { stroke-dashoffset: 0 } }
 @keyframes dp-pop { 0% { transform: scale(0.6); opacity: 0 } 60% { transform: scale(1.08); opacity: 1 } 100% { transform: scale(1) } }
 `;
 
@@ -407,22 +411,11 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
         <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-center sm:gap-8">
           <div className="flex w-full flex-col items-center gap-3 sm:w-60 sm:shrink-0">
           <div className="relative" data-testid={`${T}-pot`} data-stage={pot.stage}>
-            <PotArt stage={pot.stage} flower={pot.flower} size={170} />
+            <PotArt stage={pot.stage} flower={pot.flower} size={170} sway={pouring ? POUR_MS : 0} />
             {pouring && (
-              // 흙 오른쪽 위에서 화분 쪽(왼쪽)으로 기울도록, 그림을 좌우로 뒤집은 뒤 기울인다.
-              <div data-testid={`${T}-pouring`} className="pointer-events-none absolute right-[-8px] top-[56px]">
-                <div style={{ transform: 'scaleX(-1)' }}>
-                  <div style={{ transformOrigin: '70% 80%', animation: `dp-can-tilt ${POUR_MS}ms ease-in-out` }}>
-                    <WateringCan size={64} />
-                  </div>
-                </div>
-                {[0, 1, 2].map((i) => (
-                  <span
-                    key={i}
-                    className="absolute block h-2 w-1.5 rounded-full bg-sky-400"
-                    style={{ left: -4 + i * 6, top: 26, animation: `dp-drop-fall 0.7s ease-in ${0.35 + i * 0.15}s 2 both` }}
-                  />
-                ))}
+              // 흙 오른쪽 위에 물 주는 장면을 겹친다 (물줄기 끝이 흙 가운데쯤에 닿는 자리)
+              <div data-testid={`${T}-pouring`} className="pointer-events-none absolute left-[72px] top-[-44px]">
+                <PouringCan duration={POUR_MS} />
               </div>
             )}
           </div>
