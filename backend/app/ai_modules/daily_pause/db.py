@@ -84,6 +84,16 @@ class GardenWater(DailyPauseBase):
     watered_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
+class GardenPref(DailyPauseBase):
+    """고른 화분 디자인 (§13-13). 사람마다 한 줄. 열렸는지는 저장하지 않고 뱃지로 계산한다."""
+
+    __tablename__ = "app_daily_pause_garden_prefs"
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    pot_style: Mapped[str] = mapped_column(String(40), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)  # 시간대 없는 UTC
+
+
 class GardenMission(DailyPauseBase):
     """받은 미션 한 개 = 한 줄 (§13-11-4). 받은 기록을 남겨 두면 나중에 이용 기록이 바뀌어도 이미 준 물은 그대로다."""
 

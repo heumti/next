@@ -26,9 +26,11 @@ from .schema import (
     FlowerInfo,
     GardenCollectRequest,
     GardenPlantRequest,
+    GardenPotStyleRequest,
     GardenRequest,
     GardenResult,
     GardenState,
+    PotStyleOut,
     GardenWaterRequest,
     MissionOut,
     PotOut,
@@ -87,7 +89,7 @@ async def run(req: DailyPauseRequest, ctx: ServiceContext):
     if isinstance(body, TarotRequest):
         return await _tarot(body, ctx)
     # 쉼 화분도 AI를 쓰지 않는다: 단계·꽃·뱃지는 모두 코드가 정한다.
-    if isinstance(body, (GardenRequest, GardenPlantRequest, GardenWaterRequest, GardenCollectRequest, GardenClaimRequest)):
+    if isinstance(body, (GardenRequest, GardenPlantRequest, GardenWaterRequest, GardenCollectRequest, GardenClaimRequest, GardenPotStyleRequest)):
         return _garden(body, ctx)
     raise ValueError(f"지원하지 않는 mode: {body.mode}")  # 스키마가 막으므로 실제로는 오지 않는다
 
@@ -382,6 +384,11 @@ def _garden_state(snap: garden_db.GardenSnapshot) -> GardenState:
             for f in garden.FLOWERS.values()
         ],
         message=snap.message,
+        pot_style=snap.pot_style,
+        pot_styles=[
+            PotStyleOut(id=st.style.id, kind=st.style.kind, name=st.style.name, unlocked=st.unlocked, unlock_text=st.unlock_text)
+            for st in snap.pot_styles
+        ],
     )
 
 
@@ -397,6 +404,8 @@ def _garden(req, ctx: ServiceContext) -> GardenResult:
         out = garden_db.collect(uid, now, portal, url)
     elif isinstance(req, GardenClaimRequest):
         out = garden_db.claim(uid, now, req.mission_id, req.target, portal, url)
+    elif isinstance(req, GardenPotStyleRequest):
+        out = garden_db.set_pot_style(uid, now, req.pot_style, portal, url)
     else:
         out = garden_db.Outcome(True, None, garden_db.get_garden(uid, now, portal, url))
     return GardenResult(
@@ -405,5 +414,6 @@ def _garden(req, ctx: ServiceContext) -> GardenResult:
         reason=out.reason,
         stage_up=out.stage_up,
         new_badges=[_badge_out(b, out.snapshot.badge_stats) for b in out.new_badges],
+        new_pot_styles=out.new_pot_styles,
         garden=_garden_state(out.snapshot),
     )
