@@ -549,4 +549,91 @@ test.describe('기술 면접 모의 코치 (interview-coach)', () => {
     await expect(page.getByTestId('service-error-fallback')).toBeVisible();
     await expect(page.getByTestId('back-to-dashboard-btn')).toBeVisible();
   });
+
+  // ---------- 같은 질문 다시 풀기 (설계서 §24) ----------
+  test('내 기록에서 다시 풀기: 지난번 점수를 보고 답한 뒤 지난번과 비교한다', async ({ page }) => {
+    await openApp(page);
+    await page.getByTestId(`${ID}-start`).click();
+    await answerWeakly(page);
+
+    await page.getByTestId(`${ID}-tab-report`).click();
+    await expect(page.getByTestId(`${ID}-weak-points`)).toBeVisible();
+    await expect(page.locator(`[data-testid^="${ID}-weak-fixed-"]`)).toHaveCount(0);
+    await page.locator(`[data-testid^="${ID}-retry-"]`).first().click();
+
+    // 1문항짜리 연습. 머리에 지난번 점수가 보이고, 지난번 답은 채점 전에는 보이지 않습니다.
+    await expect(page.getByTestId(`${ID}-retry-badge`)).toContainText('다시 풀기 · 지난번 0점');
+    await expect(page.getByTestId(`${ID}-compare`)).toHaveCount(0);
+    await expect(page.getByTestId(`${ID}-compare-prev-answer`)).toHaveCount(0);
+
+    await page.getByTestId(`${ID}-answer`).fill(`${WEAK_ANSWER} 이번에는 조금 더 길게 써 봅니다.`);
+    await page.getByTestId(`${ID}-submit`).click();
+    const compare = page.getByTestId(`${ID}-compare`);
+    await expect(compare).toBeVisible();
+    await expect(page.getByTestId(`${ID}-compare-score`)).toContainText('0점 → 0점');
+    await expect(page.getByTestId(`${ID}-compare-still`)).toBeVisible();
+    await expect(page.getByTestId(`${ID}-compare-gained`)).toHaveCount(0);
+    // 지난번 답은 접힌 상자를 열어야 보입니다.
+    await expect(page.getByTestId(`${ID}-compare-prev-answer`)).toBeHidden();
+    await compare.locator('summary').click();
+    await expect(page.getByTestId(`${ID}-compare-prev-answer`)).toHaveText(WEAK_ANSWER);
+
+    await page.getByTestId(`${ID}-followup-skip`).click();
+    await page.getByTestId(`${ID}-next`).click();
+    await expect(page.getByTestId(`${ID}-summary`)).toBeVisible();
+    await page.getByTestId(`${ID}-open-report`).click();
+    await expect(page.getByTestId(`${ID}-recent-retry-0`)).toHaveText('다시 풀기');
+  });
+
+  test('연습 요약에서 보완할 문항을 바로 다시 푼다', async ({ page }) => {
+    await openApp(page);
+    await page.getByTestId(`${ID}-start`).click();
+    for (let i = 0; i < 3; i += 1) {
+      await answerWeakly(page);
+      await page.getByTestId(`${ID}-followup-skip`).click();
+      await page.getByTestId(`${ID}-next`).click();
+    }
+    await expect(page.getByTestId(`${ID}-summary`)).toBeVisible();
+    const firstQuestion = (await page.getByTestId(`${ID}-summary`).locator('tbody tr').first().locator('td').first().innerText())
+      .replace(/^1\.\s*/, '')
+      .trim();
+    await page.getByTestId(`${ID}-summary-retry-0`).click();
+    await expect(page.getByTestId(`${ID}-retry-badge`)).toContainText('지난번 0점');
+    // 요약 표는 원래 질문 문장, 문항 화면은 상황 질문이라 글자가 다를 수 있어 채점 뒤 '원래 질문'으로 확인합니다.
+    await answerWeakly(page);
+    await expect(page.getByTestId(`${ID}-base-question`)).toContainText(firstQuestion.slice(0, 15));
+  });
+
+  test('비교 상자는 점수 차이와 새로 다룬·놓친 포인트를 나눠 보여 준다', async ({ page }) => {
+    // Mock 채점으로는 질문마다 다른 채점표 단어를 맞히기 어려워, 서버 응답의 비교 부분만 바꿔 화면 표시를 확인합니다.
+    // (비교를 나누는 규칙 자체는 pytest의 compare_points 테스트가 확인합니다.)
+    await page.route('**/api/ai-apps/interview-coach/**', async (route) => {
+      if (route.request().postDataJSON()?.action !== 'answer') return route.continue();
+      const response = await route.fetch();
+      const json = await response.json();
+      if (json.result?.compare) {
+        const [a, b, ...rest] = json.result.points;
+        json.result.score = 70;
+        json.result.compare = {
+          ...json.result.compare,
+          prev_score: 40,
+          gained: [{ id: a.id, label: a.label }],
+          lost: [{ id: b.id, label: b.label }],
+          still: rest.map((p) => ({ id: p.id, label: p.label })),
+        };
+      }
+      return route.fulfill({ response, json });
+    });
+    await openApp(page);
+    await page.getByTestId(`${ID}-start`).click();
+    await answerWeakly(page);
+    await page.getByTestId(`${ID}-tab-report`).click();
+    await page.locator(`[data-testid^="${ID}-retry-"]`).first().click();
+    await answerWeakly(page);
+    await expect(page.getByTestId(`${ID}-compare-score`)).toContainText('40점 → 70점');
+    await expect(page.getByTestId(`${ID}-compare-score`)).toContainText('+30');
+    await expect(page.getByTestId(`${ID}-compare-gained`).locator('li')).toHaveCount(1);
+    await expect(page.getByTestId(`${ID}-compare-lost`).locator('li')).toHaveCount(1);
+  });
 });
+

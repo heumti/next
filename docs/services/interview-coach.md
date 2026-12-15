@@ -740,7 +740,8 @@ GLOSSARY: dict[str, Term]      # 사전 전체 (질문마다 따로 두지 않�
 - 팀 코어·포털 공통 화면은 바꾸지 않습니다.
 
 ## 24. 같은 질문 다시 풀기와 지난번 비교 (설계 합의 2026-12-15)
-> 상태: **설계 합의**(2026-12-15). 24-8의 쟁점 6개를 추천안대로 확정했습니다. 구현 전입니다.
+> 상태: **구현 완료**(2026-12-15). 24-8의 쟁점 6개를 추천안대로 확정해 구현했습니다.
+> 구현 때 정한 것: '지난번 답'은 시각이 아니라 답변 id 순서로 정함(같은 시각 저장에도 순서가 분명), 다시 풀기는 일반 시작과 같은 함수로 처리(탭을 연습하기로 옮기고 이어 하기 기억·초안 정리 동일), 자주 놓친 포인트는 한 질문에 여러 줄이 있어 버튼 testid에 포인트 id까지 붙임(`interview-coach-retry-<question_id>-<point_id>`), 요약 표 버튼은 `interview-coach-summary-retry-<줄 번호>`, 비교 상자의 '아직 부족한 포인트'에는 두 번 다 '부분'인 포인트도 들어감. E2E의 점수 상승 표시는 Mock 채점으로 특정 질문의 채점표 단어를 맞히기 어려워 응답의 비교 부분만 바꿔 확인(나누는 규칙은 pytest가 확인).
 
 ### 24-1. 왜 필요한가
 - 리포트는 "자주 놓친 포인트"를 보여 주지만, 이용자가 **그 약점을 고쳤는지 확인할 방법이 없습니다.** 다음 연습에서 그 질문이 먼저 나오긴 하지만(§5 출제 순서), 다른 질문 2~4개와 섞여 나오고 지난번 답과 비교해 주지 않습니다.
@@ -796,8 +797,8 @@ GLOSSARY: dict[str, Term]      # 사전 전체 (질문마다 따로 두지 않�
   - 출제 순서(`order_questions`)는 이번에 바꾸지 않습니다. 고친 질문도 놓친 횟수가 많으면 먼저 나옵니다(복습 효과). 바꿀지는 사용 기록을 보고 정합니다.
 
 ### 24-6. 화면 (`frontend/src/ai_apps/InterviewCoachApp/`)
-- `ReportPanel.jsx`: 자주 놓친 포인트 줄에 `다시 풀기` 버튼(`interview-coach-retry-<question_id>`), 고친 줄 표시(`interview-coach-weak-fixed-<question_id>-<point_id>`), 최근 연습의 `다시 풀기` 꼬리표.
-- `SummaryPanel.jsx`: '보완 필요'·'보통' 줄에 `다시 풀기` 버튼(같은 testid 형식).
+- `ReportPanel.jsx`: 자주 놓친 포인트 줄에 `다시 풀기` 버튼(`interview-coach-retry-<question_id>-<point_id>`), 고친 줄 표시(`interview-coach-weak-fixed-<question_id>-<point_id>`), 최근 연습의 `다시 풀기` 꼬리표.
+- `SummaryPanel.jsx`: '보완 필요'·'보통' 줄에 `다시 풀기` 버튼(`interview-coach-summary-retry-<줄 번호>`).
 - `index.jsx`: `retry(questionId)` → `call({action:'start', question_id})`. 기존 시작과 같은 흐름(이어 하기 기억, 초안 정리)을 탑니다. 머리에 "다시 풀기 · 지난번 N점".
 - `ScoreCard.jsx`: `compare`가 있으면 비교 상자(`interview-coach-compare`, 안에 `-compare-gained`·`-compare-still`·`-compare-lost`·`-compare-prev-answer`).
 - 진행 중인 연습이 있을 때 `다시 풀기`를 누르면: 리포트 탭에서 누르는 것이므로, 지금의 `새로 시작`과 같게 진행 중 세션은 이어 하기 배너로 남겨 두지 않고 새 세션으로 바꿉니다(쟁점 5).

@@ -350,21 +350,51 @@ def missed_by_question(judgment_lists: Iterable[tuple[str, list[dict]]]) -> dict
 
 
 def weak_points(judgment_lists: Iterable[tuple[str, list[dict]]], topics: dict[str, str], limit: int = 5) -> list[dict]:
-    """자주 놓친 포인트 Top N. 같은 횟수면 가중치 큰 것 먼저."""
+    """자주 놓친 포인트 Top N. 같은 횟수면 가중치 큰 것 먼저.
+
+    judgment_lists는 오래된 답부터 와야 합니다. 질문마다 마지막 판정을 '가장 최근 답'으로 보고,
+    거기서 다룬 포인트는 fixed=True로 표시합니다(설계서 §24-5). 놓친 횟수는 기록이라 줄이지 않고,
+    Top N을 고른 뒤에 고치지 못한 것을 앞으로 옮깁니다.
+    """
     counts: Counter = Counter()
     info: dict[tuple[str, str], dict] = {}
+    latest: dict[str, dict[str, str]] = {}
     for qid, results in judgment_lists:
+        latest[qid] = {r["id"]: r["status"] for r in results}
         for r in results:
             if r["status"] == "missing":
                 key = (qid, r["id"])
                 counts[key] += 1
                 info[key] = r
-    ranked = sorted(counts.items(), key=lambda kv: (-kv[1], -info[kv[0]]["weight"], kv[0]))
-    return [
+    ranked = sorted(counts.items(), key=lambda kv: (-kv[1], -info[kv[0]]["weight"], kv[0]))[:limit]
+    rows = [
         {"question_id": qid, "point_id": pid, "label": info[(qid, pid)]["label"],
-         "topic": topics.get(qid, ""), "missed": n}
-        for (qid, pid), n in ranked[:limit]
+         "topic": topics.get(qid, ""), "missed": n,
+         "fixed": latest.get(qid, {}).get(pid) == "covered"}
+        for (qid, pid), n in ranked
     ]
+    return sorted(rows, key=lambda r: r["fixed"])  # 안정 정렬이라 같은 그룹 안의 순서는 그대로
+
+
+def compare_points(prev: list[dict], now: list[dict]) -> dict[str, list[dict]]:
+    """같은 질문의 두 판정(지난번, 이번)을 비교합니다 (설계서 §24-5). 둘 다 최종 판정이어야 합니다.
+
+    '부분'은 다룬 것으로 치지 않습니다(§21 기준). 그래서 부분 → 다룸만 '새로 다룸', 다룸 → 부분은 '놓침'입니다.
+    순서는 이번 판정(채점표 순서)을 따릅니다.
+    """
+    before = {r["id"]: r["status"] for r in prev}
+    out: dict[str, list[dict]] = {"gained": [], "still": [], "lost": []}
+    for r in now:
+        was = before.get(r["id"]) == "covered"
+        is_ = r["status"] == "covered"
+        ref = {"id": r["id"], "label": r["label"]}
+        if is_ and not was:
+            out["gained"].append(ref)
+        elif was and not is_:
+            out["lost"].append(ref)
+        elif not was and not is_:
+            out["still"].append(ref)
+    return out
 
 
 def summarize(items: list[tuple[Question, int, str, list[dict]]]) -> dict:

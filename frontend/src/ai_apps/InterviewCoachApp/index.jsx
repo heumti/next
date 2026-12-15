@@ -105,9 +105,12 @@ export default function InterviewCoachApp({ service }) {
     setStoredSession(id);
   };
 
-  const start = async () => {
-    const result = await call({ action: 'start', track, count });
+  // body를 받는 이유: 일반 시작(트랙·문항 수)과 다시 풀기(question_id, 설계서 §24)가 같은 흐름을 탑니다.
+  // 둘 다 진행 중이던 연습을 새 연습으로 바꾸고(§24-8 5번), 이어 하기 기억·초안 정리도 똑같이 합니다.
+  const start = async (body = { track, count }) => {
+    const result = await call({ action: 'start', ...body });
     if (!result) return;
+    setTab('practice');
     setSession(result);
     setQuestion({ index: result.index, question: result.question });
     setSummary(null);
@@ -115,6 +118,8 @@ export default function InterviewCoachApp({ service }) {
     drafts.clearSession(storedSession); // 이어 하지 않고 새로 시작: 이전 연습의 초안은 버림
     remember(result.session_id);
   };
+
+  const retry = (questionId) => start({ question_id: questionId });
 
   const finish = (result) => {
     setSummary(result);
@@ -224,7 +229,7 @@ export default function InterviewCoachApp({ service }) {
         </p>
       )}
 
-      {tab === 'report' && <ReportPanel report={report} loading={loading} />}
+      {tab === 'report' && <ReportPanel report={report} loading={loading} onRetry={retry} />}
 
       {/* 탭을 옮겨도 붙여 넣은 코드와 결과가 사라지지 않게, 숨기기만 하고 화면에서 빼지 않습니다. */}
       <div className={tab === 'review' ? '' : 'hidden'}>
@@ -288,7 +293,7 @@ export default function InterviewCoachApp({ service }) {
           <button
             type="button"
             data-testid="interview-coach-start"
-            onClick={start}
+            onClick={() => start()}
             disabled={loading}
             className="rounded-lg bg-slate-900 px-5 py-2 text-sm font-medium text-white disabled:opacity-50"
           >
@@ -321,7 +326,14 @@ export default function InterviewCoachApp({ service }) {
       )}
 
       {tab === 'practice' && phase === 'summary' && summary && (
-        <SummaryPanel summary={summary} trackLabel={session?.track_label} onRestart={restart} onReport={openReport} />
+        <SummaryPanel
+          summary={summary}
+          trackLabel={session?.track_label}
+          onRestart={restart}
+          onReport={openReport}
+          onRetry={retry}
+          loading={loading}
+        />
       )}
     </div>
   );

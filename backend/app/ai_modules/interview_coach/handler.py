@@ -20,6 +20,7 @@ from ._compat import ServiceContext, with_json_chat
 from .db import CoachAnswer, CoachSession, CoachTermOpen, service_session, utcnow
 from .schema import (
     AnswerRequest,
+    CompareView,
     Evaluation,
     FollowupJudgment,
     FollowupRequest,
@@ -29,6 +30,7 @@ from .schema import (
     NextRequest,
     NextResult,
     NoteView,
+    PointRef,
     PointView,
     QuestionView,
     RecentSession,
@@ -37,6 +39,7 @@ from .schema import (
     ReportResult,
     ResumeRequest,
     ResumeResult,
+    RetryInfo,
     ReviewAIRequest,
     ReviewRequest,
     ScoreCard,
@@ -270,6 +273,75 @@ def _card(
         improved=improved,
         term_help=bool(_opened_terms(db, s.id).get(a.idx)),
         answers_left_today=answers_left(db, s.user_id),
+        compare=_compare(db, s, a),
+    )
+
+
+# ---------- 다시 풀기 (설계서 §24) ----------
+def _is_retry(s: CoachSession) -> bool:
+    # 일반 연습은 3~5문항이라(StartRequest.count ge=3) 1문항 세션은 다시 풀기뿐입니다.
+    # 그래서 세션 표에 컬럼을 더하지 않고 구별합니다(마이그레이션 도구가 없어 컬럼 추가는 코어 확장 대상).
+    return len(s.question_ids) == 1
+
+
+def _prev_answer(db: Session, user_id: int, question_id: str, before_id: Optional[int] = None) -> Optional[CoachAnswer]:
+    """같은 이용자가 같은 질문에 낸 가장 최근 답. before_id가 있으면 그 답보다 먼저 낸 것만 봅니다.
+
+    비교 대상을 따로 저장하지 않고 매번 찾습니다. 답변 id는 저장 순서대로 커지므로 '이 답보다 먼저'를
+    시각 비교 없이 정할 수 있습니다. user_id 조건 때문에 남의 답은 절대 비교 대상이 되지 않습니다.
+    """
+    stmt = select(CoachAnswer).where(CoachAnswer.user_id == user_id, CoachAnswer.question_id == question_id)
+    if before_id is not None:
+        stmt = stmt.where(CoachAnswer.id < before_id)
+    return db.execute(stmt.order_by(CoachAnswer.id.desc()).limit(1)).scalar_one_or_none()
+
+
+def _retry_info(a: CoachAnswer) -> RetryInfo:
+    return RetryInfo(prev_score=a.final_score, prev_grade=a.final_grade, prev_date=a.created_at.strftime("%Y-%m-%d"))
+
+
+def _compare(db: Session, s: CoachSession, a: CoachAnswer) -> Optional[CompareView]:
+    if not _is_retry(s):
+        return None
+    prev = _prev_answer(db, s.user_id, a.question_id, before_id=a.id)
+    if prev is None:  # 시작할 때 확인하므로 보통은 없을 수 없지만, 기록이 지워졌을 때를 대비
+        return None
+    # 둘 다 최종 판정(꼬리질문 반영)으로 비교합니다. 꼬리질문 뒤 카드를 다시 그리면 비교도 따라 바뀝니다.
+    parts = scoring.compare_points(prev.final_judgments, a.final_judgments)
+    return CompareView(
+        **_retry_info(prev).model_dump(),
+        prev_answer_text=prev.answer_text,
+        **{k: [PointRef(**r) for r in v] for k, v in parts.items()},
+    )
+
+
+async def _start_retry(db: Session, ctx: ServiceContext, question_id: str) -> StartResult:
+    user_id = ctx.user.id
+    _check_answer_limit(db, user_id)
+    prev = _prev_answer(db, user_id, question_id)
+    if prev is None:
+        raise _conflict("아직 풀어 본 적 없는 질문이에요.")
+    q = bank.get(question_id)
+    prev_session = db.get(CoachSession, prev.session_id)
+    # 지난번에 보여 준 문장을 그대로 씁니다(§24-8 3번). 미리 넣어 두면 _ask가 새로 만들지 않습니다.
+    shown = _shown_text(prev_session, prev.idx) if prev_session else None
+    session_id = uuid.uuid4().hex
+    s = CoachSession(
+        id=session_id, user_id=user_id, track=q.track, question_ids=[q.id],
+        question_texts=[shown] if shown else None, current_index=0,
+    )
+    db.add(s)
+    shown = await _ask(ctx, s, 0)
+    return StartResult(
+        session_id=session_id,
+        track=q.track,
+        track_label=bank.TRACK_LABELS[q.track],
+        total=1,
+        index=0,
+        question=_question_view(q, shown),
+        answers_left_today=answers_left(db, user_id),
+        study_terms=_study_terms(q.track, [q.id], _missed(_answers_of(db, user_id, q.track))),
+        retry_of=_retry_info(prev),  # 점수만. 지난번 답 원문은 채점 뒤 카드에서 보여 줍니다
     )
 
 
@@ -279,6 +351,8 @@ def _model_answer(q: bank.Question) -> list[ModelPoint]:
 
 # ---------- start ----------
 async def _start(db: Session, ctx: ServiceContext, body: StartRequest) -> StartResult:
+    if body.question_id:
+        return await _start_retry(db, ctx, body.question_id)
     user_id = ctx.user.id
     # 남은 답변이 0이면 시작부터 막습니다. 1개 이상이면 시작은 허용하고 답변 때 다시 확인합니다.
     _check_answer_limit(db, user_id)
@@ -329,6 +403,7 @@ def _resume(db: Session, user_id: int, body: ResumeRequest) -> ResumeResult:
         session_id=s.id, track=s.track, track_label=bank.TRACK_LABELS[s.track], total=total,
         answers_left_today=answers_left(db, user_id),
         study_terms=_study_terms(s.track, s.question_ids, _missed(_answers_of(db, user_id, s.track))),
+        retry_of=_resume_retry_info(db, s),
     )
     if s.finished:
         return ResumeResult(state="finished", index=total - 1, summary=_summary(db, s), **base)
@@ -344,6 +419,15 @@ def _resume(db: Session, user_id: int, body: ResumeRequest) -> ResumeResult:
         state="card", index=idx, card=_card(db, s, a, action),
         answer_text=a.answer_text, followup_answer_text=a.followup_answer or None, **base,
     )
+
+
+def _resume_retry_info(db: Session, s: CoachSession) -> Optional[RetryInfo]:
+    if not _is_retry(s):
+        return None
+    # 이 세션의 답이 있으면 그보다 먼저 낸 답, 없으면 지금까지 가장 최근 답이 '지난번'입니다.
+    mine = _answer_row(db, s.id, 0)
+    prev = _prev_answer(db, s.user_id, s.question_ids[0], before_id=mine.id if mine else None)
+    return _retry_info(prev) if prev else None
 
 
 # ---------- answer ----------
@@ -505,7 +589,7 @@ def _report(db: Session, user_id: int, body: ReportRequest) -> ReportResult:
     recent = [
         RecentSession(
             date=s.created_at.strftime("%Y-%m-%d"), track=s.track, track_label=bank.TRACK_LABELS[s.track],
-            average=round(sum(v) / len(v)), answered=len(v),
+            average=round(sum(v) / len(v)), answered=len(v), retry=_is_retry(s),
         )
         for s, v in recent_sessions
     ]
