@@ -316,8 +316,9 @@ def knowledge_dir() -> Path:
     # KNOWLEDGE_DIR 환경변수가 있으면 해당 경로 사용
     # 없으면 backend/knowledge 폴더 사용
     return Path(
-        os.getenv("KNOWLEDGE_DIR")
-        or Path(__file__).resolve().parent.parent / "knowledge"
+        os.getenv("LIFE_DOC_KNOWLEDGE_DIR")
+        or os.getenv("KNOWLEDGE_DIR")
+        or Path(__file__).resolve().parent / "knowledge"
     )
 
 

@@ -31,6 +31,7 @@ SERVICE_CATEGORY_MAP: dict[str, list[str]] = {
     "app-14": ["역량강화"],
     "app-15": ["역량강화"],
     "app-16": ["일상생활", "역량강화"],
+    "app-17": ["일상생활"],
 }
 
 
@@ -223,6 +224,16 @@ DEFAULT_SERVICES = [
         "route_path": "/apps/app-16",
         "is_active": True,
         "default_order": 16,
+    },
+    {
+        "slug": "app-17",
+        "name": "생활서류 비서",
+        "description": "고지서·안내문 PDF/텍스트를 분석해 기한·금액·필요서류·할 일 체크리스트와 D-Day, 서류 챗봇을 제공합니다",
+        "icon_key": "FileText",
+        "badge_color": "teal",
+        "route_path": "/apps/app-17",
+        "is_active": True,
+        "default_order": 17,
     },
 ]
 

@@ -8,6 +8,7 @@ import re
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
 
+from . import ai_service
 from . import document_rules as rules
 from . import safe_log
 
@@ -224,12 +225,11 @@ def rule_based(text: str, today: date) -> dict:
 
 # ---------- LLM 호출 ----------
 def _call_openai(text: str, today: date) -> dict:
-    key = os.getenv("OPENAI_API_KEY")
-    if not key:
-        raise RuntimeError("OPENAI_API_KEY가 설정되지 않았습니다")
-    base = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+    rt = ai_service._runtime()
+    if rt.get("mock") or not (rt.get("api_key") or "").strip():
+        raise ai_service.LLMError("OPENAI_API_KEY가 설정되지 않았습니다")
     body = {
-        "model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
+        "model": rt.get("model") or "gpt-4o-mini",
         "temperature": 0,
         "response_format": {"type": "json_object"},
         "messages": [
@@ -237,13 +237,7 @@ def _call_openai(text: str, today: date) -> dict:
             {"role": "user", "content": f"오늘 날짜: {today.isoformat()}\n\n[서류 원문]\n{text[:MAX_CHARS]}"},
         ],
     }
-    req = urllib.request.Request(
-        f"{base}/chat/completions",
-        data=json.dumps(body).encode("utf-8"),
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
-    )
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        data = json.load(resp)
+    data = ai_service._post("/chat/completions", body, timeout=60)
     return json.loads(data["choices"][0]["message"]["content"])
 
 

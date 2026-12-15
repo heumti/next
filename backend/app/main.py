@@ -7,6 +7,7 @@ from app.core.config import get_settings
 from app.db.database import Base, SessionLocal, engine
 from app.db.seed import seed_initial_data
 import app.models  # noqa: F401 - ensure all ORM models are registered
+from app.ai_modules.life_doc.router import router as life_doc_router
 from app.ai_modules.plana.router import router as plana_router
 from app.routers import admin, ai_apps, ai_settings, assistant, auth, news, services, usage, weather
 
@@ -90,6 +91,7 @@ app.include_router(services.router)
 app.include_router(usage.router)
 app.include_router(ai_apps.router)
 app.include_router(plana_router)
+app.include_router(life_doc_router)
 
 
 @app.get("/api/health")
