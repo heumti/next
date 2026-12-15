@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+  <defs>
+    <linearGradient id="formeterBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#059669" />
+      <stop offset="100%" stop-color="#0f766e" />
+    </linearGradient>
+  </defs>
+  <rect width="120" height="120" rx="24" fill="url(#formeterBg)" />
+  <rect x="16" y="24" width="36" height="52" rx="7" fill="#ffffff" opacity="0.92" />
+  <rect x="22" y="34" width="24" height="4.5" rx="2" fill="#94a3b8" />
+  <rect x="22" y="45" width="20" height="4.5" rx="2" fill="#94a3b8" />
+  <rect x="22" y="56" width="24" height="4.5" rx="2" fill="#cbd5e1" />
+
+  <path d="M56 50 L68 50 M63 44 L69 50 L63 56" fill="none" stroke="#fef08a" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" />
+
+  <rect x="72" y="34" width="34" height="58" rx="7" fill="#0f172a" stroke="#6ee7b7" stroke-width="2.5" />
+  <text x="89" y="57" text-anchor="middle" fill="#6ee7b7" font-family="monospace" font-size="12" font-weight="bold">&lt;h1&gt;</text>
+  <rect x="78" y="65" width="22" height="4" rx="2" fill="#34d399" />
+  <rect x="78" y="75" width="16" height="4" rx="2" fill="#a7f3d0" />
+</svg>
