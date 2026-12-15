@@ -41,7 +41,12 @@ def daily_scores(day: date, mode: str, key: str, overall: Optional[int] = None) 
 
 
 def daily_lucky(day: date, mode: str, key: str) -> Lucky:
-    d = _digest(day.isoformat(), mode, key, "lucky")
+    return seed_lucky(day.isoformat(), mode, key)
+
+
+def seed_lucky(seed: str, mode: str, key: str) -> Lucky:
+    """seed: 일간은 날짜, 주간·월간은 'week:<월요일>'·'month:<YYYY-MM>' (period.Period.seed)."""
+    d = _digest(seed, mode, key, "lucky")
     return Lucky(
         color=LUCKY_COLORS[d[0] % len(LUCKY_COLORS)],
         number=d[1] % 99 + 1,  # 1~99

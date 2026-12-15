@@ -56,6 +56,46 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await expect(result).toContainText('시주');
   });
 
+  test('운세 기간: 이번 주 막대 7칸 → 다음 달 달력, 사주 월간 관계 분포', async ({ page }) => {
+    await page.getByTestId(`${ID}-zodiac-month-3`).click();
+    await page.getByTestId(`${ID}-zodiac-day-14`).click();
+    await page.getByTestId(`${ID}-zodiac-period-week`).click();
+    await expect(page.getByTestId(`${ID}-zodiac-submit`)).toHaveText('물고기자리의 이번 주 읽기');
+    await page.getByTestId(`${ID}-zodiac-submit`).click();
+
+    // 이번 주: 월~일 7칸, 오늘이 그 안에 있다 (실제 날짜를 쓰므로 모양만 확인)
+    const week = page.getByTestId(`${ID}-zodiac-week`);
+    await expect(week).toBeVisible();
+    await expect(week.locator(`[data-testid^="${ID}-zodiac-day-"]`)).toHaveCount(7);
+    await expect(week).toContainText('오늘');
+    await expect(page.getByTestId(`${ID}-fortune-range`)).toContainText('이번 주');
+    await expect(page.getByTestId(`${ID}-fortune-message`)).toContainText('이번 주');
+
+    // 결과를 본 뒤에는 기간 단추만 눌러도 같은 생일로 바로 다시 보여 준다
+    await page.getByTestId(`${ID}-zodiac-period-month`).click();
+    await page.getByTestId(`${ID}-zodiac-offset-1`).click();
+    const month = page.getByTestId(`${ID}-zodiac-month`);
+    await expect(page.getByTestId(`${ID}-fortune-range`)).toContainText('다음 달');
+    const days = await month.locator(`[data-testid^="${ID}-zodiac-day-"]`).count();
+    expect(days).toBeGreaterThanOrEqual(28);
+    expect(days).toBeLessThanOrEqual(31);
+    await expect(page.getByTestId(`${ID}-zodiac-best-days`)).toContainText('월');
+
+    // 사주 월간: 날마다의 관계를 세어 합이 그 달 날짜 수가 된다
+    await page.getByTestId(`${ID}-tab-saju`).click();
+    await page.getByTestId(`${ID}-saju-year`).selectOption('2000');
+    await page.getByTestId(`${ID}-saju-month`).selectOption('1');
+    await page.getByTestId(`${ID}-saju-day`).selectOption('1');
+    await page.getByTestId(`${ID}-saju-period-month`).click();
+    await expect(page.getByTestId(`${ID}-saju-preview`)).toContainText('당신의 이번 달');
+    await page.getByTestId(`${ID}-saju-submit`).click();
+    const rel = page.getByTestId(`${ID}-saju-relations`);
+    await expect(rel).toBeVisible();
+    const total = (await rel.innerText()).match(/(\d+)일/g)!.reduce((a, x) => a + parseInt(x, 10), 0);
+    const sajuDays = await page.getByTestId(`${ID}-saju-month`).locator(`[data-testid^="${ID}-saju-day-"]`).count();
+    expect(total).toBe(sajuDays);
+  });
+
   test('일하는 스타일: 안내 → 40문항 → 결과', async ({ page }) => {
     await page.getByTestId(`${ID}-tab-test`).click();
     await expect(page.getByTestId(`${ID}-test-notice`)).toContainText('따돌리는');

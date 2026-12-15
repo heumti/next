@@ -12,7 +12,24 @@ from .work_style_questions import QUESTIONS, TEST_ID
 
 
 # ---------- 요청 ----------
-class ZodiacRequest(BaseModel):
+PeriodKind = Literal["day", "week", "month"]
+
+
+class PeriodFields(BaseModel):
+    """운세 기간 3단계(설계서 §14). 두 칸을 보내지 않으면 지금까지처럼 '오늘' 운세다."""
+
+    period: PeriodKind = "day"
+    # 0 이번, 1 다음. 지난 기간은 열지 않기로 합의해 0·1만 받는다.
+    offset: int = Field(default=0, ge=0, le=1)
+
+    @model_validator(mode="after")
+    def _day_has_no_next(self):
+        if self.period == "day" and self.offset:
+            raise ValueError("오늘 운세에는 '다음'이 없습니다.")
+        return self
+
+
+class ZodiacRequest(PeriodFields):
     mode: Literal["zodiac"]
     birth_month: int = Field(ge=1, le=12)
     birth_day: int = Field(ge=1, le=31)
@@ -27,7 +44,7 @@ class ZodiacRequest(BaseModel):
         return self
 
 
-class SajuRequest(BaseModel):
+class SajuRequest(PeriodFields):
     mode: Literal["saju"]
     birth_date: date
     # 시각을 모르는 사람이 많아 선택 입력. 없으면 시주를 계산하지 않는다.
@@ -174,7 +191,27 @@ class ZodiacSign(BaseModel):
     period: str
 
 
-class ZodiacResult(BaseModel):
+class PeriodDayOut(BaseModel):
+    date: str
+    weekday: str  # 월~일
+    overall: int  # 그날 일간 총운 (오늘 운세와 같은 값)
+    relation_key: Optional[str] = None  # 사주만: 그날 일진과 나의 관계
+
+
+class PeriodResultFields(BaseModel):
+    """주간·월간에서만 채워진다. 일간이면 period="day"이고 나머지는 비어 있다."""
+
+    period: PeriodKind = "day"
+    offset: int = 0
+    range_start: str = ""
+    range_end: str = ""
+    days: list[PeriodDayOut] = Field(default_factory=list)
+    best_days: list[str] = Field(default_factory=list)  # 힘내기 좋은 날
+    rest_days: list[str] = Field(default_factory=list)  # 쉬어 가기 좋은 날
+    relation_counts: dict[str, int] = Field(default_factory=dict)  # 사주만: 관계 key → 일수
+
+
+class ZodiacResult(PeriodResultFields):
     mode: Literal["zodiac"] = "zodiac"
     date: str
     sign: ZodiacSign
@@ -206,7 +243,7 @@ class RelationInfo(BaseModel):
     description: str
 
 
-class SajuResult(BaseModel):
+class SajuResult(PeriodResultFields):
     mode: Literal["saju"] = "saju"
     date: str
     day_pillar: DayPillarInfo

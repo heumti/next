@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import FortuneResult from './FortuneResult';
+import { PeriodPicker, periodLabel } from './PeriodViews';
 import { RememberBirthday, Twinkle, useRemembered } from './BirthShared';
 
 // 서버 스키마와 같은 범위: 1900-01-01 ~ 오늘(한국 날짜)
@@ -38,6 +39,10 @@ export default function SajuTab({ run }) {
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [period, setPeriod] = useState('day');
+  const [offset, setOffset] = useState(0);
+  // 마지막으로 운세를 본 생일. 기간 단추를 바꾸면 생일을 다시 고르지 않고 이 값으로 다시 묻는다.
+  const [asked, setAsked] = useState(null);
 
   const today = todayKst();
   const thisYear = Number(today.slice(0, 4));
@@ -53,13 +58,24 @@ export default function SajuTab({ run }) {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!ready) return;
+    remember({ year, month, day, sijin });
+    await ask({ mode: 'saju', birth_date: birthDate, birth_hour: sijin < 0 ? null : sijin * 2 }, period, offset);
+  };
+
+  const ask = async (birth, p, o) => {
     setLoading(true);
     setError('');
-    remember({ year, month, day, sijin });
-    const res = await run({ mode: 'saju', birth_date: birthDate, birth_hour: sijin < 0 ? null : sijin * 2 });
+    setAsked(birth);
+    const res = await run({ ...birth, period: p, offset: o });
     setLoading(false);
     if (res.error) setError(res.error);
     else setResult(res.result);
+  };
+
+  const changePeriod = (p, o) => {
+    setPeriod(p);
+    setOffset(o);
+    if (asked) ask(asked, p, o); // 이미 결과를 봤다면 같은 생일로 바로 다시 보여 준다
   };
 
   const s = sijin >= 0 ? SIJIN[sijin] : null;
@@ -177,11 +193,13 @@ export default function SajuTab({ run }) {
           {future
             ? '오늘 이후의 날짜는 고를 수 없어요.'
             : ready
-              ? `${year}년 ${month}월 ${day}일${s ? `, ${s[1]}(${s[3]})` : ''}에 태어난 당신의 오늘`
+              ? `${year}년 ${month}월 ${day}일${s ? `, ${s[1]}(${s[3]})` : ''}에 태어난 당신의 ${periodLabel(period, offset)}`
               : '생년월일을 골라 주세요'}
         </div>
 
         <RememberBirthday checked={remembered} onChange={setRemembered} testid="daily-pause-saju-remember" />
+
+        <PeriodPicker prefix="saju" period={period} offset={offset} onChange={changePeriod} disabled={loading} />
 
         <button
           type="submit"
@@ -189,7 +207,7 @@ export default function SajuTab({ run }) {
           disabled={loading || !ready}
           className="w-full rounded-xl bg-violet-600 py-3 text-sm font-semibold text-white transition hover:bg-violet-700 disabled:opacity-40"
         >
-          {loading ? <Twinkle label="기운을 살피는 중" /> : '오늘의 기운 살피기'}
+          {loading ? <Twinkle label="기운을 살피는 중" /> : `${periodLabel(period, offset)}의 기운 살피기`}
         </button>
       </form>
 
@@ -219,11 +237,14 @@ export default function SajuTab({ run }) {
               시주 {result.hour_pillar.hanja}({result.hour_pillar.hangul}) · {result.hour_pillar.time_range}
             </p>
           )}
+          {/* 주간·월간에서는 날짜별 관계를 달력·막대 아래에 따로 보여 주므로 오늘 일진 줄은 일간에만 둔다. */}
+          {(!result.period || result.period === 'day') && (
           <p className="mt-3 text-sm text-slate-700">
             오늘의 일진 {result.today_pillar.hanja}({result.today_pillar.hangul}) ·{' '}
             <b className="text-violet-700">{result.relation.label}</b>
             <span className="block text-xs text-slate-500 mt-0.5">{result.relation.description}</span>
           </p>
+          )}
         </FortuneResult>
       )}
     </div>
