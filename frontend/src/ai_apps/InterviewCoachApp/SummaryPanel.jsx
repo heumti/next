@@ -1,5 +1,6 @@
 // 세션 요약: 문항별 점수, 평균, 잘한 점, 보완할 점
-export default function SummaryPanel({ summary, trackLabel, onRestart, onReport }) {
+// '우수'가 아닌 문항에는 '다시 풀기'(설계서 §24)를 둡니다. 같은 채점표로 다시 채점해 지난번과 비교합니다.
+export default function SummaryPanel({ summary, trackLabel, onRestart, onReport, onRetry, loading }) {
   return (
     <div data-testid="interview-coach-summary" className="space-y-5">
       <div className="flex items-baseline gap-3">
@@ -14,7 +15,7 @@ export default function SummaryPanel({ summary, trackLabel, onRestart, onReport 
           <tr className="border-b border-slate-200 text-left text-slate-500">
             <th className="py-2 pr-2">문항</th>
             <th className="py-2 pr-2 w-16">점수</th>
-            <th className="py-2 w-20">등급</th>
+            <th className="py-2 w-28">등급</th>
           </tr>
         </thead>
         <tbody>
@@ -32,7 +33,22 @@ export default function SummaryPanel({ summary, trackLabel, onRestart, onReport 
                 )}
               </td>
               <td className="py-2 pr-2">{item.score}</td>
-              <td className="py-2">{item.grade}</td>
+              <td className="py-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {item.grade}
+                  {item.grade !== '우수' && (
+                    <button
+                    type="button"
+                    data-testid={`interview-coach-summary-retry-${i}`}
+                    onClick={() => onRetry(item.question_id)}
+                    disabled={loading}
+                    className="shrink-0 whitespace-nowrap rounded-lg border border-emerald-300 px-2 py-0.5 text-xs text-emerald-700 hover:bg-emerald-50 disabled:opacity-50"
+                  >
+                    다시 풀기
+                  </button>
+                  )}
+                </div>
+              </td>
             </tr>
           ))}
         </tbody>

@@ -18,13 +18,33 @@ SessionId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=8
 AnswerText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=20, max_length=2000)]
 FollowupText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=1000)]
 TermId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+QuestionId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
 
 
 # ---------- 1. 요청 ----------
 class StartRequest(BaseModel):
     action: Literal["start"]
-    track: Track
+    # 다시 풀기(question_id)일 때는 트랙을 그 질문에서 정하므로 비워도 됩니다. 일반 시작은 필수.
+    track: Optional[Track] = None
     count: int = Field(default=3, ge=3, le=5)
+    # 다시 풀기 (설계서 §24): 이 질문 1개짜리 연습을 만들고 지난번 답과 비교합니다. count는 무시합니다.
+    question_id: Optional[QuestionId] = None
+
+    @field_validator("question_id")
+    @classmethod
+    def _known_question(cls, v: Optional[str]) -> Optional[str]:
+        # 질문 은행에 없는 id는 형식 오류(422)로 막습니다. 함수 안에서 import해 모듈 순환을 피합니다.
+        from . import bank
+
+        if v is not None and v not in bank.QUESTIONS_BY_ID:
+            raise ValueError("unknown question_id")
+        return v
+
+    @model_validator(mode="after")
+    def _need_track(self):
+        if self.question_id is None and self.track is None:
+            raise ValueError("track is required")
+        return self
 
 
 class AnswerRequest(BaseModel):
@@ -280,6 +300,31 @@ class FollowupView(BaseModel):
     question: str
 
 
+class PointRef(BaseModel):
+    id: str
+    label: str
+
+
+class CompareView(BaseModel):
+    """다시 풀기에서 지난번 답과의 비교 (설계서 §24-3). 나누는 규칙은 scoring.compare_points."""
+
+    prev_score: int
+    prev_grade: str
+    prev_date: str  # YYYY-MM-DD
+    prev_answer_text: str  # 채점 뒤 카드에서만 내려갑니다 (답하기 전에 보면 베껴 고치기가 됨, §24-8 4번)
+    gained: list[PointRef]  # 안 다룸·부분 → 다룸
+    still: list[PointRef]  # 두 번 다 다루지 못함
+    lost: list[PointRef]  # 다룸 → 안 다룸·부분
+
+
+class RetryInfo(BaseModel):
+    """다시 풀기 시작 화면 머리의 "지난번 N점". 지난번 답 원문은 여기 싣지 않습니다."""
+
+    prev_score: int
+    prev_grade: str
+    prev_date: str
+
+
 class StudyTermView(BaseModel):
     """채점을 기다리는 동안 보여 줄 용어 (설계서 §22-5). 이번 연습 밖 문항에서 고릅니다."""
 
@@ -299,6 +344,7 @@ class StartResult(BaseModel):
     question: QuestionView
     answers_left_today: int  # 오늘 남은 답변 수 (설계서 §14)
     study_terms: list[StudyTermView] = []
+    retry_of: Optional[RetryInfo] = None  # 다시 풀기일 때만
 
 
 class ScoreCard(BaseModel):
@@ -321,6 +367,7 @@ class ScoreCard(BaseModel):
     improved: Optional[bool] = None  # followup 응답에서만: 꼬리질문으로 점수가 올랐는지
     term_help: bool = False  # 답하기 전에 용어 설명을 열어 봤는지. 점수에는 영향 없음 (표시만)
     answers_left_today: int = 0  # 오늘 남은 답변 수 (설계서 §14)
+    compare: Optional[CompareView] = None  # 다시 풀기 세션에서만 (설계서 §24)
 
 
 class SummaryItem(BaseModel):
@@ -367,6 +414,7 @@ class ResumeResult(BaseModel):
     followup_answer_text: Optional[str] = None  # 꼬리질문에 답했을 때만 (건너뛰었거나 아직이면 없음)
     answers_left_today: int
     study_terms: list[StudyTermView] = []
+    retry_of: Optional[RetryInfo] = None  # 다시 풀기 세션이면 (머리의 "지난번 N점"을 다시 그림)
 
 
 class TrackStat(BaseModel):
@@ -382,6 +430,7 @@ class WeakPoint(BaseModel):
     label: str
     topic: str
     missed: int
+    fixed: bool = False  # 그 질문의 가장 최근 답에서 이 포인트를 다룸 (횟수는 그대로, 설계서 §24-5)
 
 
 class RecentSession(BaseModel):
@@ -390,6 +439,7 @@ class RecentSession(BaseModel):
     track_label: str
     average: int
     answered: int
+    retry: bool = False  # 다시 풀기(1문항) 세션
 
 
 class ReportResult(BaseModel):

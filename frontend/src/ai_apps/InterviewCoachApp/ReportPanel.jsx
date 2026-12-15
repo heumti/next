@@ -25,7 +25,7 @@ function CodeMistakes({ items }) {
   );
 }
 
-export default function ReportPanel({ report, loading }) {
+export default function ReportPanel({ report, loading, onRetry }) {
   if (!report) {
     return <p className="text-sm text-slate-500">{loading ? '기록을 불러오는 중...' : '기록을 불러오지 못했습니다.'}</p>;
   }
@@ -61,17 +61,39 @@ export default function ReportPanel({ report, loading }) {
         ) : (
           <ol data-testid="interview-coach-weak-points" className="space-y-1 text-sm">
             {report.weak_points.map((w) => (
-              <li key={`${w.question_id}-${w.point_id}`} className="flex justify-between gap-3">
-                <span className="text-slate-800">
+              <li key={`${w.question_id}-${w.point_id}`} className="flex items-center justify-between gap-3">
+                {/* 가장 최근 답에서 다룬 포인트는 흐리게 (설계서 §24-5). 횟수는 기록이라 그대로 둡니다. */}
+                <span className={w.fixed ? 'text-slate-400' : 'text-slate-800'}>
                   <span className="mr-2 rounded bg-slate-100 px-1.5 text-xs text-slate-500">{w.topic}</span>
                   {w.label}
+                  {w.fixed && (
+                    <span
+                      data-testid={`interview-coach-weak-fixed-${w.question_id}-${w.point_id}`}
+                      className="ml-2 whitespace-nowrap text-xs text-emerald-600"
+                    >
+                      최근에 다룸 ✓
+                    </span>
+                  )}
                 </span>
-                <span className="shrink-0 text-rose-600">{w.missed}회</span>
+                <span className="flex shrink-0 items-center gap-2">
+                  <span className={w.fixed ? 'text-slate-400' : 'text-rose-600'}>{w.missed}회</span>
+                  <button
+                    type="button"
+                    data-testid={`interview-coach-retry-${w.question_id}-${w.point_id}`}
+                    onClick={() => onRetry(w.question_id)}
+                    disabled={loading}
+                    className="shrink-0 whitespace-nowrap rounded-lg border border-emerald-300 px-2 py-0.5 text-xs text-emerald-700 hover:bg-emerald-50 disabled:opacity-50"
+                  >
+                    다시 풀기
+                  </button>
+                </span>
               </li>
             ))}
           </ol>
         )}
-        <p className="mt-2 text-xs text-slate-400">다음 연습에서는 이 포인트가 들어 있는 질문이 먼저 나옵니다.</p>
+        <p className="mt-2 text-xs text-slate-400">
+          다음 연습에서는 이 포인트가 들어 있는 질문이 먼저 나옵니다. '다시 풀기'로 그 질문만 바로 풀고 지난번과 비교할 수 있어요.
+        </p>
       </section>
 
       <CodeMistakes items={report.code_mistakes} />
@@ -83,6 +105,14 @@ export default function ReportPanel({ report, loading }) {
             <li key={i} className="flex justify-between gap-3">
               <span>
                 {r.date} · {r.track_label} · {r.answered}문항
+                {r.retry && (
+                  <span
+                    data-testid={`interview-coach-recent-retry-${i}`}
+                    className="ml-2 rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700"
+                  >
+                    다시 풀기
+                  </span>
+                )}
               </span>
               <span>{r.average}점</span>
             </li>

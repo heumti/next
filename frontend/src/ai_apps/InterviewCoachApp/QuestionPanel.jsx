@@ -170,7 +170,16 @@ export default function QuestionPanel({
     <div className="space-y-5">
       <div className="flex items-center justify-between text-sm text-slate-500">
         <span data-testid="interview-coach-progress">
-          {session.track_label} · 문항 {index + 1} / {session.total}
+          {session.retry_of ? (
+            // 다시 풀기(설계서 §24): 문항이 1개라 번호 대신 지난번 점수를 보여 줍니다. 답 원문은 채점 뒤에만.
+            <span data-testid="interview-coach-retry-badge">
+              {session.track_label} · 다시 풀기 · 지난번 {session.retry_of.prev_score}점 ({session.retry_of.prev_date})
+            </span>
+          ) : (
+            <>
+              {session.track_label} · 문항 {index + 1} / {session.total}
+            </>
+          )}
         </span>
         <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs">{question.topic}</span>
       </div>
