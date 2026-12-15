@@ -10,6 +10,8 @@ export function LeaderboardPanel({ run }) {
   const [profile, setProfile] = useState(null);
   const [game, setGame] = useState('rule');
   const [level, setLevel] = useState(NBACK_DEFAULT_LEVEL);
+  // 기본은 이번 주: 매주 새로 시작해야 새로 온 사람도 1위를 노려 볼 수 있습니다(§15-9).
+  const [period, setPeriod] = useState('week');
   const [board, setBoard] = useState(null);
   const [version, setVersion] = useState(0); // 별명·참여를 바꾸면 순위표를 다시 읽게
 
@@ -26,7 +28,7 @@ export function LeaderboardPanel({ run }) {
   useEffect(() => {
     let alive = true;
     setBoard(null);
-    const payload = { mode: 'leaderboard', game, tz_offset_min: tzOffsetMin() };
+    const payload = { mode: 'leaderboard', game, period, tz_offset_min: tzOffsetMin() };
     if (game === 'nback') payload.level = level;
     run(payload).then(({ result }) => {
       if (alive && result) setBoard(result);
@@ -34,7 +36,7 @@ export function LeaderboardPanel({ run }) {
     return () => {
       alive = false;
     };
-  }, [run, game, level, version]);
+  }, [run, game, level, period, version]);
 
   const onProfileSaved = (p) => {
     setProfile(p);
@@ -44,6 +46,23 @@ export function LeaderboardPanel({ run }) {
   return (
     <div data-testid="brain-check-leaderboard" className="space-y-4">
       {profile && <ProfileCard profile={profile} run={run} onSaved={onProfileSaved} />}
+
+      <div className="inline-flex rounded-lg border border-slate-200 p-0.5 text-xs" role="group" aria-label="기간 고르기">
+        {PERIODS.map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            data-testid={`brain-check-lb-period-${key}`}
+            aria-pressed={period === key}
+            onClick={() => setPeriod(key)}
+            className={`rounded-md px-3 py-1 font-semibold transition ${
+              period === key ? 'bg-slate-800 text-white' : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
 
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="게임 고르기">
         {SET_ORDER.map((g) => (
@@ -88,18 +107,25 @@ export function LeaderboardPanel({ run }) {
         <BoardTable board={board} />
       )}
       <p className="text-[11px] text-slate-400">
-        참여를 켠 사람끼리 각자 최고 점수로 매긴 연습 기록 순위예요. 같은 점수면 먼저 낸 사람이 위예요. 표준화된 검사
+        참여를 켠 사람끼리 각자 최고 점수로 매긴 연습 기록 순위예요. 이번 주는 월요일 0시부터 낸 기록만 셈해요. 같은 점수면 먼저 낸 사람이 위예요. 표준화된 검사
         기준이 아니에요.
       </p>
     </div>
   );
 }
 
+const PERIODS = [
+  ['week', '이번 주'],
+  ['all', '전체'],
+];
+
 function BoardTable({ board }) {
   if (board.entries.length === 0) {
     return (
       <p data-testid="brain-check-lb-empty" className="py-8 text-center text-sm text-slate-400">
-        아직 이 게임에 참여한 사람이 없어요. 첫 번째로 참여해 보세요.
+        {board.period === 'week'
+          ? '이번 주에는 아직 기록이 없어요. 첫 기록을 남겨 보세요.'
+          : '아직 이 게임에 참여한 사람이 없어요. 첫 번째로 참여해 보세요.'}
       </p>
     );
   }
@@ -142,7 +168,27 @@ function BoardTable({ board }) {
           참여자 {board.participants}명 중 <strong>{board.me.rank}위</strong> ({board.me.score}점)
         </p>
       )}
+      {board.me && <GapLine me={board.me} />}
     </div>
+  );
+}
+
+// 바로 위 순위와의 차이. 낮은 순위 자체보다 「조금만 더」에 눈이 가게 하려는 줄입니다.
+function GapLine({ me }) {
+  if (me.gap === null) {
+    return (
+      <p data-testid="brain-check-lb-gap" className="mt-1 text-xs font-semibold text-indigo-700">
+        지금 1위예요.
+      </p>
+    );
+  }
+  const above = me.rank - 1;
+  return (
+    <p data-testid="brain-check-lb-gap" className="mt-1 text-xs text-slate-600">
+      {me.gap === 0
+        ? `${above}위와 같은 점수예요. 먼저 낸 사람이 위예요.`
+        : `${above}위와 ${me.gap}점 차이예요.`}
+    </p>
   );
 }
 

@@ -1057,7 +1057,7 @@ def test_leaderboard_only_opted_in_best_scores_and_ties():
     out = _board(1)
     assert [(e["rank"], e["nickname"], e["score"]) for e in out["entries"]] == [(1, "빠른손", 80), (2, "나야나", 80)]
     assert out["entries"][1]["is_me"] is True and out["entries"][1]["achieved_on"] == "2026-12-12"
-    assert out["me"] == {"rank": 2, "score": 80} and out["participants"] == 2
+    assert out["me"] == {"rank": 2, "score": 80, "gap": 0} and out["participants"] == 2  # 같은 점수, 먼저 낸 사람이 위
     assert all(set(e) == {"rank", "nickname", "score", "achieved_on", "is_me"} for e in out["entries"])  # user_id 없음
     # 참여를 끄면 바로 빠지고, 내 순위도 없어집니다.
     _join(1, "나야나", on=False)
@@ -1071,7 +1071,7 @@ def test_leaderboard_top_ten_and_my_rank_outside():
         _scored(uid, 100 - uid, T0)
     out = _board(21)
     assert len(out["entries"]) == 10 and out["entries"][0]["nickname"] == "user10"
-    assert out["me"] == {"rank": 12, "score": 79} and out["participants"] == 12
+    assert out["me"] == {"rank": 12, "score": 79, "gap": 1} and out["participants"] == 12
     assert not any(e["is_me"] for e in out["entries"])
 
 
@@ -1119,3 +1119,33 @@ def test_profile_api_rules_and_purge(client):
 )
 def test_leaderboard_rejects_invalid_payload(client, payload):
     assert _post(client, _headers(client), payload).status_code == 422
+
+
+def test_leaderboard_week_period_uses_local_monday(monkeypatch):
+    # 지금 = 한국 12월 16일(수) 정오. 이번 주 = 한국 12월 14일(월) 0시 = UTC 12월 13일 15시부터.
+    now = datetime(2026, 12, 16, 3, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(leaderboard, "utcnow", lambda: now)
+    _join(1, "이번주")
+    _join(2, "지난주고수")
+    _join(3, "경계선")
+    _scored(1, 60, datetime(2026, 12, 14, 2, 0, tzinfo=timezone.utc))
+    _scored(2, 100, datetime(2026, 12, 10, 2, 0, tzinfo=timezone.utc))   # 지난주 → 이번 주 순위에서 빠짐
+    _scored(2, 50, datetime(2026, 12, 15, 2, 0, tzinfo=timezone.utc))    # 이번 주에는 50점
+    _scored(3, 90, datetime(2026, 12, 13, 14, 59, tzinfo=timezone.utc))  # 한국 일요일 23:59 → 지난주
+    _scored(3, 70, datetime(2026, 12, 13, 15, 0, tzinfo=timezone.utc))   # 한국 월요일 0:00 → 이번 주
+    with bc_db.service_session(None) as s:
+        week = leaderboard.board(s, 2, "rule", None, 540, "week")
+        whole = leaderboard.board(s, 2, "rule", None, 540, "all")
+    assert [(e["nickname"], e["score"]) for e in week["entries"]] == [("경계선", 70), ("이번주", 60), ("지난주고수", 50)]
+    assert week["me"] == {"rank": 3, "score": 50, "gap": 10} and week["period"] == "week"
+    assert [(e["nickname"], e["score"]) for e in whole["entries"]][0] == ("지난주고수", 100)
+    assert whole["me"] == {"rank": 1, "score": 100, "gap": None}  # 1위는 차이 없음
+
+
+def test_leaderboard_api_period_default_and_invalid(client):
+    h = _headers(client, "bc_lb_week")
+    _post(client, h, {"mode": "set_profile", "nickname": "주간러", "leaderboard_on": True})
+    _play(client, h, "rule")
+    out = _post(client, h, {"mode": "leaderboard", "game": "rule"}).json()["result"]
+    assert out["period"] == "week" and out["me"]["rank"] == 1 and out["me"]["gap"] is None
+    assert _post(client, h, {"mode": "leaderboard", "game": "rule", "period": "month"}).status_code == 422

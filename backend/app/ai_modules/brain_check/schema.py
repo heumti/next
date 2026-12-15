@@ -157,7 +157,8 @@ class LeaderboardRequest(BaseModel):
     mode: Literal["leaderboard"]
     game: Game
     level: Optional[int] = Field(default=None, ge=1, le=6)
-    tz_offset_min: int = Field(default=540, ge=-720, le=840)  # 달성 날짜를 이용자 지역 날짜로 보여 주려고
+    tz_offset_min: int = Field(default=540, ge=-720, le=840)  # 달성 날짜·주 경계를 이용자 지역 기준으로
+    period: Literal["week", "all"] = "week"  # 기본은 이번 주(매주 새로 경쟁)
 
     @model_validator(mode="after")
     def _level_rule(self):

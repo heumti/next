@@ -88,7 +88,7 @@ async def run(req: BrainCheckRequest, ctx: ServiceContext) -> dict[str, Any]:
         if isinstance(body, SetProfileRequest):
             return leaderboard.set_profile(db, user_id, body.nickname, body.leaderboard_on)
         if isinstance(body, LeaderboardRequest):
-            return leaderboard.board(db, user_id, body.game, body.level, body.tz_offset_min)
+            return leaderboard.board(db, user_id, body.game, body.level, body.tz_offset_min, body.period)
         if isinstance(body, StandingRequest):
             if body.game is not None:
                 return standing.for_best(db, user_id, body.game, body.level)
