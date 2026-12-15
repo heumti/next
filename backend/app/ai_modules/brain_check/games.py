@@ -28,12 +28,13 @@ LEVEL_UP_SCORE = 85
 LEVEL_DOWN_SCORE = 60
 
 
-def make_nback(seed: int, level: int = NBACK_DEFAULT_LEVEL) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def make_nback(seed: int, level: int = NBACK_DEFAULT_LEVEL,
+               judged: int = NBACK_JUDGED) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """(config, items)를 돌려줍니다. items 각 칸의 is_target이 정답(N칸 전과 같은지)입니다."""
     if not NBACK_MIN_LEVEL <= level <= NBACK_MAX_LEVEL:
         raise ValueError(f"level must be {NBACK_MIN_LEVEL}~{NBACK_MAX_LEVEL}")
     rng = random.Random(seed)
-    length = level + NBACK_JUDGED
+    length = level + judged  # 자동 단계의 구간은 판정 칸이 10개라 길이를 받아서 씁니다(§17)
     # 일치 칸이 너무 적거나 많으면 연습이 안 되므로 범위(20~40%) 안에 들 때까지 다시 뽑습니다.
     # rng가 seed로 고정돼 있어서 다시 뽑아도 결과는 결정적입니다.
     while True:
@@ -49,7 +50,7 @@ def make_nback(seed: int, level: int = NBACK_DEFAULT_LEVEL) -> tuple[dict[str, A
                 seq.append(rng.choice([s for s in NBACK_SHAPES if s != banned]))
                 targets.append(False)
         count = sum(targets)
-        if round(NBACK_JUDGED * 0.2) <= count <= round(NBACK_JUDGED * 0.4):
+        if round(judged * 0.2) <= count <= round(judged * 0.4):
             break
     config = {"n": level, "length": length, "show_ms": NBACK_SHOW_MS[level]}
     items = [

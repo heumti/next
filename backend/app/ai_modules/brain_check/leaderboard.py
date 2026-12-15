@@ -62,7 +62,7 @@ def board(db, user_id: int, game: str, level: Optional[int], tz_offset_min: int,
         for uid, score, details, flags, at in rows:
             if level is not None and (details or {}).get("level") != level:
                 continue
-            if _excluded(flags):
+            if _excluded(flags) or (details or {}).get("adaptive"):  # 자동 단계 판은 순위에서 뺌(§17-4)
                 continue
             at = _aware(at)
             if since is not None and at < since:

@@ -38,7 +38,7 @@ def _best_by_user(db, game: str, level: Optional[int]) -> dict[int, int]:
         # 단계는 details(JSON) 안에 있어 SQL 대신 여기서 거릅니다. 기억 짝 찾기만 단계별로 나눕니다.
         if level is not None and (details or {}).get("level") != level:
             continue
-        if _excluded(flags):
+        if _excluded(flags) or (details or {}).get("adaptive"):  # 자동 단계 판은 비교에서 뺌(§17-4)
             continue
         if score > best.get(user_id, -1):
             best[user_id] = score
@@ -67,6 +67,8 @@ def for_result(db, row: GameResult, user_id: int) -> dict[str, Any]:
     level = _level_key(row.game, row.details)
     best = _best_by_user(db, row.game, level)
     reason = "excluded" if _excluded(row.flags) else None
+    if (row.details or {}).get("adaptive"):
+        reason = "adaptive"  # 판 도중 단계가 바뀌어 다른 판과 견줄 수 없음(§17-4)
     return _answer(row.game, level, row.score, best, user_id, reason)
 
 

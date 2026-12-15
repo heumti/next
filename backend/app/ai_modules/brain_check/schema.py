@@ -15,11 +15,16 @@ class StartRequest(BaseModel):
     level: Optional[int] = Field(default=None, ge=1, le=6)
     # 종합 모의 세트 안에서 시작할 때만. 세트의 "다음 차례 게임"만 시작할 수 있습니다(설계서 §11-4).
     set_id: Optional[SessionId] = None
+    # 기억 짝 찾기 자동 단계(§17): 3구간으로 나눠 구간 점수에 따라 단계를 바꿉니다.
+    adaptive: bool = False
 
     @model_validator(mode="after")
     def _level_only_for_nback(self):
         if self.game != "nback" and self.level is not None:
             raise ValueError("단계(level)는 기억 짝 찾기에서만 고를 수 있습니다.")
+        if self.adaptive and (self.game != "nback" or self.set_id is not None):
+            # 세트는 모두가 같은 조건으로 하는 비교용이라 단계 고정만 씁니다.
+            raise ValueError("자동 단계는 종합 세트 밖의 기억 짝 찾기에서만 쓸 수 있습니다.")
         return self
 
 
@@ -40,6 +45,20 @@ class Answer(BaseModel):
     digits: Optional[str] = Field(default=None, pattern=r"^[0-9]{0,12}$")
     # 원판 옮기기는 문제당 90초라 60초 한도를 넘을 수 있어 넉넉히 둡니다.
     rt_ms: int = Field(ge=0, le=120000)
+
+
+class NbackBlockRequest(BaseModel):
+    """자동 단계 기억 짝 찾기에서 한 구간을 끝냈을 때. 답은 그 구간 안의 번호(0부터)로 보냅니다."""
+
+    mode: Literal["nback_block"]
+    session_id: SessionId
+    answers: list[Answer] = Field(max_length=30)
+
+    @model_validator(mode="after")
+    def _unique_index(self):
+        if len({a.index for a in self.answers}) != len(self.answers):
+            raise ValueError("같은 칸에 답이 두 번 들어 있습니다.")
+        return self
 
 
 class SubmitRequest(BaseModel):
@@ -188,6 +207,7 @@ AnyRequest = Annotated[
         ProfileRequest,
         SetProfileRequest,
         LeaderboardRequest,
+        NbackBlockRequest,
     ],
     Field(discriminator="mode"),
 ]
