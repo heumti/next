@@ -7,6 +7,7 @@ from app.ai_modules.daily_pause.team_entry import run_team as run_daily_pause
 from app.ai_modules.english_study.handler import run_english_study
 from app.ai_modules.french_study.handler import run_french_study
 from app.ai_modules.japanese_study.handler import run_japanese_study
+from app.ai_modules.life_doc.handler import run_life_doc
 from app.ai_modules.spanish_study.handler import run_spanish_study
 from app.ai_modules.smart_scheduler.handler import run_smart_scheduler
 from app.ai_modules.interview_coach.team_entry import run_team as run_interview_coach
@@ -37,4 +38,5 @@ SERVICE_HANDLERS: dict[str, ServiceHandler] = {
     "app-14": run_japanese_study,
     "app-15": run_spanish_study,
     "app-16": run_plana,
+    "app-17": run_life_doc,
 }

@@ -3,6 +3,8 @@ import json
 import os
 import sqlite3
 from contextlib import contextmanager
+from contextvars import ContextVar
+from pathlib import Path
 
 from . import document_rules as rules  # 기한 확정 여부 공통 기준 (re·datetime만 쓰는 순수 모듈)
 
@@ -58,8 +60,47 @@ CREATE TABLE IF NOT EXISTS messages (
 """
 
 
+BACKEND_DIR = Path(__file__).resolve().parents[3]
+_active_user_id: ContextVar[int | None] = ContextVar("life_doc_user_id", default=None)
+_initialized_db_paths: set[str] = set()
+
+
+def set_active_user_id(user_id: int | None):
+    return _active_user_id.set(user_id)
+
+
+def reset_active_user_id(token) -> None:
+    _active_user_id.reset(token)
+
+
+def reset_initialized_cache() -> None:
+    _initialized_db_paths.clear()
+
+
 def _path() -> str:
-    return os.getenv("DB_PATH", "data.db")
+    explicit = os.getenv("LIFE_DOC_DB_PATH", "").strip()
+    if explicit:
+        Path(explicit).parent.mkdir(parents=True, exist_ok=True)
+        return explicit
+
+    base_dir = Path(
+        os.getenv("LIFE_DOC_DB_DIR", "").strip()
+        or str(Path(os.getenv("SERVICE_DB_DIR", str(BACKEND_DIR / "service_dbs"))) / "life_doc")
+    )
+    base_dir.mkdir(parents=True, exist_ok=True)
+    uid = _active_user_id.get()
+    fname = f"user_{uid}.db" if uid is not None else "default.db"
+    return str(base_dir / fname)
+
+
+def ensure_initialized() -> bool:
+    """Initialize schema once per DB path; returns True if newly initialized."""
+    p = _path()
+    if p in _initialized_db_paths and Path(p).exists():
+        return False
+    init_db()
+    _initialized_db_paths.add(p)
+    return True
 
 
 @contextmanager

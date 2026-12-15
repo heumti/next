@@ -304,6 +304,25 @@ SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
         ],
     },
     {
+        "service_key": "app-17",
+        "service_name": "생활서류 비서",
+        "description": "생활 서류 분석·챗봇 모델과 서류/안내자료 검색 임베딩 모델을 각각 설정할 수 있습니다.",
+        "slots": [
+            {
+                "slot_key": "text",
+                "label": "서류 분석 · 챗봇 모델",
+                "kind": "text",
+                "description": "고지서·안내문에서 기한·금액·필요서류·할 일을 추출하고 서류 챗봇 질문에 답합니다.",
+            },
+            {
+                "slot_key": "embedding",
+                "label": "서류 · 안내자료 검색 임베딩 모델",
+                "kind": "embedding",
+                "description": "서류 원문과 안내 지식 문서를 벡터 유사도로 검색하는 데 사용됩니다.",
+            },
+        ],
+    },
+    {
         "service_key": "assistant",
         "service_name": "비서 챗봇",
         "description": "로그인 브리핑 인사와 비서 대화에 사용할 모델을 설정합니다.",

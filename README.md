@@ -59,6 +59,7 @@
 - `app-14` [일본어 공부_Readme.md](./documents/일본어%20공부_Readme.md)
 - `app-15` [스페인어 공부_Readme.md](./documents/스페인어%20공부_Readme.md)
 - `app-16` [PLANA_Readme.md](./documents/PLANA_Readme.md)
+- `app-17` [생활서류 비서_Readme.md](./documents/생활서류%20비서_Readme.md)
 - `대시보드` [비서 챗봇_Readme.md](./documents/비서%20챗봇_Readme.md)
 
 ---
