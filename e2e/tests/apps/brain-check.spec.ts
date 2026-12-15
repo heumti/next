@@ -458,6 +458,16 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     await expect(page.getByTestId('brain-check-habit-met')).toHaveCount(0);
     await page.getByTestId('brain-check-habit-goal').selectOption('1');
     await expect(page.getByTestId('brain-check-habit-met')).toBeVisible();
+    // 달성 표시를 누르면 이번 주 상세와 최근 8주 기록이 펼쳐지고, 다시 누르면 접힙니다.
+    const weekday = ['월', '화', '수', '목', '금', '토', '일'][todayIdx];
+    await expect(page.getByTestId('brain-check-habit-detail')).toHaveCount(0);
+    await page.getByTestId('brain-check-habit-met').click();
+    await expect(page.getByTestId('brain-check-habit-met')).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByTestId('brain-check-habit-detail')).toContainText('이번 주 목표 1일을 채웠어요 · 1일 동안 1판');
+    await expect(page.getByTestId('brain-check-habit-detail-days')).toHaveText(`${weekday} 1판`);
+    await expect(page.getByTestId('brain-check-habit-detail')).toContainText('최근 8주 중 1주 달성');
+    await page.getByTestId('brain-check-habit-met').click();
+    await expect(page.getByTestId('brain-check-habit-detail')).toHaveCount(0);
 
     // 목표는 서버에 저장돼 다시 들어와도 남아 있습니다.
     await page.reload();
