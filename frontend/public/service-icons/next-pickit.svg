@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="pkbg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF7FA6"/>
+      <stop offset="100%" stop-color="#D92D63"/>
+    </linearGradient>
+    <linearGradient id="pkA" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFE3EC"/>
+      <stop offset="100%" stop-color="#FFB3CB"/>
+    </linearGradient>
+    <linearGradient id="pkB" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E4EFFF"/>
+      <stop offset="100%" stop-color="#ADCCFF"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="44" fill="url(#pkbg)"/>
+  <circle cx="220" cy="36" r="52" fill="#FFFFFF" opacity="0.14"/>
+  <circle cx="30" cy="226" r="58" fill="#FFE04A" opacity="0.16"/>
+
+  <!-- 왼쪽 카드 (핑크): 김이 나는 그릇 -->
+  <g transform="translate(26 54) rotate(-8 50 62)">
+    <rect width="100" height="124" rx="22" fill="url(#pkA)"/>
+    <path d="M30 70 h40 a20 20 0 0 1 -40 0z" fill="#F0457A"/>
+    <rect x="24" y="64" width="52" height="8" rx="4" fill="#C42A5C"/>
+    <path d="M40 54 c-6 -8 6 -12 0 -22 M50 54 c-6 -8 6 -12 0 -22 M60 54 c-6 -8 6 -12 0 -22" stroke="#FFFFFF" stroke-width="5" fill="none" stroke-linecap="round"/>
+    <rect x="22" y="98" width="56" height="14" rx="7" fill="#FFFFFF"/>
+  </g>
+
+  <!-- 오른쪽 카드 (파랑): 별 -->
+  <g transform="translate(130 54) rotate(8 50 62)">
+    <rect width="100" height="124" rx="22" fill="url(#pkB)"/>
+    <path transform="translate(50 58) scale(28)" d="M0,-1 L0.24,-0.31 L0.95,-0.31 L0.38,0.12 L0.59,0.81 L0,0.4 L-0.59,0.81 L-0.38,0.12 L-0.95,-0.31 L-0.24,-0.31 Z" fill="#3C7DE6"/>
+    <rect x="22" y="98" width="56" height="14" rx="7" fill="#FFFFFF"/>
+  </g>
+
+  <!-- 가운데 VS -->
+  <circle cx="128" cy="118" r="30" fill="#2E1A22" stroke="#FFFFFF" stroke-width="7"/>
+  <text x="128" y="128" text-anchor="middle" font-family="Arial Black, Arial, sans-serif" font-weight="900" font-size="27" fill="#FFFFFF">VS</text>
+
+  <!-- 왼쪽 위 체크 표시 (고른 쪽) -->
+  <circle cx="44" cy="58" r="17" fill="#FFFFFF"/>
+  <circle cx="44" cy="58" r="13" fill="#F0457A"/>
+  <path d="M37 58 l5 5 l9 -10" stroke="#FFFFFF" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- 아래 진행 점 -->
+  <g transform="translate(86 212)">
+    <rect x="0" y="0" width="22" height="9" rx="4.5" fill="#2E1A22"/>
+    <rect x="28" y="0" width="34" height="9" rx="4.5" fill="#FFFFFF"/>
+    <rect x="68" y="0" width="16" height="9" rx="4.5" fill="#FFFFFF" opacity="0.6"/>
+  </g>
+</svg>
