@@ -74,6 +74,7 @@ export const SERVICE_IMAGE_MAP = {
   'app-17': '/service-icons/app-17.svg',
   'app-18': '/service-icons/app-18.svg',
   'next-pickit': '/service-icons/next-pickit.svg',
+  'next-greenways': '/service-icons/next-greenways.svg',
 };
 
 export function getServiceImageUrl(slug) {

@@ -34,6 +34,7 @@ SERVICE_CATEGORY_MAP: dict[str, list[str]] = {
     "app-17": ["Tools"],
     "app-18": ["Tools"],
     "next-pickit": ["게임"],
+    "next-greenways": ["일상생활"],
 }
 
 
@@ -256,6 +257,16 @@ DEFAULT_SERVICES = [
         "route_path": "/apps/next-pickit",
         "is_active": True,
         "default_order": 19,
+    },
+    {
+        "slug": "next-greenways",
+        "name": "GreenWays 둘레길·자전거길",
+        "description": "전국 코리아둘레길과 자전거길을 지도·사진·날씨로 보고, 내 주변 길을 찾고, 국토종주 목표와 완주 기록을 남겨요",
+        "icon_key": "GitBranch",
+        "badge_color": "emerald",
+        "route_path": "/apps/next-greenways",
+        "is_active": True,
+        "default_order": 20,
     },
 ]
 

@@ -2,7 +2,7 @@
 
 다양한 생성형·실용 애플리케이션 서비스(OpenAI, NVIDIA NIM, 사용자 커스텀 OpenAI 호환 API 지원)를 단일 웹 포털에서 이용할 수 있는 **통합 App Service 웹 플랫폼**입니다.
 
-회원가입 및 로그인을 완료한 사용자에게만 서비스를 개방하며, 서비스별 **클릭 수(이용 빈도)**와 **연결 시간(체류 시간)** 데이터를 수집·분석해 **나의 추천 Top 3(개인별)** 및 **전체 인기 Top 3(전체 사용자)** 서비스를 대시보드 상단에 제공합니다. 전체 서비스는 **그림 · 게임 · 주식 · 일상생활 · 기타** 5개 카테고리로 다중 분류되어 제공됩니다.
+회원가입 및 로그인을 완료한 사용자에게만 서비스를 개방하며, 서비스별 **클릭 수(이용 빈도)**와 **연결 시간(체류 시간)** 데이터를 수집·분석해 **나의 추천 Top 3(개인별)** 및 **전체 인기 Top 3(전체 사용자)** 서비스를 대시보드 상단에 제공합니다. 전체 서비스는 **그림 · 게임 · 주식 · 일상생활 · 역량강화 · Tools** 카테고리로 다중 분류되어 제공됩니다.
 
 > 상세 아키텍처, DB ERD, REST API 및 설계 명세는 [DESIGN.md](./DESIGN.md)를 참고하세요.
 
@@ -10,17 +10,18 @@
 
 ## 1. 제공 서비스 목록 및 카테고리 분류
 
-전체 11개 서비스(`app-01` ~ `app-11`)와 대시보드 내 **비서 챗봇**이 등록되어 있습니다. 하나의 서비스는 성격에 따라 **여러 카테고리에 중복 포함**될 수 있습니다.
+전체 20개 서비스(`app-01` ~ `app-18`, `next-pickit`, `next-greenways`)와 대시보드 내 **비서 챗봇**이 등록되어 있습니다. 하나의 서비스는 성격에 따라 **여러 카테고리에 중복 포함**될 수 있습니다.
 
 ### 1.1 카테고리별 서비스 한눈에 보기
 
-| 카테고리           | 포함 서비스                                                                                                        |
-| :----------------- | :----------------------------------------------------------------------------------------------------------------- |
-| **그림**     | 스토리북 스튜디오 (`app-01`), 그림·명화 해설 도슨트 (`app-02`), 그림일기 (`app-09`)                         |
-| **게임**     | 몬스터 디펜스 (`app-07`), 초원의 개구리 (`app-08`)                                                             |
-| **주식**     | 주식 정보 30초 체크 (`app-03`)                                                                                   |
-| **일상생활** | 스마트 일정 스케줄러 (`app-05`), 오늘의 쉼표 (`app-06`), 그림일기 (`app-09`), 독서 토론 (`app-10`), 영어 공부 (`app-11`) |
-| **기타**     | 기술 면접 모의 코치 (`app-04`), 스토리북 스튜디오 (`app-01`), 오늘의 쉼표 (`app-06`), 독서 토론 (`app-10`), 영어 공부 (`app-11`) |
+| 카테고리 | 포함 서비스 |
+| :------- | :---------- |
+| **그림** | 스토리북 (`app-01`), 그림해설 (`app-02`), 그림일기 (`app-09`) |
+| **게임** | 몬스터 디펜스 (`app-07`), 초원의 개구리 (`app-08`), 역량 게임 연습장 (`app-12`), Pickit 취향 월드컵 (`next-pickit`) |
+| **주식** | 주식 정보 30초 체크 (`app-03`) |
+| **일상생활** | 스케줄러 (`app-05`), 오늘의 쉼표 (`app-06`), 그림일기 (`app-09`), GreenWays 둘레길·자전거길 (`next-greenways`) |
+| **역량강화** | 기술 면접 모의 코치 (`app-04`), 독서 토론 (`app-10`), 영어 공부 (`app-11`), 역량 게임 연습장 (`app-12`), 프랑스어 공부 (`app-13`), 일본어 공부 (`app-14`), 스페인어 공부 (`app-15`) |
+| **Tools** | 스케줄러 (`app-05`), PLANA (`app-16`), 생활서류 비서 (`app-17`), Formeter (`app-18`) |
 
 ### 1.2 개별 서비스 상세 내용
 
@@ -36,8 +37,17 @@
 | `app-08` | **초원의 개구리**          | 게임           |     `aqua_quest.db`     | 20×20 이상 초원 맵에서 개구리가 물길과 3초 유지 임시 물 흔적(최대 10칸 이동 제한)을 활용해 고속 순찰 코브라를 피해 제한시간 내 모든 먹이를 사냥하는 게임. 오프라인 11개 난이도 프리셋 및 AI 다음 스테이지 생성(적 수·장애물 수/크기·먹이 수·Comment 커스터마이징) 지원                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `app-09` | **그림일기**               | 그림, 일상생활 | 없음 (접속자 PC 로컬 전용) | 오늘 날짜·실시간 날씨 자동 입력, **메인 화면 데이터 폴더의 `diary/` 하위 폴더**에 브라우저가 직접 저장(폴더 미설정 시 저장 차단, 서버는 임베딩·그림 생성만 담당). **일기별 개별 사용자 암호**(SHA-256 해시 대칭키 + HMAC-SHA256, 브라우저에서 암·복호화)로 `diary/YYYY/MM/*.diary.enc` 암호화 저장 및 **동일 암호 일기만 열람·연관 검색 격리**. 문단별 임베딩 벡터 평문 저장(`*.embeddings.json`)과 작성 중 실시간 코사인 유사도 연관 일기 추천, 저장 시 그림 동시 생성, 오늘 일기 자동 수정 모드, 연관/저장 일기 클릭 시 전용 풀스크린 뷰어, `Test 일기 작성`(5건 시드) 지원                                                                                                                                                                                                                                                                                          |
 | `app-10` | **독서 토론**              | 일상생활, 기타 | 없음 (접속자 PC 로컬 전용) | **호스트 서버 미저장 · 접속자 PC 로컬 전용**(메인 화면에서 설정한 내 PC 데이터 폴더의 `bookclub/` 하위 폴더에 `book_meta.json`, `chapters/*.txt`, 토론 내역·임베딩 `discussions.json`을 직접 읽기/쓰기). 도서명만 입력 시 AI 지식 기반 토론, `.txt` 업로드 시 파일명 자동 제목 등록 및 순수 Python 파서로 **① 목차(Contents) → ② 본문 챕터 기호(Chapter I./CHAPTER II./제N장/Part 등) → ③ 30KB 이하 문단 단위** 3단계 자동 분리(목차·서문·삽화목록·Gutenberg 라이선스 제외). 챗봇이 4대 토론 관점을 한 번에 1가지씩 대화형으로 질문 후 추가 토론 여부 확인·자동 완료 처리. **스포일러 방지**, 이전 챕터 요약 + 필요 시 내 PC 로컬 원문 발췌 참조로 토큰 절약, **영어 기본 토론**(한국어 자동 영문 번역 전달 + `한국어 번역` 버튼) 및 **동일 도서 내 다른 챕터 토론 임베딩 기억 참조** 지원 |
-| `app-11` | **영어 공부**              | 일상생활, 기타 |    `english_study.db`    | 공항·버스정류장·택시정류장·길 물어보기·관광지·식당·술집·호텔·버스·택시·비행기·놀이동산·영화관·체육관·공원·마트·백화점·병원·약국·렌트카·부동산·사용자 지정 등 **22개 장소**와 각 장소별 **기본 6개 상황(모든 장소 이성친구 데이트 상황 포함, 3열 그리드·마우스 오버 시 상세 설명) + AI 추가 상황 선정 + 사용자 직접 상황 입력** 지원. 대화 시작 시 상단에 **장소·상황 맞춤 장면 그림 배너**(기본 21개 장소 전용 일러스트 + **사용자 지정 장소는 AI 이미지 모델로 자동 생성**, 그림일기와 동일한 기본 이미지 모델) 표시, **대화 중 특별 상황(매진·연속 좌석 없음·품절 등 돌발 변수) 실시간 추가·변경**, **1.5배 확대 대화 글자**, **교정·추천 표현 아이콘 클릭 토글**, **교정·더 자연스러운 표현 자동 저장 및 첫 화면 `복습하기`(최근 7일 랜덤 플래시카드 복습)** 지원(텍스트 기본 모델은 독서 토론과 동일) |
-|  대시보드  | **비서 챗봇**              | 포털 공통      |     `user_cache.db`     | 로그인 시 오늘의 날씨·주요 뉴스 브리핑과 자유 대화 제공, 서비스 화면 이용 후 메인 대시보드 복귀 시 당일 대화 내역 유지(날짜 변경 시 자동 초기화)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `app-11` | **영어 공부**              | 역량강화       |    `english_study.db`    | 공항·버스정류장·택시정류장·길 물어보기·관광지·식당·술집·호텔·버스·택시·비행기·놀이동산·영화관·체육관·공원·마트·백화점·병원·약국·렌트카·부동산·사용자 지정 등 **22개 장소**와 각 장소별 **기본 6개 상황(모든 장소 이성친구 데이트 상황 포함, 3열 그리드·마우스 오버 시 상세 설명) + AI 추가 상황 선정 + 사용자 직접 상황 입력** 지원. 대화 시작 시 상단에 **장소·상황 맞춤 장면 그림 배너**(기본 21개 장소 전용 일러스트 + **사용자 지정 장소는 AI 이미지 모델로 자동 생성**, 그림일기와 동일한 기본 이미지 모델) 표시, **대화 중 특별 상황(매진·연속 좌석 없음·품절 등 돌발 변수) 실시간 추가·변경**, **1.5배 확대 대화 글자**, **교정·추천 표현 아이콘 클릭 토글**, **교정·더 자연스러운 표현 자동 저장 및 첫 화면 `복습하기`(최근 7일 랜덤 플래시카드 복습)** 지원(텍스트 기본 모델은 독서 토론과 동일) |
+| `app-12` | **역량 게임 연습장**       | 게임, 역량강화 |     `brain_check.db`     | 기억 짝 찾기·규칙 찾기·색 글자 집중·도형 회전·원판 옮기기·숫자 순서 기억 6가지 게임으로 작업기억·추론·주의력·공간지각·계획·기억폭을 연습하고 AI 해설을 제공 |
+| `app-13` | **프랑스어 공부**          | 역량강화       |    `french_study.db`     | 영어 공부와 동일한 22개 장소·상황·장면 그림과 실전 프랑스어 회화 연습·교정·복습 지원 |
+| `app-14` | **일본어 공부**            | 역량강화       |   `japanese_study.db`    | 영어 공부와 동일한 22개 장소·상황·장면 그림과 실전 일본어 회화 연습·교정·복습 지원 |
+| `app-15` | **스페인어 공부**          | 역량강화       |    `spanish_study.db`    | 영어 공부와 동일한 22개 장소·상황·장면 그림과 실전 스페인어 회화 연습·교정·복습 지원 |
+| `app-16` | **PLANA**                  | Tools          |        `plana.db`        | 회사 업무 기획서 작성·현황 분석·추진 일정·담당자 관리와 AI Tutor·PDF/Word 내보내기 지원 |
+| `app-17` | **생활서류 비서**          | Tools          | `life_doc/user_{id}.db`  | 고지서·안내문 PDF/텍스트 분석으로 기한·금액·필요서류·할 일 체크리스트·D-Day 및 서류 챗봇 제공 |
+| `app-18` | **Formeter**               | Tools          |      `formeter.db`       | 수정 전·후 예시로 AI 변환 프롬프트를 생성하고 텍스트 파일을 AI 모델로 일괄 변환·다운로드 |
+| `next-pickit` | **Pickit 취향 월드컵** | 게임          |     `next_pickit.db`     | 음식·영화·책·여행 32강 이상형 월드컵으로 내 취향을 분석하고 결과 기록과 이미지를 저장 (비AI, API 비용 없음) |
+| `next-greenways` | **GreenWays 둘레길·자전거길** | 일상생활 | `next_greenways.db` | 전국 코리아둘레길과 자전거길을 지도·사진·날씨로 조회하고, 내 주변 길 찾기·국토종주 목표 관리·완주 기록 저장 지원 (비AI, 공공데이터 키 없이도 예시 둘레길 + 전국 자전거길 CSV로 동작) |
+|  대시보드  | **비서 챗봇**              | 포털 공통      |     `user_cache.db`     | 로그인 시 오늘의 날씨·주요 뉴스 브리핑과 자유 대화 제공, 서비스 화면 이용 후 메인 대시보드 복귀 시 당일 대화 내역 유지(날짜 변경 시 자동 초기화) |
 
 ### 1.3 서비스별 상세 README 문서 (`documents/`)
 
@@ -61,6 +71,8 @@
 - `app-16` [PLANA_Readme.md](./documents/PLANA_Readme.md)
 - `app-17` [생활서류 비서_Readme.md](./documents/생활서류%20비서_Readme.md)
 - `app-18` [Formeter_Readme.md](./documents/Formeter_Readme.md)
+- `next-pickit` [README_PICKIT.md](./README_PICKIT.md)
+- `next-greenways` [GreenWays_Readme.md](./documents/GreenWays_Readme.md)
 - `대시보드` [비서 챗봇_Readme.md](./documents/비서%20챗봇_Readme.md)
 
 ---
@@ -111,18 +123,27 @@ next/
 │   │   ├── models/                  # user, blocked_email, service, usage, ai_setting
 │   │   ├── schemas/                 # Pydantic 요청/응답 스키마
 │   │   ├── services/                # email_policy, tracker, recommendation, weather, rss_news, assistant
-│   │   ├── ai_modules/              # 11개 독립 서비스 패키지 및 registry.py
-│   │   │   ├── story_tree/          # app-01 스토리북 스튜디오
-│   │   │   ├── art_docent/          # app-02 그림·명화 해설 도슨트
+│   │   ├── ai_modules/              # 20개 독립 서비스 패키지 및 registry.py
+│   │   │   ├── story_tree/          # app-01 스토리북
+│   │   │   ├── art_docent/          # app-02 그림해설
 │   │   │   ├── stock_check/         # app-03 주식 정보 30초 체크
 │   │   │   ├── interview_coach/     # app-04 기술 면접 모의 코치
-│   │   │   ├── smart_scheduler/     # app-05 스마트 일정 스케줄러
+│   │   │   ├── smart_scheduler/     # app-05 스케줄러
 │   │   │   ├── daily_pause/         # app-06 오늘의 쉼표
 │   │   │   ├── squad_defense/       # app-07 몬스터 디펜스
 │   │   │   ├── aqua_quest/          # app-08 초원의 개구리
 │   │   │   ├── picture_diary/       # app-09 그림일기 (임베딩·그림 생성, 저장은 브라우저)
 │   │   │   ├── reading_club/        # app-10 독서 토론 (목차/챕터/30KB 분리·접속자 PC 로컬 전용)
-│   │   │   └── english_study/       # app-11 영어 공부 (13개 장소·상황별 실전 회화·예시문 교정)
+│   │   │   ├── english_study/       # app-11 영어 공부
+│   │   │   ├── brain_check/         # app-12 역량 게임 연습장
+│   │   │   ├── french_study/        # app-13 프랑스어 공부
+│   │   │   ├── japanese_study/      # app-14 일본어 공부
+│   │   │   ├── spanish_study/       # app-15 스페인어 공부
+│   │   │   ├── plana/               # app-16 PLANA
+│   │   │   ├── life_doc/            # app-17 생활서류 비서
+│   │   │   ├── formeter/            # app-18 Formeter
+│   │   │   ├── next_pickit/         # next-pickit Pickit 취향 월드컵
+│   │   │   └── next_greenways/      # next-greenways GreenWays 둘레길·자전거길
 │   │   └── routers/                 # auth, admin, services, usage, ai_settings, assistant, news, weather, ai_apps
 │   └── tests/                       # pytest 단위/통합 테스트
 ├── frontend/
@@ -135,18 +156,27 @@ next/
 │       ├── context/                 # AuthContext.jsx
 │       ├── components/              # Header, AiModelSettingsModal, AssistantChatbot, RecommendBanner, ServiceIconCard 등
 │       ├── hooks/                   # useUsageTracker.js
-│       ├── ai_apps/                 # 11개 독립 서비스 React UI 및 registry.js
-│       │   ├── StoryTreeApp/        # app-01 스토리북 스튜디오
-│       │   ├── ArtDocentApp/        # app-02 그림·명화 해설 도슨트
+│       ├── ai_apps/                 # 20개 독립 서비스 React UI 및 registry.js
+│       │   ├── StoryTreeApp/        # app-01 스토리북
+│       │   ├── ArtDocentApp/        # app-02 그림해설
 │       │   ├── StockCheckApp/       # app-03 주식 정보 30초 체크
 │       │   ├── InterviewCoachApp/   # app-04 기술 면접 모의 코치
-│       │   ├── SmartSchedulerApp/   # app-05 스마트 일정 스케줄러
+│       │   ├── SmartSchedulerApp/   # app-05 스케줄러
 │       │   ├── DailyPauseApp/       # app-06 오늘의 쉼표
 │       │   ├── SquadDefenseApp/     # app-07 몬스터 디펜스
 │       │   ├── AquaQuestApp/        # app-08 초원의 개구리
 │       │   ├── PictureDiaryApp/     # app-09 그림일기
 │       │   ├── ReadingClubApp/      # app-10 독서 토론
-│       │   └── EnglishStudyApp/     # app-11 영어 공부
+│       │   ├── EnglishStudyApp/     # app-11 영어 공부
+│       │   ├── BrainCheckApp/       # app-12 역량 게임 연습장
+│       │   ├── FrenchStudyApp/      # app-13 프랑스어 공부
+│       │   ├── JapaneseStudyApp/    # app-14 일본어 공부
+│       │   ├── SpanishStudyApp/     # app-15 스페인어 공부
+│       │   ├── PlanaApp/            # app-16 PLANA
+│       │   ├── LifeDocApp/          # app-17 생활서류 비서
+│       │   ├── FormeterApp/         # app-18 Formeter
+│       │   ├── PickitApp/           # next-pickit Pickit 취향 월드컵
+│       │   └── GreenWaysApp/        # next-greenways GreenWays 둘레길·자전거길
 │       └── pages/                   # LoginPage, RegisterPage, DashboardPage, AdminPage, AppWorkspacePage
 └── e2e/
     ├── package.json
@@ -165,11 +195,12 @@ next/
 
 | 구분 | 환경변수명 | 필수 여부 | 사용 서비스 | 발급처 / 주의사항 |
 | :--- | :--- | :---: | :--- | :--- |
-| **AI 공급자** | `OPENAI_API_KEY` | **필수** | 전체 AI 서비스 (`app-01`~`app-17`), 비서 챗봇 | [OpenAI Platform](https://platform.openai.com/) · 플레이스홀더 그대로 두면 서버 기동 차단 |
+| **AI 공급자** | `OPENAI_API_KEY` | **필수** | 전체 AI 서비스 (`app-01`~`app-18`), 비서 챗봇 | [OpenAI Platform](https://platform.openai.com/) · 플레이스홀더 그대로 두면 서버 기동 차단 |
 | **AI 공급자** | `NVIDIA_API_KEY` | 선택 | `Model 설정`에서 NVIDIA 공급자 선택 시 | [NVIDIA Build (NIM)](https://build.nvidia.com/) · 텍스트·VLM·GenAI 이미지·임베딩 공용 |
 | **AI 공급자** | `CUSTOM_AI_API_KEY` | 선택 | `Model 설정`에서 Custom 공급자 선택 시 | Ollama·vLLM·OpenRouter 등 OpenAI 호환 서버 인증 키 (`CUSTOM_AI_BASE_URL`과 함께 설정) |
 | **외부 데이터** | `DART_API_KEY` | 선택 | 주식 정보 30초 체크 (`app-03`) | [금융감독원 OpenDART](https://opendart.fss.or.kr/) · 미설정 시 공시 대조 부분 결과, 훈련 신규 사례 미생성 |
 | **외부 데이터** | `DATA_GO_KR_API_KEY` | 선택 | 주식 정보 30초 체크 (`app-03`) | [공공데이터포털](https://www.data.go.kr/) (금융위원회 주식시세정보) · 미설정 시 시세 대조 불가 |
+| **외부 데이터** | `GREENWAYS_DATA_KEY` | 선택 | GreenWays 둘레길·자전거길 (`next-greenways`) | [공공데이터포털](https://www.data.go.kr/) (두루누비·국문 관광정보·관광사진·기상청 단기예보) · 미설정 시 예시 둘레길 5개 + 전국 자전거길 CSV로 동작 |
 | **지도·장소** | `KAKAO_REST_API_KEY` | 선택 | 스케줄러 (`app-05`) | [카카오 디벨로퍼스](https://developers.kakao.com/console/app) REST API 키 · 예약 매장 전화번호·주소 자동 조회 (**[제품 설정 > 카카오맵 > 활성화 ON]** 필수) |
 | **포털 보안** | `JWT_SECRET_KEY` | **필수** | 포털 전체 인증 | 임의의 64자 이상 랜덤 비밀 문자열 · 플레이스홀더 불가 |
 | **관리자 계정** | `ADMIN_PASSWORD` | **필수** | 관리자 콘솔 (`/admin`) | 초기 관리자(`ADMIN_USERNAME`) 자동 시딩 비밀번호 · 플레이스홀더 불가 |
@@ -208,6 +239,7 @@ Copy-Item backend\.env-example backend\.env
 |                      | `WEATHER_DEFAULT_CITY`, `RSS_FEED_URL`, `RSS_NEWS_LIMIT`        | 날씨 기본 도시 및 뉴스 RSS         | `수원`, Google 뉴스, `5`                         |
 |                      | `DART_API_KEY`, `DATA_GO_KR_API_KEY`, `EXTERNAL_DATA_MOCK_MODE` | 주식 정보 30초 체크 외부 API       | 선택 (`false`)                                     |
 |                      | `KAKAO_REST_API_KEY`                                             | 스케줄러 매장 전화번호·주소 조회   | 선택 (카카오맵 활성화 필요)                        |
+|                      | `GREENWAYS_DATA_KEY`                                             | GreenWays 둘레길·사진·날씨 조회    | 선택 (미설정 시 예시 둘레길 + 자전거길 CSV)        |
 
 ### 4.3 Frontend 환경변수 (`frontend/.env`)
 
