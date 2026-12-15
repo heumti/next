@@ -465,7 +465,7 @@ def test_stroop_mock_explanation_mentions_interference():
         "extra": {"interference_ms": 180, "congruent_rt_ms": 560, "incongruent_rt_ms": 740},
     }
     ex = mock_explanation("stroop", result, [92])
-    assert "180ms" in ex.summary and "색 글자 집중" in ex.summary
+    assert "0.18초" in ex.summary and "색 글자 집중" in ex.summary
     # 간섭 문항이 오히려 빨랐으면 "더 걸렸다"고 쓰지 않습니다.
     faster = mock_explanation("stroop", {**result, "extra": {**result["extra"], "interference_ms": -30}}, [92])
     assert "-30ms" not in faster.summary and "늦어지지 않았습니다" in faster.summary
@@ -1001,3 +1001,18 @@ def test_standing_api(client):
 )
 def test_standing_rejects_invalid_payload(client, payload):
     assert _post(client, _headers(client), payload).status_code == 422
+
+
+def test_facts_count_flags_by_reason_and_mock_uses_seconds():
+    # 원판 규칙 위반은 "너무 빠른 응답"이 아니라 따로 셉니다(실제 AI 점검에서 섞여 전달되던 문제).
+    from app.ai_modules.brain_check.prompt import build_facts
+    result = {
+        "score": 50, "accuracy": 0.5, "avg_rt_ms": 9000,
+        "flags": [{"index": 0, "reason": "illegal_move"}, {"index": 1, "reason": "illegal_move"}],
+        "by_category": {"easy": {"correct": 2, "total": 2}, "hard": {"correct": 0, "total": 2}},
+        "extra": {"solved": 2, "avg_plan_ms": 2500, "avg_efficiency_percent": 100},
+    }
+    facts = build_facts("hanoi", result, [50])
+    assert "too_fast_count" not in facts and facts["illegal_move_count"] == 2  # 0이면 넣지 않음
+    ex = mock_explanation("hanoi", result, [50])
+    assert "9초" in ex.summary and "2.5초" in ex.summary and "ms" not in ex.model_dump_json()
