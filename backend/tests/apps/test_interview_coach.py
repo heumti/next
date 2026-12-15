@@ -1543,3 +1543,119 @@ def test_study_terms_prefer_often_missed_questions_and_are_deterministic():
     assert weighted[0][1].id == target.id
     # 후보 문항이 없으면 빈 목록 (트랙 문항이 모두 이번 연습에 들어간 경우)
     assert scoring.study_terms(questions, questions, {}) == []
+
+
+# ---------- 다시 풀기와 지난번 비교 (설계서 §24) ----------
+def _question_with_points(n: int) -> bank.Question:
+    return next(q for q in bank.QUESTIONS if len(q.points) >= n)
+
+
+def test_compare_points_treats_partial_as_not_covered():
+    q = _question_with_points(3)
+    a, b, c = (p.id for p in q.points[:3])
+    prev = _results(q.id, {a: "covered", b: "partial"})  # c는 missing
+    now = _results(q.id, {a: "partial", b: "covered"})
+    out = scoring.compare_points(prev, now)
+    assert [r["id"] for r in out["gained"]] == [b]  # 부분 → 다룸
+    assert [r["id"] for r in out["lost"]] == [a]  # 다룸 → 부분도 놓친 것
+    assert c in [r["id"] for r in out["still"]]
+    assert all(set(r) == {"id", "label"} for group in out.values() for r in group)
+
+
+def test_weak_points_mark_fixed_by_latest_answer_and_keep_counts():
+    q = _question_with_points(3)
+    a = q.points[0].id
+    history = [(q.id, _results(q.id, {})), (q.id, _results(q.id, {a: "covered"}))]
+    rows = scoring.weak_points(history, {q.id: q.topic})
+    fixed = [r for r in rows if r["fixed"]]
+    assert [r["point_id"] for r in fixed] == [a]
+    assert fixed[0]["missed"] == 1  # 기록은 줄이지 않음
+    assert rows[-1]["point_id"] == a  # 고친 것은 뒤로
+    # 마지막 답에서 다시 놓치면 고침 표시가 사라짐
+    again = scoring.weak_points(history + [(q.id, _results(q.id, {}))], {q.id: q.topic})
+    assert not any(r["fixed"] for r in again)
+
+
+def test_retry_flow_compares_with_previous_answer(client):
+    h = _headers(client, "retry_user")
+    st = _post(client, h, action="start", track="backend", count=3).json()["result"]
+    sid, qid, shown = st["session_id"], st["question"]["id"], st["question"]["text"]
+    first = _post(client, h, action="answer", session_id=sid, index=0, text=WEAK_ANSWER).json()["result"]
+    assert first["compare"] is None  # 일반 연습 카드에는 비교가 없음
+
+    # 다시 풀기: 1문항, 지난번 문장 그대로, 머리에 지난번 점수 (답 원문은 아직 주지 않음)
+    r = _post(client, h, action="start", question_id=qid)
+    assert r.status_code == 200
+    retry = r.json()["result"]
+    assert retry["total"] == 1 and retry["track"] == "backend"
+    assert retry["question"]["id"] == qid and retry["question"]["text"] == shown
+    assert retry["retry_of"]["prev_score"] == first["score"]
+    assert "prev_answer_text" not in retry["retry_of"]
+
+    q = bank.get(qid)
+    covered = [p.id for p in q.points[:2]]
+    rid = retry["session_id"]
+    card = _post(client, h, action="answer", session_id=rid, index=0, text=_answer_covering(qid, covered)).json()["result"]
+    cmp = card["compare"]
+    assert cmp["prev_score"] == first["score"] and cmp["prev_grade"] == first["grade"]
+    assert cmp["prev_answer_text"].strip() == WEAK_ANSWER.strip()
+    assert [p["id"] for p in cmp["gained"]] == covered
+    assert cmp["lost"] == []
+    assert {p["id"] for p in cmp["still"]} == {p.id for p in q.points[2:]}
+
+    # 꼬리질문으로 포인트를 채우면 비교도 최종 판정으로 다시 계산
+    target = card["followup"]["point_id"]
+    after = _post(client, h, action="followup", session_id=rid, index=0,
+                  text=_sentence(q.point(target)) + " 추가 설명입니다.").json()["result"]
+    assert target in [p["id"] for p in after["compare"]["gained"]]
+    assert target not in [p["id"] for p in after["compare"]["still"]]
+
+    # 이어 하기에서도 같은 비교와 지난번 점수
+    resumed = _resume(client, h, rid).json()["result"]
+    assert resumed["card"]["compare"] == after["compare"]
+    assert resumed["retry_of"]["prev_score"] == first["score"]
+
+    done = _post(client, h, action="next", session_id=rid).json()["result"]
+    assert done["done"] and len(done["summary"]["items"]) == 1
+
+    report = _post(client, h, action="report").json()["result"]
+    assert [s["retry"] for s in report["recent"]] == [True, False]  # 최근 것이 먼저
+    weak = [w for w in report["weak_points"] if w["question_id"] == qid]
+    gained_now = {p["id"] for p in after["compare"]["gained"]}
+    assert all(w["fixed"] == (w["point_id"] in gained_now) for w in weak)
+    flags = [w["fixed"] for w in report["weak_points"]]
+    assert flags == sorted(flags)  # 고치지 못한 것 먼저
+
+
+def test_retry_needs_my_own_previous_answer(client):
+    other = _headers(client, "retry_other")
+    st = _post(client, other, action="start", track="ai", count=3).json()["result"]
+    qid = st["question"]["id"]
+    _post(client, other, action="answer", session_id=st["session_id"], index=0, text=WEAK_ANSWER)
+
+    h = _headers(client, "retry_me")
+    r = _post(client, h, action="start", question_id=qid)  # 남이 답한 질문이라도 나는 처음
+    assert r.status_code == 409 and "풀어 본 적" in r.json()["detail"]
+    assert _post(client, h, action="start", question_id="no-such-question").status_code == 422
+    assert _post(client, h, action="start").status_code == 422  # 트랙도 질문도 없음
+    assert _post(client, other, action="start", question_id=qid).status_code == 200
+
+
+def test_retry_compares_with_the_answer_just_before(client):
+    # 두 번 다시 풀면, 두 번째는 첫 번째 다시 풀기와 비교합니다 (가장 높은 점수가 아니라 바로 전 답, §24-8 2번).
+    h = _headers(client, "retry_twice")
+    st = _post(client, h, action="start", track="frontend", count=3).json()["result"]
+    qid = st["question"]["id"]
+    q = bank.get(qid)
+    c0 = _post(client, h, action="answer", session_id=st["session_id"], index=0,
+               text=_answer_covering(qid, [q.points[0].id])).json()["result"]
+    r1 = _post(client, h, action="start", question_id=qid).json()["result"]
+    c1 = _post(client, h, action="answer", session_id=r1["session_id"], index=0,
+               text=_answer_covering(qid, [p.id for p in q.points[:2]])).json()["result"]
+    r2 = _post(client, h, action="start", question_id=qid).json()["result"]
+    assert r2["retry_of"]["prev_score"] == c1["score"]
+    c2 = _post(client, h, action="answer", session_id=r2["session_id"], index=0, text=WEAK_ANSWER).json()["result"]
+    assert c2["compare"]["prev_score"] == c1["score"]
+    assert {p["id"] for p in c2["compare"]["lost"]} == {p.id for p in q.points[:2]}
+    # 먼저 끝난 다시 풀기의 카드는 여전히 그 전 답과 비교
+    assert _resume(client, h, r1["session_id"]).json()["result"]["card"]["compare"]["prev_score"] == c0["score"]

@@ -36,6 +36,57 @@ function highlight(text, quotes) {
   return parts;
 }
 
+// 다시 풀기의 '지난번과 비교' (설계서 §24). 나누는 규칙(부분은 다룬 것으로 치지 않음)은 서버 scoring.compare_points가 정합니다.
+// 나빠진 포인트(lost)도 숨기지 않습니다. 고쳤다고 착각하지 않게 하려는 것입니다.
+const COMPARE_GROUPS = [
+  ['gained', '새로 다룬 포인트', 'text-emerald-700', '＋'],
+  ['still', '아직 부족한 포인트', 'text-rose-700', '·'],
+  ['lost', '이번에 놓친 포인트', 'text-amber-700', '－'],
+];
+
+function CompareBox({ cmp, score, grade }) {
+  const diff = score - cmp.prev_score;
+  return (
+    <div data-testid="interview-coach-compare" className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-3 text-sm">
+      <p className="font-semibold text-slate-800">지난번과 비교 ({cmp.prev_date})</p>
+      <p data-testid="interview-coach-compare-score" className="mt-1 text-slate-700">
+        {cmp.prev_score}점 → {score}점{' '}
+        <span className={diff > 0 ? 'text-emerald-700' : diff < 0 ? 'text-rose-700' : 'text-slate-500'}>
+          ({diff > 0 ? '+' : ''}
+          {diff})
+        </span>
+        {cmp.prev_grade !== grade && (
+          <span className="ml-2 text-slate-500">
+            {cmp.prev_grade} → {grade}
+          </span>
+        )}
+      </p>
+      <div className="mt-2 space-y-1">
+        {COMPARE_GROUPS.map(([key, title, cls, mark]) =>
+          cmp[key].length > 0 ? (
+            <div key={key} data-testid={`interview-coach-compare-${key}`}>
+              <span className={`font-medium ${cls}`}>{title}</span>
+              <ul className="ml-4">
+                {cmp[key].map((p) => (
+                  <li key={p.id} className="text-slate-700">
+                    {mark} {p.label}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null,
+        )}
+      </div>
+      <details className="mt-2">
+        <summary className="cursor-pointer text-slate-500">지난번 내 답 보기</summary>
+        <p data-testid="interview-coach-compare-prev-answer" className="mt-2 whitespace-pre-wrap text-slate-600">
+          {cmp.prev_answer_text}
+        </p>
+      </details>
+    </div>
+  );
+}
+
 export default function ScoreCard({ card, answerText, followupText }) {
   return (
     <div data-testid="interview-coach-score-card" className="space-y-4 rounded-xl border border-slate-200 p-4 sm:p-5">
@@ -54,6 +105,8 @@ export default function ScoreCard({ card, answerText, followupText }) {
           </span>
         )}
       </div>
+
+      {card.compare && <CompareBox cmp={card.compare} score={card.score} grade={card.grade} />}
 
       <ul className="space-y-2">
         {card.points.map((p) => {
