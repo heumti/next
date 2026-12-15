@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { AlertTriangle, FolderCog, KeyRound, Sliders, X } from 'lucide-react';
 import apiClient from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { useDataDirectory } from '../context/DataDirectoryContext';
 import AssistantChatbot from '../components/AssistantChatbot';
 import Header from '../components/Header';
 import RecommendBanner from '../components/RecommendBanner';
 import ServiceIconCard from '../components/ServiceIconCard';
 import { markServiceVisitedForSession } from '../utils/assistantChatStorage';
+
+const LOCAL_FOLDER_REQUIRED_SLUGS = new Set(['app-09', 'app-10']);
 
 const DEFAULT_CATEGORIES = ['그림', '게임', '주식', '일상생활', '역량강화'];
 
@@ -45,6 +49,7 @@ const CATEGORY_STYLE = {
 
 export default function DashboardPage() {
   const { token } = useAuth();
+  const dataDir = useDataDirectory();
   const navigate = useNavigate();
   const location = useLocation();
   const justLoggedIn = Boolean(location.state?.justLoggedIn);
@@ -55,9 +60,20 @@ export default function DashboardPage() {
     all_services: [],
     category_order: DEFAULT_CATEGORIES,
   });
+  const [readinessMap, setReadinessMap] = useState({});
+  const [prereqWarning, setPrereqWarning] = useState(null);
   const [selectedCategory, setSelectedCategory] = useState('전체');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  const fetchReadiness = useCallback(async () => {
+    try {
+      const res = await apiClient.get('/api/services/readiness');
+      setReadinessMap(res.data?.services || {});
+    } catch {
+      // Do not block dashboard rendering if readiness check fails
+    }
+  }, []);
 
   const fetchDashboard = useCallback(async () => {
     setError('');
@@ -75,9 +91,18 @@ export default function DashboardPage() {
 
   useEffect(() => {
     fetchDashboard();
-  }, [fetchDashboard]);
+    fetchReadiness();
+  }, [fetchDashboard, fetchReadiness]);
 
-  const handleSelectService = async (service) => {
+  useEffect(() => {
+    const onSettingsUpdated = () => {
+      fetchReadiness();
+    };
+    window.addEventListener('ai-settings-updated', onSettingsUpdated);
+    return () => window.removeEventListener('ai-settings-updated', onSettingsUpdated);
+  }, [fetchReadiness]);
+
+  const proceedOpenService = async (service) => {
     markServiceVisitedForSession(token);
     try {
       const res = await apiClient.post('/api/usage/start', {
@@ -91,6 +116,45 @@ export default function DashboardPage() {
     } catch {
       navigate(service.route_path);
     }
+  };
+
+  const handleSelectService = async (service) => {
+    const issues = [...(readinessMap[service.slug] || [])];
+
+    if (LOCAL_FOLDER_REQUIRED_SLUGS.has(service.slug)) {
+      if (dataDir.status === 'unset') {
+        issues.push({
+          code: 'missing_local_folder',
+          title: '내 PC 데이터 폴더가 설정되지 않았습니다',
+          detail:
+            '이 서비스는 서버가 아닌 내 PC 로컬 폴더에 데이터를 저장합니다. 상단 헤더의 [폴더 설정] 버튼에서 저장 폴더를 먼저 지정해 주세요.',
+          action_hint: 'folder_settings',
+        });
+      } else if (dataDir.status === 'needs-permission') {
+        issues.push({
+          code: 'needs_local_folder_permission',
+          title: '내 PC 데이터 폴더 접근 권한 허용이 필요합니다',
+          detail:
+            '브라우저가 재시작되어 폴더 접근 권한이 초기화되었습니다. 상단 헤더의 [폴더 설정]에서 접근 권한을 다시 허용해 주세요.',
+          action_hint: 'folder_settings',
+        });
+      } else if (dataDir.status === 'unsupported') {
+        issues.push({
+          code: 'unsupported_local_folder',
+          title: '현재 브라우저에서는 로컬 폴더 저장이 지원되지 않습니다',
+          detail:
+            'Chrome 또는 Edge 브라우저로 접속한 뒤 상단 헤더의 [폴더 설정]에서 폴더를 지정해 주세요.',
+          action_hint: 'folder_settings',
+        });
+      }
+    }
+
+    if (issues.length > 0) {
+      setPrereqWarning({ service, issues });
+      return;
+    }
+
+    await proceedOpenService(service);
   };
 
   const categoryOrder = useMemo(() => {
@@ -300,6 +364,93 @@ export default function DashboardPage() {
           </>
         )}
       </main>
+
+      {/* 서비스 실행 전 누락 설정 경고 모달 */}
+      {prereqWarning && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="서비스 실행 전 설정 확인"
+          data-testid="service-prereq-modal"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPrereqWarning(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+        >
+          <div className="w-full max-w-lg rounded-2xl bg-white border border-amber-200 shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between gap-3 px-5 py-4 bg-amber-50 border-b border-amber-200">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-9 h-9 rounded-xl bg-amber-500 text-white inline-flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <h2 className="text-base font-bold text-slate-900 truncate">
+                    {prereqWarning.service.name} 실행 전 설정 필요
+                  </h2>
+                  <p className="text-xs text-amber-900/80">
+                    아래 설정이 누락되어 일부 또는 전체 기능이 정상 동작하지 않을 수 있습니다.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPrereqWarning(null)}
+                aria-label="닫기"
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-white hover:text-slate-800"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3 max-h-[60vh] overflow-y-auto">
+              {prereqWarning.issues.map((issue) => (
+                <div
+                  key={issue.code}
+                  data-testid={`prereq-issue-${issue.code}`}
+                  className="rounded-xl border border-rose-200 bg-rose-50/60 p-3.5 space-y-1"
+                >
+                  <div className="flex items-center gap-1.5 text-sm font-bold text-rose-900">
+                    {issue.action_hint === 'folder_settings' ? (
+                      <FolderCog className="w-4 h-4 text-rose-600 shrink-0" aria-hidden="true" />
+                    ) : issue.action_hint === 'model_settings' ? (
+                      <Sliders className="w-4 h-4 text-rose-600 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <KeyRound className="w-4 h-4 text-rose-600 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>{issue.title}</span>
+                  </div>
+                  <p className="text-xs text-slate-700 leading-relaxed pl-5.5">
+                    {issue.detail}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 px-5 py-3.5 bg-slate-50 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setPrereqWarning(null)}
+                data-testid="prereq-close-btn"
+                className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
+              >
+                닫고 설정 먼저 업데이트
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const targetSvc = prereqWarning.service;
+                  setPrereqWarning(null);
+                  await proceedOpenService(targetSvc);
+                }}
+                data-testid="prereq-proceed-btn"
+                className="rounded-xl bg-amber-600 hover:bg-amber-700 px-4 py-2 text-xs font-bold text-white shadow-xs"
+              >
+                그래도 열기
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

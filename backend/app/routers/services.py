@@ -1,7 +1,10 @@
+import os
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.core.config import ENV_FILE, get_settings
 from app.core.security import get_current_user
+from app.core.service_model_specs import build_active_ai_config
 from app.db.database import get_db
 from app.db.seed import format_service_display_name, get_service_categories
 from app.models.service import AIService
@@ -12,12 +15,127 @@ from app.services.recommendation import get_dashboard_data
 router = APIRouter(prefix="/api/services", tags=["Services"])
 
 
+def _read_env_value(key: str) -> str:
+    val = (os.getenv(key) or "").strip()
+    if val:
+        return val
+    try:
+        if ENV_FILE.exists():
+            for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#") or "=" not in stripped:
+                    continue
+                k, v = stripped.split("=", 1)
+                if k.strip() == key:
+                    return v.strip().strip('"').strip("'")
+    except Exception:
+        pass
+    return ""
+
+
 @router.get("/dashboard", response_model=DashboardResponse)
 def get_dashboard(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     return get_dashboard_data(db, current_user.id)
+
+
+@router.get("/readiness")
+def get_services_readiness(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Return missing API key / configuration warnings per active service for the current user."""
+    settings = get_settings()
+    active_services = (
+        db.query(AIService)
+        .filter(AIService.is_active.is_(True))
+        .order_by(AIService.default_order.asc())
+        .all()
+    )
+
+    ext_mock = _read_env_value("EXTERNAL_DATA_MOCK_MODE").lower() == "true"
+    dart_key = _read_env_value("DART_API_KEY")
+    data_go_key = _read_env_value("DATA_GO_KR_API_KEY")
+    kakao_key = (settings.KAKAO_REST_API_KEY or "").strip() or _read_env_value("KAKAO_REST_API_KEY")
+
+    readiness: dict[str, list[dict[str, str]]] = {}
+
+    for svc in active_services:
+        slug = svc.slug
+        issues: list[dict[str, str]] = []
+
+        # 1) Active AI provider API key / base URL check (skipped in OPENAI_MOCK_MODE)
+        if not settings.OPENAI_MOCK_MODE:
+            active_cfg = build_active_ai_config(db, current_user.id, service_key=slug)
+            provider = active_cfg.provider
+            if provider == "openai" and not settings.is_key_configured(settings.OPENAI_API_KEY):
+                issues.append(
+                    {
+                        "code": "missing_openai_key",
+                        "title": "OPENAI_API_KEY가 설정되지 않았습니다",
+                        "detail": "backend/.env 파일에 유효한 OPENAI_API_KEY를 등록하거나 상단 [Model 설정]에서 다른 공급자를 선택해 주세요.",
+                        "action_hint": "model_settings",
+                    }
+                )
+            elif provider == "nvidia" and not settings.is_key_configured(settings.NVIDIA_API_KEY):
+                issues.append(
+                    {
+                        "code": "missing_nvidia_key",
+                        "title": "NVIDIA_API_KEY가 설정되지 않았습니다",
+                        "detail": "현재 공급자가 NVIDIA로 설정되어 있으나 backend/.env에 NVIDIA_API_KEY가 없습니다. 키를 등록하거나 상단 [Model 설정]에서 공급자를 변경해 주세요.",
+                        "action_hint": "model_settings",
+                    }
+                )
+            elif provider == "custom" and not (
+                (active_cfg.custom_base_url or settings.CUSTOM_AI_BASE_URL or "").strip()
+            ):
+                issues.append(
+                    {
+                        "code": "missing_custom_base_url",
+                        "title": "사용자 설정 API 서버 주소(CUSTOM_AI_BASE_URL)가 비어 있습니다",
+                        "detail": "상단 [Model 설정] 또는 backend/.env에서 커스텀 서버 URL을 입력해 주세요.",
+                        "action_hint": "model_settings",
+                    }
+                )
+
+        # 2) Service-specific external API keys
+        if slug == "app-03" and not ext_mock:
+            missing_stock_keys: list[str] = []
+            if not dart_key:
+                missing_stock_keys.append("DART_API_KEY")
+            if not data_go_key:
+                missing_stock_keys.append("DATA_GO_KR_API_KEY")
+            if missing_stock_keys:
+                issues.append(
+                    {
+                        "code": "missing_stock_external_keys",
+                        "title": f"주식 외부 공시·시세 API Key 누락 ({', '.join(missing_stock_keys)})",
+                        "detail": (
+                            f"backend/.env에 {', '.join(missing_stock_keys)}를 등록해야 실제 DART 공시 및 거래소 시세 대조·판단 훈련 신규 사례 생성이 정상 동작합니다."
+                        ),
+                        "action_hint": "env_config",
+                    }
+                )
+
+        if slug == "app-05" and not settings.OPENAI_MOCK_MODE and not kakao_key:
+            issues.append(
+                {
+                    "code": "missing_kakao_key",
+                    "title": "KAKAO_REST_API_KEY가 설정되지 않았습니다",
+                    "detail": "backend/.env에 KAKAO_REST_API_KEY를 등록하고 카카오 디벨로퍼스에서 [카카오맵]을 활성화하면 예약 매장 전화번호·주소가 자동 조회됩니다.",
+                    "action_hint": "env_config",
+                }
+            )
+
+        if issues:
+            readiness[slug] = issues
+
+    return {
+        "mock_mode": bool(settings.OPENAI_MOCK_MODE),
+        "services": readiness,
+    }
 
 
 @router.get("/{slug}", response_model=AIServiceItem)

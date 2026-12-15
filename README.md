@@ -158,7 +158,27 @@ next/
 
 ## 4. 사전 준비 및 환경변수 설정
 
-### 4.1 Backend 환경변수 (`backend/.env`)
+### 4.1 등록해야 하는 API Key 및 필수 시크릿 한눈에 보기 (`backend/.env`)
+
+모든 API Key와 시크릿은 **`backend/.env`에만 등록**합니다(`frontend/.env` 및 Git 저장소에는 절대 넣지 마세요).
+
+| 구분 | 환경변수명 | 필수 여부 | 사용 서비스 | 발급처 / 주의사항 |
+| :--- | :--- | :---: | :--- | :--- |
+| **AI 공급자** | `OPENAI_API_KEY` | **필수** | 전체 AI 서비스 (`app-01`~`app-17`), 비서 챗봇 | [OpenAI Platform](https://platform.openai.com/) · 플레이스홀더 그대로 두면 서버 기동 차단 |
+| **AI 공급자** | `NVIDIA_API_KEY` | 선택 | `Model 설정`에서 NVIDIA 공급자 선택 시 | [NVIDIA Build (NIM)](https://build.nvidia.com/) · 텍스트·VLM·GenAI 이미지·임베딩 공용 |
+| **AI 공급자** | `CUSTOM_AI_API_KEY` | 선택 | `Model 설정`에서 Custom 공급자 선택 시 | Ollama·vLLM·OpenRouter 등 OpenAI 호환 서버 인증 키 (`CUSTOM_AI_BASE_URL`과 함께 설정) |
+| **외부 데이터** | `DART_API_KEY` | 선택 | 주식 정보 30초 체크 (`app-03`) | [금융감독원 OpenDART](https://opendart.fss.or.kr/) · 미설정 시 공시 대조 부분 결과, 훈련 신규 사례 미생성 |
+| **외부 데이터** | `DATA_GO_KR_API_KEY` | 선택 | 주식 정보 30초 체크 (`app-03`) | [공공데이터포털](https://www.data.go.kr/) (금융위원회 주식시세정보) · 미설정 시 시세 대조 불가 |
+| **지도·장소** | `KAKAO_REST_API_KEY` | 선택 | 스케줄러 (`app-05`) | [카카오 디벨로퍼스](https://developers.kakao.com/console/app) REST API 키 · 예약 매장 전화번호·주소 자동 조회 (**[제품 설정 > 카카오맵 > 활성화 ON]** 필수) |
+| **포털 보안** | `JWT_SECRET_KEY` | **필수** | 포털 전체 인증 | 임의의 64자 이상 랜덤 비밀 문자열 · 플레이스홀더 불가 |
+| **관리자 계정** | `ADMIN_PASSWORD` | **필수** | 관리자 콘솔 (`/admin`) | 초기 관리자(`ADMIN_USERNAME`) 자동 시딩 비밀번호 · 플레이스홀더 불가 |
+
+> **API Key가 필요 없는 기능**:
+> - **로컬 TTS (Kokoro)**: `독서 토론(app-10)`, `영어·프랑스어·일본어·스페인어 공부(app-11/13/14/15)`는 API Key 없이 루트의 `download_kokoro.bat`으로 모델 파일 2개만 내려받으면 됩니다.
+> - **날씨 · 뉴스 RSS · 네이버 지도/플레이스 링크**: 별도 API Key 없이 동작합니다.
+> - **비용 없는 로컬 테스트**: `OPENAI_MOCK_MODE=true`, `EXTERNAL_DATA_MOCK_MODE=true`로 설정하면 외부 API Key를 소비하지 않고 모의 응답으로 테스트할 수 있습니다.
+
+### 4.2 Backend 전체 환경변수 상세 (`backend/.env`)
 
 `backend/.env-example`을 복사해 `backend/.env`를 생성한 뒤 실제 값을 입력합니다.
 
@@ -186,8 +206,9 @@ Copy-Item backend\.env-example backend\.env
 | **포털·외부** | `REC_WEIGHT_CLICK`, `REC_WEIGHT_DURATION`                         | 추천 점수 가중치                   | 각 `0.5`                                           |
 |                      | `WEATHER_DEFAULT_CITY`, `RSS_FEED_URL`, `RSS_NEWS_LIMIT`        | 날씨 기본 도시 및 뉴스 RSS         | `수원`, Google 뉴스, `5`                         |
 |                      | `DART_API_KEY`, `DATA_GO_KR_API_KEY`, `EXTERNAL_DATA_MOCK_MODE` | 주식 정보 30초 체크 외부 API       | 선택 (`false`)                                     |
+|                      | `KAKAO_REST_API_KEY`                                             | 스케줄러 매장 전화번호·주소 조회   | 선택 (카카오맵 활성화 필요)                        |
 
-### 4.2 Frontend 환경변수 (`frontend/.env`)
+### 4.3 Frontend 환경변수 (`frontend/.env`)
 
 ```powershell
 Copy-Item frontend\.env-example frontend\.env
