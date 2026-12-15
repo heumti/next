@@ -11,7 +11,7 @@ from app.models.user import User
 _SERVICE_NUMBER_PREFIX_RE = re.compile(r"^AI\s*Service\s*\d+\s*[·:\-]\s*", re.IGNORECASE)
 _LEADING_AI_PREFIX_RE = re.compile(r"^AI\s+", re.IGNORECASE)
 
-BASE_SERVICE_CATEGORIES: list[str] = ["그림", "게임", "주식", "일상생활", "역량강화"]
+BASE_SERVICE_CATEGORIES: list[str] = ["그림", "게임", "주식", "일상생활", "역량강화", "Tools"]
 SERVICE_CATEGORIES: list[str] = [*BASE_SERVICE_CATEGORIES, "기타"]
 
 SERVICE_CATEGORY_MAP: dict[str, list[str]] = {
@@ -19,7 +19,7 @@ SERVICE_CATEGORY_MAP: dict[str, list[str]] = {
     "app-02": ["그림"],
     "app-03": ["주식"],
     "app-04": ["역량강화"],
-    "app-05": ["일상생활"],
+    "app-05": ["일상생활", "Tools"],
     "app-06": ["일상생활"],
     "app-07": ["게임"],
     "app-08": ["게임"],
@@ -30,9 +30,10 @@ SERVICE_CATEGORY_MAP: dict[str, list[str]] = {
     "app-13": ["역량강화"],
     "app-14": ["역량강화"],
     "app-15": ["역량강화"],
-    "app-16": ["일상생활", "역량강화"],
-    "app-17": ["일상생활"],
-    "app-18": ["일상생활", "역량강화"],
+    "app-16": ["Tools"],
+    "app-17": ["Tools"],
+    "app-18": ["Tools"],
+    "next-pickit": ["게임"],
 }
 
 
@@ -245,6 +246,16 @@ DEFAULT_SERVICES = [
         "route_path": "/apps/app-18",
         "is_active": True,
         "default_order": 18,
+    },
+    {
+        "slug": "next-pickit",
+        "name": "Pickit 취향 월드컵",
+        "description": "음식·영화·책·여행 32강 이상형 월드컵으로 내 취향을 분석하고 결과 기록과 이미지를 저장합니다",
+        "icon_key": "Sparkles",
+        "badge_color": "rose",
+        "route_path": "/apps/next-pickit",
+        "is_active": True,
+        "default_order": 19,
     },
 ]
 

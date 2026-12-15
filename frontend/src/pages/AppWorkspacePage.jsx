@@ -97,7 +97,8 @@ export default function AppWorkspacePage() {
           slug === 'app-15' ||
           slug === 'app-16' ||
           slug === 'app-17' ||
-          slug === 'app-18'
+          slug === 'app-18' ||
+          slug === 'next-pickit'
             ? 'max-w-7xl px-3 sm:px-4 lg:px-5'
             : 'max-w-5xl px-4 sm:px-6 lg:px-8'
         } mx-auto py-4 sm:py-6`}

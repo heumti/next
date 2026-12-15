@@ -12,7 +12,7 @@ import { markServiceVisitedForSession } from '../utils/assistantChatStorage';
 
 const LOCAL_FOLDER_REQUIRED_SLUGS = new Set(['app-09', 'app-10']);
 
-const DEFAULT_CATEGORIES = ['그림', '게임', '주식', '일상생활', '역량강화'];
+const DEFAULT_CATEGORIES = ['그림', '게임', '주식', '일상생활', '역량강화', 'Tools'];
 
 const CATEGORY_STYLE = {
   그림: {
@@ -39,6 +39,11 @@ const CATEGORY_STYLE = {
     badge: 'bg-sky-50 text-sky-800 border-sky-200',
     dot: 'bg-sky-500',
     activeTab: 'bg-sky-600 text-white border-sky-600',
+  },
+  Tools: {
+    badge: 'bg-teal-50 text-teal-800 border-teal-200',
+    dot: 'bg-teal-500',
+    activeTab: 'bg-teal-600 text-white border-teal-600',
   },
   기타: {
     badge: 'bg-slate-100 text-slate-700 border-slate-200',
