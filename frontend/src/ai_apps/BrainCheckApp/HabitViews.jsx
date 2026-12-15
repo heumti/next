@@ -12,6 +12,7 @@ const WEEKDAYS = ['월', '화', '수', '목', '금', '토', '일'];
 export function HabitCard({ run }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [open, setOpen] = useState(false); // 「목표 달성」 표시를 눌러 펼친 상세
 
   useEffect(() => {
     let alive = true; // 응답이 오기 전에 화면을 떠나면 상태를 바꾸지 않게
@@ -46,12 +47,17 @@ export function HabitCard({ run }) {
           <p data-testid="brain-check-habit-week" className="mt-1 text-sm text-slate-600">
             {goal !== null ? `목표 ${goal}일 중 ${weekDays}일` : `${weekDays}일 연습했어요`}
             {met && (
-              <span
+              // 눌러서 펼치는 버튼이라 aria-expanded로 열림 상태를 화면 읽기 프로그램에도 알려 줍니다.
+              <button
+                type="button"
                 data-testid="brain-check-habit-met"
-                className="ml-2 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800"
+                aria-expanded={open}
+                aria-controls="brain-check-habit-detail"
+                onClick={() => setOpen((v) => !v)}
+                className="ml-2 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-200"
               >
-                ✓ 목표 달성
-              </span>
+                ✓ 목표 달성 {open ? '▴' : '▾'}
+              </button>
             )}
           </p>
         </div>
@@ -108,8 +114,51 @@ export function HabitCard({ run }) {
         {best > 0 && <span className="text-slate-500">최고 {best}일</span>}
         {goal !== null && <RecentWeeks weeks={data.recent_weeks} goal={goal} />}
       </div>
+      {met && open && <MetDetail data={data} />}
       {error && <p className="mt-2 text-sm text-rose-600">{error}</p>}
     </section>
+  );
+}
+
+// 목표 달성 상세: 이번 주 요일별 판 수와 최근 8주 기록. 이미 받은 habit 응답만으로 그려서 서버를 다시 부르지 않습니다.
+function MetDetail({ data }) {
+  const played = data.this_week.map((d, i) => [WEEKDAYS[i], d.games]).filter(([, n]) => n > 0);
+  const total = played.reduce((sum, [, n]) => sum + n, 0);
+  const metWeeks = data.recent_weeks.filter((w) => w.met).length;
+  return (
+    <div
+      id="brain-check-habit-detail"
+      data-testid="brain-check-habit-detail"
+      className="mt-4 rounded-xl bg-emerald-50/70 px-4 py-3 text-sm text-slate-700"
+    >
+      <p className="font-semibold text-emerald-800">
+        이번 주 목표 {data.goal_days}일을 채웠어요 · {data.week_days}일 동안 {total}판
+      </p>
+      <p data-testid="brain-check-habit-detail-days" className="mt-1 text-slate-600">
+        {played.map(([day, n]) => `${day} ${n}판`).join(' · ')}
+      </p>
+      <table className="mt-3 w-full text-xs">
+        <caption className="mb-1 text-left text-slate-500">
+          최근 8주 중 {metWeeks}주 달성 (목표 {data.goal_days}일 기준)
+        </caption>
+        <thead>
+          <tr className="border-b border-emerald-200 text-left text-slate-500">
+            <th className="py-1 font-medium">주 시작일</th>
+            <th className="py-1 font-medium">연습한 날</th>
+            <th className="py-1 text-right font-medium">달성</th>
+          </tr>
+        </thead>
+        <tbody>
+          {[...data.recent_weeks].reverse().map((w) => (
+            <tr key={w.week_start} className="border-b border-emerald-100 last:border-0">
+              <td className="py-1">{w.week_start.slice(5).replace('-', '/')}</td>
+              <td className="py-1">{w.days}일</td>
+              <td className="py-1 text-right">{w.met ? '✓ 달성' : '—'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
