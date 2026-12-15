@@ -1343,3 +1343,156 @@ def test_garden_purge_removes_missions_and_activity(client, day_clock):
 )
 def test_garden_rejects_invalid_claim(client, payload):
     assert client.post(RUN_URL, headers=_headers(client), json=payload).status_code == 422
+
+
+# ---------- 운세 기간 3단계: 오늘·주간·월간 (§14) ----------
+from app.ai_modules.daily_pause import period as pd  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    ("today", "offset", "start", "end"),
+    [
+        (date(2026, 12, 8), 0, date(2026, 12, 7), date(2026, 12, 13)),  # 화요일 → 그 주 월~일
+        (date(2026, 12, 7), 0, date(2026, 12, 7), date(2026, 12, 13)),  # 월요일이면 그날부터
+        (date(2026, 12, 13), 0, date(2026, 12, 7), date(2026, 12, 13)),  # 일요일은 그 주의 끝
+        (date(2026, 12, 13), 1, date(2026, 12, 14), date(2026, 12, 20)),  # 다음 주
+    ],
+)
+def test_period_week_is_monday_to_sunday(today, offset, start, end):
+    p = pd.period_of("week", today, offset)
+    assert (p.start, p.end, len(p.days)) == (start, end, 7)
+    assert p.label == ("이번 주" if offset == 0 else "다음 주")
+
+
+@pytest.mark.parametrize(
+    ("today", "offset", "start", "days"),
+    [
+        (date(2026, 12, 8), 0, date(2026, 12, 1), 31),
+        (date(2026, 12, 8), 1, date(2027, 1, 1), 31),  # 다음 달이 해를 넘긴다
+        (date(2027, 1, 31), 1, date(2027, 2, 1), 28),
+        (date(2028, 1, 15), 1, date(2028, 2, 1), 29),  # 윤년 2월
+        (date(2026, 11, 30), 0, date(2026, 11, 1), 30),
+    ],
+)
+def test_period_month_lengths_and_year_wrap(today, offset, start, days):
+    p = pd.period_of("month", today, offset)
+    assert p.start == start and len(p.days) == days and p.end.month == start.month
+
+
+def test_period_average_rounds_half_up_and_pick_days_prefers_earlier():
+    assert pd.average([3, 4]) == 4 and pd.average([2, 3]) == 3 and pd.average([2, 2, 3]) == 2
+    d = [date(2026, 12, i) for i in range(7, 14)]
+    best, rest = pd.pick_days(list(zip(d, [3, 5, 2, 5, 2, 4, 3])), 1)
+    assert best == [date(2026, 12, 8)] and rest == [date(2026, 12, 9)]  # 동점이면 이른 날
+    # 모든 날 점수가 같아도 좋은 날과 쉬어 갈 날이 겹치지 않는다
+    best, rest = pd.pick_days([(x, 3) for x in d], 3)
+    assert best == d[:3] and rest == d[3:6]
+
+
+def _fortune(client, h, **payload):
+    r = client.post(RUN_URL, headers=h, json=payload)
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+def test_zodiac_week_days_match_daily_scores(client, fixed_today, monkeypatch):
+    h = _headers(client)
+    week = _fortune(client, h, mode="zodiac", birth_month=7, birth_day=1, period="week")
+    assert (week["period"], week["range_start"], week["range_end"]) == ("week", "2026-12-07", "2026-12-13")
+    assert [d["weekday"] for d in week["days"]] == list("월화수목금토일")
+    # 주간 화면의 날짜별 총운 = 그날 본 '오늘 운세' 총운
+    for d in week["days"]:
+        day = date.fromisoformat(d["date"])
+        monkeypatch.setattr(daily_handler, "today_kst", lambda day=day: day)
+        today = _fortune(client, h, mode="zodiac", birth_month=7, birth_day=1)
+        assert today["scores"]["overall"] == d["overall"] and today["period"] == "day"
+    daily = [daily_scores(date.fromisoformat(d["date"]), "zodiac", "cancer") for d in week["days"]]
+    assert week["scores"]["work"] == pd.average([s.work for s in daily])
+    assert len(week["best_days"]) == 1 and len(week["rest_days"]) == 1
+    assert week["message"].startswith("(예시 문장) 게자리님, 이번 주")
+    assert week["relation_counts"] == {}
+
+
+def test_saju_month_counts_relations_and_matches_daily(client, fixed_today, monkeypatch):
+    h = _headers(client)
+    payload = dict(mode="saju", birth_date="1995-05-05", period="month", offset=1)
+    month = _fortune(client, h, **payload)
+    assert (month["range_start"], month["range_end"], len(month["days"])) == ("2027-01-01", "2027-01-31", 31)
+    assert sum(month["relation_counts"].values()) == 31
+    assert len(month["best_days"]) == 3 and len(month["rest_days"]) == 3
+    assert month["date"] == "2026-12-08"  # 본 날(오늘)은 그대로
+    mine = saju.day_pillar(date(1995, 5, 5))
+    for d in month["days"][:5]:
+        rel = saju.relation(mine.element, saju.day_pillar(date.fromisoformat(d["date"])).element)
+        assert (d["relation_key"], d["overall"]) == (rel.key, rel.overall)
+    assert "다음 달에는" in month["message"]
+
+
+def test_period_message_is_kept_for_the_whole_week(client, fixed_today, monkeypatch):
+    """주간 글은 기간이 끝날 때까지 같은 글, 일간 글은 다음 날 지운다."""
+    h = _headers(client)
+    payload = dict(mode="zodiac", birth_month=7, birth_day=1, period="week")
+    first = _fortune(client, h, **payload)["message"]
+    _fortune(client, h, mode="zodiac", birth_month=7, birth_day=1)  # 화요일 일간 글
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: date(2026, 12, 10))  # 같은 주 목요일
+    calls = []
+
+    async def _fail(*a, **k):
+        calls.append(1)
+        raise RuntimeError("AI 꺼짐")
+
+    monkeypatch.setattr(OpenAIClientWrapper, "chat_json", _fail)
+    again = _fortune(client, h, **payload)
+    assert again["message"] == first and again["message_source"] == "ai" and not calls  # 저장된 글
+    # 다른 일간 글을 저장할 때 화요일 글은 지워지고, 주간 글은 남는다
+    message_cache.put("2026-12-10", "zodiac", "leo", "목요일 글")
+    assert message_cache.get("2026-12-08", "zodiac", "cancer") is None
+    assert message_cache.get("2026-12-07", "zodiac:week", "cancer") == first
+    message_cache.put("2026-12-14", "zodiac", "leo", "다음 주 월요일 글")
+    assert message_cache.get("2026-12-07", "zodiac:week", "cancer") is None  # 주가 끝나면 지운다
+
+
+def test_period_fallback_when_ai_fails(client, fixed_today, monkeypatch):
+    async def _fail(*a, **k):
+        raise RuntimeError("AI 꺼짐")
+
+    monkeypatch.setattr(OpenAIClientWrapper, "chat_json", _fail)
+    h = _headers(client)
+    week = _fortune(client, h, mode="saju", birth_date="1995-05-05", period="week")
+    assert week["message_source"] == "fallback"
+    assert "이번 주에는 '" in week["message"] and "에는 쉬어 가 보세요" in week["message"]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"period": "day", "offset": 1}, {"period": "week", "offset": 2}, {"period": "year"}, {"period": "week", "offset": -1}],
+)
+def test_period_request_validation(client, extra):
+    r = client.post(RUN_URL, headers=_headers(client), json={"mode": "zodiac", "birth_month": 7, "birth_day": 1, **extra})
+    assert r.status_code == 422
+
+
+def test_period_fortune_completes_fortune_mission(client, day_clock):
+    h = _headers(client)
+    _fortune(client, h, mode="saju", birth_date="1995-05-05", period="month")
+    assert _mission(_garden(client, h)["garden"], "fortune")[0]["done"]
+
+
+@pytest.mark.parametrize(("word", "expected"), [("'세상을 비추는 태양'", "'세상을 비추는 태양'을"), ("'큰 나무'", "'큰 나무'를")])
+def test_eul_reul_follows_final_consonant(word, expected):
+    from app.ai_modules.daily_pause.prompt import eul_reul
+
+    assert eul_reul(word) == expected
+
+
+def test_period_picks_days_from_today_onward(client, monkeypatch):
+    """이번 달·이번 주의 좋은 날은 오늘부터 고르고, 남은 날이 모자라면 기간 전체에서 고른다."""
+    h = _headers(client)
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: date(2026, 12, 15))
+    month = _fortune(client, h, mode="zodiac", birth_month=7, birth_day=1, period="month")
+    assert all(d >= "2026-12-15" for d in month["best_days"] + month["rest_days"])
+    nxt = _fortune(client, h, mode="zodiac", birth_month=7, birth_day=1, period="month", offset=1)
+    assert len(nxt["best_days"]) == 3  # 다음 달은 기간 전체
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: date(2026, 12, 13))  # 일요일: 남은 날 1일
+    week = _fortune(client, h, mode="zodiac", birth_month=7, birth_day=1, period="week")
+    assert len(week["best_days"]) == 1 and len(week["rest_days"]) == 1

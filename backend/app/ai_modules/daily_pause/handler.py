@@ -9,10 +9,15 @@ from . import tarot_cards as tc
 from . import work_style_questions as wq
 from . import work_style_types as wt
 from .clock import now_kst, today_kst
-from .fortune_seed import daily_lucky, daily_scores
+from .fortune_seed import daily_lucky, daily_scores, seed_lucky
 from .mock import mock_fortune
+from .period import PICK_COUNT, WEEKDAYS, Period, average, period_of, pick_days
 from .prompt import (
     build_saju_messages,
+    build_saju_period_messages,
+    build_zodiac_period_messages,
+    period_fallback_message,
+    saju_period_fallback_message,
     build_tarot_messages,
     build_zodiac_messages,
     fallback_message,
@@ -49,7 +54,9 @@ from .schema import (
     DayPillarInfo,
     FortuneText,
     HourPillarInfo,
+    PeriodDayOut,
     PillarInfo,
+    Scores,
     RelationInfo,
     SajuRequest,
     SajuResult,
@@ -107,11 +114,17 @@ def _mark(ctx: ServiceContext, kind: str) -> None:
 
 
 async def _write_message(
-    ctx: ServiceContext, messages, fallback_text: str, cache_key: tuple[str, str, str]
+    ctx: ServiceContext,
+    messages,
+    fallback_text: str,
+    cache_key: tuple[str, str, str],
+    period: Period | None = None,
+    today=None,
 ) -> tuple[str, str]:
     """AI 문장을 받아 온다. 실패해도 판정 결과는 보여 줄 수 있으므로 미리 써 둔 문장으로 바꾼다.
 
-    같은 날 같은 대상이면 처음 받은 AI 글을 다시 쓴다 (message_cache.py 설명 참고).
+    같은 기간 같은 대상이면 처음 받은 AI 글을 다시 쓴다 (message_cache.py 설명 참고).
+    period를 주면 그 기간이 끝날 때까지 글을 남겨 둔다 (주간 글이 매일 바뀌지 않게).
     """
     cached = message_cache.get(*cache_key)
     if cached is not None:
@@ -121,7 +134,12 @@ async def _write_message(
             messages, FortuneText, mock=mock_fortune(fallback_text), temperature=0.8
         )
         if text.message.strip():
-            message_cache.put(*cache_key, text.message.strip())
+            message_cache.put(
+                *cache_key,
+                text.message.strip(),
+                end=period.end.isoformat() if period else None,
+                today=today.isoformat() if today else None,
+            )
             return text.message.strip(), "ai"
     except Exception as exc:  # noqa: BLE001 - 외부 API 오류 종류가 다양해 모두 부분 결과로 처리
         # 예외 메시지(str(exc))에는 키·주소가 섞일 수 있어 종류만 남긴다.
@@ -129,9 +147,43 @@ async def _write_message(
     return fallback_text, "fallback"
 
 
+def _period_scores(daily: list[tuple]) -> Scores:
+    """기간 점수 = 그 기간 날짜들 일간 점수의 평균(반올림). daily: [(날짜, Scores)]"""
+    return Scores(**{k: average([getattr(s, k) for _, s in daily]) for k in ("overall", "work", "relation", "rest")})
+
+
+def _period_fields(p: Period, today, daily: list[tuple], relation_keys: list[str] | None = None) -> tuple:
+    """주간·월간 응답의 공통 칸(날짜별 총운, 좋은 날·쉬어 갈 날)과, 글 쓰기에 쓸 재료를 함께 돌려준다."""
+    overall_by_day = [(d, s.overall) for d, s in daily]
+    count = PICK_COUNT[p.kind]
+    # 이미 지난 날을 '힘내기 좋은 날'로 알려 주면 쓸모가 없으므로 오늘부터 남은 날에서 고른다.
+    # 남은 날이 모자라면(일요일·말일 무렵) 좋은 날과 쉬어 갈 날을 다 채울 수 없어 기간 전체에서 고른다.
+    remaining = [x for x in overall_by_day if x[0] >= today]
+    best, rest = pick_days(remaining if len(remaining) >= count * 2 else overall_by_day, count)
+    return dict(
+        period=p.kind,
+        offset=p.offset,
+        range_start=p.start.isoformat(),
+        range_end=p.end.isoformat(),
+        days=[
+            PeriodDayOut(
+                date=d.isoformat(),
+                weekday=WEEKDAYS[d.weekday()],
+                overall=s.overall,
+                relation_key=relation_keys[i] if relation_keys else None,
+            )
+            for i, (d, s) in enumerate(daily)
+        ],
+        best_days=[d.isoformat() for d in best],
+        rest_days=[d.isoformat() for d in rest],
+    ), overall_by_day, best, rest
+
+
 async def _zodiac(req: ZodiacRequest, ctx: ServiceContext) -> ZodiacResult:
     today = today_kst()
     sign = find_sign(req.birth_month, req.birth_day)
+    if req.period != "day":
+        return await _zodiac_period(period_of(req.period, today, req.offset), today, sign, ctx)
     # 씨앗에 생일이 아니라 별자리 키를 넣는다: 같은 별자리면 같은 운세가 자연스럽다.
     scores = daily_scores(today, "zodiac", sign.key)
     lucky = daily_lucky(today, "zodiac", sign.key)
@@ -149,6 +201,31 @@ async def _zodiac(req: ZodiacRequest, ctx: ServiceContext) -> ZodiacResult:
         lucky=lucky,
         message=message,
         message_source=source,
+    )
+
+
+async def _zodiac_period(p: Period, today, sign, ctx: ServiceContext) -> ZodiacResult:
+    # 날짜마다 일간과 똑같이 계산해 모은다: 주간 화면의 수요일 점수 = 수요일의 오늘 운세 점수.
+    daily = [(d, daily_scores(d, "zodiac", sign.key)) for d in p.days]
+    scores = _period_scores(daily)
+    lucky = seed_lucky(p.seed, "zodiac", sign.key)
+    fields, overall_by_day, best, rest = _period_fields(p, today, daily)
+    message, source = await _write_message(
+        ctx,
+        build_zodiac_period_messages(sign, p, overall_by_day, scores, lucky, best, rest),
+        period_fallback_message(sign.name, p, scores, lucky, best, rest),
+        (p.start.isoformat(), f"zodiac:{p.kind}", sign.key),
+        period=p,
+        today=today,
+    )
+    return ZodiacResult(
+        date=today.isoformat(),
+        sign=ZodiacSign(key=sign.key, name=sign.name, symbol=sign.symbol, period=sign.period),
+        scores=scores,
+        lucky=lucky,
+        message=message,
+        message_source=source,
+        **fields,
     )
 
 
@@ -233,6 +310,8 @@ async def _saju(req: SajuRequest, ctx: ServiceContext) -> SajuResult:
     hour = saju.hour_pillar(mine, req.birth_hour) if req.birth_hour is not None else None
     today_p = saju.day_pillar(today)
     rel = saju.relation(mine.element, today_p.element)
+    if req.period != "day":
+        return await _saju_period(period_of(req.period, today, req.offset), today, mine, hour, today_p, rel, ctx)
 
     # 총운은 오행 관계가 정하고, 나머지는 '오늘 + 일주 번호' 씨앗으로 뽑는다.
     key = str(mine.index)
@@ -261,6 +340,45 @@ async def _saju(req: SajuRequest, ctx: ServiceContext) -> SajuResult:
         lucky=lucky,
         message=message,
         message_source=source,
+    )
+
+
+async def _saju_period(p: Period, today, mine, hour, today_p, rel, ctx: ServiceContext) -> SajuResult:
+    key = str(mine.index)
+    # 날마다 그날 일진과 내 일주의 관계로 총운을 정한다 (일간 사주와 같은 규칙).
+    rels = [saju.relation(mine.element, saju.day_pillar(d).element) for d in p.days]
+    daily = [(d, daily_scores(d, "saju", key, overall=r.overall)) for d, r in zip(p.days, rels)]
+    scores = _period_scores(daily)
+    lucky = seed_lucky(p.seed, "saju", key)
+    fields, overall_by_day, best, rest = _period_fields(p, today, daily, [r.key for r in rels])
+    counts: dict[str, int] = {}
+    for r in rels:
+        counts[r.key] = counts.get(r.key, 0) + 1
+    # 가장 많은 관계 (같으면 기간 안에서 먼저 나온 것): AI 글과 기본 문장의 첫 소재로 쓴다.
+    top = max(rels, key=lambda r: (counts[r.key], -[x.key for x in rels].index(r.key)))
+    message, source = await _write_message(
+        ctx,
+        build_saju_period_messages(mine, p, overall_by_day, scores, lucky, best, rest, top, counts[top.key]),
+        saju_period_fallback_message(mine, p, lucky, best, rest, top, counts[top.key]),
+        (p.start.isoformat(), f"saju:{p.kind}", f"{key}-{hour.index if hour else 'none'}"),
+        period=p,
+        today=today,
+    )
+    image, keywords = saju.STEM_PROFILE[mine.stem]
+    return SajuResult(
+        date=today.isoformat(),
+        day_pillar=DayPillarInfo(**_pillar_info(mine), image=image, keywords=list(keywords)),
+        hour_pillar=(
+            HourPillarInfo(**_pillar_info(hour), time_range=saju.hour_range(hour.branch)) if hour else None
+        ),
+        today_pillar=PillarInfo(**_pillar_info(today_p)),
+        relation=RelationInfo(key=rel.key, label=rel.label, description=rel.description),
+        scores=scores,
+        lucky=lucky,
+        message=message,
+        message_source=source,
+        relation_counts=counts,
+        **fields,
     )
 
 
