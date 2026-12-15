@@ -99,6 +99,19 @@ class HabitGoal(BrainCheckBase):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
+class Profile(BrainCheckBase):
+    """리더보드 별명과 참여 여부(설계서 §15). 이름 대신 쓰는 별명이라 포털 회원 정보와 연결하지 않습니다."""
+
+    __tablename__ = "app_brain_check_profiles"
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    nickname: Mapped[str] = mapped_column(String(12), nullable=False)
+    # 대소문자만 다른 별명을 막으려고 소문자로 바꾼 값을 따로 두고 고유하게 합니다.
+    nickname_key: Mapped[str] = mapped_column(String(12), unique=True, nullable=False)
+    leaderboard_on: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 def resolve_db_url(core_database_url: Optional[str]) -> str:
     url = os.getenv("BRAIN_CHECK_DATABASE_URL")
     if url:
@@ -168,4 +181,5 @@ def purge_user_data(user_id: int, core_database_url: Optional[str] = None) -> in
         session.query(GameResult).filter(GameResult.user_id == user_id).delete()
         session.query(GameSet).filter(GameSet.user_id == user_id).delete()
         session.query(HabitGoal).filter(HabitGoal.user_id == user_id).delete()
+        session.query(Profile).filter(Profile.user_id == user_id).delete()
         return session.query(GameSession).filter(GameSession.user_id == user_id).delete()

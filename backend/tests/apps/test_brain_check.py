@@ -12,7 +12,7 @@ from sqlalchemy import inspect
 from datetime import timedelta
 
 from app.ai_modules.brain_check import (
-    MODULE, _compat, db as bc_db, digits, games, habit, hanoi, rotation, sets, standing, stroop,
+    MODULE, _compat, db as bc_db, digits, games, habit, hanoi, leaderboard, rotation, sets, standing, stroop,
 )
 from app.ai_modules.brain_check.prompt import mock_set_report
 from app.ai_modules.brain_check.prompt import mock_explanation
@@ -327,6 +327,7 @@ def test_service_db_is_separate_file(client, isolated_service_db):
     tables = inspect(bc_db._engine).get_table_names()
     assert set(tables) == {
         "app_brain_check_sessions", "app_brain_check_results", "app_brain_check_sets", "app_brain_check_goals",
+        "app_brain_check_profiles",
     }
     assert isolated_service_db.exists()
 
@@ -1016,3 +1017,105 @@ def test_facts_count_flags_by_reason_and_mock_uses_seconds():
     assert "too_fast_count" not in facts and facts["illegal_move_count"] == 2  # 0이면 넣지 않음
     ex = mock_explanation("hanoi", result, [50])
     assert "9초" in ex.summary and "2.5초" in ex.summary and "ms" not in ex.model_dump_json()
+
+
+# ---------- 7차: 선택 참여 리더보드 (설계서 §15) ----------
+def _scored(user_id, score, at, game="rule", level=None, too_fast=0):
+    with bc_db.service_session(None) as s:
+        s.add(bc_db.GameResult(
+            session_id=f"lb{next(_seq)}", user_id=user_id, game=game, score=score, accuracy=score / 100,
+            avg_rt_ms=900, answers=[], details={"level": level} if level else {},
+            flags=[{"index": i, "reason": "too_fast"} for i in range(too_fast)], created_at=at,
+        ))
+
+
+def _join(user_id, nickname, on=True):
+    with bc_db.service_session(None) as s:
+        leaderboard.set_profile(s, user_id, nickname, on)
+
+
+def _board(user_id, game="rule", level=None):
+    with bc_db.service_session(None) as s:
+        return leaderboard.board(s, user_id, game, level, 540)
+
+
+T0 = datetime(2026, 12, 10, 1, 0, tzinfo=timezone.utc)
+
+
+def test_leaderboard_only_opted_in_best_scores_and_ties():
+    _join(1, "나야나")
+    _join(2, "빠른손")
+    _join(3, "숨은고수", on=False)  # 참여를 꺼 둔 사람은 계산에서도 빠짐
+    _scored(1, 70, T0)
+    _scored(1, 80, T0 + timedelta(days=2))   # 내 최고 점수
+    _scored(2, 80, T0 + timedelta(days=1))   # 같은 80점을 먼저 냄 → 내 위
+    _scored(2, 30, T0 + timedelta(days=3))
+    _scored(3, 100, T0)
+    _scored(4, 100, T0)  # 별명조차 없는 사람
+    _scored(2, 100, T0, too_fast=3)  # 대충 누른 판은 빠짐
+    _scored(1, 100, T0, game="stroop")  # 다른 게임은 섞이지 않음
+    out = _board(1)
+    assert [(e["rank"], e["nickname"], e["score"]) for e in out["entries"]] == [(1, "빠른손", 80), (2, "나야나", 80)]
+    assert out["entries"][1]["is_me"] is True and out["entries"][1]["achieved_on"] == "2026-12-12"
+    assert out["me"] == {"rank": 2, "score": 80} and out["participants"] == 2
+    assert all(set(e) == {"rank", "nickname", "score", "achieved_on", "is_me"} for e in out["entries"])  # user_id 없음
+    # 참여를 끄면 바로 빠지고, 내 순위도 없어집니다.
+    _join(1, "나야나", on=False)
+    off = _board(1)
+    assert [e["nickname"] for e in off["entries"]] == ["빠른손"] and off["me"] is None
+
+
+def test_leaderboard_top_ten_and_my_rank_outside():
+    for uid in range(10, 22):  # 12명
+        _join(uid, f"user{uid}")
+        _scored(uid, 100 - uid, T0)
+    out = _board(21)
+    assert len(out["entries"]) == 10 and out["entries"][0]["nickname"] == "user10"
+    assert out["me"] == {"rank": 12, "score": 79} and out["participants"] == 12
+    assert not any(e["is_me"] for e in out["entries"])
+
+
+def test_leaderboard_separates_nback_levels():
+    _join(1, "삼단계")
+    _scored(1, 90, T0, game="nback", level=3)
+    assert _board(1, "nback", 3)["me"]["score"] == 90
+    assert _board(1, "nback", 2)["entries"] == [] and _board(1, "nback", 2)["participants"] == 0
+
+
+def test_profile_api_rules_and_purge(client):
+    h = _headers(client, "bc_lb")
+    assert _post(client, h, {"mode": "profile"}).json()["result"] == {"nickname": None, "leaderboard_on": False}
+    ok = _post(client, h, {"mode": "set_profile", "nickname": "  Kim_01 ", "leaderboard_on": True})
+    assert ok.json()["result"] == {"nickname": "Kim_01", "leaderboard_on": True}  # 앞뒤 공백 제거
+    # 대소문자만 다른 별명은 다른 사람이 쓸 수 없음
+    other = _headers(client, "bc_lb_other")
+    dup = _post(client, other, {"mode": "set_profile", "nickname": "kim_01", "leaderboard_on": True})
+    assert dup.status_code == 409
+    # 내 별명은 대소문자만 바꿔 다시 저장할 수 있음
+    assert _post(client, h, {"mode": "set_profile", "nickname": "KIM_01", "leaderboard_on": True}).status_code == 200
+    _play(client, h, "rule")
+    board = _post(client, other, {"mode": "leaderboard", "game": "rule"}).json()["result"]
+    assert board["entries"][0]["nickname"] == "KIM_01" and board["me"] is None  # 다른 사람은 참여 전이라 me 없음
+    with bc_db.service_session(None) as s:
+        user_id = s.query(bc_db.Profile.user_id).first()[0]
+    bc_db.purge_user_data(user_id)
+    with bc_db.service_session(None) as s:
+        assert s.query(bc_db.Profile).count() == 0
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"mode": "set_profile", "nickname": "a", "leaderboard_on": True},                 # 너무 짧음
+        {"mode": "set_profile", "nickname": "열세글자가넘는아주긴별명입니다", "leaderboard_on": True},
+        {"mode": "set_profile", "nickname": "공백 있음", "leaderboard_on": True},
+        {"mode": "set_profile", "nickname": "<b>x</b>", "leaderboard_on": True},
+        {"mode": "set_profile", "nickname": "진짜관리자", "leaderboard_on": True},           # 사칭 단어
+        {"mode": "set_profile", "nickname": "Admin99", "leaderboard_on": True},
+        {"mode": "set_profile", "nickname": "괜찮은별명"},                                  # 참여 여부 빠짐
+        {"mode": "leaderboard", "game": "nback"},                                           # 단계 필요
+        {"mode": "leaderboard", "game": "rule", "level": 2},
+    ],
+)
+def test_leaderboard_rejects_invalid_payload(client, payload):
+    assert _post(client, _headers(client), payload).status_code == 422

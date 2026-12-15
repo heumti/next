@@ -506,6 +506,47 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     await expect(page.getByTestId('brain-check-standing')).toContainText('표준화된 검사 기준이 아니에요');
   });
 
+  test('리더보드: 별명을 정해 참여하면 내 최고 점수가 순위표에 나오고, 끄면 사라진다', async ({ page }) => {
+    await page.goto(`/apps/${SLUG}`);
+    await page.getByTestId('brain-check-tab-leaderboard').click();
+    await page.getByTestId('brain-check-lb-game-rule').click();
+    await expect(page.getByTestId('brain-check-lb-empty')).toBeVisible();
+
+    // 사칭 단어는 서버가 거절하고, 그 안내 문장이 그대로 보입니다.
+    await page.getByTestId('brain-check-lb-nickname').fill('관리자1');
+    await page.getByTestId('brain-check-lb-join').click();
+    await expect(page.getByTestId('brain-check-lb-error')).toHaveText('쓸 수 없는 말이 들어 있어요. 다른 별명을 골라 주세요.');
+    await page.getByTestId('brain-check-lb-nickname').fill('연습왕');
+    await page.getByTestId('brain-check-lb-join').click();
+    await expect(page.getByTestId('brain-check-lb-joined')).toContainText('연습왕');
+
+    // 한 판 하기(0.15초보다 빨리 누르면 순위에서 빠지므로 잠깐 기다렸다 누릅니다).
+    await page.getByTestId('brain-check-game-rule').click();
+    await page.getByTestId('brain-check-start').click();
+    await page.getByTestId('brain-check-practice-skip').click();
+    for (let i = 1; i <= 10; i += 1) {
+      await expect(page.getByTestId('brain-check-progress')).toHaveText(`${i} / 10`);
+      await page.waitForTimeout(200);
+      await page.getByTestId('brain-check-rule-option-0').click();
+    }
+    await expect(page.getByTestId('brain-check-result')).toBeVisible();
+    await page.getByTestId('brain-check-home').click();
+    await page.getByTestId('brain-check-tab-leaderboard').click();
+    await page.getByTestId('brain-check-lb-game-rule').click();
+    const row = page.getByTestId('brain-check-lb-row');
+    await expect(row).toHaveCount(1);
+    await expect(row).toHaveAttribute('data-me', 'true');
+    await expect(row).toContainText('연습왕');
+
+    // 별명을 바꾸면 순위표에 바로 반영되고, 참여를 끄면 사라집니다.
+    await page.getByTestId('brain-check-lb-rename').click();
+    await page.getByTestId('brain-check-lb-nickname').fill('연습왕2');
+    await page.getByTestId('brain-check-lb-join').click();
+    await expect(row).toContainText('연습왕2');
+    await page.getByTestId('brain-check-lb-leave').click();
+    await expect(page.getByTestId('brain-check-lb-empty')).toBeVisible();
+  });
+
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {
     await page.route('**/api/ai-apps/brain-check/**', (route) =>
       route.fulfill({
