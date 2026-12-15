@@ -1475,7 +1475,7 @@ def test_period_message_is_kept_for_the_whole_week(client, fixed_today, monkeypa
         calls.append(1)
         raise RuntimeError("AI 꺼짐")
 
-    monkeypatch.setattr(OpenAIClientWrapper, "chat_json", _fail)
+    monkeypatch.setattr(JsonChat, "chat_json", _fail)
     again = _fortune(client, h, **payload)
     assert again["message"] == first and again["message_source"] == "ai" and not calls  # 저장된 글
     # 다른 일간 글을 저장할 때 화요일 글은 지워지고, 주간 글은 남는다
@@ -1490,7 +1490,7 @@ def test_period_fallback_when_ai_fails(client, fixed_today, monkeypatch):
     async def _fail(*a, **k):
         raise RuntimeError("AI 꺼짐")
 
-    monkeypatch.setattr(OpenAIClientWrapper, "chat_json", _fail)
+    monkeypatch.setattr(JsonChat, "chat_json", _fail)
     h = _headers(client)
     week = _fortune(client, h, mode="saju", birth_date="1995-05-05", period="week")
     assert week["message_source"] == "fallback"
