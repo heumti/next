@@ -586,6 +586,31 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     await expect(rec).toContainText('규칙 찾기');
   });
 
+  test('기억 짝 찾기 자동 단계: 3구간을 끝내면 단계 흐름을 보여 주고, 다 넘기면 단계가 내려간다', async ({ page }) => {
+    await page.goto(`/apps/${SLUG}?speed=fast`);
+    await page.getByTestId('brain-check-game-nback').click();
+    await expect(page.getByTestId('brain-check-mode-fixed')).toHaveAttribute('aria-checked', 'true'); // 기본은 단계 고정
+    await page.getByTestId('brain-check-mode-adaptive').click();
+    await expect(page.getByTestId('brain-check-adaptive-note')).toContainText('비교에는 들어가지 않아요');
+    await page.getByTestId('brain-check-start').click();
+    await page.getByTestId('brain-check-practice-skip').click();
+    await expect(page.getByTestId('brain-check-block')).toHaveText('구간 1/3');
+
+    // 아무것도 누르지 않으면 구간 점수가 50점(60점 미만)이라 다음 구간은 한 단계 내려갑니다.
+    const pause = page.getByTestId('brain-check-block-break');
+    await expect(pause).toContainText('다음 구간: 1단계', { timeout: 15_000 });
+    await expect(page.getByTestId('brain-check-block')).toHaveText('구간 2/3', { timeout: 5_000 });
+    await expect(pause).toContainText('다음 구간: 1단계', { timeout: 15_000 }); // 1단계 아래로는 내려가지 않음
+    await expect(page.getByTestId('brain-check-block')).toHaveText('구간 3/3', { timeout: 5_000 });
+
+    await expect(page.getByTestId('brain-check-result')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId('brain-check-adaptive-flow')).toContainText('2단계 → 1단계 → 1단계');
+    await expect(page.getByTestId('brain-check-adaptive-flow')).toContainText('50점 · 50점 · 50점');
+    await page.getByTestId('brain-check-home').click();
+    await page.getByTestId('brain-check-tab-history').click();
+    await expect(page.getByTestId('brain-check-history-item').first()).toContainText('자동 2→1→1단계');
+  });
+
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {
     await page.route('**/api/ai-apps/app-12/**', (route) =>
       route.fulfill({

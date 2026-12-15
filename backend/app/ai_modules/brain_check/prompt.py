@@ -44,6 +44,7 @@ SYSTEM_PROMPT = """당신은 인지 게임 연습을 돕는 코치입니다. 사
 - too_fast_count는 0.15초보다 빨리 눌러 오답 처리된 응답 수입니다(있을 때만 기록에 들어 있음). 기록에 없으면 반응 속도가 너무 빨랐는지에 대해 아무 말도 하지 않습니다.
 - 숫자 순서 기억은 눈으로 보는 게임입니다. "듣다", "들리다" 대신 "보다", "나오다"로 씁니다.
 - 기억 짝 찾기에서 칸 수는 이번 판 level과 같습니다. 다음 판 단계 추천은 화면이 따로 보여 주므로 해설에서는 다른 단계를 권하지 않습니다.
+- 기록에 adaptive_levels가 있으면 자동 단계 판입니다. 구간마다 단계가 바뀌었으므로 단계 흐름(예: 2 → 3 → 3)과 구간별 점수(adaptive_block_scores)를 설명하고, 이 판의 점수를 다른 판이나 다른 사람과 비교하지 않습니다. 이때 level은 마지막 구간 단계입니다.
 - strengths에는 실제로 잘한 것(정답률이 높은 유형, 오른 점수 등)만 씁니다. 낮은 점수가 반복된 것을 "안정적"이라며 강점으로 쓰지 않습니다.
 - practice_tip은 기록의 how_it_works에 적힌 게임 방식 안에서 사용자가 스스로 할 수 있는 방법이어야 합니다. 게임 설정(단계·문제 수)을 바꾸라고 권하지 않습니다.
 - 기록에 있는 숫자만 쓰고, 새로운 숫자나 백분위·순위를 지어내지 않습니다.
@@ -117,6 +118,9 @@ def build_facts(game: str, result: dict[str, Any], recent_scores: list[int]) -> 
         facts["level"] = result["level"]
         # 다음 단계 추천(next_level)은 넘기지 않습니다. 결과 화면이 코드로 따로 보여 주고,
         # 넘기면 AI가 "4단계로 올라가니 3칸 전과 비교"처럼 단계와 칸 수를 섞어 썼습니다(실제 AI 점검 결과).
+    if result.get("adaptive"):
+        facts["adaptive_levels"] = result["adaptive"]["levels"]
+        facts["adaptive_block_scores"] = result["adaptive"]["scores"]
     return facts
 
 
@@ -148,7 +152,15 @@ def mock_explanation(game: str, result: dict[str, Any], recent_scores: list[int]
     worst_name, worst_val = ranked[-1] if ranked else ("이번 판", "0/0")
 
     stage = f" {facts['level']}단계" if facts.get("level") else ""
-    summary = [f"{facts['game']}{stage}에서 {facts['score']}점, 정확도 {facts['accuracy_percent']}%를 기록했습니다."]
+    if facts.get("adaptive_levels"):
+        flow = " → ".join(f"{n}단계" for n in facts["adaptive_levels"])
+        scores = ", ".join(f"{n}점" for n in facts["adaptive_block_scores"])
+        summary = [
+            f"{facts['game']} 자동 단계에서 {flow}로 진행했고, 구간 점수는 {scores}였습니다.",
+            f"판 전체 정확도는 {facts['accuracy_percent']}%였습니다.",
+        ]
+    else:
+        summary = [f"{facts['game']}{stage}에서 {facts['score']}점, 정확도 {facts['accuracy_percent']}%를 기록했습니다."]
     if facts["avg_rt_seconds"] is not None:
         summary.append(f"평균 반응 시간은 {_sec(facts['avg_rt_seconds'])}였습니다.")
     if len(recent_scores) >= 2:

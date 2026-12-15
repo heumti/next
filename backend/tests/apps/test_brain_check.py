@@ -1221,3 +1221,108 @@ def test_habit_api_includes_recommend(client):
     _play(client, h, "nback")
     out = _post(client, h, {"mode": "habit", "tz_offset_min": 540}).json()["result"]
     assert out["recommend"]["game"] == "rule"
+
+
+# ---- 9차: 기억 짝 찾기 자동 단계 (§17) ----
+def _block_answers(session_id, block, mode):
+    """mode: perfect(일치 칸만 누름) / none(아무것도 안 누름). 번호는 구간 안 번호(0부터)."""
+    items = [it for it in _stored_items(session_id) if it["block"] == block]
+    start = items[0]["index"]
+    if mode == "none":
+        return []
+    return [{"index": it["index"] - start, "choice": 1, "rt_ms": 600} for it in items if it["is_target"]]
+
+
+def _adaptive_game(client, h, level, modes):
+    """자동 단계 한 판: modes[i]는 i번째 구간의 답 방식. (시작 응답, 구간 응답들, 제출 결과)."""
+    start = _post(client, h, {"mode": "start", "game": "nback", "level": level, "adaptive": True})
+    assert start.status_code == 200, start.text
+    body = start.json()["result"]
+    sid = body["session_id"]
+    blocks = []
+    for b in range(2):
+        r = _post(client, h, {"mode": "nback_block", "session_id": sid, "answers": _block_answers(sid, b, modes[b])})
+        assert r.status_code == 200, r.text
+        blocks.append(r.json()["result"])
+    sub = _post(client, h, {"mode": "submit", "session_id": sid, "answers": _block_answers(sid, 2, modes[2])})
+    assert sub.status_code == 200, sub.text
+    return body, blocks, sub.json()["result"]
+
+
+def test_adaptive_levels_follow_block_scores(client):
+    h = _headers(client, "bc_adapt_up")
+    body, blocks, res = _adaptive_game(client, h, 2, ["perfect", "none", "perfect"])
+    assert body["config"] == {"n": 2, "length": 12, "show_ms": 1800, "adaptive": True, "block": 0, "blocks": 3}
+    assert [it["index"] for it in body["items"]] == list(range(12)) and "is_target" not in body["items"][0]
+    assert body["practice"]  # 연습은 시작 단계로 그대로 제공
+    # 100점 → 3단계, 50점 → 2단계, 마지막 100점 → 도달 2단계, 다음 판 권장 3단계
+    assert blocks[0]["block_score"] == 100 and blocks[0]["config"]["n"] == 3 and blocks[0]["config"]["block"] == 1
+    assert [it["index"] for it in blocks[0]["items"]] == list(range(13))  # 구간 안 번호
+    assert blocks[1]["block_score"] == 50 and blocks[1]["config"]["n"] == 2
+    assert res["adaptive"] == {"levels": [2, 3, 2], "scores": [100, 50, 100]}
+    assert res["level"] == 2 and res["next_level"] == 3
+    assert len(res["items"]) == 30  # 판정 칸 10개 × 3구간
+    hist = _post(client, h, {"mode": "history"}).json()["result"]["items"][0]
+    assert hist["adaptive_levels"] == [2, 3, 2] and hist["level"] == 2
+
+
+def test_adaptive_level_bounds_and_determinism():
+    from app.ai_modules.brain_check import adaptive
+    a = adaptive._make_block(777, 1, 3, 12)
+    b = adaptive._make_block(777, 1, 3, 12)
+    assert a == b and a[0]["index"] == 12 and all(it["block"] == 1 for it in a)
+    assert adaptive._make_block(777, 1, 4, 12) != a  # 단계가 다르면 다른 순서
+    assert games.recommend_level(6, 100) == 6 and games.recommend_level(1, 0) == 1
+
+
+def test_adaptive_bottom_level_stays_at_one(client):
+    h = _headers(client, "bc_adapt_low")
+    _, blocks, res = _adaptive_game(client, h, 1, ["none", "none", "none"])
+    assert res["adaptive"]["levels"] == [1, 1, 1] and res["next_level"] == 1
+
+
+def test_adaptive_request_rules(client):
+    h = _headers(client, "bc_adapt_rules")
+    other = _headers(client, "bc_adapt_other")
+    # 자동 단계는 기억 짝 찾기만, 세트 밖에서만
+    assert _post(client, h, {"mode": "start", "game": "rule", "adaptive": True}).status_code == 422
+    st = _post(client, h, {"mode": "set_start", "nback_level": 2}).json()["result"]
+    assert _post(client, h, {"mode": "start", "game": "nback", "set_id": st["set_id"], "adaptive": True}).status_code == 422
+    sid = _post(client, h, {"mode": "start", "game": "nback", "adaptive": True}).json()["result"]["session_id"]
+    # 남의 판은 404, 남은 구간이 있으면 제출 409, 구간 밖 번호는 422
+    assert _post(client, other, {"mode": "nback_block", "session_id": sid, "answers": []}).status_code == 404
+    assert _post(client, h, {"mode": "submit", "session_id": sid, "answers": []}).status_code == 409
+    bad = [{"index": 12, "choice": 1, "rt_ms": 500}]
+    assert _post(client, h, {"mode": "nback_block", "session_id": sid, "answers": bad}).status_code == 422
+    for _ in range(2):
+        assert _post(client, h, {"mode": "nback_block", "session_id": sid, "answers": []}).status_code == 200
+    # 마지막 구간은 nback_block이 아니라 submit으로
+    assert _post(client, h, {"mode": "nback_block", "session_id": sid, "answers": []}).status_code == 409
+    assert _post(client, h, {"mode": "submit", "session_id": sid, "answers": []}).status_code == 200
+    # 단계 고정 판에는 nback_block을 쓸 수 없음
+    fixed = _post(client, h, {"mode": "start", "game": "nback"}).json()["result"]["session_id"]
+    assert _post(client, h, {"mode": "nback_block", "session_id": fixed, "answers": []}).status_code == 409
+
+
+def test_adaptive_results_left_out_of_comparisons(client):
+    h = _headers(client, "bc_adapt_cmp")
+    _post(client, h, {"mode": "set_profile", "nickname": "자동러", "leaderboard_on": True})
+    _, _, res = _adaptive_game(client, h, 2, ["perfect", "perfect", "perfect"])  # 2→3→4, 도달 4단계
+    assert res["level"] == 4
+    board = _post(client, h, {"mode": "leaderboard", "game": "nback", "level": 4, "period": "all"}).json()["result"]
+    assert board["entries"] == [] and board["me"] is None
+    stand = _post(client, h, {"mode": "standing", "session_id": res["session_id"]}).json()["result"]
+    assert stand["reason"] == "adaptive" and stand["band"] is None
+    assert _post(client, h, {"mode": "standing", "game": "nback", "level": 4}).json()["result"]["reason"] == "no_record"
+    growth = _post(client, h, {"mode": "growth", "game": "nback"}).json()["result"]
+    assert growth["points"] == []
+    # 연습한 날·추천 횟수에는 들어감
+    habit_out = _post(client, h, {"mode": "habit", "tz_offset_min": 540}).json()["result"]
+    assert habit_out["today_games"] == 1 and habit_out["recommend"]["game"] == "rule"
+
+
+def test_adaptive_explain_mock_describes_flow(client):
+    h = _headers(client, "bc_adapt_explain")
+    _, _, res = _adaptive_game(client, h, 2, ["perfect", "none", "perfect"])
+    out = _post(client, h, {"mode": "explain", "session_id": res["session_id"]}).json()["result"]
+    assert "2단계 → 3단계 → 2단계" in out["summary"] and "100점, 50점, 100점" in out["summary"]

@@ -88,6 +88,11 @@ export default function NbackGame({ game, showMs, practice = false, onFinish }) 
     <div data-testid="brain-check-nback" className="flex flex-col items-center gap-6 py-4">
       <div className="flex w-full items-center justify-between text-sm text-slate-500">
         <span>
+          {config.adaptive && !practice && (
+            <span data-testid="brain-check-block" className="mr-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs">
+              구간 {config.block + 1}/{config.blocks}
+            </span>
+          )}
           <b className="text-indigo-600">{config.n}단계</b> · {nbackTarget(config.n)}과 같으면 누르세요
         </span>
         <span data-testid="brain-check-progress">
