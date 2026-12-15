@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { GAME_INFO } from './gameInfo';
 
 // 꾸준함 화면 (설계서 §13): 홈의 「이번 주」 카드와 결과 화면의 「오늘 연습 완료」 한 줄.
 // 연습한 날·연속 일수 계산은 서버가 하고, 화면은 받은 값을 보여 주기만 합니다.
@@ -9,7 +10,7 @@ export const tzOffsetMin = () => -new Date().getTimezoneOffset();
 
 const WEEKDAYS = ['월', '화', '수', '목', '금', '토', '일'];
 
-export function HabitCard({ run }) {
+export function HabitCard({ run, onPick }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [open, setOpen] = useState(false); // 「목표 달성」 표시를 눌러 펼친 상세
@@ -115,6 +116,7 @@ export function HabitCard({ run }) {
         {goal !== null && <RecentWeeks weeks={data.recent_weeks} goal={goal} />}
       </div>
       {met && open && <MetDetail data={data} />}
+      <RecommendLine rec={data.recommend} onPick={onPick} />
       {error && <p className="mt-2 text-sm text-rose-600">{error}</p>}
     </section>
   );
@@ -158,6 +160,46 @@ function MetDetail({ data }) {
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+// 오늘의 추천 게임 (§16). 어떤 게임을 권할지는 서버가 횟수·날짜로 정하고, 화면은 이유를 문장으로 바꿔 보여 줍니다.
+const RECOMMEND_REASON = {
+  new: () => '아직 안 해 봤어요',
+  rest: (r) => `${r.days}일 동안 안 했어요`,
+  less: (r) => `최근 2주에 ${r.count}판만 했어요`,
+};
+
+function RecommendLine({ rec, onPick }) {
+  if (rec === undefined) return null;
+  if (rec === null) {
+    return (
+      <p data-testid="brain-check-recommend" className="mt-4 border-t border-slate-100 pt-3 text-sm text-slate-600">
+        오늘은 6개 게임을 모두 했어요. 수고했어요!
+      </p>
+    );
+  }
+  const info = GAME_INFO[rec.game];
+  return (
+    <div
+      data-testid="brain-check-recommend"
+      data-game={rec.game}
+      className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-slate-100 pt-3 text-sm"
+    >
+      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">오늘의 추천</span>
+      <span className="flex-1 text-slate-700">
+        <strong>{info.title}</strong>({info.skill}) — {RECOMMEND_REASON[rec.reason](rec)}
+      </span>
+      <button
+        type="button"
+        data-testid="brain-check-recommend-go"
+        // 바로 시작하지 않고 안내 화면으로: 게임을 고를 때와 같은 흐름이라 규칙을 먼저 볼 수 있습니다.
+        onClick={() => onPick(rec.game, rec.level ?? undefined)}
+        className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+      >
+        해 보기
+      </button>
     </div>
   );
 }

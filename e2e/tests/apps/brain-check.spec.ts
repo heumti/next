@@ -563,6 +563,29 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     await expect(page.getByTestId('brain-check-lb-empty')).toBeVisible();
   });
 
+  test('오늘의 추천 게임: 안 해 본 게임을 권하고, 해 보기로 안내 화면을 열며, 한 판 하면 다음 게임으로 바뀐다', async ({ page }) => {
+    await page.goto(`/apps/${SLUG}?speed=fast`);
+    const rec = page.getByTestId('brain-check-recommend');
+    // 처음에는 게임 순서상 첫 게임(기억 짝 찾기)을 「아직 안 해 봤어요」로 권합니다.
+    await expect(rec).toHaveAttribute('data-game', 'nback');
+    await expect(rec).toContainText('기억 짝 찾기');
+    await expect(rec).toContainText('아직 안 해 봤어요');
+
+    // 「해 보기」는 바로 시작하지 않고 그 게임의 안내 화면을 엽니다.
+    await page.getByTestId('brain-check-recommend-go').click();
+    await expect(page.getByTestId('brain-check-intro')).toContainText('기억 짝 찾기');
+    await expect(page.getByTestId('brain-check-level-2')).toHaveAttribute('aria-checked', 'true');
+    await page.getByTestId('brain-check-start').click();
+    await page.getByTestId('brain-check-practice-skip').click();
+    // 아무것도 누르지 않아도 판은 끝납니다(점수는 이 시나리오에서 보지 않음).
+    await expect(page.getByTestId('brain-check-result')).toBeVisible({ timeout: 15_000 });
+
+    // 오늘 한 게임은 빠지므로 다음으로 안 해 본 게임(규칙 찾기)을 권합니다.
+    await page.getByTestId('brain-check-home').click();
+    await expect(rec).toHaveAttribute('data-game', 'rule');
+    await expect(rec).toContainText('규칙 찾기');
+  });
+
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {
     await page.route('**/api/ai-apps/app-12/**', (route) =>
       route.fulfill({

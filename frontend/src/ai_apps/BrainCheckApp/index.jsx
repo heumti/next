@@ -345,7 +345,7 @@ const HOME_TABS = [
 function Home({ history, onPick, setStatus, onContinueSet, onNewSet, tab, onTab, run, onOpenReport }) {
   return (
     <div data-testid="brain-check-home-view" className="space-y-8">
-      <HabitCard run={run} />
+      <HabitCard run={run} onPick={onPick} />
       <SetCard
         current={setStatus.current}
         lastExpired={setStatus.last_expired}

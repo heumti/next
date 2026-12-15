@@ -1149,3 +1149,75 @@ def test_leaderboard_api_period_default_and_invalid(client):
     out = _post(client, h, {"mode": "leaderboard", "game": "rule"}).json()["result"]
     assert out["period"] == "week" and out["me"]["rank"] == 1 and out["me"]["gap"] is None
     assert _post(client, h, {"mode": "leaderboard", "game": "rule", "period": "month"}).status_code == 422
+
+
+# ---- 8차: 오늘의 추천 게임 (§16) ----
+NOW_KST_NOON = datetime(2026, 12, 16, 3, 0, tzinfo=timezone.utc)  # 한국 12월 16일 정오
+
+
+def _recommend(user_id, monkeypatch, now=NOW_KST_NOON, tz=540):
+    monkeypatch.setattr(habit, "utcnow", lambda: now)
+    with bc_db.service_session(None) as s:
+        return habit.summary(s, user_id, tz)["recommend"]
+
+
+def _days_ago(n, hour_utc=3):
+    return NOW_KST_NOON.replace(hour=hour_utc) - timedelta(days=n)
+
+
+def test_recommend_first_unplayed_game_in_fixed_order(monkeypatch):
+    assert _recommend(201, monkeypatch) == {"game": "nback", "reason": "new", "days": None, "count": None, "level": 2}
+    _scored(201, 70, _days_ago(1), game="nback", level=2)
+    _scored(201, 70, _days_ago(1), game="stroop")
+    rec = _recommend(201, monkeypatch)
+    assert rec["game"] == "rule" and rec["reason"] == "new" and rec["level"] is None
+
+
+def test_recommend_rest_after_seven_days_picks_oldest(monkeypatch):
+    for g, ago in [("nback", 1), ("rule", 9), ("stroop", 7), ("rotation", 2), ("hanoi", 3), ("digits", 6)]:
+        _scored(202, 70, _days_ago(ago), game=g, level=2 if g == "nback" else None)
+    assert _recommend(202, monkeypatch) == {"game": "rule", "reason": "rest", "days": 9, "count": None, "level": None}
+    _scored(202, 70, _days_ago(0), game="rule")  # 오늘 한 게임은 빠지고, 7일 된 다음 게임으로
+    rec = _recommend(202, monkeypatch)
+    assert (rec["game"], rec["reason"], rec["days"]) == ("stroop", "rest", 7)
+
+
+def test_recommend_less_counts_last_14_days_and_breaks_ties(monkeypatch):
+    # 모두 6일 안에 했으므로 rest는 없음. 14일 안 횟수: digits 1, hanoi 1(더 오래전), 나머지 2.
+    for g in ["nback", "rule", "stroop", "rotation"]:
+        _scored(203, 70, _days_ago(2), game=g, level=2 if g == "nback" else None)
+        _scored(203, 70, _days_ago(3), game=g, level=2 if g == "nback" else None)
+    _scored(203, 70, _days_ago(20), game="hanoi")  # 14일 밖 → 세지 않음
+    _scored(203, 70, _days_ago(20), game="hanoi")
+    _scored(203, 70, _days_ago(5), game="hanoi")
+    _scored(203, 70, _days_ago(1), game="digits")
+    rec = _recommend(203, monkeypatch)
+    assert rec == {"game": "hanoi", "reason": "less", "days": None, "count": 1, "level": None}
+
+
+def test_recommend_none_when_all_games_played_today_and_uses_local_day(monkeypatch):
+    for g in ["nback", "rule", "stroop", "rotation", "hanoi"]:
+        _scored(204, 70, _days_ago(0), game=g, level=2 if g == "nback" else None)
+    # UTC 12월 15일 15:30 = 한국 12월 16일 00:30 → 한국 기준으로는 오늘 한 판
+    _scored(204, 70, datetime(2026, 12, 15, 15, 30, tzinfo=timezone.utc), game="digits")
+    assert _recommend(204, monkeypatch) is None
+    # UTC 기준(tz=0)이면 digits는 어제 한 판이라 다시 권함
+    assert _recommend(204, monkeypatch, tz=0)["game"] == "digits"
+
+
+def test_recommend_nback_uses_last_recommended_level(monkeypatch):
+    with bc_db.service_session(None) as s:
+        s.add(bc_db.GameResult(session_id="rec-nb", user_id=205, game="nback", score=90, accuracy=0.9, avg_rt_ms=600,
+                               answers=[], details={"level": 3, "next_level": 4}, flags=[], created_at=_days_ago(9)))
+    for g in ["rule", "stroop", "rotation", "hanoi", "digits"]:
+        _scored(205, 70, _days_ago(1), game=g)
+    assert _recommend(205, monkeypatch) == {"game": "nback", "reason": "rest", "days": 9, "count": None, "level": 4}
+
+
+def test_habit_api_includes_recommend(client):
+    h = _headers(client, "bc_rec_api")
+    out = _post(client, h, {"mode": "habit", "tz_offset_min": 540}).json()["result"]
+    assert out["recommend"]["game"] == "nback" and out["recommend"]["reason"] == "new"
+    _play(client, h, "nback")
+    out = _post(client, h, {"mode": "habit", "tz_offset_min": 540}).json()["result"]
+    assert out["recommend"]["game"] == "rule"
