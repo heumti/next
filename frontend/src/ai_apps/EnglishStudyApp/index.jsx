@@ -1301,7 +1301,7 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
                   기본 6개 상황 (데이트 포함) · AI 추가 선정 · 직접 입력 가능
                 </span>
               </div>
-
+ 
               {/* 상황 카드 목록 (3열 그리드 · 간결한 제목만 표시, 마우스 올릴 때 상세 내용 툴팁 표시) */}
               <div
                 className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"

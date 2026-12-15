@@ -323,6 +323,19 @@ SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
         ],
     },
     {
+        "service_key": "app-18",
+        "service_name": "Formeter",
+        "description": "수정 전·후 예시로 AI 변환 프롬프트를 생성하고 텍스트 파일을 변환하는 모델을 설정합니다.",
+        "slots": [
+            {
+                "slot_key": "text",
+                "label": "프롬프트 생성 · 파일 변환 모델",
+                "kind": "text",
+                "description": "예시 쌍으로 AI 변환 프롬프트를 설계하고 업로드된 텍스트 파일을 변환합니다.",
+            },
+        ],
+    },
+    {
         "service_key": "assistant",
         "service_name": "비서 챗봇",
         "description": "로그인 브리핑 인사와 비서 대화에 사용할 모델을 설정합니다.",

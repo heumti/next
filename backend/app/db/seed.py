@@ -32,6 +32,7 @@ SERVICE_CATEGORY_MAP: dict[str, list[str]] = {
     "app-15": ["역량강화"],
     "app-16": ["일상생활", "역량강화"],
     "app-17": ["일상생활"],
+    "app-18": ["일상생활", "역량강화"],
 }
 
 
@@ -234,6 +235,16 @@ DEFAULT_SERVICES = [
         "route_path": "/apps/app-17",
         "is_active": True,
         "default_order": 17,
+    },
+    {
+        "slug": "app-18",
+        "name": "Formeter",
+        "description": "수정 전·후 예시로 AI 변환 프롬프트를 생성하고 텍스트 파일을 AI 모델로 일괄 변환·다운로드합니다",
+        "icon_key": "Code",
+        "badge_color": "emerald",
+        "route_path": "/apps/app-18",
+        "is_active": True,
+        "default_order": 18,
     },
 ]
 
