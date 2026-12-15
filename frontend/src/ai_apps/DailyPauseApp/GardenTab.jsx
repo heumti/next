@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BadgeArt, FlowerIcon, PotArt, PouringCan } from './GardenArt';
+import { PotBody } from './PotStyles';
 
 const T = 'daily-pause-garden';
 const POUR_MS = 1800;
@@ -29,6 +30,7 @@ const REASON_TEXT = {
   no_pot: '먼저 씨앗을 심어 주세요.',
   pot_exists: '이미 키우는 화분이 있어요.',
   not_bloomed: '아직 만개하지 않았어요.',
+  pot_locked: '아직 잠긴 화분이에요. 뱃지를 모으면 열려요.',
 };
 
 // 오늘의 미션 (§13-11). 완료 여부는 서버가 판정해 보내 주고, 화면은 '받기'와 '하러 가기'만 보여 준다.
@@ -300,11 +302,76 @@ function Badges({ badges }) {
   );
 }
 
+// 화분 꾸미기 (§13-13): 열린 화분은 눌러서 고르고, 잠긴 화분은 눌러 보면 여는 방법을 알려 준다.
+// 열렸는지는 서버가 뱃지로 판정해 보내 주므로 화면은 그대로 보여 주기만 한다.
+function PotStyles({ styles, current, busy, onChoose }) {
+  const [hint, setHint] = useState(null);
+  const opened = styles.filter((st) => st.unlocked).length;
+  const groups = [
+    ['milestone', '모은 뱃지로 여는 화분'],
+    ['flower', '꽃마다 받는 전용 화분'],
+  ];
+  return (
+    <div data-testid={`${T}-potstyles`} className="space-y-3">
+      <p className="text-xs text-slate-500">
+        열린 화분 {opened}/{styles.length} · 고른 화분은 지금 키우는 화분과 앞으로 심을 화분에 모두 쓰여요.
+      </p>
+      {groups.map(([kind, label]) => (
+        <div key={kind}>
+          <p className="mb-1.5 text-xs font-medium text-slate-600">{label}</p>
+          <div className="flex flex-wrap gap-2">
+            {styles
+              .filter((st) => st.kind === kind)
+              .map((st) => {
+                const chosen = st.id === current;
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    data-testid={`${T}-potstyle-${st.id.replace(':', '-')}`}
+                    data-unlocked={st.unlocked}
+                    aria-pressed={chosen}
+                    title={st.unlocked ? st.name : `${st.name} · ${st.unlock_text}`}
+                    disabled={busy}
+                    onClick={() => {
+                      if (st.unlocked) {
+                        setHint(null);
+                        if (!chosen) onChoose(st.id);
+                      } else {
+                        setHint(`🔒 ${st.name}: ${st.unlock_text}`);
+                      }
+                    }}
+                    className={`relative flex w-16 flex-col items-center rounded-lg border px-1 pb-1 pt-1.5 text-[10px] leading-tight transition ${
+                      chosen ? 'border-violet-400 bg-violet-50 ring-2 ring-violet-300' : 'border-slate-200 bg-white hover:border-violet-200'
+                    } ${st.unlocked ? 'text-slate-700' : 'text-slate-400'}`}
+                  >
+                    {/* 화분 부분만 잘라 보여 준다 (PotArt와 같은 좌표에서 아래쪽만) */}
+                    <svg viewBox="16 95 88 54" width="52" height="32" aria-hidden="true" className={st.unlocked ? '' : 'opacity-35 grayscale'}>
+                      <PotBody style={st.id} />
+                    </svg>
+                    {!st.unlocked && <span className="absolute right-1 top-1 text-[10px]">🔒</span>}
+                    <span className="mt-1 line-clamp-2">{st.name}</span>
+                  </button>
+                );
+              })}
+          </div>
+        </div>
+      ))}
+      {hint && (
+        <p data-testid={`${T}-potstyle-hint`} className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+          {hint}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
   const [busy, setBusy] = useState(false);
   const [pouring, setPouring] = useState(false);
   const [notice, setNotice] = useState(null);
   const [newBadges, setNewBadges] = useState([]);
+  const [newPots, setNewPots] = useState([]); // 이번에 새로 열린 화분 이름
   const [error, setError] = useState(null);
   const timer = useRef(null);
 
@@ -323,6 +390,7 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
     setBusy(true);
     setNotice(null);
     setNewBadges([]); // 뱃지 축하는 받은 직후 한 번만 보여 준다
+    setNewPots([]);
     const { result, error: err } = await run(payload);
     setBusy(false);
     if (err) {
@@ -357,8 +425,14 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
 
   const collect = async () => {
     const result = await act({ mode: 'garden_collect' });
-    if (result?.ok) setNewBadges(result.new_badges);
+    if (result?.ok) {
+      setNewBadges(result.new_badges);
+      const names = Object.fromEntries(result.garden.pot_styles.map((st) => [st.id, st.name]));
+      setNewPots(result.new_pot_styles.map((id) => names[id]));
+    }
   };
+
+  const choosePot = (id) => act({ mode: 'garden_pot_style', pot_style: id });
 
   if (error) {
     return <p className="text-sm text-rose-600">{error}</p>;
@@ -406,12 +480,21 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
           ))}
         </div>
       )}
+      {newPots.length > 0 && (
+        <div
+          data-testid={`${T}-new-pots`}
+          className="rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-sm text-violet-900 motion-safe:[animation:dp-pop_0.5s_ease-out]"
+        >
+          🪴 새 화분이 열렸어요: <span className="font-semibold">{newPots.join(', ')}</span>
+          <span className="text-violet-700"> · 아래 「화분 꾸미기」에서 골라 보세요</span>
+        </div>
+      )}
 
       {pot ? (
         <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-center sm:gap-8">
           <div className="flex w-full flex-col items-center gap-3 sm:w-60 sm:shrink-0">
           <div className="relative" data-testid={`${T}-pot`} data-stage={pot.stage}>
-            <PotArt stage={pot.stage} flower={pot.flower} size={170} sway={pouring ? POUR_MS : 0} />
+            <PotArt stage={pot.stage} flower={pot.flower} size={170} sway={pouring ? POUR_MS : 0} potStyle={garden.pot_style} />
             {pouring && (
               // 흙 오른쪽 위에 물 주는 장면을 겹친다 (물줄기 끝이 흙 가운데쯤에 닿는 자리)
               <div data-testid={`${T}-pouring`} className="pointer-events-none absolute left-[72px] top-[-44px]">
@@ -504,6 +587,10 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
       <section className="space-y-3 border-t border-slate-100 pt-5">
         <h3 className="text-sm font-semibold text-slate-800">뱃지</h3>
         <Badges badges={garden.badges} />
+      </section>
+      <section className="space-y-3 border-t border-slate-100 pt-5">
+        <h3 className="text-sm font-semibold text-slate-800">화분 꾸미기</h3>
+        <PotStyles styles={garden.pot_styles} current={garden.pot_style} busy={busy} onChoose={choosePot} />
       </section>
     </div>
   );

@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from . import garden as g
 from .clock import KST
-from .db import Activity, GardenMission, GardenPot, GardenWater, TarotDraw, service_session
+from .db import Activity, GardenMission, GardenPot, GardenPref, GardenWater, TarotDraw, service_session
 from .portal_usage import PortalService
 
 Portal = Optional[list[PortalService]]
@@ -65,6 +65,13 @@ class BadgeStats:
     percent: Optional[int]  # 화분을 심어 본 사람 중 몇 %. 심어 본 사람이 적으면 None
 
 
+@dataclass(frozen=True)
+class PotStyleState:
+    style: g.PotStyle
+    unlocked: bool
+    unlock_text: str
+
+
 @dataclass
 class GardenSnapshot:
     pot: Optional[PotState]
@@ -75,6 +82,8 @@ class GardenSnapshot:
     badges: list[g.Badge]
     message: str
     badge_stats: dict[str, BadgeStats] = field(default_factory=dict)
+    pot_style: str = g.DEFAULT_POT_STYLE  # 지금 쓰는 화분 디자인 (§13-13)
+    pot_styles: list[PotStyleState] = field(default_factory=list)
 
 
 @dataclass
@@ -84,6 +93,7 @@ class Outcome:
     snapshot: GardenSnapshot
     stage_up: bool = False
     new_badges: list[g.Badge] = field(default_factory=list)
+    new_pot_styles: list[str] = field(default_factory=list)  # 이번에 새로 열린 화분 (§13-13)
 
 
 def _utc_naive(dt: datetime) -> datetime:
@@ -130,6 +140,39 @@ def _first_bloomed(session: Session, user_id: int) -> dict[str, tuple[date, int]
         .all()
     )
     return {flower: (_kst_day(first), count) for flower, first, count in rows}
+
+
+# ---------- 화분 꾸미기 (§13-13) ----------
+def _unlocked_ids(badges: list[g.Badge]) -> set[str]:
+    return {st.id for st in g.POT_STYLES if g.pot_style_unlocked(st, badges)}
+
+
+def _current_pot_style(session: Session, user_id: int, badges: list[g.Badge]) -> str:
+    pref = session.get(GardenPref, user_id)
+    # 고른 기록이 없거나(처음), 표에서 빠진 디자인이면 기본 토분. 뱃지는 줄지 않으므로 '열렸다 잠기는' 일은 없지만 한 번 더 확인한다.
+    if pref is None or pref.pot_style not in g.POT_STYLE_BY_ID:
+        return g.DEFAULT_POT_STYLE
+    if not g.pot_style_unlocked(g.POT_STYLE_BY_ID[pref.pot_style], badges):
+        return g.DEFAULT_POT_STYLE
+    return pref.pot_style
+
+
+def set_pot_style(
+    user_id: int, now: datetime, style_id: str, portal: Portal = None, core_database_url: Optional[str] = None
+) -> Outcome:
+    """화분 디자인 고르기. 잠긴 디자인은 서버가 다시 판정해 거절한다(화면 조작으로 열 수 없음)."""
+    with service_session(core_database_url) as session:
+        badges = g.badges_for({f: d for f, (d, _) in _first_bloomed(session, user_id).items()})
+        if not g.pot_style_unlocked(g.POT_STYLE_BY_ID[style_id], badges):
+            return Outcome(False, "pot_locked", _snapshot(session, user_id, now, portal))
+        pref = session.get(GardenPref, user_id)
+        if pref is None:
+            session.add(GardenPref(user_id=user_id, pot_style=style_id, updated_at=_utc_naive(now)))
+        else:
+            pref.pot_style, pref.updated_at = style_id, _utc_naive(now)
+        session.flush()
+        name = g.POT_STYLE_BY_ID[style_id].name
+        return Outcome(True, None, _snapshot(session, user_id, now, portal, f"{name}에 옮겨 심었어요."))
 
 
 # ---------- 뱃지 통계 (§13-12) ----------
@@ -310,6 +353,8 @@ def _snapshot(
         badges=badges,
         message=message,
         badge_stats=_badge_stats(session, user_id, badges),
+        pot_style=_current_pot_style(session, user_id, badges),
+        pot_styles=[PotStyleState(st, g.pot_style_unlocked(st, badges), g.pot_unlock_text(st, badges)) for st in g.POT_STYLES],
     )
 
 
@@ -429,9 +474,13 @@ def collect(user_id: int, now: datetime, portal: Portal = None, core_database_ur
             return Outcome(False, "no_pot", _snapshot(session, user_id, now, portal))
         if _drops(session, pot) < g.BLOOM_DROPS:
             return Outcome(False, "not_bloomed", _snapshot(session, user_id, now, portal))
-        before = {b.id for b in g.badges_for({f: d for f, (d, _) in _first_bloomed(session, user_id).items()})}
+        before_badges = g.badges_for({f: d for f, (d, _) in _first_bloomed(session, user_id).items()})
+        before = {b.id for b in before_badges}
+        before_pots = _unlocked_ids(before_badges)
         name = g.FLOWERS[pot.flower].name
         pot.collected_at = _utc_naive(now)
         session.flush()
         snap = _snapshot(session, user_id, now, portal, f"{g.subject(name)} 도감에 담겼어요. 새 씨앗을 심어 볼까요?")
-        return Outcome(True, None, snap, new_badges=[b for b in snap.badges if b.id not in before])
+        # 새 뱃지와 함께 새로 열린 화분도 알려 준다 (표 순서대로)
+        new_pots = [st.style.id for st in snap.pot_styles if st.unlocked and st.style.id not in before_pots]
+        return Outcome(True, None, snap, new_badges=[b for b in snap.badges if b.id not in before], new_pot_styles=new_pots)

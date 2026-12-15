@@ -242,6 +242,53 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await expect(sunTip).toHaveCount(0);
   });
 
+  test('쉼 화분 꾸미기: 잠긴 화분은 여는 방법 안내, 열린 화분을 고르면 큰 화분·머리말 화분이 바뀐다', async ({ page }) => {
+    const G = `${SLUG}-garden`;
+    // 화분이 열리려면 뱃지(만개 30방울)가 필요하므로, 실제 서버 응답에서 튤립 화분만 열린 것으로 바꾼다.
+    // 화분 고르기 요청은 서버가 잠김을 다시 판정하므로(pytest가 확인), 여기서는 고른 결과만 흉내 낸다.
+    // 모킹은 이 서비스 주소로만 한정한다.
+    await page.route('**/api/ai-apps/daily-pause/**', async (route) => {
+      const body = route.request().postDataJSON() ?? {};
+      const choosing = body.mode === 'garden_pot_style';
+      const response = await route.fetch(choosing ? { postData: JSON.stringify({ mode: 'garden' }) } : undefined);
+      const json = await response.json();
+      const garden = json?.result?.garden;
+      if (garden) {
+        for (const st of garden.pot_styles) if (st.id === 'flower:tulip') st.unlocked = true;
+        if (choosing) {
+          Object.assign(json.result, { mode: 'garden_pot_style', ok: true, reason: null });
+          garden.pot_style = body.pot_style;
+          garden.message = '델프트 블루 화분에 옮겨 심었어요.';
+        }
+      }
+      await route.fulfill({ response, json });
+    });
+    await page.reload();
+    await page.getByTestId(`${SLUG}-tab-garden`).click();
+    await page.getByTestId(`${G}-seed-tulip`).click();
+    await page.getByTestId(`${G}-plant`).click();
+    await expect(page.getByTestId(`${G}-stage`)).toHaveText('씨앗');
+
+    // 처음에는 기본 토분
+    const basic = page.getByTestId(`${G}-potstyle-basic`);
+    await expect(basic).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId(`${G}-pot`).locator('[data-pot-style]')).toHaveAttribute('data-pot-style', 'basic');
+
+    // 잠긴 화분: 누르면 여는 방법을 알려 주고 고르지 않는다
+    await page.getByTestId(`${G}-potstyle-gold`).click();
+    await expect(page.getByTestId(`${G}-potstyle-hint`)).toContainText('무작위 꽃 10종을 모두 피우면 열려요');
+    await expect(page.getByTestId(`${G}-potstyle-gold`)).toHaveAttribute('aria-pressed', 'false');
+
+    // 열린 화분: 고르면 큰 화분과 머리말 작은 화분이 함께 바뀐다
+    const tulip = page.getByTestId(`${G}-potstyle-flower-tulip`);
+    await expect(tulip).toHaveAttribute('data-unlocked', 'true');
+    await tulip.click();
+    await expect(tulip).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId(`${G}-message`)).toContainText('델프트 블루 화분');
+    await expect(page.getByTestId(`${G}-pot`).locator('[data-pot-style]')).toHaveAttribute('data-pot-style', 'flower:tulip');
+    await expect(page.getByTestId(`${SLUG}-minipot`).locator('[data-pot-style]')).toHaveAttribute('data-pot-style', 'flower:tulip');
+  });
+
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {
     await page.route('**/api/ai-apps/daily-pause/**', (route) =>
       route.fulfill({
