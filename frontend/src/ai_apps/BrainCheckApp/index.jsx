@@ -46,7 +46,8 @@ export default function BrainCheckApp({ service }) {
   const [afterSet, setAfterSet] = useState(null); // 세트 게임 제출 직후 다시 읽은 진행 상황
   const [setNback, setSetNback] = useState(NBACK_DEFAULT_LEVEL);
   const [reportSetId, setReportSetId] = useState(null);
-  const [homeTab, setHomeTab] = useState('history');
+  // 경쟁 동기를 주려고 홈에 들어오면 리더보드가 먼저 보이게 합니다(탭도 맨 앞).
+  const [homeTab, setHomeTab] = useState('leaderboard');
 
   if (fatalError) {
     throw fatalError; // ServiceErrorBoundary가 이 앱 안에서만 격리 처리
@@ -335,10 +336,10 @@ export default function BrainCheckApp({ service }) {
 }
 
 const HOME_TABS = [
+  ['leaderboard', '리더보드'],
   ['history', '최근 기록'],
   ['growth', '성장 그래프'],
   ['reports', '세트 리포트'],
-  ['leaderboard', '리더보드'],
 ];
 
 function Home({ history, onPick, setStatus, onContinueSet, onNewSet, tab, onTab, run, onOpenReport }) {
