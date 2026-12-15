@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="GreenWays">
+  <defs>
+    <linearGradient id="gwbg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#45E0B0"/>
+      <stop offset="1" stop-color="#138A65"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#gwbg)"/>
+  <path d="M22 100 C40 92 38 74 56 70 S84 72 92 56 S98 34 108 28" fill="none" stroke="#06281F" stroke-opacity=".35" stroke-width="14" stroke-linecap="round"/>
+  <path d="M22 100 C40 92 38 74 56 70 S84 72 92 56 S98 34 108 28" fill="none" stroke="#FFFFFF" stroke-width="7" stroke-linecap="round" stroke-dasharray="1 0"/>
+  <circle cx="22" cy="100" r="8" fill="#FFFFFF"/>
+  <circle cx="108" cy="28" r="9" fill="#06281F" stroke="#FFFFFF" stroke-width="4"/>
+  <path d="M30 44 C30 30 40 22 56 21 C55 36 47 44 30 44z" fill="#FFFFFF" fill-opacity=".92"/>
+  <path d="M30 44 L45 30" stroke="#138A65" stroke-width="3" stroke-linecap="round"/>
+</svg>
