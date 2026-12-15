@@ -11,7 +11,7 @@ from typing import Any, Optional
 from fastapi import HTTPException
 
 from .db import GameResult, Profile, utcnow
-from .habit import _local_day
+from .habit import _local_day, _week_start
 from .standing import _excluded
 
 TOP_N = 10
@@ -41,7 +41,17 @@ def _aware(dt: datetime) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
-def board(db, user_id: int, game: str, level: Optional[int], tz_offset_min: int) -> dict[str, Any]:
+def _week_start_utc(offset: timedelta) -> datetime:
+    """이용자 지역의 이번 주 월요일 0시를 UTC 시각으로. 「이번 주」 카드(§13)와 같은 주 경계를 씁니다."""
+    monday = _week_start(_local_day(utcnow(), offset))
+    return datetime(monday.year, monday.month, monday.day, tzinfo=timezone.utc) - offset
+
+
+def board(db, user_id: int, game: str, level: Optional[int], tz_offset_min: int,
+          period: str = "all") -> dict[str, Any]:
+    offset = timedelta(minutes=tz_offset_min)
+    # 이번 주 순위: 매주 새로 시작해, 예전에 높은 점수를 낸 사람이 계속 위에 남지 않게(§15-9).
+    since = _week_start_utc(offset) if period == "week" else None
     # 참여를 켠 사람만 순위에 넣습니다. 끈 사람은 계산에서도 빠져, 남의 순위에 영향을 주지 않습니다.
     names = {p.user_id: p.nickname for p in db.query(Profile).filter(Profile.leaderboard_on.is_(True))}
     best: dict[int, tuple[int, datetime]] = {}  # user_id → (최고 점수, 그 점수를 처음 낸 시각)
@@ -55,17 +65,24 @@ def board(db, user_id: int, game: str, level: Optional[int], tz_offset_min: int)
             if _excluded(flags):
                 continue
             at = _aware(at)
+            if since is not None and at < since:
+                continue
             cur = best.get(uid)
             # 더 높은 점수, 또는 같은 점수를 더 먼저 낸 기록을 남깁니다(동점은 먼저 낸 사람이 위).
             if cur is None or score > cur[0] or (score == cur[0] and at < cur[1]):
                 best[uid] = (score, at)
     ranked = sorted(best.items(), key=lambda kv: (-kv[1][0], kv[1][1], names[kv[0]]))
-    offset = timedelta(minutes=tz_offset_min)
     entries = [
         {"rank": i + 1, "nickname": names[uid], "score": score,
          "achieved_on": _local_day(at, offset).isoformat(), "is_me": uid == user_id}
         for i, (uid, (score, at)) in enumerate(ranked[:TOP_N])
     ]
-    me = next(({"rank": i + 1, "score": s} for i, (uid, (s, _)) in enumerate(ranked) if uid == user_id), None)
+    me = None
+    for i, (uid, (score, _)) in enumerate(ranked):
+        if uid == user_id:
+            # gap: 바로 위 사람과의 점수 차이(1위면 없음). 0이면 같은 점수인데 먼저 낸 사람이 위인 경우입니다.
+            me = {"rank": i + 1, "score": score, "gap": None if i == 0 else ranked[i - 1][1][0] - score}
+            break
     # user_id는 응답에 넣지 않습니다(별명·점수·날짜만).
-    return {"game": game, "level": level, "entries": entries, "me": me, "participants": len(ranked)}
+    return {"game": game, "level": level, "period": period, "entries": entries, "me": me,
+            "participants": len(ranked)}

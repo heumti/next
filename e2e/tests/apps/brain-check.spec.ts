@@ -516,7 +516,9 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     await page.goto(`/apps/${SLUG}`);
     await page.getByTestId('brain-check-tab-leaderboard').click();
     await page.getByTestId('brain-check-lb-game-rule').click();
-    await expect(page.getByTestId('brain-check-lb-empty')).toBeVisible();
+    // 기본은 「이번 주」 순위입니다.
+    await expect(page.getByTestId('brain-check-lb-period-week')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('brain-check-lb-empty')).toContainText('이번 주에는 아직 기록이 없어요');
 
     // 사칭 단어는 서버가 거절하고, 그 안내 문장이 그대로 보입니다.
     await page.getByTestId('brain-check-lb-nickname').fill('관리자1');
@@ -542,6 +544,12 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     const row = page.getByTestId('brain-check-lb-row');
     await expect(row).toHaveCount(1);
     await expect(row).toHaveAttribute('data-me', 'true');
+    await expect(row).toContainText('연습왕');
+    await expect(page.getByTestId('brain-check-lb-gap')).toHaveText('지금 1위예요.');
+    // 「전체」로 바꿔도 같은 기록이 보입니다(이번 주에 낸 판이므로).
+    await page.getByTestId('brain-check-lb-period-all').click();
+    await expect(page.getByTestId('brain-check-lb-period-all')).toHaveAttribute('aria-pressed', 'true');
+    await expect(row).toHaveCount(1);
     await expect(row).toContainText('연습왕');
 
     // 별명을 바꾸면 순위표에 바로 반영되고, 참여를 끄면 사라집니다.
