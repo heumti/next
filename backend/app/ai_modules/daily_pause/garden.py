@@ -146,6 +146,76 @@ def badges_for(first_bloomed: dict[str, date]) -> list[Badge]:
     return out
 
 
+# ---------- 화분 꾸미기 (§13-13) ----------
+@dataclass(frozen=True)
+class PotStyle:
+    id: str
+    kind: str  # "milestone"(모은 꽃 뱃지 수) / "flower"(그 꽃 뱃지)
+    name: str
+    need: int = 0  # milestone: 필요한 꽃 뱃지 수 (큰 뱃지는 세지 않음)
+    flower: Optional[str] = None  # flower: 이 꽃 뱃지를 받으면 열림
+    grand: bool = False  # 큰 뱃지(무작위 10종 완성)로 열림
+
+
+DEFAULT_POT_STYLE = "basic"
+_FLOWER_POT_NAMES: dict[str, str] = {
+    "phalaenopsis": "나비 도자기 화분",
+    "lily_of_the_valley": "방울 단지",
+    "kalanchoe": "설렘 지그재그 토분",
+    "cornflower": "코발트 별꽃 화분",
+    "babys_breath": "물방울 유리 화분",
+    "campanula": "종 모양 화분",
+    "daffodil": "햇살 물결 화분",
+    "statice": "라탄 바구니",
+    "rosemary": "허브 라벨 토분",
+    "iris": "남보라 금테 화분",
+    "marigold": "해님 화분",
+    "petunia": "도트 법랑 양동이",
+    "freesia": "새봄 줄무늬 화분",
+    "daisy": "피크닉 체크 화분",
+    "gerbera": "도전 원색 화분",
+    "geranium": "지중해 창가 화분",
+    "sunflower": "나무 들판 상자",
+    "tulip": "델프트 블루 화분",
+    "carnation": "리본 선물 화분",
+    "lavender": "프로방스 석회 화분",
+}
+POT_STYLES: tuple[PotStyle, ...] = (
+    PotStyle("basic", "milestone", "기본 토분"),
+    PotStyle("glaze", "milestone", "하늘색 유약 화분", need=3),
+    PotStyle("stripe", "milestone", "줄무늬 도자기", need=6),
+    PotStyle("crate", "milestone", "나무 상자", need=10),
+    PotStyle("gold", "milestone", "황금 화분", grand=True),
+) + tuple(PotStyle(f"flower:{f.id}", "flower", _FLOWER_POT_NAMES[f.id], flower=f.id) for f in RANDOM_FLOWERS + CHOSEN_FLOWERS)
+POT_STYLE_IDS: tuple[str, ...] = tuple(p.id for p in POT_STYLES)
+POT_STYLE_BY_ID: dict[str, PotStyle] = {p.id: p for p in POT_STYLES}
+
+
+def pot_style_unlocked(style: PotStyle, badges: list[Badge]) -> bool:
+    """열렸는지는 뱃지(=도감 기록)로 계산한다. 따로 저장하지 않아 기록과 어긋날 일이 없다."""
+    if style.grand:
+        return any(b.kind == "grand" for b in badges)
+    if style.flower:
+        return any(b.flower == style.flower for b in badges)
+    return sum(1 for b in badges if b.kind == "flower") >= style.need
+
+
+def pot_unlock_text(style: PotStyle, badges: list[Badge]) -> str:
+    if pot_style_unlocked(style, badges):
+        return "열렸어요"
+    if style.grand:
+        return "무작위 꽃 10종을 모두 피우면 열려요"
+    if style.flower:
+        return f"{FLOWERS[style.flower].name}{'을' if _has_final(FLOWERS[style.flower].name) else '를'} 피우면 열려요"
+    have = sum(1 for b in badges if b.kind == "flower")
+    return f"꽃 뱃지 {style.need}개 모으면 열려요(지금 {have}개)"
+
+
+def _has_final(word: str) -> bool:
+    last = word[-1]
+    return "가" <= last <= "힣" and (ord(last) - 0xAC00) % 28 != 0
+
+
 def subject(word: str) -> str:
     """받침이 있으면 '이', 없으면 '가'를 붙인다 (수국이 / 라벤더가)."""
     last = word[-1]

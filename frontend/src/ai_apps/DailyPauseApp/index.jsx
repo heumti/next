@@ -70,7 +70,7 @@ export default function DailyPauseApp({ service }) {
             title="쉼 화분으로 가기"
             className="flex shrink-0 flex-col items-center rounded-xl border border-slate-200 px-2 py-1 text-[11px] text-slate-500 transition hover:border-violet-300 hover:bg-violet-50"
           >
-            <PotArt stage={garden.pot?.stage ?? 0} flower={garden.pot?.flower ?? null} size={40} />
+            <PotArt stage={garden.pot?.stage ?? 0} flower={garden.pot?.flower ?? null} size={40} potStyle={garden.pot_style} />
             <span data-testid="daily-pause-minipot-today">
               {garden.pot ? (garden.test_mode ? '💧 ∞' : `💧 ${garden.water_left}`) : '씨앗 심기'}
             </span>

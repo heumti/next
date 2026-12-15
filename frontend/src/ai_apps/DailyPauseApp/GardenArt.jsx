@@ -3,6 +3,7 @@
 // 여기서는 id → 모양만 정한다.
 // 새싹(2)~만개(6)는 GPT 이미지 생성으로 만든 식물 그림(garden/<꽃 id>-<단계>.webp)이 있으면 그 그림을 흙 위에 얹는다.
 // 그림이 아직 없는 꽃·단계는 아래 SVG로 그린다 → 그림을 한 장씩 늘려 가도 화면이 깨지지 않는다.
+import { PotBody } from './PotStyles';
 
 // Vite가 빌드할 때 garden 폴더의 그림 목록을 만들어 준다(파일을 추가하기만 하면 코드 수정 없이 연결됨).
 const PLANT_ART = Object.fromEntries(
@@ -351,7 +352,9 @@ function layout(gr, stage) {
 }
 
 // 화분 한 개. stage 0 씨앗 ~ 6 만개. flower는 꽃 id (무작위 씨앗도 받는다: 이름만 화면에서 숨긴다).
-export function PotArt({ stage = 0, flower = null, size = 160, className = '' }) {
+// sway: 물을 받는 동안(밀리초) 식물이 밑동을 축으로 살랑 흔들린다(만화식 표현). 0이면 가만히.
+// potStyle: 화분 디자인 id(§13-13). 몸통·무늬만 바뀌고 흙 높이·식물 자리는 그대로다.
+export function PotArt({ stage = 0, flower = null, size = 160, className = '', sway = 0, potStyle = 'basic' }) {
   const style = flower ? FLOWER_STYLES[flower] : null;
   const gr = { ...DEFAULT_GROWTH, ...(GROWTH[flower] || {}) };
   const leafColor = gr.leafColor || LEAF;
@@ -361,9 +364,12 @@ export function PotArt({ stage = 0, flower = null, size = 160, className = '' })
   return (
     <svg viewBox="0 0 120 150" width={size} height={(size * 150) / 120} className={className} aria-hidden="true">
       {/* 화분 → 흙 → 씨앗·새싹 순서: 흙과 씨앗이 테두리 위에 보이게 */}
-      <path d="M28 106 h64 l-7 38 h-50Z" fill="#ea8a5b" />
-      <rect x="25" y="101" width="70" height="10" rx="3" fill="#f59e6b" />
-      <ellipse cx="60" cy={SOIL_Y + 1} rx="31" ry="4.5" fill="#78350f" />
+      <PotBody style={potStyle} />
+      {/* 식물 묶음: 흔들림은 밑동(60, 흙 높이)을 축으로 돌린다. 화분·흙은 가만히 있다 */}
+      <g
+        data-plant-sway={sway ? 'on' : undefined}
+        style={sway ? { transformBox: 'view-box', transformOrigin: `60px ${SOIL_Y}px`, animation: `dp-plant-sway ${sway}ms ease-in-out both` } : undefined}
+      >
       {stage === 0 && <Seed kind={gr.seed} />}
       {stage === 1 && <Sprout gr={gr} color={leafColor} />}
       {/* 식물 그림: 정사각형 그림의 아래 가운데가 밑동이다. 모든 단계를 같은 크기로 얹어야 그림 속 키 차이가 그대로 자라는 모습이 된다. */}
@@ -395,6 +401,7 @@ export function PotArt({ stage = 0, flower = null, size = 160, className = '' })
             ))}
         </g>
       )}
+      </g>
       {stage === 6 && (
         <g fill="#facc15">
           <path d="M22 30 l2 5 5 2 -5 2 -2 5 -2 -5 -5 -2 5 -2Z" />
@@ -444,14 +451,44 @@ export function BadgeArt({ badge, size = 56 }) {
   );
 }
 
-// 물조리개 (물 줄 때만 잠깐 보인다)
-export function WateringCan({ size = 70 }) {
+// 물 주는 장면 (화분 오른쪽 위에 겹쳐 그림). 실제 물조리개처럼
+//   ① 식물 쪽으로 숙이면 → ② 샤워 꼭지에서 여러 갈래 물줄기가 쏟아지고 → ③ 다시 들어 올리면 멈춘다.
+// 물조리개만 기울이고(<g> 회전), 물줄기는 회전하지 않은 화면 좌표로 그려 중력 방향(아래)으로 떨어지게 했다.
+// 물조리개는 식물과 붙어 보이지 않게, 몸통~꼭지 거리(약 49)만큼 1시 방향(오른쪽 위)으로 옮겨 둔다
+// (이동은 keyframes의 translate(24px,-42px)). 물줄기 시작점은 '옮기고 숙인 상태'의 꼭지 자리 ≈ (45,-3)다.
+// 애니메이션 이름(dp-can-pour 등)은 GardenTab의 GARDEN_CSS에 있다.
+export function PouringCan({ duration = 1800 }) {
+  const streams = [0, 1, 2, 3, 4];
   return (
-    <svg viewBox="0 0 80 60" width={size} height={(size * 60) / 80} aria-hidden="true">
-      <path d="M50 22 L76 8 L78 12 L54 30Z" fill="#60a5fa" />
-      <rect x="14" y="18" width="40" height="32" rx="6" fill="#3b82f6" />
-      <path d="M14 26 q -14 4 -6 18" stroke="#2563eb" strokeWidth="4" fill="none" />
-      <rect x="20" y="12" width="20" height="8" rx="3" fill="#2563eb" />
+    <svg viewBox="0 -50 140 162" width={140} height={162} aria-hidden="true" overflow="visible">
+      {/* 물줄기: 꼭지에서 부채꼴로 퍼지며 흙으로. 점선 무늬를 흘려 보내 흐르는 느낌을 낸다 */}
+      <g style={{ opacity: 0, animation: `dp-water-on ${duration}ms ease-in-out both` }}>
+        {streams.map((k) => (
+          <path
+            key={k}
+            d={`M${42 + k * 1.5} 0 Q${26 + k * 4} 56 ${4 + k * 8} 106`}
+            stroke="#0ea5e9"
+            strokeOpacity="0.85"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeDasharray="7 5"
+            fill="none"
+            style={{ animation: 'dp-water-flow 0.35s linear infinite' }}
+          />
+        ))}
+        {/* 흙에 닿는 자리의 작은 물보라 */}
+        {streams.map((k) => (
+          <circle key={`s${k}`} cx={4 + k * 8} cy={107} r="1.6" fill="#7dd3fc" />
+        ))}
+      </g>
+      {/* 물조리개: 꼭지가 왼쪽(식물 쪽). 시계 반대 방향으로 숙이면 꼭지가 내려간다 */}
+      <g style={{ transformBox: 'view-box', transformOrigin: '70px 34px', animation: `dp-can-pour ${duration}ms ease-in-out both` }}>
+        <path d="M54 22 L28 8 L26 12 L50 30Z" fill="#60a5fa" />
+        <ellipse cx="27" cy="10" rx="3" ry="6.5" transform="rotate(-32 27 10)" fill="#1d4ed8" />
+        <rect x="50" y="18" width="40" height="32" rx="6" fill="#3b82f6" />
+        <path d="M90 26 q 14 4 6 18" stroke="#2563eb" strokeWidth="4" fill="none" />
+        <rect x="64" y="12" width="20" height="8" rx="3" fill="#2563eb" />
+      </g>
     </svg>
   );
 }
