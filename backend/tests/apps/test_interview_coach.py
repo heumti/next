@@ -1659,3 +1659,81 @@ def test_retry_compares_with_the_answer_just_before(client):
     assert {p["id"] for p in c2["compare"]["lost"]} == {p.id for p in q.points[:2]}
     # 먼저 끝난 다시 풀기의 카드는 여전히 그 전 답과 비교
     assert _resume(client, h, r1["session_id"]).json()["result"]["card"]["compare"]["prev_score"] == c0["score"]
+
+
+# ---------- 채점 일관성 측정 도구 (설계서 §25) ----------
+from app.ai_modules.interview_coach import consistency  # noqa: E402
+from app.ai_modules.interview_coach._compat import JsonChat  # noqa: E402
+from app.ai_modules.interview_coach.consistency_samples import SAMPLES  # noqa: E402
+
+
+def test_consistency_samples_are_well_formed():
+    assert len(SAMPLES) == 18 and len({s.id for s in SAMPLES}) == 18
+    tracks = {bank.get(s.question_id).track for s in SAMPLES}
+    assert tracks == set(bank.TRACK_LABELS)
+    for s in SAMPLES:
+        q = bank.get(s.question_id)
+        assert set(s.expected) == {p.id for p in q.points}, s.id
+        assert set(s.borderline) <= set(s.expected), s.id
+        assert 20 <= len(s.text) <= 2000, s.id
+    for qid in {s.question_id for s in SAMPLES}:
+        assert sorted(s.level for s in SAMPLES if s.question_id == qid) == ["good", "ok", "weak"]
+
+
+def _run(sample, score, grade, statuses, downgraded=()):
+    return consistency.RunResult(sample_id=sample.id, ok=True, seconds=1.0, score=score, grade=grade,
+                                 statuses=statuses, downgraded=list(downgraded))
+
+
+def test_consistency_metrics_from_handmade_runs():
+    s = next(x for x in SAMPLES if x.id == "be-transaction:ok")  # atomic이 애매 표시
+    base = dict(s.expected)
+    flipped = {**base, "isolation": "missing"}  # 기대는 covered
+    runs = [
+        _run(s, 60, "보통", base),
+        _run(s, 60, "보통", base),
+        _run(s, 45, "보완 필요", flipped, downgraded=["isolation"]),
+        _run(s, 60, "보통", {**base, "atomic": "missing"}),
+        consistency.RunResult(sample_id=s.id, ok=False, seconds=3.0, error="RuntimeError"),
+    ]
+    row = consistency.summarize_sample(s, runs)
+    assert row["ok"] == 4 and row["runs"] == 5
+    assert row["grade"] == "보통" and row["grade_agree"] == 0.75
+    assert (row["score_min"], row["score_max"], row["score_range"]) == (45, 60, 15)
+    assert row["points"]["isolation"]["agree"] == 0.75 and row["points"]["isolation"]["correct"] is True
+    assert row["points"]["atomic"]["correct"] is None  # 애매 표시는 정확도에서 뺌
+    assert row["accuracy"] == 1.0  # 최다 판정은 모두 기대와 같음
+    assert row["point_agree"] == (0.75 + 1 + 1 + 0.75) / 4
+    assert row["downgraded_rate"] == 1 / 16
+
+    summary = consistency.summarize([s], runs)
+    assert summary["calls"] == 5 and summary["failed"] == 1
+    assert summary["overall"]["all_runs_same_grade"] == 0
+    assert {u["point_id"] for u in summary["unstable_points"]} == {"isolation", "atomic"}
+    assert summary["wrong_points"] == []
+    assert "등급일치" in consistency.format_report(summary, "test-model", 5)
+
+
+def test_consistency_wrong_judgment_is_reported():
+    s = next(x for x in SAMPLES if x.id == "fe-cors:weak")
+    wrong = {**s.expected, "same_origin": "covered"}
+    summary = consistency.summarize([s], [_run(s, 40, "보완 필요", wrong)] * 3)
+    assert summary["wrong_points"] == [{"sample_id": s.id, "point_id": "same_origin", "mode": "covered", "expected": "missing"}]
+    assert summary["overall"]["accuracy"] == 0.75
+
+
+def test_consistency_mock_run_is_fully_consistent(tmp_path):
+    # Mock 판정은 결정적이라 같은 답이면 회차마다 판정이 같아야 합니다 (도구가 끝까지 도는지도 확인).
+    chat = JsonChat(None, SimpleNamespace(OPENAI_MOCK_MODE=True, OPENAI_JSON_STRATEGY="prompt"))
+    samples = consistency.pick_samples(["backend"], limit=3)
+    assert [bank.get(s.question_id).track for s in samples] == ["backend"] * 3
+    results = asyncio.run(consistency.measure(chat, samples, runs=2, delay=0, log=lambda _m: None))
+    summary = consistency.summarize(samples, results)
+    assert summary["calls"] == 6 and summary["failed"] == 0
+    assert summary["overall"]["grade_agree"] == 1.0 and summary["overall"]["point_agree"] == 1.0
+    assert summary["unstable_points"] == []
+
+    out = tmp_path / "report.local.md"
+    assert consistency.main(["--runs", "1", "--tracks", "ai", "--limit", "2", "--out", str(out)]) == 0
+    text = out.read_text(encoding="utf-8")
+    assert "모델 mock" in text and '"results"' in text
