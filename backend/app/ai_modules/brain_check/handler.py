@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from . import games, habit, sets, standing
+from . import games, habit, leaderboard, sets, standing
 from ._compat import ServiceContext, with_json_chat
 from .db import GameResult, GameSession, GameSet, service_session, utcnow
 from .prompt import build_facts, build_messages, build_set_messages, mock_explanation, mock_set_report
@@ -18,7 +18,10 @@ from .schema import (
     GrowthRequest,
     HabitRequest,
     HistoryRequest,
+    LeaderboardRequest,
+    ProfileRequest,
     SetGoalRequest,
+    SetProfileRequest,
     SetReportRequest,
     SetStartRequest,
     SetStatusRequest,
@@ -80,6 +83,12 @@ async def run(req: BrainCheckRequest, ctx: ServiceContext) -> dict[str, Any]:
             return _submit(db, body, user_id)
         if isinstance(body, HistoryRequest):
             return _history(db, body, user_id)
+        if isinstance(body, ProfileRequest):
+            return leaderboard.profile(db, user_id)
+        if isinstance(body, SetProfileRequest):
+            return leaderboard.set_profile(db, user_id, body.nickname, body.leaderboard_on)
+        if isinstance(body, LeaderboardRequest):
+            return leaderboard.board(db, user_id, body.game, body.level, body.tz_offset_min, body.period)
         if isinstance(body, StandingRequest):
             if body.game is not None:
                 return standing.for_best(db, user_id, body.game, body.level)

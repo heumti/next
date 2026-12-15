@@ -12,7 +12,7 @@ from sqlalchemy import inspect
 from datetime import timedelta
 
 from app.ai_modules.brain_check import (
-    MODULE, _compat, db as bc_db, digits, games, habit, hanoi, rotation, sets, standing, stroop,
+    MODULE, _compat, db as bc_db, digits, games, habit, hanoi, leaderboard, rotation, sets, standing, stroop,
 )
 from app.ai_modules.brain_check.prompt import mock_set_report
 from app.ai_modules.brain_check.prompt import mock_explanation
@@ -327,6 +327,7 @@ def test_service_db_is_separate_file(client, isolated_service_db):
     tables = inspect(bc_db._engine).get_table_names()
     assert set(tables) == {
         "app_brain_check_sessions", "app_brain_check_results", "app_brain_check_sets", "app_brain_check_goals",
+        "app_brain_check_profiles",
     }
     assert isolated_service_db.exists()
 
@@ -1016,3 +1017,207 @@ def test_facts_count_flags_by_reason_and_mock_uses_seconds():
     assert "too_fast_count" not in facts and facts["illegal_move_count"] == 2  # 0이면 넣지 않음
     ex = mock_explanation("hanoi", result, [50])
     assert "9초" in ex.summary and "2.5초" in ex.summary and "ms" not in ex.model_dump_json()
+
+
+# ---------- 7차: 선택 참여 리더보드 (설계서 §15) ----------
+def _scored(user_id, score, at, game="rule", level=None, too_fast=0):
+    with bc_db.service_session(None) as s:
+        s.add(bc_db.GameResult(
+            session_id=f"lb{next(_seq)}", user_id=user_id, game=game, score=score, accuracy=score / 100,
+            avg_rt_ms=900, answers=[], details={"level": level} if level else {},
+            flags=[{"index": i, "reason": "too_fast"} for i in range(too_fast)], created_at=at,
+        ))
+
+
+def _join(user_id, nickname, on=True):
+    with bc_db.service_session(None) as s:
+        leaderboard.set_profile(s, user_id, nickname, on)
+
+
+def _board(user_id, game="rule", level=None):
+    with bc_db.service_session(None) as s:
+        return leaderboard.board(s, user_id, game, level, 540)
+
+
+T0 = datetime(2026, 12, 10, 1, 0, tzinfo=timezone.utc)
+
+
+def test_leaderboard_only_opted_in_best_scores_and_ties():
+    _join(1, "나야나")
+    _join(2, "빠른손")
+    _join(3, "숨은고수", on=False)  # 참여를 꺼 둔 사람은 계산에서도 빠짐
+    _scored(1, 70, T0)
+    _scored(1, 80, T0 + timedelta(days=2))   # 내 최고 점수
+    _scored(2, 80, T0 + timedelta(days=1))   # 같은 80점을 먼저 냄 → 내 위
+    _scored(2, 30, T0 + timedelta(days=3))
+    _scored(3, 100, T0)
+    _scored(4, 100, T0)  # 별명조차 없는 사람
+    _scored(2, 100, T0, too_fast=3)  # 대충 누른 판은 빠짐
+    _scored(1, 100, T0, game="stroop")  # 다른 게임은 섞이지 않음
+    out = _board(1)
+    assert [(e["rank"], e["nickname"], e["score"]) for e in out["entries"]] == [(1, "빠른손", 80), (2, "나야나", 80)]
+    assert out["entries"][1]["is_me"] is True and out["entries"][1]["achieved_on"] == "2026-12-12"
+    assert out["me"] == {"rank": 2, "score": 80, "gap": 0} and out["participants"] == 2  # 같은 점수, 먼저 낸 사람이 위
+    assert all(set(e) == {"rank", "nickname", "score", "achieved_on", "is_me"} for e in out["entries"])  # user_id 없음
+    # 참여를 끄면 바로 빠지고, 내 순위도 없어집니다.
+    _join(1, "나야나", on=False)
+    off = _board(1)
+    assert [e["nickname"] for e in off["entries"]] == ["빠른손"] and off["me"] is None
+
+
+def test_leaderboard_top_ten_and_my_rank_outside():
+    for uid in range(10, 22):  # 12명
+        _join(uid, f"user{uid}")
+        _scored(uid, 100 - uid, T0)
+    out = _board(21)
+    assert len(out["entries"]) == 10 and out["entries"][0]["nickname"] == "user10"
+    assert out["me"] == {"rank": 12, "score": 79, "gap": 1} and out["participants"] == 12
+    assert not any(e["is_me"] for e in out["entries"])
+
+
+def test_leaderboard_separates_nback_levels():
+    _join(1, "삼단계")
+    _scored(1, 90, T0, game="nback", level=3)
+    assert _board(1, "nback", 3)["me"]["score"] == 90
+    assert _board(1, "nback", 2)["entries"] == [] and _board(1, "nback", 2)["participants"] == 0
+
+
+def test_profile_api_rules_and_purge(client):
+    h = _headers(client, "bc_lb")
+    assert _post(client, h, {"mode": "profile"}).json()["result"] == {"nickname": None, "leaderboard_on": False}
+    ok = _post(client, h, {"mode": "set_profile", "nickname": "  Kim_01 ", "leaderboard_on": True})
+    assert ok.json()["result"] == {"nickname": "Kim_01", "leaderboard_on": True}  # 앞뒤 공백 제거
+    # 대소문자만 다른 별명은 다른 사람이 쓸 수 없음
+    other = _headers(client, "bc_lb_other")
+    dup = _post(client, other, {"mode": "set_profile", "nickname": "kim_01", "leaderboard_on": True})
+    assert dup.status_code == 409
+    # 내 별명은 대소문자만 바꿔 다시 저장할 수 있음
+    assert _post(client, h, {"mode": "set_profile", "nickname": "KIM_01", "leaderboard_on": True}).status_code == 200
+    _play(client, h, "rule")
+    board = _post(client, other, {"mode": "leaderboard", "game": "rule"}).json()["result"]
+    assert board["entries"][0]["nickname"] == "KIM_01" and board["me"] is None  # 다른 사람은 참여 전이라 me 없음
+    with bc_db.service_session(None) as s:
+        user_id = s.query(bc_db.Profile.user_id).first()[0]
+    bc_db.purge_user_data(user_id)
+    with bc_db.service_session(None) as s:
+        assert s.query(bc_db.Profile).count() == 0
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"mode": "set_profile", "nickname": "a", "leaderboard_on": True},                 # 너무 짧음
+        {"mode": "set_profile", "nickname": "열세글자가넘는아주긴별명입니다", "leaderboard_on": True},
+        {"mode": "set_profile", "nickname": "공백 있음", "leaderboard_on": True},
+        {"mode": "set_profile", "nickname": "<b>x</b>", "leaderboard_on": True},
+        {"mode": "set_profile", "nickname": "진짜관리자", "leaderboard_on": True},           # 사칭 단어
+        {"mode": "set_profile", "nickname": "Admin99", "leaderboard_on": True},
+        {"mode": "set_profile", "nickname": "괜찮은별명"},                                  # 참여 여부 빠짐
+        {"mode": "leaderboard", "game": "nback"},                                           # 단계 필요
+        {"mode": "leaderboard", "game": "rule", "level": 2},
+    ],
+)
+def test_leaderboard_rejects_invalid_payload(client, payload):
+    assert _post(client, _headers(client), payload).status_code == 422
+
+
+def test_leaderboard_week_period_uses_local_monday(monkeypatch):
+    # 지금 = 한국 12월 16일(수) 정오. 이번 주 = 한국 12월 14일(월) 0시 = UTC 12월 13일 15시부터.
+    now = datetime(2026, 12, 16, 3, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(leaderboard, "utcnow", lambda: now)
+    _join(1, "이번주")
+    _join(2, "지난주고수")
+    _join(3, "경계선")
+    _scored(1, 60, datetime(2026, 12, 14, 2, 0, tzinfo=timezone.utc))
+    _scored(2, 100, datetime(2026, 12, 10, 2, 0, tzinfo=timezone.utc))   # 지난주 → 이번 주 순위에서 빠짐
+    _scored(2, 50, datetime(2026, 12, 15, 2, 0, tzinfo=timezone.utc))    # 이번 주에는 50점
+    _scored(3, 90, datetime(2026, 12, 13, 14, 59, tzinfo=timezone.utc))  # 한국 일요일 23:59 → 지난주
+    _scored(3, 70, datetime(2026, 12, 13, 15, 0, tzinfo=timezone.utc))   # 한국 월요일 0:00 → 이번 주
+    with bc_db.service_session(None) as s:
+        week = leaderboard.board(s, 2, "rule", None, 540, "week")
+        whole = leaderboard.board(s, 2, "rule", None, 540, "all")
+    assert [(e["nickname"], e["score"]) for e in week["entries"]] == [("경계선", 70), ("이번주", 60), ("지난주고수", 50)]
+    assert week["me"] == {"rank": 3, "score": 50, "gap": 10} and week["period"] == "week"
+    assert [(e["nickname"], e["score"]) for e in whole["entries"]][0] == ("지난주고수", 100)
+    assert whole["me"] == {"rank": 1, "score": 100, "gap": None}  # 1위는 차이 없음
+
+
+def test_leaderboard_api_period_default_and_invalid(client):
+    h = _headers(client, "bc_lb_week")
+    _post(client, h, {"mode": "set_profile", "nickname": "주간러", "leaderboard_on": True})
+    _play(client, h, "rule")
+    out = _post(client, h, {"mode": "leaderboard", "game": "rule"}).json()["result"]
+    assert out["period"] == "week" and out["me"]["rank"] == 1 and out["me"]["gap"] is None
+    assert _post(client, h, {"mode": "leaderboard", "game": "rule", "period": "month"}).status_code == 422
+
+
+# ---- 8차: 오늘의 추천 게임 (§16) ----
+NOW_KST_NOON = datetime(2026, 12, 16, 3, 0, tzinfo=timezone.utc)  # 한국 12월 16일 정오
+
+
+def _recommend(user_id, monkeypatch, now=NOW_KST_NOON, tz=540):
+    monkeypatch.setattr(habit, "utcnow", lambda: now)
+    with bc_db.service_session(None) as s:
+        return habit.summary(s, user_id, tz)["recommend"]
+
+
+def _days_ago(n, hour_utc=3):
+    return NOW_KST_NOON.replace(hour=hour_utc) - timedelta(days=n)
+
+
+def test_recommend_first_unplayed_game_in_fixed_order(monkeypatch):
+    assert _recommend(201, monkeypatch) == {"game": "nback", "reason": "new", "days": None, "count": None, "level": 2}
+    _scored(201, 70, _days_ago(1), game="nback", level=2)
+    _scored(201, 70, _days_ago(1), game="stroop")
+    rec = _recommend(201, monkeypatch)
+    assert rec["game"] == "rule" and rec["reason"] == "new" and rec["level"] is None
+
+
+def test_recommend_rest_after_seven_days_picks_oldest(monkeypatch):
+    for g, ago in [("nback", 1), ("rule", 9), ("stroop", 7), ("rotation", 2), ("hanoi", 3), ("digits", 6)]:
+        _scored(202, 70, _days_ago(ago), game=g, level=2 if g == "nback" else None)
+    assert _recommend(202, monkeypatch) == {"game": "rule", "reason": "rest", "days": 9, "count": None, "level": None}
+    _scored(202, 70, _days_ago(0), game="rule")  # 오늘 한 게임은 빠지고, 7일 된 다음 게임으로
+    rec = _recommend(202, monkeypatch)
+    assert (rec["game"], rec["reason"], rec["days"]) == ("stroop", "rest", 7)
+
+
+def test_recommend_less_counts_last_14_days_and_breaks_ties(monkeypatch):
+    # 모두 6일 안에 했으므로 rest는 없음. 14일 안 횟수: digits 1, hanoi 1(더 오래전), 나머지 2.
+    for g in ["nback", "rule", "stroop", "rotation"]:
+        _scored(203, 70, _days_ago(2), game=g, level=2 if g == "nback" else None)
+        _scored(203, 70, _days_ago(3), game=g, level=2 if g == "nback" else None)
+    _scored(203, 70, _days_ago(20), game="hanoi")  # 14일 밖 → 세지 않음
+    _scored(203, 70, _days_ago(20), game="hanoi")
+    _scored(203, 70, _days_ago(5), game="hanoi")
+    _scored(203, 70, _days_ago(1), game="digits")
+    rec = _recommend(203, monkeypatch)
+    assert rec == {"game": "hanoi", "reason": "less", "days": None, "count": 1, "level": None}
+
+
+def test_recommend_none_when_all_games_played_today_and_uses_local_day(monkeypatch):
+    for g in ["nback", "rule", "stroop", "rotation", "hanoi"]:
+        _scored(204, 70, _days_ago(0), game=g, level=2 if g == "nback" else None)
+    # UTC 12월 15일 15:30 = 한국 12월 16일 00:30 → 한국 기준으로는 오늘 한 판
+    _scored(204, 70, datetime(2026, 12, 15, 15, 30, tzinfo=timezone.utc), game="digits")
+    assert _recommend(204, monkeypatch) is None
+    # UTC 기준(tz=0)이면 digits는 어제 한 판이라 다시 권함
+    assert _recommend(204, monkeypatch, tz=0)["game"] == "digits"
+
+
+def test_recommend_nback_uses_last_recommended_level(monkeypatch):
+    with bc_db.service_session(None) as s:
+        s.add(bc_db.GameResult(session_id="rec-nb", user_id=205, game="nback", score=90, accuracy=0.9, avg_rt_ms=600,
+                               answers=[], details={"level": 3, "next_level": 4}, flags=[], created_at=_days_ago(9)))
+    for g in ["rule", "stroop", "rotation", "hanoi", "digits"]:
+        _scored(205, 70, _days_ago(1), game=g)
+    assert _recommend(205, monkeypatch) == {"game": "nback", "reason": "rest", "days": 9, "count": None, "level": 4}
+
+
+def test_habit_api_includes_recommend(client):
+    h = _headers(client, "bc_rec_api")
+    out = _post(client, h, {"mode": "habit", "tz_offset_min": 540}).json()["result"]
+    assert out["recommend"]["game"] == "nback" and out["recommend"]["reason"] == "new"
+    _play(client, h, "nback")
+    out = _post(client, h, {"mode": "habit", "tz_offset_min": 540}).json()["result"]
+    assert out["recommend"]["game"] == "rule"

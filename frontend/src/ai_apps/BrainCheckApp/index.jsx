@@ -9,6 +9,7 @@ import RotationGame, { CellShape } from './RotationGame';
 import RuleGame from './RuleGame';
 import ResultView from './ResultView';
 import { HabitCard, TodayNote } from './HabitViews';
+import { LeaderboardPanel } from './LeaderboardViews';
 import { GrowthPanel, ReportList, SetCard, SetIntro, SetProgress, SetReport, SetResultActions } from './SetViews';
 import StroopGame, { STROOP_COLORS } from './StroopGame';
 import { GAME_INFO, NBACK_DEFAULT_LEVEL, NBACK_LEVELS, nbackTarget } from './gameInfo';
@@ -45,7 +46,8 @@ export default function BrainCheckApp({ service }) {
   const [afterSet, setAfterSet] = useState(null); // 세트 게임 제출 직후 다시 읽은 진행 상황
   const [setNback, setSetNback] = useState(NBACK_DEFAULT_LEVEL);
   const [reportSetId, setReportSetId] = useState(null);
-  const [homeTab, setHomeTab] = useState('history');
+  // 경쟁 동기를 주려고 홈에 들어오면 리더보드가 먼저 보이게 합니다(탭도 맨 앞).
+  const [homeTab, setHomeTab] = useState('leaderboard');
 
   if (fatalError) {
     throw fatalError; // ServiceErrorBoundary가 이 앱 안에서만 격리 처리
@@ -65,7 +67,10 @@ export default function BrainCheckApp({ service }) {
           return { result: null };
         }
         const detail = err.response?.data?.detail;
-        return { error: typeof detail === 'string' ? detail : '요청을 처리하지 못했어요. 다시 시도해 주세요.' };
+        if (typeof detail === 'string') return { error: detail };
+        // 입력 검사(422)는 [{ msg: 'Value error, …' }] 모양이라, 서버가 쓴 안내 문장만 꺼내 보여 줍니다.
+        const msg = Array.isArray(detail) ? detail[0]?.msg?.replace(/^Value error, /, '') : null;
+        return { error: msg || '요청을 처리하지 못했어요. 다시 시도해 주세요.' };
       }
     },
     [service.slug]
@@ -331,6 +336,7 @@ export default function BrainCheckApp({ service }) {
 }
 
 const HOME_TABS = [
+  ['leaderboard', '리더보드'],
   ['history', '최근 기록'],
   ['growth', '성장 그래프'],
   ['reports', '세트 리포트'],
@@ -339,7 +345,7 @@ const HOME_TABS = [
 function Home({ history, onPick, setStatus, onContinueSet, onNewSet, tab, onTab, run, onOpenReport }) {
   return (
     <div data-testid="brain-check-home-view" className="space-y-8">
-      <HabitCard run={run} />
+      <HabitCard run={run} onPick={onPick} />
       <SetCard
         current={setStatus.current}
         lastExpired={setStatus.last_expired}
@@ -389,6 +395,7 @@ function Home({ history, onPick, setStatus, onContinueSet, onNewSet, tab, onTab,
         </div>
         {tab === 'growth' && <GrowthPanel run={run} />}
         {tab === 'reports' && <ReportList finished={setStatus.finished} onOpen={onOpenReport} />}
+        {tab === 'leaderboard' && <LeaderboardPanel run={run} />}
         {tab === 'history' && <HistoryList history={history} />}
       </div>
     </div>

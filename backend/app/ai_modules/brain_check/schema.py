@@ -1,6 +1,8 @@
 from typing import Annotated, Literal, Optional, Union
 
-from pydantic import BaseModel, Field, RootModel, model_validator
+import re
+
+from pydantic import BaseModel, Field, RootModel, field_validator, model_validator
 
 Game = Literal["nback", "rule", "stroop", "rotation", "hanoi", "digits"]
 SessionId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
@@ -122,6 +124,51 @@ class StandingRequest(BaseModel):
         return self
 
 
+class ProfileRequest(BaseModel):
+    mode: Literal["profile"]
+
+
+# 사칭 단어와 짧은 비속어. 완벽한 필터가 아니라서 화면에 "실명·아이디를 쓰지 마세요" 안내를 함께 둡니다(설계서 §15-3).
+BLOCKED_WORDS = (
+    "관리자", "운영자", "운영진", "admin", "administrator", "moderator", "root", "system", "시스템",
+    "시발", "씨발", "병신", "개새", "좆", "fuck", "shit",
+)
+NICKNAME_RE = re.compile(r"^[가-힣A-Za-z0-9_]{2,12}$")
+
+
+class SetProfileRequest(BaseModel):
+    mode: Literal["set_profile"]
+    nickname: str
+    leaderboard_on: bool
+
+    @field_validator("nickname")
+    @classmethod
+    def _nickname_rules(cls, v: str) -> str:
+        v = v.strip()
+        if not NICKNAME_RE.fullmatch(v):
+            raise ValueError("별명은 2~12자의 한글·영문·숫자·밑줄(_)만 쓸 수 있어요.")
+        low = v.lower()
+        if any(w in low for w in BLOCKED_WORDS):
+            raise ValueError("쓸 수 없는 말이 들어 있어요. 다른 별명을 골라 주세요.")
+        return v
+
+
+class LeaderboardRequest(BaseModel):
+    mode: Literal["leaderboard"]
+    game: Game
+    level: Optional[int] = Field(default=None, ge=1, le=6)
+    tz_offset_min: int = Field(default=540, ge=-720, le=840)  # 달성 날짜·주 경계를 이용자 지역 기준으로
+    period: Literal["week", "all"] = "week"  # 기본은 이번 주(매주 새로 경쟁)
+
+    @model_validator(mode="after")
+    def _level_rule(self):
+        if self.game == "nback" and self.level is None:
+            raise ValueError("기억 짝 찾기는 단계(level)가 필요합니다.")
+        if self.game != "nback" and self.level is not None:
+            raise ValueError("단계(level)는 기억 짝 찾기에서만 고를 수 있습니다.")
+        return self
+
+
 # 요청 하나에 기능이 여러 개라 mode 값으로 어느 모델로 검사할지 고릅니다(discriminated union).
 # RootModel을 쓰는 이유: 라우터는 request_model.model_validate(payload)를 한 번만 부르므로,
 # 모드가 여러 개여도 "모델 하나"로 감싸 두어야 하기 때문.
@@ -138,6 +185,9 @@ AnyRequest = Annotated[
         HabitRequest,
         SetGoalRequest,
         StandingRequest,
+        ProfileRequest,
+        SetProfileRequest,
+        LeaderboardRequest,
     ],
     Field(discriminator="mode"),
 ]
