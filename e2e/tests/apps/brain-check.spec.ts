@@ -131,6 +131,8 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     await expect(page.getByTestId('brain-check-explanation')).toContainText('규칙 찾기');
 
     await page.getByTestId('brain-check-home').click();
+    await page.getByTestId('brain-check-tab-history').click();
+    await expect(page.getByTestId('brain-check-history')).toBeVisible();
     await expect(page.getByTestId('brain-check-history-item')).toHaveCount(1);
   });
 
@@ -394,6 +396,8 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     await page.getByTestId('brain-check-interrupted-restart').click();
     await expect(page.getByTestId('brain-check-intro')).toContainText('색 글자 집중');
     await page.getByRole('button', { name: '뒤로' }).click();
+    await page.getByTestId('brain-check-tab-history').click();
+    await expect(page.getByTestId('brain-check-history')).toBeVisible();
     await expect(page.getByTestId('brain-check-history-item')).toHaveCount(0);
   });
 
@@ -408,6 +412,8 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     page.once('dialog', (d) => d.accept()); // 「그만둘까요?」 확인 창
     await page.getByTestId('brain-check-quit').click();
     await expect(page.getByTestId('brain-check-home-view')).toBeVisible();
+    await page.getByTestId('brain-check-tab-history').click();
+    await expect(page.getByTestId('brain-check-history')).toBeVisible();
     await expect(page.getByTestId('brain-check-history-item')).toHaveCount(0);
   });
 
