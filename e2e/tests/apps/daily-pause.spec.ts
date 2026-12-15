@@ -174,6 +174,52 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await expect(page.getByTestId(`${G}-book-tulip`)).toHaveAttribute('data-collected', 'false');
   });
 
+  test('쉼 화분 뱃지: 마우스 올리면 통계 말풍선, 누르면 고정·Esc로 닫기, 좁은 화면에서도 화면 안', async ({ page }) => {
+    const G = `${ID}-garden`;
+    // 뱃지는 만개(30방울)해야 받으므로, 실제 서버 응답에 뱃지만 덧붙인다. 모킹은 이 서비스 주소로만 한정한다.
+    // 맨 왼쪽은 이름이 짧은(버튼이 좁은) 뱃지에 긴 안내 문구(percent=null)를 넣어, 말풍선을 가운데 맞추면
+    // 화면 왼쪽 밖으로 넘치는 경우를 재현한다.
+    const badges = [
+      { id: 'flower:daisy', kind: 'flower', flower: 'daisy', name: '데이지 뱃지', earned_on: '2026-12-01', holders: 3, my_rank: 2, percent: null },
+      { id: 'flower:sunflower', kind: 'flower', flower: 'sunflower', name: '해바라기 뱃지', earned_on: '2026-12-02', holders: 12, my_rank: 3, percent: 18 },
+    ];
+    await page.route(`**/api/ai-apps/${SLUG}/**`, async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      if (json?.result?.garden) json.result.garden.badges = badges;
+      await route.fulfill({ response, json });
+    });
+    await page.setViewportSize({ width: 320, height: 720 }); // 좁은 휴대폰
+    await page.reload();
+    await page.getByTestId(`${ID}-tab-garden`).click();
+
+    const daisy = page.getByTestId(`${G}-badge-flower-daisy`);
+    const tip = page.getByTestId(`${G}-badge-stats-flower-daisy`);
+    await expect(daisy).toBeVisible();
+    await expect(tip).toHaveCount(0);
+
+    // 마우스를 올리면 열리고(화면 안에 들어옴), 치우면 닫힌다
+    await daisy.hover();
+    await expect(tip).toContainText('3명이 받았어요');
+    await expect(tip).toContainText('나는 2번째');
+    await expect(tip).toContainText('아직 함께 키우는 사람이 적어요'); // 심어 본 사람이 적으면 % 대신 안내
+    const box = await tip.boundingBox();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(320);
+    await page.mouse.move(2, 2);
+    await expect(tip).toHaveCount(0);
+
+    // 누르면 마우스를 치워도 열린 채로 고정되고, Esc로 닫힌다
+    const sun = page.getByTestId(`${G}-badge-flower-sunflower`);
+    const sunTip = page.getByTestId(`${G}-badge-stats-flower-sunflower`);
+    await sun.click();
+    await page.mouse.move(2, 2);
+    await expect(sunTip).toContainText('화분 키우는 사람의 18%');
+    await expect(sun).toHaveAttribute('aria-expanded', 'true');
+    await page.keyboard.press('Escape');
+    await expect(sunTip).toHaveCount(0);
+  });
+
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {
     await page.route(`**/api/ai-apps/${SLUG}/**`, (route) =>
       route.fulfill({
