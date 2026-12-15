@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BadgeArt, FlowerIcon, PotArt, WateringCan } from './GardenArt';
 
@@ -215,11 +215,32 @@ function badgeStatsText(b) {
 function BadgeItem({ b }) {
   const [hover, setHover] = useState(false);
   const [pinned, setPinned] = useState(false);
+  const [shift, setShift] = useState(0);
+  const boxRef = useRef(null);
+  const tipRef = useRef(null);
   const open = hover || pinned;
+  // 말풍선은 뱃지 가운데에 맞추는데, 화면 끝의 뱃지면 밖으로 넘칠 수 있다(좁은 휴대폰의 맨 왼쪽 뱃지 등).
+  // 그리기 직전(useLayoutEffect)에 뱃지 자리와 말풍선 폭으로 넘칠 만큼을 계산해 안쪽으로 민다.
+  // 이미 민 결과(화면 위치)를 다시 재지 않으므로, 값이 서로를 바꾸며 끝없이 다시 그리는 일이 없다.
+  useLayoutEffect(() => {
+    if (!open || !boxRef.current || !tipRef.current) {
+      setShift(0);
+      return;
+    }
+    const margin = 8;
+    const anchor = boxRef.current.getBoundingClientRect();
+    const width = tipRef.current.offsetWidth; // 이동(transform·margin)과 상관없는 말풍선 폭
+    const left = anchor.left + anchor.width / 2 - width / 2;
+    const screen = document.documentElement.clientWidth;
+    let next = 0;
+    if (left < margin) next = margin - left;
+    else if (left + width > screen - margin) next = screen - margin - (left + width);
+    setShift(next);
+  }, [open]);
   const key = b.id.replace(':', '-');
   const grand = b.kind === 'grand';
   return (
-    <div className="relative" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
+    <div ref={boxRef} className="relative" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
       <button
         type="button"
         data-testid={`${T}-badge-${key}`}
@@ -247,6 +268,8 @@ function BadgeItem({ b }) {
           id={`${T}-badge-stats-${key}`}
           data-testid={`${T}-badge-stats-${key}`}
           role="tooltip"
+          ref={tipRef}
+          style={{ marginLeft: shift }}
           className="absolute bottom-full left-1/2 z-10 mb-2 w-max max-w-[14rem] -translate-x-1/2 rounded-lg bg-slate-800 px-3 py-2 text-left text-xs leading-5 text-white shadow-lg"
         >
           <p className="font-semibold text-amber-200">{b.name}</p>
