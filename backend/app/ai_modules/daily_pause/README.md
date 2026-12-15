@@ -35,16 +35,26 @@
 | `portal_usage.py` | 포털 이용 기록을 코어 `app.core.usage_summary.get_user_service_usage`로만 읽기 (코어 DB 직접 접근 없음, 못 읽으면 포털 미션만 '확인할 수 없음') |
 | `schema.py` | 요청·응답 형식 (`mode`로 구분) |
 
-프론트는 `frontend/src/ai_apps/DailyPauseApp/`에 있습니다. 카드 그림은 `tarot/00.jpg`~`21.jpg`입니다. 쉼 화분은 화분·흙·씨앗·발아를 `GardenArt.jsx`의 SVG로 그리고, 새싹~만개 식물은 `garden/<꽃 id>-<단계>.webp`(꽃 20종 × 5단계 100장) 그림을 흙 위에 얹습니다. 그림이 없는 꽃·단계는 SVG로 그립니다.
+프론트는 `frontend/src/ai_apps/DailyPauseApp/`에 있습니다. 카드 그림은 `tarot/00.jpg`~`21.jpg`입니다. 쉼 화분은 화분(`PotStyles.jsx`)·흙·씨앗·발아를 SVG로 그리고, 새싹~만개 식물은 `garden/<꽃 id>-<단계>.webp`(꽃 20종 × 5단계 100장) 그림을 흙 위에 얹습니다. 그림이 없는 꽃·단계는 SVG로 그립니다.
 
 ## 저장하는 것 (Database-per-Service)
 - 파일: `service_dbs/daily_pause.db` (`DAILY_PAUSE_DATABASE_URL` → `SERVICE_DB_DIR` → 포털 DB 옆 `service_dbs/` 순서로 정함, interview-coach `db.py`와 같은 규칙)
 - 표: `app_daily_pause_tarot_draws(user_id, day, topic, spread, picks)` — (user_id, day, topic, spread) 유일. 생년월일 등 개인정보는 없습니다.
 - 쉼 화분: `app_daily_pause_garden_pots(user_id, pot_no, seed_kind, flower, planted_at, collected_at)` — (user_id, pot_no) 유일, `app_daily_pause_garden_waters(user_id, pot_id, day, seq, watered_at)` — (user_id, day, seq) 유일(같은 순간 두 번 눌러도 한 방울). 단계·도감·뱃지는 저장하지 않고 이 기록으로 계산합니다. 시각은 시간대 없는 UTC로 적습니다.
+- 화분 꾸미기: `app_daily_pause_garden_prefs(user_id PK, pot_style, updated_at)` — 고른 화분 디자인만 저장합니다(사람마다 한 줄). 어떤 화분이 열렸는지는 저장하지 않고 뱃지로 계산합니다.
 - 미션: `app_daily_pause_garden_missions(user_id, day, mission_id, slot, target, claimed_at)` — (user_id, day, mission_id, slot)·(user_id, day, mission_id, target) 유일(같은 미션 두 번 수령 불가). `app_daily_pause_activity(user_id, day, kind)` — 오늘 운세·테스트를 했는지 표시, 30일 지나면 지움.
   - 물 기록의 `pot_id`에는 외래키를 걸지 않았습니다. 팀 E2E 초기화(`resetTestDb`)가 외래키 검사를 켠 채 표를 만든 순서대로 비우기 때문입니다.
 - 새로 저장할 때 30일 지난 타로 기록을 함께 지웁니다(쉼 화분은 성장 기록이라 지우지 않음, 한 사람 하루 최대 10줄).
 - 회원 삭제 때 지울 수 있게 `db.purge_user_data(user_id)`를 둡니다(타로·화분·물·미션·활동 기록 모두). 팀 포털에 서비스별 삭제 훅이 생기면 여기에 등록하면 됩니다(지금은 `users.id`를 재사용하지 않아 기록이 섞이지 않습니다).
+
+## 화분 꾸미기 (뱃지 보상 화분)
+뱃지를 받으면 다른 디자인의 화분을 쓸 수 있습니다. 화분은 25종입니다.
+- 모은 꽃 뱃지 수로 여는 단계 화분 5종: 기본 토분(처음부터), 하늘색 유약(3개), 줄무늬 도자기(6개), 나무 상자(10개), 황금 화분(큰 뱃지)
+- 꽃마다 그 꽃 뱃지로 여는 전용 화분 20종: 꽃말·분위기에 맞춘 디자인입니다(예: 분홍 튤립 → 델프트 블루 화분, 로즈마리 → 허브 라벨 토분).
+- 목록과 여는 조건은 `garden.py`의 `POT_STYLES`에 있습니다. 잠긴 화분을 고르는 요청(`garden_pot_style`)은 서버가 다시 판정해 `pot_locked`로 거절합니다.
+- 고른 화분은 지금 키우는 화분, 앞으로 심을 화분, 앱 머리말 작은 화분에 모두 쓰입니다.
+- 그림은 `PotStyles.jsx`에 직접 그린 SVG입니다(화분 몸통·무늬만 바뀌고 흙 높이와 식물 자리는 그대로). `pots/<id>.webp`를 넣으면 그 화분만 그림 파일로 바뀝니다.
+- 물 주기 장면: 물조리개를 식물 쪽으로 숙이면 샤워 꼭지에서 여러 갈래 물줄기가 쏟아지고, 다시 들면 멈춥니다. 물을 받는 동안 식물이 살짝 흔들립니다(동작 줄이기 설정이면 생략).
 
 ## 뱃지 통계 말풍선
 뱃지에 마우스를 올리거나(키보드 포커스·휴대폰은 눌러서 열고 닫기) 누르면 그 뱃지를 **몇 명이 받았는지, 나는 몇 번째인지, 화분 키우는 사람 중 몇 %인지** 보여 줍니다(`badges[]`의 `holders`·`my_rank`·`percent`).

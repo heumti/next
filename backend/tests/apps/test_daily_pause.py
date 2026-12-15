@@ -1012,6 +1012,71 @@ def test_badge_stats_grand_badge_ranks_by_last_flower(client, clock):
     assert first["my_rank"] == 1
 
 
+# ---------- 화분 꾸미기 (§13-13) ----------
+def _styles(garden_state):
+    return {st["id"]: st for st in garden_state["pot_styles"]}
+
+
+def test_pot_styles_start_with_basic_only(client, clock):
+    h = _headers(client)
+    g = _garden(client, h)["garden"]
+    styles = _styles(g)
+    assert len(styles) == 25 and g["pot_style"] == "basic"
+    assert [i for i, st in styles.items() if st["unlocked"]] == ["basic"]
+    assert styles["glaze"]["unlock_text"] == "꽃 뱃지 3개 모으면 열려요(지금 0개)"
+    assert styles["flower:tulip"]["unlock_text"] == "분홍 튤립을 피우면 열려요"
+    assert styles["flower:geranium"]["unlock_text"] == "제라늄을 피우면 열려요"
+
+
+def test_pot_styles_unlock_by_badge_count_flower_and_grand(client, clock):
+    h = _headers(client)
+    me = _user_id()
+    for i, f in enumerate(("tulip", "daisy"), start=1):
+        _bloomed(me, f, datetime(2026, 11, i, 3), pot_no=i)
+    styles = _styles(_garden(client, h)["garden"])
+    assert styles["flower:tulip"]["unlocked"] and styles["flower:daisy"]["unlocked"]
+    assert not styles["glaze"]["unlocked"]  # 꽃 뱃지 2개 < 3
+    _bloomed(me, "sunflower", datetime(2026, 11, 3, 3), pot_no=3)
+    styles = _styles(_garden(client, h)["garden"])
+    assert styles["glaze"]["unlocked"] and not styles["stripe"]["unlocked"] and not styles["gold"]["unlocked"]
+    for i, f in enumerate(gd.RANDOM_FLOWERS, start=10):
+        _bloomed(me, f.id, datetime(2026, 11, 5, 3), pot_no=i)
+    styles = _styles(_garden(client, h)["garden"])
+    # 꽃 뱃지 13개 → 단계 화분 모두, 큰 뱃지 → 황금 화분
+    assert all(styles[i]["unlocked"] for i in ("glaze", "stripe", "crate", "gold"))
+
+
+def test_pot_style_choose_saved_locked_refused_unknown_422(client, clock):
+    h = _headers(client)
+    locked = _garden(client, h, "garden_pot_style", pot_style="flower:tulip")
+    assert locked["ok"] is False and locked["reason"] == "pot_locked"
+    assert locked["garden"]["pot_style"] == "basic"  # 저장되지 않음
+    r = client.post(RUN_URL, headers=h, json={"mode": "garden_pot_style", "pot_style": "flower:rose"})
+    assert r.status_code == 422
+
+    _bloomed(_user_id(), "tulip", datetime(2026, 11, 1, 3))
+    done = _garden(client, h, "garden_pot_style", pot_style="flower:tulip")
+    assert done["ok"] and done["garden"]["pot_style"] == "flower:tulip"
+    assert "델프트 블루 화분" in done["garden"]["message"]
+    # 다시 불러와도(새로고침) 고른 화분이 유지된다
+    assert _garden(client, h)["garden"]["pot_style"] == "flower:tulip"
+    # 기본 토분으로 되돌리기
+    assert _garden(client, h, "garden_pot_style", pot_style="basic")["garden"]["pot_style"] == "basic"
+
+
+def test_collect_reports_new_pot_styles(client, clock):
+    h = _headers(client)
+    me = _user_id()
+    _bloomed(me, "daisy", datetime(2026, 11, 1, 3), pot_no=1)
+    _bloomed(me, "sunflower", datetime(2026, 11, 2, 3), pot_no=2)
+    _garden(client, h, "garden_plant", seed="chosen", flower="tulip")
+    _grow(client, h, clock, 30)
+    done = _garden(client, h, "garden_collect")
+    # 튤립 전용 화분 + 꽃 뱃지 3개째로 하늘색 유약 화분 (표 순서: 단계 화분 먼저)
+    assert done["new_pot_styles"] == ["glaze", "flower:tulip"]
+    assert _garden(client, h)["new_pot_styles"] == []
+
+
 def test_garden_welcome_back_after_three_days(client, clock):
     h = _headers(client)
     _garden(client, h, "garden_plant", seed="chosen", flower="petunia")
