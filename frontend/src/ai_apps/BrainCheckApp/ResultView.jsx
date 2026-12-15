@@ -135,7 +135,7 @@ export default function ResultView({ result, run, onRetry, onHome, footer }) {
       <div className="rounded-2xl bg-gradient-to-br from-indigo-50 to-white border border-indigo-100 p-6 text-center">
         <p className="text-sm font-medium text-indigo-500">
           {info.title}
-          {result.level ? ` · ${result.level}단계` : ''}
+          {result.adaptive ? ' · 자동 단계' : result.level ? ` · ${result.level}단계` : ''}
         </p>
         <p className="mt-1 text-5xl font-extrabold text-slate-900">
           <span data-testid="brain-check-score">{result.score}</span>
@@ -147,7 +147,20 @@ export default function ResultView({ result, run, onRetry, onHome, footer }) {
         </div>
       </div>
 
-      <StandingLine run={run} target={{ session_id: result.session_id }} label="이번 점수는" />
+      {result.adaptive ? (
+        // 판 도중 단계가 바뀌어 다른 판·다른 사람과 견줄 수 없으므로 위치 구간 대신 단계 흐름을 보여 줍니다.
+        <div data-testid="brain-check-adaptive-flow" className="rounded-xl border border-slate-200 px-4 py-3 text-sm text-slate-700">
+          <p>
+            단계 흐름: <strong>{result.adaptive.levels.map((n) => `${n}단계`).join(' → ')}</strong>
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            구간 점수 {result.adaptive.scores.map((s) => `${s}점`).join(' · ')} · 자동 단계 판은 리더보드·내 위치 비교에
+            들어가지 않아요.
+          </p>
+        </div>
+      ) : (
+        <StandingLine run={run} target={{ session_id: result.session_id }} label="이번 점수는" />
+      )}
 
       {result.next_level && (
         <p

@@ -235,6 +235,8 @@ def growth(db, user_id: int, game: str, level: Optional[int]) -> dict[str, Any]:
         .limit(200)
         .all()
     )
+    # 자동 단계 판은 판 도중 단계가 바뀌어 단계별 점수선에 넣을 수 없어 뺍니다(§17-4).
+    rows = [(r, c) for r, c in rows if not r.details.get("adaptive")]
     levels = sorted({r.details.get("level") for r, _ in rows if r.details.get("level")})
     if game == "nback":
         level = level or (rows[0][0].details.get("level") if rows else None)

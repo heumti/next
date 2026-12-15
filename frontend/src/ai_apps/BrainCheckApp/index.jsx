@@ -34,6 +34,9 @@ export default function BrainCheckApp({ service }) {
   const [view, setView] = useState('home');
   const [gameKey, setGameKey] = useState(null);
   const [level, setLevel] = useState(NBACK_DEFAULT_LEVEL); // 기억 짝 찾기 단계(N)
+  // 기억 짝 찾기 자동 단계(§17): 3구간으로 나눠 구간 점수에 따라 서버가 다음 구간 단계를 정합니다.
+  const [adaptive, setAdaptive] = useState(false);
+  const [blockBreak, setBlockBreak] = useState(null); // 구간 사이 안내 { level, block, blocks, score }
   const [game, setGame] = useState(null); // start 응답
   const [result, setResult] = useState(null);
   const [practiceSummary, setPracticeSummary] = useState(null);
@@ -134,7 +137,7 @@ export default function BrainCheckApp({ service }) {
   const start = async () => {
     setBusy(true);
     setError('');
-    let payload = gameKey === 'nback' ? { mode: 'start', game: gameKey, level } : { mode: 'start', game: gameKey };
+    let payload = gameKey === 'nback' ? { mode: 'start', game: gameKey, level, adaptive } : { mode: 'start', game: gameKey };
     // 세트 안에서는 단계를 보내지 않습니다(서버가 세트에 정한 단계를 씀).
     if (activeSet) payload = { mode: 'start', game: gameKey, set_id: activeSet.set_id };
     const { result: r, error: err } = await run(payload);
@@ -172,6 +175,13 @@ export default function BrainCheckApp({ service }) {
   // 왜: 숨은 탭에서는 브라우저가 타이머를 늦추고, 이용자는 지나간 도형·숫자를 못 봅니다.
   // 그대로 두면 점수와 반응 시간이 실제 실력과 상관없이 망가지므로, 기록을 남기지 않고 다시 하게 합니다.
   // (서버에는 제출하지 않으므로 그 판은 기록에 남지 않습니다. 세트라면 같은 게임을 새 문제로 다시 합니다.)
+  // 구간 사이 안내는 2초 뒤 저절로 다음 구간으로 넘어갑니다.
+  useEffect(() => {
+    if (view !== 'block-break') return undefined;
+    const t = setTimeout(() => setView('play'), 2000);
+    return () => clearTimeout(t);
+  }, [view]);
+
   useEffect(() => {
     if (view !== 'play' && view !== 'practice') return undefined;
     const onVisibility = () => {
@@ -189,7 +199,8 @@ export default function BrainCheckApp({ service }) {
   // 연습과 본 게임은 같은 화면 부품을 쓰고 문항만 바꿉니다. key를 다르게 줘서
   // 「연습 건너뛰기」로 바로 넘어갈 때도 연습 중이던 진행 상태(몇 번째 문항 등)가 본 게임으로 이어지지 않게 합니다.
   const renderGame = (practice) => {
-    const key = practice ? 'practice' : 'main';
+    // 자동 단계는 구간마다 문항이 새로 오므로 구간 번호를 key에 넣어 게임 부품을 새로 그립니다(타이머를 처음부터).
+    const key = practice ? 'practice' : `main-${game.config.block ?? 0}`;
     const props = {
       game: practice ? { ...game, items: game.practice } : game,
       practice,
@@ -203,6 +214,21 @@ export default function BrainCheckApp({ service }) {
 
   const finish = useCallback(
     async (answers) => {
+      const cfg = game.config;
+      if (cfg.adaptive && cfg.block < cfg.blocks - 1) {
+        // 자동 단계의 중간 구간: 서버가 이 구간을 채점하고 다음 구간 단계와 도형을 정해 줍니다.
+        setView('submitting');
+        const { result: r, error: err } = await run({ mode: 'nback_block', session_id: game.session_id, answers });
+        if (r) {
+          setGame((g) => ({ ...g, config: r.config, items: r.items }));
+          setBlockBreak({ level: r.config.n, block: r.config.block, blocks: r.config.blocks, score: r.block_score });
+          setView('block-break');
+        } else if (err) {
+          setError(err);
+          setView('intro');
+        }
+        return;
+      }
       setView('submitting');
       const { result: r, error: err } = await run({ mode: 'submit', session_id: game.session_id, answers });
       if (r) {
@@ -278,6 +304,8 @@ export default function BrainCheckApp({ service }) {
           activeSet={activeSet}
           level={level}
           onLevel={setLevel}
+          adaptive={adaptive}
+          onAdaptive={setAdaptive}
           busy={busy}
           onStart={start}
           onBack={() => setView('home')}
@@ -293,6 +321,7 @@ export default function BrainCheckApp({ service }) {
       )}
       {view === 'practice-done' && <PracticeDone summary={practiceSummary} onStart={() => setView('play')} />}
       {view === 'play' && game && renderGame(false)}
+      {view === 'block-break' && blockBreak && <BlockBreak info={blockBreak} />}
 
       {view === 'interrupted' && game && (
         <Interrupted
@@ -417,7 +446,11 @@ function HistoryList({ history }) {
               >
                 <span className="text-slate-600">
                   {GAME_INFO[h.game]?.title ?? h.game}
-                  {h.level ? <span className="ml-1.5 text-xs text-indigo-500">{h.level}단계</span> : null}
+                  {h.adaptive_levels ? (
+                    <span className="ml-1.5 text-xs text-indigo-500">자동 {h.adaptive_levels.join('→')}단계</span>
+                  ) : h.level ? (
+                    <span className="ml-1.5 text-xs text-indigo-500">{h.level}단계</span>
+                  ) : null}
                 </span>
                 <span className="text-xs text-slate-400">{new Date(h.created_at).toLocaleString('ko-KR')}</span>
                 <span className="w-14 text-right font-bold tabular-nums text-slate-900">{h.score}점</span>
@@ -523,7 +556,21 @@ function Interrupted({ gameKey, inSet, onRestart, onHome }) {
   );
 }
 
-function Intro({ gameKey, activeSet, level, onLevel, busy, onStart, onBack }) {
+function BlockBreak({ info }) {
+  return (
+    <div data-testid="brain-check-block-break" className="flex flex-col items-center gap-3 py-16 text-center">
+      <p className="text-sm text-slate-500">
+        구간 {info.block}/{info.blocks} 점수 {info.score}점
+      </p>
+      <p className="text-2xl font-bold text-slate-900">
+        다음 구간: <span className="text-indigo-600">{info.level}단계</span> ({nbackTarget(info.level)})
+      </p>
+      <p className="text-sm text-slate-500">잠시 후 시작해요</p>
+    </div>
+  );
+}
+
+function Intro({ gameKey, activeSet, level, onLevel, adaptive, onAdaptive, busy, onStart, onBack }) {
   const info = GAME_INFO[gameKey];
   const isNback = gameKey === 'nback';
   const shownLevel = activeSet ? activeSet.nback_level : level; // 세트 안에서는 세트에 정한 단계로 고정
@@ -542,8 +589,36 @@ function Intro({ gameKey, activeSet, level, onLevel, busy, onStart, onBack }) {
         {isNback && <span className="ml-2 text-base font-semibold text-indigo-500">{shownLevel}단계</span>}
       </h2>
       {isNback && !activeSet && (
-        <div>
-          <p className="mb-2 text-sm font-medium text-slate-600">단계 고르기 · 몇 칸 전과 비교할까요?</p>
+        <div className="space-y-2">
+          <div className="inline-flex rounded-lg border border-slate-200 p-0.5 text-sm" role="radiogroup" aria-label="진행 방식">
+            {[
+              [false, '단계 고정', 'brain-check-mode-fixed'],
+              [true, '자동 단계', 'brain-check-mode-adaptive'],
+            ].map(([value, label, testid]) => (
+              <button
+                key={label}
+                type="button"
+                role="radio"
+                aria-checked={adaptive === value}
+                data-testid={testid}
+                onClick={() => onAdaptive(value)}
+                className={`rounded-md px-3 py-1 font-semibold ${
+                  adaptive === value ? 'bg-slate-800 text-white' : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {adaptive && (
+            <p data-testid="brain-check-adaptive-note" className="text-xs text-slate-500">
+              3구간으로 나눠, 구간 점수가 85점 이상이면 다음 구간 단계를 올리고 60점 미만이면 내려요. 이 판은
+              단계가 바뀌어서 리더보드·내 위치·성장 그래프 비교에는 들어가지 않아요.
+            </p>
+          )}
+          <p className="mb-2 text-sm font-medium text-slate-600">
+            {adaptive ? '시작 단계 고르기' : '단계 고르기'} · 몇 칸 전과 비교할까요?
+          </p>
           <div className="grid grid-cols-6 gap-2" role="radiogroup" aria-label="단계">
             {NBACK_LEVELS.map((n) => (
               <button

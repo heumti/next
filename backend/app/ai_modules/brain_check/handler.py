@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from . import games, habit, leaderboard, sets, standing
+from . import adaptive, games, habit, leaderboard, sets, standing
 from ._compat import ServiceContext, with_json_chat
 from .db import GameResult, GameSession, GameSet, service_session, utcnow
 from .prompt import build_facts, build_messages, build_set_messages, mock_explanation, mock_set_report
@@ -19,6 +19,7 @@ from .schema import (
     HabitRequest,
     HistoryRequest,
     LeaderboardRequest,
+    NbackBlockRequest,
     ProfileRequest,
     SetGoalRequest,
     SetProfileRequest,
@@ -81,6 +82,11 @@ async def run(req: BrainCheckRequest, ctx: ServiceContext) -> dict[str, Any]:
             return _start(db, body, user_id)
         if isinstance(body, SubmitRequest):
             return _submit(db, body, user_id)
+        if isinstance(body, NbackBlockRequest):
+            session = _get_session(db, body.session_id, user_id)  # 남의 판은 404
+            if not session.config.get("adaptive") or session.submitted:
+                raise HTTPException(status_code=409, detail="자동 단계로 진행 중인 판이 아닙니다.")
+            return adaptive.next_block(session, [a.model_dump(exclude_none=True) for a in body.answers])
         if isinstance(body, HistoryRequest):
             return _history(db, body, user_id)
         if isinstance(body, ProfileRequest):
@@ -114,6 +120,18 @@ def _start(db, body: StartRequest, user_id: int) -> dict[str, Any]:
         game_set = sets.check_start(db, body.set_id, body.game, user_id)
         if body.game == "nback":
             level = game_set.nback_level  # 세트에서는 세트를 시작할 때 고른 단계를 씁니다
+    if body.adaptive:
+        # 자동 단계: 첫 구간만 만들고, 다음 구간은 구간마다 nback_block 요청에서 만듭니다(adaptive.py).
+        stored, items, public = adaptive.start(seed, level or games.NBACK_DEFAULT_LEVEL)
+        session = GameSession(id=uuid.uuid4().hex, user_id=user_id, game=body.game, seed=seed, config=stored, items=items)
+        db.add(session)
+        return {
+            "session_id": session.id,
+            "game": body.game,
+            "config": adaptive.client_config(stored),
+            "items": public,
+            "practice": games.make_practice(body.game, seed, stored["n"]),
+        }
     config, items = games.make_game(body.game, seed, level)
     if game_set is not None:
         config = {**config, "set_id": game_set.id}
@@ -150,6 +168,8 @@ def _submit(db, body: SubmitRequest, user_id: int) -> dict[str, Any]:
     if existing is not None:
         # 두 번째 제출은 다시 채점하지 않고 첫 결과를 돌려줍니다(다시 내서 점수를 고치지 못하게).
         return _result_payload(existing, session)
+    if session.config.get("adaptive"):
+        return _submit_adaptive(db, body, session, user_id)
 
     last = games.max_index(session.game, session.config)
     for a in body.answers:
@@ -184,6 +204,34 @@ def _submit(db, body: SubmitRequest, user_id: int) -> dict[str, Any]:
     return _result_payload(result, session)
 
 
+def _submit_adaptive(db, body: SubmitRequest, session: GameSession, user_id: int) -> dict[str, Any]:
+    # 마지막 구간 답만 받고, 앞 구간 답은 세션에 쌓아 둔 것을 합쳐 판 전체를 채점합니다.
+    scored = adaptive.finish(session, [a.model_dump(exclude_none=True) for a in body.answers])
+    result = GameResult(
+        session_id=session.id,
+        user_id=user_id,
+        game=session.game,
+        score=scored["score"],
+        accuracy=scored["accuracy"],
+        avg_rt_ms=scored["avg_rt_ms"],
+        answers=scored["answers"],
+        details={
+            "items": scored["items"],
+            "by_category": scored["by_category"],
+            "extra": {},
+            "level": scored["level"],  # 도달 단계(마지막 구간 단계)
+            "next_level": scored["next_level"],
+            # 이 표시가 있는 판은 리더보드·내 위치·성장 그래프 비교에서 빠집니다(판 도중 단계가 바뀌어서).
+            "adaptive": scored["adaptive"],
+        },
+        flags=scored["flags"],
+    )
+    db.add(result)
+    session.submitted = True
+    session.submitted_at = utcnow()
+    return _result_payload(result, session)
+
+
 def _fits_game(game: str, a) -> bool:
     """그 게임이 쓰는 칸만 있는지 확인합니다. 다른 게임의 칸이 섞여 오면 잘못 만든 요청이라 거절합니다."""
     field = games.ANSWER_FIELD[game]
@@ -211,6 +259,7 @@ def _result_payload(row: GameResult, session: GameSession) -> dict[str, Any]:
         "has_explanation": row.explanation is not None,
         "level": row.details.get("level"),
         "next_level": row.details.get("next_level"),
+        "adaptive": row.details.get("adaptive"),
     }
 
 
@@ -235,6 +284,7 @@ def _history(db, body: HistoryRequest, user_id: int) -> dict[str, Any]:
                 "accuracy": r.accuracy,
                 "avg_rt_ms": r.avg_rt_ms,
                 "level": r.details.get("level"),
+                "adaptive_levels": (r.details.get("adaptive") or {}).get("levels"),
                 "created_at": r.created_at.isoformat(),
             }
             for r in rows
@@ -265,7 +315,11 @@ def _load_for_explain(db, session_id: str, user_id: int) -> tuple[dict[str, Any]
         .limit(30)
         .all()
     )
-    recent = [score for score, details in candidates if details.get("level") == level][:5]
+    # 자동 단계 판은 점수 의미가 달라 같은 단계 고정 판과 견주지 않습니다(자동 단계 판끼리도 흐름이 달라 견주지 않음).
+    is_adaptive = bool(row.details.get("adaptive"))
+    recent = [] if is_adaptive else [
+        score for score, details in candidates if details.get("level") == level and not details.get("adaptive")
+    ][:5]
     return None, {
         "game": row.game,
         "result": {
@@ -277,6 +331,7 @@ def _load_for_explain(db, session_id: str, user_id: int) -> tuple[dict[str, Any]
             "extra": row.details.get("extra", {}),
             "level": level,
             "next_level": row.details.get("next_level"),
+            "adaptive": row.details.get("adaptive"),
         },
         "recent": list(reversed(recent)),
     }
