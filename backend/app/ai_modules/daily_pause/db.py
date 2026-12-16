@@ -18,7 +18,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator, Optional
 
-from sqlalchemy import JSON, Date, DateTime, Integer, String, UniqueConstraint, create_engine
+from sqlalchemy import JSON, Boolean, Date, DateTime, Integer, String, UniqueConstraint, create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
@@ -126,6 +126,36 @@ class Activity(DailyPauseBase):
     day: Mapped[date] = mapped_column(Date, nullable=False)
     kind: Mapped[str] = mapped_column(String(16), nullable=False)  # "fortune" / "test"
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class GardenShowcase(DailyPauseBase):
+    """쉼 화분 전시 설정 (§15). 사람마다 한 줄. 끄더라도 별명·대표 꽃은 남겨 다시 켤 때 그대로 쓴다."""
+
+    __tablename__ = "app_daily_pause_garden_showcase"
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # 다른 사람에게 보이는 식별자. 사용자 번호 대신 쓰므로 추측할 수 없는 무작위 문자열이다.
+    showcase_id: Mapped[str] = mapped_column(String(24), unique=True, nullable=False)
+    nickname: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    # 같은 별명 비교용(공백 제거·소문자). 유일 조건으로 두 사람이 동시에 같은 별명을 저장하는 것도 DB가 막는다.
+    nickname_key: Mapped[Optional[str]] = mapped_column(String(20), unique=True, nullable=True)
+    is_on: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    flowers: Mapped[str] = mapped_column(String(120), nullable=False, default="")  # 대표 꽃 id를 쉼표로 이음
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)  # 시간대 없는 UTC
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class GardenHeart(DailyPauseBase):
+    """응원 하트 한 번 = 한 줄 (§15). 누가 눌렀는지는 '하루 한 번' 판정에만 쓰고 응답에는 싣지 않는다."""
+
+    __tablename__ = "app_daily_pause_garden_hearts"
+    __table_args__ = (UniqueConstraint("viewer_id", "owner_id", "day"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    viewer_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    owner_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    day: Mapped[date] = mapped_column(Date, nullable=False)  # 한국 날짜
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
 def resolve_db_url(core_database_url: Optional[str]) -> str:
@@ -239,6 +269,14 @@ def purge_user_data(user_id: int, core_database_url: Optional[str] = None) -> in
         removed += session.query(GardenPot).filter(GardenPot.user_id == user_id).delete()
         removed += session.query(GardenMission).filter(GardenMission.user_id == user_id).delete()
         removed += session.query(Activity).filter(Activity.user_id == user_id).delete()
+        removed += session.query(GardenPref).filter(GardenPref.user_id == user_id).delete()
+        # 전시와 하트: 내가 누른 하트와 내가 받은 하트를 모두 지운다 (§15-2)
+        removed += session.query(GardenShowcase).filter(GardenShowcase.user_id == user_id).delete()
+        removed += (
+            session.query(GardenHeart)
+            .filter((GardenHeart.viewer_id == user_id) | (GardenHeart.owner_id == user_id))
+            .delete(synchronize_session=False)
+        )
         return removed
 
 
