@@ -50,6 +50,13 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await expect(page.getByTestId(`app-workspace-${SLUG}`)).toBeVisible();
   });
 
+  // 응답을 고쳐 주는 route는 route.fetch()로 실제 서버를 부른다. 테스트가 끝나는 순간 그 요청이
+  // 아직 진행 중이면 "Test ended" 오류가 나서, 다음 테스트의 실패로 잘못 잡힌다(가끔만 실패).
+  // 테스트마다 끝에서 route를 걷어 내고, 진행 중이던 요청의 오류는 무시한다.
+  test.afterEach(async ({ page }) => {
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  });
+
   test('별자리 운세를 보여 준다 (백엔드 Mock 모드)', async ({ page }) => {
     await page.getByTestId(`${SLUG}-zodiac-month-3`).click();
     await page.getByTestId(`${SLUG}-zodiac-day-14`).click();
