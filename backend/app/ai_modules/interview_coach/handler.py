@@ -9,15 +9,24 @@ import json
 import logging
 import os
 import uuid
+from datetime import timedelta
 from typing import Optional
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import bank, code_review, glossary, mock, prompt, scoring
+from . import bank, code_review, glossary, mock, prompt, review_rules, scoring
 from ._compat import ServiceContext, with_json_chat
-from .db import CoachAnswer, CoachSession, CoachTermOpen, service_session, utcnow
+from .db import (
+    CoachAnswer,
+    CoachReview,
+    CoachReviewFinding,
+    CoachSession,
+    CoachTermOpen,
+    service_session,
+    utcnow,
+)
 from .schema import (
     AnswerRequest,
     CompareView,
@@ -159,13 +168,44 @@ def _load_session(db: Session, user_id: int, session_id: str) -> CoachSession:
     return s
 
 
-def _question_view(q: bank.Question, shown: Optional[str] = None, answered: bool = False) -> QuestionView:
+def _question_view(
+    q: bank.Question, shown: Optional[str] = None, answered: bool = False, link: Optional[str] = None
+) -> QuestionView:
     text = shown or q.text
     terms = [
         TermView(id=t.id, word=t.word, short=t.short, surfaces=glossary.surfaces(t, text))
         for t in scoring.visible_terms(q, text, answered)
     ]
-    return QuestionView(id=q.id, topic=q.topic, text=text, base_text=q.text, terms=terms)
+    review_link = scoring.review_link_text(q, link, text) if link else None
+    return QuestionView(id=q.id, topic=q.topic, text=text, base_text=q.text, terms=terms, review_link=review_link)
+
+
+REVIEW_LINK_DAYS = 30  # 오래전 지적이 계속 앞자리를 차지하지 않게 (설계서 §27-3)
+
+
+def _review_links(db: Session, user_id: int) -> dict[str, str]:
+    """코드 점검에서 아직 고치지 않은 지적과 이어진 면접 질문 → {질문 id: 규칙 제목} (설계서 §27).
+
+    연결은 코드 점검 화면의 '이어서 연습'과 같은 표(review_rules.AI_CATEGORIES)를 씁니다. 표가 하나라 두 화면이 어긋나지 않습니다.
+    최근 30일 안에서 규칙마다 '가장 최근 점검'의 지적만 봅니다. 그래서 같은 규칙이 여러 번 걸려도 1번이고,
+    나중 점검에서 '다시 확인'으로 고쳤으면 빠집니다. 저장된 것은 규칙 id·시각뿐이라 코드 원문은 쓰지 않습니다.
+    """
+    since = code_review.now_utc() - timedelta(days=REVIEW_LINK_DAYS)
+    rows = db.execute(
+        select(CoachReviewFinding.rule_id, CoachReviewFinding.resolved_at)
+        .join(CoachReview, CoachReview.id == CoachReviewFinding.review_id)
+        .where(CoachReviewFinding.user_id == user_id, CoachReview.created_at >= since)
+        .order_by(CoachReview.created_at, CoachReviewFinding.id)
+    ).all()
+    latest = {rule_id: resolved_at for rule_id, resolved_at in rows}  # 시각 순이라 뒤에 온 것이 최신
+    links: dict[str, str] = {}
+    for rule in review_rules.RULES:  # 규칙 표 순서로 돌아 같은 입력이면 같은 결과
+        if rule.id not in latest or latest[rule.id] is not None:
+            continue
+        target = review_rules.AI_CATEGORIES[rule.category][1]
+        if target and target[0] not in links:
+            links[target[0]] = rule.title
+    return links
 
 
 def _opened_terms(db: Session, session_id: str) -> dict[int, set[str]]:
@@ -361,9 +401,10 @@ async def _start(db: Session, ctx: ServiceContext, body: StartRequest) -> StartR
     last_session_id = history[-1][0].id if history else None
     recent = {a.question_id for s, a in history if s.id == last_session_id}
 
+    links = _review_links(db, user_id)
     session_id = uuid.uuid4().hex
     order = scoring.order_questions(
-        bank.by_track(body.track), missed, recent, seed=int(session_id[:8], 16), count=body.count
+        bank.by_track(body.track), missed, recent, seed=int(session_id[:8], 16), count=body.count, linked=links.keys()
     )
     s = CoachSession(id=session_id, user_id=user_id, track=body.track, question_ids=order, current_index=0)
     db.add(s)
@@ -374,7 +415,7 @@ async def _start(db: Session, ctx: ServiceContext, body: StartRequest) -> StartR
         track_label=bank.TRACK_LABELS[body.track],
         total=len(order),
         index=0,
-        question=_question_view(bank.get(order[0]), shown),
+        question=_question_view(bank.get(order[0]), shown, link=links.get(order[0])),
         answers_left_today=answers_left(db, user_id),
         study_terms=_study_terms(body.track, order, missed),
     )
@@ -412,7 +453,10 @@ def _resume(db: Session, user_id: int, body: ResumeRequest) -> ResumeResult:
     if a is None:
         q = bank.get(s.question_ids[idx])
         # 보여 줬던 문장을 그대로 씁니다(문항에 도착할 때 저장됨). 혹시 없으면 원래 질문.
-        return ResumeResult(state="question", index=idx, question=_question_view(q, _shown_text(s, idx)), **base)
+        # 다시 풀기는 질문을 직접 고른 것이라 꼬리표를 달지 않습니다(시작할 때와 같게).
+        link = None if _is_retry(s) else _review_links(db, user_id).get(q.id)
+        return ResumeResult(state="question", index=idx, question=_question_view(q, _shown_text(s, idx), link=link),
+                            **base)
     action = "answer" if a.followup_answer is None else ("skip" if a.followup_answer == "" else "followup")
     # 답 원문은 채점 때 이미 저장해 둔 것을 돌려줄 뿐입니다(새로 저장하는 것 없음, 남의 세션은 위에서 404).
     return ResumeResult(
@@ -550,7 +594,7 @@ async def _next(db: Session, ctx: ServiceContext, body: NextRequest) -> NextResu
             q = bank.get(s.question_ids[s.current_index])
             shown = await _ask(ctx, s, s.current_index)
             return NextResult(session_id=s.id, done=False, total=total, index=s.current_index,
-                              question=_question_view(q, shown))
+                              question=_question_view(q, shown, link=_review_links(db, ctx.user.id).get(q.id)))
         s.finished = True
         s.finished_at = utcnow()
     # 이미 끝난 세션에 next를 다시 보내면 같은 요약을 돌려줍니다 (새로고침·중복 클릭 대비).

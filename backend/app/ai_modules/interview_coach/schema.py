@@ -271,6 +271,8 @@ class QuestionView(BaseModel):
     base_text: str  # 질문 은행의 원래 문장. 채점표는 이 질문 기준입니다.
     # 용어 사전. 답하기 전에는 정답 개념·채점 단어와 겹치는 용어를 서버가 빼고 보냅니다(화면을 고쳐도 볼 수 없음).
     terms: list[TermView] = []
+    # 코드 점검에서 고치지 않은 지적과 이어진 질문이면 꼬리표 문구 (설계서 §27). 없으면 None.
+    review_link: Optional[str] = None
 
 
 class PointView(BaseModel):

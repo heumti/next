@@ -1754,3 +1754,77 @@ def test_consistency_mock_run_is_fully_consistent(tmp_path):
     assert consistency.main(["--runs", "1", "--tracks", "ai", "--limit", "2", "--out", str(out)]) == 0
     text = out.read_text(encoding="utf-8")
     assert "모델 mock" in text and '"results"' in text
+
+
+# ---------- 코드 점검 약점 → 면접 연습 출제 (설계서 §27) ----------
+from app.ai_modules.interview_coach import handler as coach_handler  # noqa: E402
+
+
+def test_review_linked_questions_weigh_like_one_miss():
+    qs = bank.by_track("backend")
+    first = scoring.order_questions(qs, {}, set(), seed=7, count=3, linked={"be-validation"})
+    assert first[0] == "be-validation"
+    # 두 번 놓친 질문은 연결된 질문보다 앞 (연결 무게는 +1)
+    both = scoring.order_questions(qs, {"be-cache": 2}, set(), seed=7, count=3, linked={"be-validation"})
+    assert both[:2] == ["be-cache", "be-validation"]
+    # 연결이 없으면 예전과 같은 순서
+    assert scoring.order_questions(qs, {}, set(), seed=7, count=5) == scoring.order_questions(
+        qs, {}, set(), seed=7, count=5, linked=())
+
+
+def test_review_link_labels_never_leak_rubric_words():
+    # 연결표 전체: 꼬리표가 보이는 모든 질문 문장(원래 질문, 상황 질문)에서 채점 단어를 흘리지 않아야 합니다.
+    checked = 0
+    for rule in review_rules.RULES:
+        target = review_rules.AI_CATEGORIES[rule.category][1]
+        if not target:
+            continue
+        q = bank.get(target[0])
+        for shown in (q.text, *q.scenarios):
+            label = scoring.review_link_text(q, rule.title, shown)
+            assert label.startswith(scoring.REVIEW_LINK_PREFIX)
+            assert not scoring.text_leaks(q, label, shown), (rule.id, label)
+            checked += 1
+    assert checked > 0
+
+
+def _js_review(client, h, code="el.innerHTML = text;\n"):
+    return _full_review(client, h, language="javascript", code=code)
+
+
+def test_unfixed_review_finding_puts_linked_question_first(client):
+    h, other = _headers(client), _headers(client, "coach_link_other")
+    rid = _js_review(client, h)["review_id"]
+    q = _post(client, h, action="start", track="frontend", count=3).json()["result"]["question"]
+    assert q["id"] == "fe-xss"
+    assert q["review_link"] == f"{scoring.REVIEW_LINK_PREFIX} · HTML 문자열을 화면에 그대로 넣고 있어요"
+    # 다른 사용자의 지적은 영향 없음
+    others = _post(client, other, action="start", track="frontend", count=5).json()["result"]["question"]
+    assert others["review_link"] is None
+    # 다른 트랙에는 그 질문이 없으니 꼬리표도 없음
+    assert _post(client, h, action="start", track="backend", count=3).json()["result"]["question"]["review_link"] is None
+    # '다시 확인'으로 고친 게 확인되면 더는 끌어오지 않음
+    _post(client, h, action="recheck", review_id=rid, code="el.textContent = text;\n")
+    assert _post(client, h, action="start", track="frontend", count=3).json()["result"]["question"]["review_link"] is None
+
+
+def test_old_review_findings_are_not_linked(client, monkeypatch):
+    h = _headers(client)
+    _js_review(client, h)
+    later = datetime.now(timezone.utc) + timedelta(days=coach_handler.REVIEW_LINK_DAYS + 1)
+    monkeypatch.setattr(code_review, "now_utc", lambda: later)
+    q = _post(client, h, action="start", track="frontend", count=5).json()["result"]["question"]
+    assert q["review_link"] is None
+
+
+def test_review_link_follows_next_and_resume(client):
+    h = _headers(client)
+    # 두 질문을 잇는 지적: innerHTML → fe-xss, 의존성 배열 없음 → fe-effect
+    _js_review(client, h, code="el.innerHTML = text;\nuseEffect(() => { load() });\n")
+    st = _post(client, h, action="start", track="frontend", count=3).json()["result"]
+    assert {st["question"]["id"]} <= {"fe-xss", "fe-effect"}
+    _post(client, h, action="answer", session_id=st["session_id"], index=0, text=WEAK_ANSWER)
+    nxt = _post(client, h, action="next", session_id=st["session_id"]).json()["result"]
+    assert nxt["question"]["id"] in {"fe-xss", "fe-effect"} and nxt["question"]["review_link"]
+    resumed = _post(client, h, action="resume", session_id=st["session_id"]).json()["result"]
+    assert resumed["state"] == "question" and resumed["question"]["review_link"] == nxt["question"]["review_link"]

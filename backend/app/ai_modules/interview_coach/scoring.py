@@ -8,7 +8,7 @@ import random
 import re
 from collections import Counter
 from difflib import SequenceMatcher
-from typing import Any, Iterable, Optional
+from typing import Any, Collection, Iterable, Optional
 
 from .bank import Question
 from .glossary import CORE_TERMS, Term, find_terms
@@ -321,7 +321,12 @@ def term_leaks(question: Question, term: Term, shown_text: str) -> list[str]:
     질문 문장에 이미 있던 단어는 괜찮습니다. 필수 포인트의 채점 단어가 새로 나오거나,
     2개 이상 포인트의 채점 단어가 새로 나오면 누출로 봅니다. 문제가 있는 포인트 id 목록(없으면 빈 목록).
     """
-    body, known = _norm(term.short), _norm(f"{question.text} {shown_text}")
+    return text_leaks(question, term.short, shown_text)
+
+
+def text_leaks(question: Question, body_text: str, shown_text: str) -> list[str]:
+    """답하기 전에 보이는 글(용어 설명, 코드 점검 꼬리표)이 채점 단어를 흘리는지. 규칙은 term_leaks 설명과 같습니다."""
+    body, known = _norm(body_text), _norm(f"{question.text} {shown_text}")
     leaked = [p for p in question.points
               if any(k.lower() in body and k.lower() not in known for k in p.hint_keywords)]
     if any(p.required for p in leaked) or len(leaked) >= 2:
@@ -329,15 +334,31 @@ def term_leaks(question: Question, term: Term, shown_text: str) -> list[str]:
     return []
 
 
+REVIEW_LINK_PREFIX = "코드 점검과 이어진 질문"
+
+
+def review_link_text(question: Question, rule_title: str, shown_text: str) -> str:
+    """질문 위 꼬리표 문구 (설계서 §27-5). 규칙 제목이 채점 단어를 흘리면 제목은 빼고 앞부분만 씁니다."""
+    if text_leaks(question, rule_title, shown_text):
+        return REVIEW_LINK_PREFIX
+    return f"{REVIEW_LINK_PREFIX} · {rule_title}"
+
+
 def order_questions(
-    questions: list[Question], missed: dict[str, int], recent: set[str], seed: int, count: int
+    questions: list[Question], missed: dict[str, int], recent: set[str], seed: int, count: int,
+    linked: Collection[str] = (),
 ) -> list[str]:
-    """출제 순서: 많이 놓친 질문 먼저 → 직전 세션 질문은 뒤로 → 나머지는 seed로 섞기(같은 seed면 같은 순서)."""
+    """출제 순서: 많이 놓친 질문 먼저 → 직전 세션 질문은 뒤로 → 나머지는 seed로 섞기(같은 seed면 같은 순서).
+
+    linked = 코드 점검에서 고치지 않은 지적과 이어진 질문 id (설계서 §27). '한 번 놓친 것'과 같은 무게(+1)라서,
+    실제로 여러 번 놓친 질문을 밀어내지 않으면서 앞쪽으로 옵니다.
+    """
     rng = random.Random(seed)
     shuffled = list(questions)
     rng.shuffle(shuffled)
     tie = {q.id: i for i, q in enumerate(shuffled)}
-    ranked = sorted(questions, key=lambda q: (-missed.get(q.id, 0), q.id in recent, tie[q.id]))
+    weight = {q.id: missed.get(q.id, 0) + (1 if q.id in linked else 0) for q in questions}
+    ranked = sorted(questions, key=lambda q: (-weight[q.id], q.id in recent, tie[q.id]))
     return [q.id for q in ranked[:count]]
 
 
