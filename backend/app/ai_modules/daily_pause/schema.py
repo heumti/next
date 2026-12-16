@@ -3,9 +3,10 @@
 from datetime import date
 from typing import Annotated, Literal, Optional, Union
 
-from pydantic import BaseModel, Field, RootModel, model_validator
+from pydantic import BaseModel, Field, RootModel, computed_field, model_validator
 
 from .clock import today_kst
+from .grades import overall_grade
 from .garden import CHOSEN_IDS, FLOWERS, MISSION_IDS, POT_STYLE_IDS
 from .tarot import DECK_SIZE, SPREAD_SIZE
 from .work_style_questions import QUESTIONS, TEST_ID
@@ -207,10 +208,22 @@ class DailyPauseRequest(RootModel[AnyRequest]):
 
 # ---------- 응답 ----------
 class Scores(BaseModel):
-    overall: int = Field(ge=1, le=5)
+    overall: int = Field(ge=30, le=100)  # 총운만 100점 단위 (설계서 §16). 나머지는 별 5개.
     work: int = Field(ge=1, le=5)
     relation: int = Field(ge=1, le=5)
     rest: int = Field(ge=1, le=5)
+
+    # computed_field: 저장하지 않고 overall에서 계산해 응답(JSON)에 함께 싣는 칸.
+    # 단계 규칙을 화면이 따로 갖지 않게 서버가 계산해 준다.
+    @computed_field
+    @property
+    def overall_grade(self) -> int:
+        return overall_grade(self.overall)[0]
+
+    @computed_field
+    @property
+    def overall_label(self) -> str:
+        return overall_grade(self.overall)[1]
 
 
 class Lucky(BaseModel):
@@ -229,8 +242,18 @@ class ZodiacSign(BaseModel):
 class PeriodDayOut(BaseModel):
     date: str
     weekday: str  # 월~일
-    overall: int  # 그날 일간 총운 (오늘 운세와 같은 값)
+    overall: int  # 그날 일간 총운 (오늘 운세와 같은 값, 30~100)
     relation_key: Optional[str] = None  # 사주만: 그날 일진과 나의 관계
+
+    @computed_field
+    @property
+    def grade(self) -> int:
+        return overall_grade(self.overall)[0]
+
+    @computed_field
+    @property
+    def label(self) -> str:
+        return overall_grade(self.overall)[1]
 
 
 class PeriodResultFields(BaseModel):

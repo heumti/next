@@ -69,12 +69,14 @@ export function PeriodPicker({ prefix, period, offset, onChange, disabled }) {
 }
 
 // 날짜를 눌렀을 때 보여 줄 한 줄 설명. 서버 prompt.py _FLOW_BY_OVERALL, saju.py _RELATIONS 문구와 같게 맞춘다.
-// (날짜 칸에는 점수·관계 key만 오므로, 새 API 없이 화면에서 바로 설명할 수 있게 여기에도 둔다.)
-const FLOW_BY_OVERALL = {
+// (날짜 칸에는 점수·단계·관계 key만 오므로, 새 API 없이 화면에서 바로 설명할 수 있게 여기에도 둔다.)
+// 키는 총운 '단계'(1~5): 100점을 단계로 나누는 규칙은 서버(grades.py)가 정해 day.grade로 보내 준다.
+const FLOW_BY_GRADE = {
   5: '기분 좋은 흐름이 이어져요.',
   4: '차분히 해 나가면 좋은 결과가 따라와요.',
   3: '무난하게 흘러가요. 중간중간 쉬는 시간을 꼭 챙겨 주세요.',
   2: '속도를 조금 늦춰도 괜찮아요. 무리하지 말고 쉬어 가요.',
+  1: '해야 할 일은 줄이고 나를 돌보는 시간을 넉넉히 챙겨 주세요.',
 };
 const RELATION_TEXT = {
   same: '오늘의 기운이 나와 같아 편안하게 내 속도대로 가기 좋아요.',
@@ -86,13 +88,22 @@ const RELATION_TEXT = {
 
 const md = (iso) => `${Number(iso.slice(5, 7))}월 ${Number(iso.slice(8, 10))}일`;
 
-// 총운 2~5점을 진하기 4단계로. 1점은 서버가 만들지 않는다(fortune_seed.py).
+// 총운 단계 1~5를 진하기 5단계로 (1단계 30~44점 … 5단계 90~100점, 설계서 §16-3).
 const CELL = {
-  2: 'bg-slate-100 text-slate-500',
-  3: 'bg-violet-100 text-violet-800',
-  4: 'bg-violet-300 text-violet-950',
-  5: 'bg-violet-500 text-white',
+  // 이웃한 단계가 한눈에 구분되도록 진하기를 한 칸씩 건너뛰며 고른다 (1단계는 보라가 아닌 회색).
+  1: 'bg-slate-100 text-slate-500',
+  2: 'bg-violet-100 text-violet-800',
+  3: 'bg-violet-300 text-violet-950',
+  4: 'bg-violet-500 text-white',
+  5: 'bg-violet-700 text-white',
 };
+const GRADE_LEGEND = [
+  [1, '30~'],
+  [2, '45~'],
+  [3, '60~'],
+  [4, '75~'],
+  [5, '90~'],
+];
 
 // 고른 날짜 한 칸의 자세한 내용. 아무것도 안 골랐으면 누르라는 안내만 보인다.
 function DayDetail({ result, day }) {
@@ -111,11 +122,13 @@ function DayDetail({ result, day }) {
         <span className="font-semibold text-violet-800">
           {md(day.date)}({day.weekday}){day.date === result.date ? ' · 오늘' : ''}
         </span>
-        <span className={`rounded px-1.5 py-0.5 font-medium ${CELL[day.overall] ?? CELL[3]}`}>총운 {day.overall}점</span>
+        <span className={`rounded px-1.5 py-0.5 font-medium ${CELL[day.grade] ?? CELL[3]}`}>
+          총운 {day.overall}점 · {day.label}
+        </span>
         {isBest && <span className="rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-800">★ 힘내기 좋은 날</span>}
         {isRest && <span className="rounded bg-sky-100 px-1.5 py-0.5 font-medium text-sky-800">☾ 쉬어 가기 좋은 날</span>}
       </p>
-      <p className="mt-1">{FLOW_BY_OVERALL[day.overall] ?? FLOW_BY_OVERALL[3]}</p>
+      <p className="mt-1">{FLOW_BY_GRADE[day.grade] ?? FLOW_BY_GRADE[3]}</p>
       {day.relation_key && (
         <p className="mt-1">
           <span className="font-medium text-violet-800">{RELATION_LABELS[day.relation_key]}</span> — {RELATION_TEXT[day.relation_key]}
@@ -165,8 +178,8 @@ function WeekBars({ result, selected, onSelect }) {
               }`}
             >
               <span className="text-[10px] text-slate-500">{d.overall}</span>
-              {/* 막대 높이 = 총운. 2점도 보이도록 바닥을 깔고 시작한다. */}
-              <div className={`w-full rounded-t-md ${color}`} style={{ height: `${d.overall * 13}px` }} />
+              {/* 막대 높이 = 총운. 가장 낮은 30점도 막대가 보이도록 20점을 바닥으로 깔고 잰다 (30점 → 8px, 100점 → 68px). */}
+              <div className={`w-full rounded-t-md ${color}`} style={{ height: `${Math.round((d.overall - 20) * 0.85)}px` }} />
               <span className={`text-xs ${isToday ? 'font-bold text-violet-700' : 'text-slate-600'}`}>{d.weekday}</span>
               <span className={`text-[10px] ${isToday ? 'font-bold text-violet-700' : 'text-slate-400'}`}>
                 {isToday ? '오늘' : Number(d.date.slice(8, 10))}
@@ -210,7 +223,7 @@ function MonthCalendar({ result, selected, onSelect }) {
               aria-label={`${md(d.date)} ${d.weekday}요일 총운 ${d.overall}점`}
               onClick={() => onSelect(d.date)}
               // 고른 날은 진한 테두리, 오늘은 보라 테두리. 둘이 겹치면 고른 표시가 이긴다.
-              className={`relative flex aspect-square items-center justify-center rounded-md text-xs transition ${CELL[d.overall] ?? CELL[3]} ${
+              className={`relative flex aspect-square items-center justify-center rounded-md text-xs transition ${CELL[d.grade] ?? CELL[3]} ${
                 selected === d.date
                   ? 'ring-2 ring-amber-500 ring-offset-1'
                   : isToday
@@ -226,9 +239,9 @@ function MonthCalendar({ result, selected, onSelect }) {
       </div>
       <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
         <span>총운</span>
-        {[2, 3, 4, 5].map((v) => (
-          <span key={v} className="flex items-center gap-1">
-            <span className={`inline-block h-3 w-3 rounded ${CELL[v]}`} /> {v}
+        {GRADE_LEGEND.map(([g, text]) => (
+          <span key={g} className="flex items-center gap-1">
+            <span className={`inline-block h-3 w-3 rounded ${CELL[g]}`} /> {text}
           </span>
         ))}
         <span className="text-amber-500">★ 힘내기</span>
