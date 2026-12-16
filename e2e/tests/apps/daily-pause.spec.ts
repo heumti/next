@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import {
+  BACKEND_URL,
   loginViaUI,
   registerUserViaApi,
   resetTestDb,
@@ -78,10 +79,21 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await expect(page.getByTestId(`${ID}-fortune-range`)).toContainText('이번 주');
     await expect(page.getByTestId(`${ID}-fortune-message`)).toContainText('이번 주');
 
+    // 막대를 누르면 그날 점수·설명이 열리고, 같은 막대를 다시 누르면 닫힌다
+    const detail = page.getByTestId(`${ID}-zodiac-selected-day`);
+    await expect(detail).toHaveCount(0);
+    const firstBar = week.locator(`[data-testid^="${ID}-zodiac-day-"]`).first();
+    await firstBar.click();
+    await expect(firstBar).toHaveAttribute('aria-pressed', 'true');
+    await expect(detail).toContainText('(월)');
+    await expect(detail).toContainText(/총운 \d점/);
+    await firstBar.click();
+    await expect(detail).toHaveCount(0);
+
     // 결과를 본 뒤에는 기간 단추만 눌러도 같은 생일로 바로 다시 보여 준다
     await page.getByTestId(`${ID}-zodiac-period-month`).click();
     await page.getByTestId(`${ID}-zodiac-offset-1`).click();
-    const month = page.getByTestId(`${ID}-zodiac-month`);
+    const month = page.getByTestId(`${ID}-zodiac-calendar`);
     await expect(page.getByTestId(`${ID}-fortune-range`)).toContainText('다음 달');
     const days = await month.locator(`[data-testid^="${ID}-zodiac-day-"]`).count();
     expect(days).toBeGreaterThanOrEqual(28);
@@ -99,8 +111,12 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     const rel = page.getByTestId(`${ID}-saju-relations`);
     await expect(rel).toBeVisible();
     const total = (await rel.innerText()).match(/(\d+)일/g)!.reduce((a, x) => a + parseInt(x, 10), 0);
-    const sajuDays = await page.getByTestId(`${ID}-saju-month`).locator(`[data-testid^="${ID}-saju-day-"]`).count();
+    const sajuDays = await page.getByTestId(`${ID}-saju-calendar`).locator(`[data-testid^="${ID}-saju-day-"]`).count();
     expect(total).toBe(sajuDays);
+
+    // 사주 달력의 날짜를 누르면 그날의 관계 이름과 설명까지 보인다
+    await page.getByTestId(`${ID}-saju-calendar`).locator(`[data-testid^="${ID}-saju-day-"]`).nth(9).click();
+    await expect(page.getByTestId(`${ID}-saju-selected-day`)).toContainText(/날 — /);
   });
 
   test('일하는 스타일: 안내 → 40문항 → 결과', async ({ page }) => {
@@ -312,6 +328,53 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await expect(page.getByTestId(`${G}-message`)).toContainText('델프트 블루 화분');
     await expect(page.getByTestId(`${G}-pot`).locator('[data-pot-style]')).toHaveAttribute('data-pot-style', 'flower:tulip');
     await expect(page.getByTestId(`${ID}-minipot`).locator('[data-pot-style]')).toHaveAttribute('data-pot-style', 'flower:tulip');
+  });
+
+  test('쉼 화분 전시관: 별명 금칙어 안내 → 전시 켜기 → 이웃 화분에 하트 하루 한 번, 내 화분에는 못 누름', async ({ page, request }) => {
+    const G = `${ID}-garden`;
+    // 이웃 정원사: API로 가입·로그인해 무작위 씨앗을 심고 전시를 켠다 (다른 사람 화면을 따로 열 필요 없음)
+    const neighbor = { username: 'daily_pause_e2e_nb', name: '이웃', email: 'daily_pause_e2e_nb@example.com', password: 'Password!123' };
+    await registerUserViaApi(request, neighbor);
+    const login = await request.post(`${BACKEND_URL}/api/auth/login`, { data: { username: neighbor.username, password: neighbor.password } });
+    const headers = { Authorization: `Bearer ${(await login.json()).access_token}` };
+    const call = (data: object) => request.post(`${BACKEND_URL}/api/ai-apps/${SLUG}/run`, { headers, data });
+    await call({ mode: 'garden_plant', seed: 'random' });
+    const on = await call({ mode: 'garden_showcase_set', is_on: true, nickname: '이웃 정원사', flowers: [] });
+    expect((await on.json()).result.ok).toBe(true);
+
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    // 전시를 켜기 전에도 전시관은 볼 수 있다: 이웃 카드 하나
+    await page.getByTestId(`${G}-view-showcase`).click();
+    await expect(page.locator(`[data-testid^="${G}-showcase-card-"]`)).toHaveCount(1);
+
+    // 내 전시 켜기: 금칙어는 저장되지 않고 안내만, 올바른 별명이면 전시관에 걸린다
+    await page.getByTestId(`${G}-view-mine`).click();
+    await page.getByTestId(`${G}-showcase-toggle`).click();
+    await page.getByTestId(`${G}-showcase-nickname`).fill('운영자');
+    await page.getByTestId(`${G}-showcase-save`).click();
+    await expect(page.getByTestId(`${G}-showcase-note`)).toContainText('쓸 수 없는 낱말');
+    await page.getByTestId(`${G}-showcase-nickname`).fill('쉼표 정원사');
+    await page.getByTestId(`${G}-showcase-save`).click();
+    await expect(page.getByTestId(`${G}-showcase-note`)).toContainText('걸었어요');
+
+    await page.getByTestId(`${G}-view-showcase`).click();
+    const cards = page.locator(`[data-testid^="${G}-showcase-card-"]`);
+    await expect(cards).toHaveCount(2);
+    const mine = cards.filter({ hasText: '내 화분' });
+    await expect(mine).toContainText('쉼표 정원사');
+    await expect(mine.locator(`[data-testid^="${G}-showcase-heart-"]`)).toBeDisabled();
+
+    const nb = cards.filter({ hasText: '이웃 정원사' });
+    const heart = nb.locator(`[data-testid^="${G}-showcase-heart-"]`);
+    await expect(heart).toContainText('0');
+    await heart.click();
+    await expect(heart).toHaveAttribute('aria-pressed', 'true');
+    await expect(heart).toContainText('1');
+    await expect(heart).toBeDisabled(); // 오늘은 한 번만
+
+    // 이웃이 받은 하트는 이웃의 내 전시 설정에 숫자로만 보인다
+    const nbGarden = await (await call({ mode: 'garden' })).json();
+    expect(nbGarden.result.garden.my_showcase.hearts_total).toBe(1);
   });
 
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {

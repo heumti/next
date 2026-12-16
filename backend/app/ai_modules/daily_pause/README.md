@@ -33,6 +33,7 @@
 | `message_cache.py` | 기간 단위 AI 문장 저장 (기간이 끝나면 지움) |
 | `db.py` | 서비스 전용 DB: 타로 '오늘 고른 자리' 잠금 기록, 쉼 화분·물·미션 수령 기록, 오늘 한 일(운세·테스트) 표시 |
 | `garden.py` / `garden_db.py` | 쉼 화분 규칙(단계·꽃 20종과 꽃말·뱃지·응원 글귀, 기본 물·미션 표, DB 없음) / 물 주기·심기·도감 담기·미션 판정과 상태 계산 |
+| `showcase.py` / `showcase_db.py` | 쉼 화분 전시관 규칙(별명 검사·금칙어, DB 없음) / 전시 켜기·끄기, 전시관 목록, 응원 하트 |
 | `portal_usage.py` | 포털 이용 기록을 코어 `app.core.usage_summary.get_user_service_usage`로만 읽기 (코어 DB 직접 접근 없음, 못 읽으면 포털 미션만 '확인할 수 없음') |
 | `schema.py` | 요청·응답 형식 (`mode`로 구분) |
 
@@ -43,10 +44,11 @@
 - 표: `app_daily_pause_tarot_draws(user_id, day, topic, spread, picks)` — (user_id, day, topic, spread) 유일. 생년월일 등 개인정보는 없습니다.
 - 쉼 화분: `app_daily_pause_garden_pots(user_id, pot_no, seed_kind, flower, planted_at, collected_at)` — (user_id, pot_no) 유일, `app_daily_pause_garden_waters(user_id, pot_id, day, seq, watered_at)` — (user_id, day, seq) 유일(같은 순간 두 번 눌러도 한 방울). 단계·도감·뱃지는 저장하지 않고 이 기록으로 계산합니다. 시각은 시간대 없는 UTC로 적습니다.
 - 화분 꾸미기: `app_daily_pause_garden_prefs(user_id PK, pot_style, updated_at)` — 고른 화분 디자인만 저장합니다(사람마다 한 줄). 어떤 화분이 열렸는지는 저장하지 않고 뱃지로 계산합니다.
+- 전시관: `app_daily_pause_garden_showcase(user_id PK, showcase_id 유일, nickname, nickname_key 유일, is_on, flowers, created_at, updated_at)` — 켠 사람만 목록에 나옵니다. `app_daily_pause_garden_hearts(viewer_id, owner_id, day, created_at)` — (viewer_id, owner_id, day) 유일(한 화분에 하루 한 번).
 - 미션: `app_daily_pause_garden_missions(user_id, day, mission_id, slot, target, claimed_at)` — (user_id, day, mission_id, slot)·(user_id, day, mission_id, target) 유일(같은 미션 두 번 수령 불가). `app_daily_pause_activity(user_id, day, kind)` — 오늘 운세·테스트를 했는지 표시, 30일 지나면 지움.
   - 물 기록의 `pot_id`에는 외래키를 걸지 않았습니다. 팀 E2E 초기화(`resetTestDb`)가 외래키 검사를 켠 채 표를 만든 순서대로 비우기 때문입니다.
 - 새로 저장할 때 30일 지난 타로 기록을 함께 지웁니다(쉼 화분은 성장 기록이라 지우지 않음, 한 사람 하루 최대 10줄).
-- 회원 삭제 때 지울 수 있게 `db.purge_user_data(user_id)`를 둡니다(타로·화분·물·미션·활동 기록 모두). 팀 포털에 서비스별 삭제 훅이 생기면 여기에 등록하면 됩니다(지금은 `users.id`를 재사용하지 않아 기록이 섞이지 않습니다).
+- 회원 삭제 때 지울 수 있게 `db.purge_user_data(user_id)`를 둡니다(타로·화분·물·미션·활동·화분 꾸미기·전시·하트 기록 모두). 팀 포털에 서비스별 삭제 훅이 생기면 여기에 등록하면 됩니다(지금은 `users.id`를 재사용하지 않아 기록이 섞이지 않습니다).
 
 ## 운세 기간: 오늘 · 주간 · 월간
 - 요청에 `period`(`day`·`week`·`month`, 기본 `day`)와 `offset`(0 이번, 1 다음)을 더합니다. 두 칸이 없으면 예전과 같은 오늘 운세이고, `day`에 `offset` 1은 422입니다.
@@ -54,6 +56,18 @@
 - 힘내기 좋은 날·쉬어 가기 좋은 날: 총운이 가장 높은/낮은 날(주간 1일, 월간 3일, 같으면 이른 날). 이번 주·이번 달은 오늘부터 남은 날에서 고르고, 남은 날이 모자라면 기간 전체에서 고릅니다.
 - 기간 행운 항목은 `week:<월요일>`·`month:<YYYY-MM>` 씨앗으로 따로 뽑습니다. AI 글은 기간마다 한 번 쓰고 기간이 끝날 때까지 다시 씁니다. AI에는 생년월일 없이 별자리·일주와 계산 결과만 보냅니다.
 - 화면: 생일 입력 아래 [오늘 | 이번 주 | 이번 달]과 [이번 | 다음] 단추, 주간 막대 7칸, 월간 달력(`PeriodViews.jsx`). 결과를 본 뒤에는 단추만 눌러도 같은 생일로 다시 보여 줍니다. 어느 기간을 봐도 쉼 화분 「오늘의 운세 보기」 미션이 완료됩니다.
+- 막대·달력의 날짜를 누르면 그날 총운, 힘내기/쉬어 가기 표시, 흐름 한 줄, (사주) 그날 관계 설명이 열립니다. 다시 누르면 닫힙니다. 날짜 칸에 이미 오는 값만 쓰므로 API 변경은 없습니다.
+
+## 쉼 화분 전시관
+친구 화분을 몰래 보는 대신, **내가 켠 사람만** 화분을 전시하고 전시된 화분은 포털 로그인 사용자 모두가 봅니다. 「쉼 화분」 탭 위 [내 화분 | 전시관] 단추로 오갑니다.
+- 전시 내용: 지금 키우는 화분(꾸민 화분 포함, 무작위 씨앗은 피기 전까지 꽃 이름 가림) + 도감에서 고른 대표 꽃 최대 3개 + 도감·뱃지 수.
+- 이름: 전시할 때 정하는 **별명**(2~10자, 한글·영문·숫자·띄어쓰기, 다른 사람과 같으면 불가, 짧은 금칙어 검사). 포털 회원 이름·아이디는 읽지도 싣지도 않습니다. 다른 사람을 가리킬 때는 무작위 `showcase_id`만 씁니다.
+- 응원 하트: 한 화분에 하루 한 번, 내 화분에는 불가. 주인은 받은 하트 수만 보고 누가 눌렀는지는 아무도 모릅니다. 하트는 물·미션과 연결하지 않습니다.
+- 목록: 최근 물 준 순(기본)·하트 많은 순, 12개씩 「더 보기」. 끄면 그 즉시 빠지고, 별명·대표 꽃은 남아 다시 켜면 그대로 돌아옵니다.
+- 요청: `garden_showcase_set`(켜기·별명·대표 꽃), `garden_showcase_list`, `garden_heart`. 화분 응답에 `my_showcase`가 붙습니다.
+
+## 휴대폰 화면
+서비스 바깥 상자에 `break-keep`을 걸어 한국어가 글자 단위가 아니라 낱말 단위로 줄바꿈됩니다. 휴대폰 폭(375px)에서는 탭 글자를 줄여 5개가 한 줄에 보이고, 미션 버튼은 한 줄로 고정합니다. 모든 탭에서 가로 넘침이 없습니다.
 
 ## 화분 꾸미기 (뱃지 보상 화분)
 뱃지를 받으면 다른 디자인의 화분을 쓸 수 있습니다. 화분은 25종입니다.
