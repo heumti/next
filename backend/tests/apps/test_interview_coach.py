@@ -244,7 +244,7 @@ def test_mock_judgment_matches_covered_points_for_every_question():
 
 def test_bank_is_well_formed():
     for track in bank.TRACK_LABELS:
-        assert len(bank.by_track(track)) >= 12
+        assert len(bank.by_track(track)) >= 16  # 설계서 §28
     assert set(bank.SCENARIOS) <= set(bank.QUESTIONS_BY_ID)  # 오타 난 질문 id로 시나리오가 버려지지 않게
     for q in bank.QUESTIONS:
         assert any(p.required for p in q.points), q.id
@@ -706,9 +706,18 @@ def test_visible_term_explanations_never_leak_rubric_words():
 
 def test_opened_terms_are_recorded_as_help_without_changing_scores(client, monkeypatch):
     # 원래 질문으로 묻게 고정해 어떤 문항이 나와도 결과를 예측할 수 있게 합니다.
-    # (AI 트랙 원래 질문 12개 중 답하기 전에 보이는 용어가 없는 것은 3개뿐이라, 5문항이면 둘 이상은 용어가 있음)
+    # 출제 순서는 무작위(세션 id 기반)라, 답하기 전에 보이는 용어가 있는 질문만 내도록 고정합니다.
+    # (문항이 늘며 용어 없는 AI 질문이 5개가 되어, 그대로 두면 용어 없는 질문만 뽑히는 경우가 생깁니다. 설계서 §28)
+    from app.ai_modules.interview_coach import handler as coach_handler_
     from app.ai_modules.interview_coach.glossary import CORE_TERMS
 
+    real_order = scoring.order_questions
+
+    def with_terms_first(qs, *args, **kwargs):
+        has_terms = [q for q in qs if scoring.visible_terms(q, q.text, answered=False)]
+        return real_order(has_terms, *args, **kwargs)
+
+    monkeypatch.setattr(coach_handler_.scoring, "order_questions", with_terms_first)
     monkeypatch.setattr(bank, "pick_scenario", lambda q, seed: q.text)
     h = _headers(client)
     st = _post(client, h, action="start", track="ai", count=5).json()["result"]
