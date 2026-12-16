@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="edaBg" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#1e3a8a"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="24" fill="url(#edaBg)"/>
+  <line x1="24" y1="98" x2="106" y2="98" stroke="#94a3b8" stroke-width="3" stroke-linecap="round"/>
+  <rect x="30" y="64" width="14" height="32" rx="4" fill="#38bdf8"/>
+  <rect x="52" y="46" width="14" height="50" rx="4" fill="#818cf8"/>
+  <rect x="74" y="32" width="14" height="64" rx="4" fill="#34d399"/>
+  <path d="M28 56 L58 38 L80 26 L102 34" stroke="#fbbf24" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="28" cy="56" r="4" fill="#fde047"/>
+  <circle cx="58" cy="38" r="4" fill="#fde047"/>
+  <circle cx="80" cy="26" r="4" fill="#fde047"/>
+  <circle cx="102" cy="34" r="4" fill="#fde047"/>
+  <text x="86" y="116" fill="#bfdbfe" font-family="monospace" font-size="13" font-weight="700">EDA</text>
+</svg>

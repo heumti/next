@@ -4,6 +4,7 @@ from app.ai_modules.aqua_quest.handler import run_aqua_quest
 from app.ai_modules.art_docent.handler import run_art_docent
 from app.ai_modules.brain_check.team_entry import run_team as run_brain_check
 from app.ai_modules.daily_pause.team_entry import run_team as run_daily_pause
+from app.ai_modules.eda_tool.handler import run_eda_tool
 from app.ai_modules.english_study.handler import run_english_study
 from app.ai_modules.formeter.handler import run_formeter
 from app.ai_modules.french_study.handler import run_french_study
@@ -46,6 +47,7 @@ SERVICE_HANDLERS: dict[str, ServiceHandler] = {
     "app-17": run_life_doc,
     "app-18": run_formeter,
     "app-19": run_ssh_terminal,
+    "app-20": run_eda_tool,
     "next-pickit": run_next_pickit,
     "next-greenways": run_next_greenways,
     "next-careermate": run_next_careermate,
