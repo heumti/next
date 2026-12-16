@@ -17,6 +17,7 @@ from app.ai_modules.interview_coach.team_entry import run_team as run_interview_
 from app.ai_modules.picture_diary.handler import run_picture_diary
 from app.ai_modules.plana.handler import run_plana
 from app.ai_modules.reading_club.handler import run_reading_club
+from app.ai_modules.ssh_terminal.handler import run_ssh_terminal
 from app.ai_modules.squad_defense.handler import run_squad_defense
 from app.ai_modules.stock_check.team_entry import run_team as run_stock_check
 from app.ai_modules.story_tree.handler import run_story_tree
@@ -43,6 +44,7 @@ SERVICE_HANDLERS: dict[str, ServiceHandler] = {
     "app-16": run_plana,
     "app-17": run_life_doc,
     "app-18": run_formeter,
+    "app-19": run_ssh_terminal,
     "next-pickit": run_next_pickit,
     "next-greenways": run_next_greenways,
 }

@@ -33,6 +33,7 @@ SERVICE_CATEGORY_MAP: dict[str, list[str]] = {
     "app-16": ["Tools"],
     "app-17": ["Tools"],
     "app-18": ["Tools"],
+    "app-19": ["Tools"],
     "next-pickit": ["게임"],
     "next-greenways": ["일상생활"],
 }
@@ -267,6 +268,16 @@ DEFAULT_SERVICES = [
         "route_path": "/apps/next-greenways",
         "is_active": True,
         "default_order": 20,
+    },
+    {
+        "slug": "app-19",
+        "name": "SSH 터미널",
+        "description": "외부 서버 SSH 터미널 접속(새 창), AI 기반 원격 수신 로그 필터링, 1MB 줄 단위 자동 분할 저장 및 메모리 트리거 로깅을 지원합니다",
+        "icon_key": "Code",
+        "badge_color": "emerald",
+        "route_path": "/apps/app-19",
+        "is_active": True,
+        "default_order": 21,
     },
 ]
 

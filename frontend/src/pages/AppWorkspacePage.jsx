@@ -78,6 +78,18 @@ export default function AppWorkspacePage() {
     navigate('/');
   };
 
+  const isTerminalPopup = slug === 'app-19' && searchParams.get('mode') === 'terminal';
+
+  if (isTerminalPopup) {
+    return (
+      <div className="min-h-screen bg-slate-100 p-3 sm:p-4" data-testid="app-workspace-app-19-popup">
+        <ServiceErrorBoundary slug={slug} onReset={() => window.close()}>
+          <ServiceMount slug={slug} />
+        </ServiceErrorBoundary>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-50" data-testid={`app-workspace-${slug}`}>
       <Header />
@@ -98,6 +110,7 @@ export default function AppWorkspacePage() {
           slug === 'app-16' ||
           slug === 'app-17' ||
           slug === 'app-18' ||
+          slug === 'app-19' ||
           slug === 'next-pickit' ||
           slug === 'next-greenways'
             ? 'max-w-7xl px-3 sm:px-4 lg:px-5'

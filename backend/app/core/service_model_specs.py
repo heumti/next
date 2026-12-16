@@ -336,6 +336,19 @@ SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
         ],
     },
     {
+        "service_key": "app-19",
+        "service_name": "SSH 터미널",
+        "description": "자연어 조건/예시를 기반으로 SSH 원격 로그 필터 명령 및 정규식을 자동 생성하는 모델을 설정합니다.",
+        "slots": [
+            {
+                "slot_key": "text",
+                "label": "AI 로그 필터 생성 모델",
+                "kind": "text",
+                "description": "자연어 필터 조건을 grep -E 필터 명령과 정규표현식으로 변환합니다.",
+            },
+        ],
+    },
+    {
         "service_key": "assistant",
         "service_name": "비서 챗봇",
         "description": "로그인 브리핑 인사와 비서 대화에 사용할 모델을 설정합니다.",
