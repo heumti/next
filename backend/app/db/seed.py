@@ -36,6 +36,7 @@ SERVICE_CATEGORY_MAP: dict[str, list[str]] = {
     "app-19": ["Tools"],
     "next-pickit": ["게임"],
     "next-greenways": ["일상생활"],
+    "next-careermate": ["역량강화"],
 }
 
 
@@ -278,6 +279,16 @@ DEFAULT_SERVICES = [
         "route_path": "/apps/app-19",
         "is_active": True,
         "default_order": 21,
+    },
+    {
+        "slug": "next-careermate",
+        "name": "CareerMate 직업 흥미 검사",
+        "description": "36개 질문에 답하면 홀랜드 6가지 유형 중 나의 흥미 유형과 잘 맞는 직업 120개 중 추천 직업을 캐릭터로 알려주고, 결과를 내 기록에 저장해요",
+        "icon_key": "Brain",
+        "badge_color": "violet",
+        "route_path": "/apps/next-careermate",
+        "is_active": True,
+        "default_order": 22,
     },
 ]
 

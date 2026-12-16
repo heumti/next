@@ -68,7 +68,7 @@ def get_services_readiness(
         issues: list[dict[str, str]] = []
 
         # 1) Active AI provider API key / base URL check (skipped in OPENAI_MOCK_MODE or non-AI services)
-        if not settings.OPENAI_MOCK_MODE and slug not in ("next-pickit", "next-greenways"):
+        if not settings.OPENAI_MOCK_MODE and slug not in ("next-pickit", "next-greenways", "next-careermate"):
             active_cfg = build_active_ai_config(db, current_user.id, service_key=slug)
             provider = active_cfg.provider
             if provider == "openai" and not settings.is_key_configured(settings.OPENAI_API_KEY):

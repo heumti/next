@@ -24,6 +24,7 @@ export const APP_REGISTRY = {
   'app-19': lazy(() => import('./SshTerminalApp')),
   'next-pickit': lazy(() => import('./PickitApp')),
   'next-greenways': lazy(() => import('./GreenWaysApp')),
+  'next-careermate': lazy(() => import('./CareerMateApp')),
 };
 
 export function resolveAppComponent(slug) {
