@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BadgeArt, FlowerIcon, PotArt, PouringCan } from './GardenArt';
 import { PotBody } from './PotStyles';
+import { SHOWCASE_REASON_TEXT, ShowcaseGallery, ShowcaseSettings } from './ShowcaseViews';
 
 const T = 'daily-pause-garden';
 const POUR_MS = 1800;
@@ -31,6 +32,7 @@ const REASON_TEXT = {
   pot_exists: '이미 키우는 화분이 있어요.',
   not_bloomed: '아직 만개하지 않았어요.',
   pot_locked: '아직 잠긴 화분이에요. 뱃지를 모으면 열려요.',
+  ...SHOWCASE_REASON_TEXT,
 };
 
 // 오늘의 미션 (§13-11). 완료 여부는 서버가 판정해 보내 주고, 화면은 '받기'와 '하러 가기'만 보여 준다.
@@ -92,7 +94,8 @@ function Missions({ missions, busy, onClaim, onGoTab }) {
                 {m.title}
                 {m.service_name && <span className="text-slate-500"> · {m.service_name}</span>}
               </span>
-              {action}
+              {/* 버튼 글자(「써 보러 가기」)가 좁은 화면에서 세 줄로 접히지 않게 한 줄로 고정한다. */}
+              <span className="shrink-0 whitespace-nowrap">{action}</span>
             </li>
           );
         })}
@@ -373,6 +376,8 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
   const [newBadges, setNewBadges] = useState([]);
   const [newPots, setNewPots] = useState([]); // 이번에 새로 열린 화분 이름
   const [error, setError] = useState(null);
+  const [view, setView] = useState('mine'); // 'mine' 내 화분 / 'showcase' 전시관 (§15)
+  const [showcaseNote, setShowcaseNote] = useState(null); // 전시 설정 저장 결과 안내
   const timer = useRef(null);
 
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -434,6 +439,15 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
 
   const choosePot = (id) => act({ mode: 'garden_pot_style', pot_style: id });
 
+  const saveShowcase = async (settings) => {
+    setShowcaseNote(null);
+    const result = await act({ mode: 'garden_showcase_set', ...settings });
+    if (!result) return;
+    setNotice(null); // 저장 결과는 설정 상자 바로 아래에만 보여 준다
+    if (result.ok) setShowcaseNote(settings.is_on ? '🌷 전시관에 내 화분을 걸었어요.' : '전시를 껐어요. 전시관에서 내 화분이 빠졌어요.');
+    else setShowcaseNote(REASON_TEXT[result.reason] ?? '저장하지 못했어요.');
+  };
+
   if (error) {
     return <p className="text-sm text-rose-600">{error}</p>;
   }
@@ -456,6 +470,32 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
   return (
     <div data-testid={`${T}-tab`} className="space-y-6">
       <style>{GARDEN_CSS}</style>
+
+      {/* 내 화분과 전시관 전환 (§15). 상단 탭을 6개로 늘리지 않으려고 화분 탭 안에 둔다. */}
+      <div role="group" aria-label="화분 보기" className="flex gap-1 rounded-xl bg-rose-50 p-1">
+        {[
+          ['mine', '🪴 내 화분'],
+          ['showcase', '🌷 전시관'],
+        ].map(([k, label]) => (
+          <button
+            key={k}
+            type="button"
+            data-testid={`${T}-view-${k}`}
+            aria-pressed={view === k}
+            onClick={() => setView(k)}
+            className={`flex-1 rounded-lg py-1.5 text-sm transition ${
+              view === k ? 'bg-white font-semibold text-rose-700 shadow-sm' : 'text-slate-500 hover:text-rose-600'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {view === 'showcase' ? (
+        <ShowcaseGallery run={run} active={active && view === 'showcase'} catalog={garden.catalog} />
+      ) : (
+      <>
 
       {testMode && (
         <p data-testid={`${T}-test-mode`} className="rounded-xl border border-dashed border-amber-400 bg-amber-50 px-4 py-2 text-sm text-amber-800">
@@ -592,6 +632,17 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
         <h3 className="text-sm font-semibold text-slate-800">화분 꾸미기</h3>
         <PotStyles styles={garden.pot_styles} current={garden.pot_style} busy={busy} onChoose={choosePot} />
       </section>
+      <section className="space-y-2 border-t border-slate-100 pt-5">
+        <h3 className="text-sm font-semibold text-slate-800">전시관</h3>
+        <ShowcaseSettings garden={garden} busy={busy} onSave={saveShowcase} />
+        {showcaseNote && (
+          <p data-testid={`${T}-showcase-note`} role="status" className="text-sm text-slate-600">
+            {showcaseNote}
+          </p>
+        )}
+      </section>
+      </>
+      )}
     </div>
   );
 }

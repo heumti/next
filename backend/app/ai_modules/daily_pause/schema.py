@@ -6,7 +6,7 @@ from typing import Annotated, Literal, Optional, Union
 from pydantic import BaseModel, Field, RootModel, model_validator
 
 from .clock import today_kst
-from .garden import CHOSEN_IDS, MISSION_IDS, POT_STYLE_IDS
+from .garden import CHOSEN_IDS, FLOWERS, MISSION_IDS, POT_STYLE_IDS
 from .tarot import DECK_SIZE, SPREAD_SIZE
 from .work_style_questions import QUESTIONS, TEST_ID
 
@@ -147,6 +147,38 @@ class GardenPotStyleRequest(BaseModel):
     pot_style: Literal[POT_STYLE_IDS]  # type: ignore[valid-type]
 
 
+# ---------- 쉼 화분 전시관 (§15) ----------
+FLOWER_IDS: tuple[str, ...] = tuple(FLOWERS)
+
+
+class GardenShowcaseSetRequest(BaseModel):
+    """전시 켜기·끄기, 별명·대표 꽃 바꾸기. 별명 규칙·도감에 있는지는 서버 코드가 판정해 reason으로 답한다."""
+
+    mode: Literal["garden_showcase_set"]
+    is_on: bool
+    # None이면 저장된 별명을 그대로 쓴다. 길이 상한은 넉넉히(정리 전 공백 포함) 두고, 실제 2~10자 규칙은 showcase.py가 본다.
+    nickname: Optional[str] = Field(default=None, max_length=30)
+    # 없는 꽃 이름은 422, 4개 이상도 422
+    flowers: list[Literal[FLOWER_IDS]] = Field(default_factory=list, max_length=3)  # type: ignore[valid-type]
+
+    @model_validator(mode="after")
+    def _no_duplicate_flowers(self):
+        if len(set(self.flowers)) != len(self.flowers):
+            raise ValueError("같은 꽃을 두 번 고를 수 없습니다.")
+        return self
+
+
+class GardenShowcaseListRequest(BaseModel):
+    mode: Literal["garden_showcase_list"]
+    sort: Literal["recent", "hearts"] = "recent"
+    page: int = Field(default=0, ge=0, le=500)
+
+
+class GardenHeartRequest(BaseModel):
+    mode: Literal["garden_heart"]
+    showcase_id: str = Field(min_length=1, max_length=24)
+
+
 AnyRequest = Annotated[
     Union[
         ZodiacRequest,
@@ -161,6 +193,9 @@ AnyRequest = Annotated[
         GardenCollectRequest,
         GardenClaimRequest,
         GardenPotStyleRequest,
+        GardenShowcaseSetRequest,
+        GardenShowcaseListRequest,
+        GardenHeartRequest,
     ],
     Field(discriminator="mode"),
 ]
@@ -433,6 +468,16 @@ class PotStyleOut(BaseModel):
     unlock_text: str  # 잠겨 있으면 여는 방법 안내
 
 
+class MyShowcaseOut(BaseModel):
+    """내 전시 설정 (§15). 한 번도 켜지 않았으면 is_on=false, nickname=null."""
+
+    is_on: bool
+    nickname: Optional[str]
+    flowers: list[str]
+    hearts_total: int
+    hearts_today: int
+
+
 class GardenState(BaseModel):
     pot: Optional[PotOut]
     today_waters: int
@@ -447,24 +492,66 @@ class GardenState(BaseModel):
     message: str
     pot_style: str  # 지금 쓰는 화분 디자인 (§13-13)
     pot_styles: list[PotStyleOut]  # 화분 25종과 열림 여부
+    my_showcase: MyShowcaseOut  # 전시관 설정 (§15)
 
 
 GardenReason = Literal[
     "pot_exists", "no_pot", "bloomed", "daily_limit", "no_water", "duplicate", "not_bloomed", "not_done", "claimed",
-    "pot_locked",
+    "pot_locked", "nickname_invalid", "nickname_banned", "nickname_taken", "flower_not_collected",
 ]
 
 
 class GardenResult(BaseModel):
     """화분 요청의 공통 응답. 막힌 요청도 오류가 아니라 ok=false와 이유로 돌려준다."""
 
-    mode: Literal["garden", "garden_plant", "garden_water", "garden_collect", "garden_claim", "garden_pot_style"]
+    mode: Literal[
+        "garden", "garden_plant", "garden_water", "garden_collect", "garden_claim", "garden_pot_style", "garden_showcase_set"
+    ]
     ok: bool
     reason: Optional[GardenReason]
     stage_up: bool
     new_badges: list[BadgeOut]
     new_pot_styles: list[str]  # 이번에 새로 열린 화분 id (도감에 담을 때)
     garden: GardenState
+
+
+class ShowcasePotOut(BaseModel):
+    stage: int
+    stage_name: str
+    flower: str  # 그림용 꽃 id
+    flower_name: Optional[str]  # 무작위 씨앗은 만개 전까지 null (내 화면과 같은 규칙)
+
+
+class ShowcaseCardOut(BaseModel):
+    """전시관 카드 한 장. user_id·포털 아이디는 싣지 않는다."""
+
+    showcase_id: str
+    nickname: str
+    pot: Optional[ShowcasePotOut]  # null이면 「잠시 쉬는 중」
+    pot_style: str
+    flowers: list[str]
+    badge_count: int
+    book_count: int
+    hearts: int
+    hearted_today: bool  # 내가 오늘 이 화분에 하트를 보냈는지
+    is_mine: bool
+
+
+class ShowcaseListResult(BaseModel):
+    mode: Literal["garden_showcase_list"] = "garden_showcase_list"
+    sort: Literal["recent", "hearts"]
+    page: int
+    items: list[ShowcaseCardOut]
+    has_more: bool
+
+
+class HeartResult(BaseModel):
+    mode: Literal["garden_heart"] = "garden_heart"
+    ok: bool
+    reason: Optional[Literal["already", "own", "not_found"]]
+    showcase_id: str
+    hearts: int
+    hearted_today: bool
 
 
 # AI에게 받는 형식. 필드에 기본값을 두지 않아야(=required) 제공자의 strict 스키마 규칙과 맞는다.
