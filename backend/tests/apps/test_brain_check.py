@@ -1019,6 +1019,33 @@ def test_facts_count_flags_by_reason_and_mock_uses_seconds():
     assert "9초" in ex.summary and "2.5초" in ex.summary and "ms" not in ex.model_dump_json()
 
 
+@pytest.mark.parametrize("rate, word", [(1.0, "매우 정확"), (0.9, "매우 정확"), (0.79, "대체로 정확"),
+                                        (0.7, "대체로 정확"), (0.5, "절반 정도 맞힘"), (0.29, "아직 어려워함"), (0.0, "아직 어려워함")])
+def test_accuracy_word_boundaries(rate, word):
+    # 정답률을 어떤 말로 부를지는 코드가 정합니다(AI가 79%를 "높은 정확도"라고 부풀린 문제, 실제 AI 점검).
+    from app.ai_modules.brain_check.prompt import accuracy_word
+    assert accuracy_word(rate) == word
+
+
+def test_facts_carry_accuracy_words_and_prompt_forbids_trait_words():
+    from app.ai_modules.brain_check.prompt import SYSTEM_PROMPT, build_facts
+    result = {
+        "score": 77, "accuracy": 0.77, "avg_rt_ms": 670, "flags": [],
+        "by_category": {"target": {"correct": 4, "total": 6}, "non_target": {"correct": 19, "total": 24},
+                        "count": {"correct": 0, "total": 0}},
+    }
+    facts = build_facts("nback", result, [])
+    assert facts["accuracy_word"] == "대체로 정확"
+    # 평가 말은 숫자 바로 옆에 붙임. 문제가 없는 유형은 넣지 않음(0으로 나누지 않게)
+    assert facts["by_category"] == {"같은 칸 알아채기": "4/6 · 절반 정도 맞힘", "다른 칸에서 참기": "19/24 · 대체로 정확"}
+    assert facts["strong_categories"] == ["다른 칸에서 참기"]  # 「대체로 정확」 이상만 강점 후보
+    weak = {**result, "by_category": {"target": {"correct": 1, "total": 8}, "non_target": {"correct": 12, "total": 22}}}
+    assert build_facts("nback", weak, [])["strong_categories"] == []
+    ex = mock_explanation("nback", result, [])
+    assert "(4/6)" in ex.improvements[0] and "·" not in ex.model_dump_json()  # Mock 문장은 숫자만
+    assert "accuracy_word" in SYSTEM_PROMPT and "인내심" in SYSTEM_PROMPT
+
+
 # ---------- 7차: 선택 참여 리더보드 (설계서 §15) ----------
 def _scored(user_id, score, at, game="rule", level=None, too_fast=0):
     with bc_db.service_session(None) as s:
