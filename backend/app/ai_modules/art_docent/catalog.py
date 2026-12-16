@@ -1,9 +1,25 @@
 import base64
+import os
 from pathlib import Path
 from typing import Any, Optional
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
-ARTWORKS_DIR = PROJECT_ROOT / "frontend" / "public" / "artworks"
+
+
+def _resolve_artworks_dir() -> Path:
+    env_dist = (os.getenv("FRONTEND_DIST_DIR") or "").strip()
+    candidates = [
+        (Path(env_dist) / "artworks") if env_dist else None,
+        PROJECT_ROOT / "frontend" / "public" / "artworks",
+        PROJECT_ROOT / "frontend" / "dist" / "artworks",
+    ]
+    for cand in candidates:
+        if cand is not None and cand.is_dir():
+            return cand
+    return PROJECT_ROOT / "frontend" / "public" / "artworks"
+
+
+ARTWORKS_DIR = _resolve_artworks_dir()
 
 MASTERPIECES: list[dict[str, Any]] = [
     {
