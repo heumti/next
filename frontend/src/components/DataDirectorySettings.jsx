@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { AlertTriangle, FolderCog, FolderOpen, KeyRound, Loader2, Unlink, X } from 'lucide-react';
 import { useDataDirectory } from '../context/DataDirectoryContext';
-import { BOOKCLUB_SUBDIR, DIARY_SUBDIR } from '../storage/dataDirectory';
+import { BOOKCLUB_SUBDIR, DIARY_SUBDIR, SSHLOG_SUBDIR } from '../storage/dataDirectory';
 
 /** Header modal: choose the local data folder shared by 그림일기(diary) and 독서토론(bookclub). */
 export default function DataDirectorySettings({ isOpen, onClose }) {
@@ -65,7 +65,7 @@ export default function DataDirectorySettings({ isOpen, onClose }) {
                 내 PC 데이터 폴더 설정
               </h2>
               <p className="text-xs text-slate-500">
-                그림일기 · 독서토론 데이터가 저장될 로컬 폴더
+                그림일기 · 독서토론 · SSH 로그 데이터가 저장될 로컬 폴더
               </p>
             </div>
           </div>
@@ -101,7 +101,11 @@ export default function DataDirectorySettings({ isOpen, onClose }) {
               <span className="font-mono font-semibold">
                 {folderName}/{BOOKCLUB_SUBDIR}
               </span>{' '}
-              (독서토론)
+              (독서토론) ·{' '}
+              <span className="font-mono font-semibold">
+                {folderName}/{SSHLOG_SUBDIR}
+              </span>{' '}
+              (SSH 로그)
             </p>
           )}
         </div>

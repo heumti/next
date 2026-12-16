@@ -10,7 +10,7 @@
 
 ## 1. 제공 서비스 목록 및 카테고리 분류
 
-전체 20개 서비스(`app-01` ~ `app-18`, `next-pickit`, `next-greenways`)와 대시보드 내 **비서 챗봇**이 등록되어 있습니다. 하나의 서비스는 성격에 따라 **여러 카테고리에 중복 포함**될 수 있습니다.
+전체 21개 서비스(`app-01` ~ `app-19`, `next-pickit`, `next-greenways`)와 대시보드 내 **비서 챗봇**이 등록되어 있습니다. 하나의 서비스는 성격에 따라 **여러 카테고리에 중복 포함**될 수 있습니다.
 
 ### 1.1 카테고리별 서비스 한눈에 보기
 
@@ -21,7 +21,7 @@
 | **주식** | 주식 정보 30초 체크 (`app-03`) |
 | **일상생활** | 스케줄러 (`app-05`), 오늘의 쉼표 (`app-06`), 그림일기 (`app-09`), GreenWays 둘레길·자전거길 (`next-greenways`) |
 | **역량강화** | 기술 면접 모의 코치 (`app-04`), 독서 토론 (`app-10`), 영어 공부 (`app-11`), 역량 게임 연습장 (`app-12`), 프랑스어 공부 (`app-13`), 일본어 공부 (`app-14`), 스페인어 공부 (`app-15`) |
-| **Tools** | 스케줄러 (`app-05`), PLANA (`app-16`), 생활서류 비서 (`app-17`), Formeter (`app-18`) |
+| **Tools** | 스케줄러 (`app-05`), PLANA (`app-16`), 생활서류 비서 (`app-17`), Formeter (`app-18`), SSH 터미널 (`app-19`) |
 
 ### 1.2 개별 서비스 상세 내용
 
@@ -45,6 +45,7 @@
 | `app-16` | **PLANA**                  | Tools          |        `plana.db`        | 회사 업무 기획서 작성·현황 분석·추진 일정·담당자 관리와 AI Tutor·PDF/Word 내보내기 지원 |
 | `app-17` | **생활서류 비서**          | Tools          | `life_doc/user_{id}.db`  | 고지서·안내문 PDF/텍스트 분석으로 기한·금액·필요서류·할 일 체크리스트·D-Day 및 서류 챗봇 제공 |
 | `app-18` | **Formeter**               | Tools          |      `formeter.db`       | 수정 전·후 예시로 AI 변환 프롬프트를 생성하고 텍스트 파일을 AI 모델로 일괄 변환·다운로드 |
+| `app-19` | **SSH 터미널**             | Tools          |    `ssh_terminal.db`     | 외부 서버 SSH 터미널 접속, IP·ID·비밀번호 기반 AI 자동 접속 스크립트 생성, Logging Enable 시 원격 수신 데이터 실시간 필터링(일치 항목만 화면 표시·나머지는 별도 로그 파일 저장) 지원 |
 | `next-pickit` | **Pickit 취향 월드컵** | 게임          |     `next_pickit.db`     | 음식·영화·책·여행 32강 이상형 월드컵으로 내 취향을 분석하고 결과 기록과 이미지를 저장 (비AI, API 비용 없음) |
 | `next-greenways` | **GreenWays 둘레길·자전거길** | 일상생활 | `next_greenways.db` | 전국 코리아둘레길과 자전거길을 지도·사진·날씨로 조회하고, 내 주변 길 찾기·국토종주 목표 관리·완주 기록 저장 지원 (비AI, 공공데이터 키 없이도 예시 둘레길 + 전국 자전거길 CSV로 동작) |
 |  대시보드  | **비서 챗봇**              | 포털 공통      |     `user_cache.db`     | 로그인 시 오늘의 날씨·주요 뉴스 브리핑과 자유 대화 제공, 서비스 화면 이용 후 메인 대시보드 복귀 시 당일 대화 내역 유지(날짜 변경 시 자동 초기화) |
@@ -71,6 +72,7 @@
 - `app-16` [PLANA_Readme.md](./documents/PLANA_Readme.md)
 - `app-17` [생활서류 비서_Readme.md](./documents/생활서류%20비서_Readme.md)
 - `app-18` [Formeter_Readme.md](./documents/Formeter_Readme.md)
+- `app-19` [SSH 터미널_Readme.md](./documents/SSH%20터미널_Readme.md)
 - `next-pickit` [README_PICKIT.md](./README_PICKIT.md)
 - `next-greenways` [GreenWays_Readme.md](./documents/GreenWays_Readme.md)
 - `대시보드` [비서 챗봇_Readme.md](./documents/비서%20챗봇_Readme.md)
@@ -123,7 +125,7 @@ next/
 │   │   ├── models/                  # user, blocked_email, service, usage, ai_setting
 │   │   ├── schemas/                 # Pydantic 요청/응답 스키마
 │   │   ├── services/                # email_policy, tracker, recommendation, weather, rss_news, assistant
-│   │   ├── ai_modules/              # 20개 독립 서비스 패키지 및 registry.py
+│   │   ├── ai_modules/              # 21개 독립 서비스 패키지 및 registry.py
 │   │   │   ├── story_tree/          # app-01 스토리북
 │   │   │   ├── art_docent/          # app-02 그림해설
 │   │   │   ├── stock_check/         # app-03 주식 정보 30초 체크
@@ -142,6 +144,7 @@ next/
 │   │   │   ├── plana/               # app-16 PLANA
 │   │   │   ├── life_doc/            # app-17 생활서류 비서
 │   │   │   ├── formeter/            # app-18 Formeter
+│   │   │   ├── ssh_terminal/        # app-19 SSH 터미널
 │   │   │   ├── next_pickit/         # next-pickit Pickit 취향 월드컵
 │   │   │   └── next_greenways/      # next-greenways GreenWays 둘레길·자전거길
 │   │   └── routers/                 # auth, admin, services, usage, ai_settings, assistant, news, weather, ai_apps
@@ -156,7 +159,7 @@ next/
 │       ├── context/                 # AuthContext.jsx
 │       ├── components/              # Header, AiModelSettingsModal, AssistantChatbot, RecommendBanner, ServiceIconCard 등
 │       ├── hooks/                   # useUsageTracker.js
-│       ├── ai_apps/                 # 20개 독립 서비스 React UI 및 registry.js
+│       ├── ai_apps/                 # 21개 독립 서비스 React UI 및 registry.js
 │       │   ├── StoryTreeApp/        # app-01 스토리북
 │       │   ├── ArtDocentApp/        # app-02 그림해설
 │       │   ├── StockCheckApp/       # app-03 주식 정보 30초 체크
@@ -175,6 +178,7 @@ next/
 │       │   ├── PlanaApp/            # app-16 PLANA
 │       │   ├── LifeDocApp/          # app-17 생활서류 비서
 │       │   ├── FormeterApp/         # app-18 Formeter
+│       │   ├── SshTerminalApp/      # app-19 SSH 터미널
 │       │   ├── PickitApp/           # next-pickit Pickit 취향 월드컵
 │       │   └── GreenWaysApp/        # next-greenways GreenWays 둘레길·자전거길
 │       └── pages/                   # LoginPage, RegisterPage, DashboardPage, AdminPage, AppWorkspacePage
@@ -195,7 +199,7 @@ next/
 
 | 구분 | 환경변수명 | 필수 여부 | 사용 서비스 | 발급처 / 주의사항 |
 | :--- | :--- | :---: | :--- | :--- |
-| **AI 공급자** | `OPENAI_API_KEY` | **필수** | 전체 AI 서비스 (`app-01`~`app-18`), 비서 챗봇 | [OpenAI Platform](https://platform.openai.com/) · 플레이스홀더 그대로 두면 서버 기동 차단 |
+| **AI 공급자** | `OPENAI_API_KEY` | **필수** | 전체 AI 서비스 (`app-01`~`app-19`), 비서 챗봇 | [OpenAI Platform](https://platform.openai.com/) · 플레이스홀더 그대로 두면 서버 기동 차단 |
 | **AI 공급자** | `NVIDIA_API_KEY` | 선택 | `Model 설정`에서 NVIDIA 공급자 선택 시 | [NVIDIA Build (NIM)](https://build.nvidia.com/) · 텍스트·VLM·GenAI 이미지·임베딩 공용 |
 | **AI 공급자** | `CUSTOM_AI_API_KEY` | 선택 | `Model 설정`에서 Custom 공급자 선택 시 | Ollama·vLLM·OpenRouter 등 OpenAI 호환 서버 인증 키 (`CUSTOM_AI_BASE_URL`과 함께 설정) |
 | **외부 데이터** | `DART_API_KEY` | 선택 | 주식 정보 30초 체크 (`app-03`) | [금융감독원 OpenDART](https://opendart.fss.or.kr/) · 미설정 시 공시 대조 부분 결과, 훈련 신규 사례 미생성 |

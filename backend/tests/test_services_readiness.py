@@ -48,9 +48,15 @@ def test_services_readiness_reports_missing_provider_and_external_keys(client, m
     assert res.status_code == 200
     data = res.json()["services"]
 
-    # app-01 warns about missing NVIDIA_API_KEY
+    # app-01 & app-19 warn about missing NVIDIA_API_KEY
     assert any(i["code"] == "missing_nvidia_key" for i in data.get("app-01", []))
+    assert any(i["code"] == "missing_nvidia_key" for i in data.get("app-19", []))
     # app-03 warns about missing DART_API_KEY & DATA_GO_KR_API_KEY
     assert any(i["code"] == "missing_stock_external_keys" for i in data.get("app-03", []))
     # app-05 warns about missing KAKAO_REST_API_KEY
     assert any(i["code"] == "missing_kakao_key" for i in data.get("app-05", []))
+    # next-greenways is non-AI (no missing_nvidia_key) and warns about optional GREENWAYS_DATA_KEY
+    assert not any(i["code"] == "missing_nvidia_key" for i in data.get("next-greenways", []))
+    assert any(i["code"] == "missing_greenways_key" for i in data.get("next-greenways", []))
+    # next-pickit is non-AI and needs no external API key
+    assert not data.get("next-pickit")
