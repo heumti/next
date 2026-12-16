@@ -401,11 +401,20 @@ export function GrowthPanel({ run }) {
         {GAME_INFO[game].title}
         {game === 'nback' && data?.level ? ` ${data.level}단계` : ''} 점수 (최근 {points?.length ?? 0}판, 0~100점)
       </h3>
+      {game === 'nback' && data?.adaptive_excluded > 0 && (
+        // 자동 단계 판은 판 도중 단계가 바뀌어 단계별 점수선에 넣지 않습니다. 빠진 이유를 알려 줍니다.
+        <p data-testid="brain-check-growth-adaptive-note" className="text-xs text-slate-500">
+          자동 단계로 한 {data.adaptive_excluded}판은 단계가 판 도중에 바뀌어 그래프에 넣지 않았어요. 최근 기록에서 볼 수
+          있어요.
+        </p>
+      )}
       {!points ? (
         <p className="py-8 text-center text-sm text-slate-400">불러오는 중…</p>
       ) : points.length === 0 ? (
         <p data-testid="brain-check-growth-empty" className="py-8 text-center text-sm text-slate-400">
-          아직 이 게임 기록이 없어요.
+          {data?.adaptive_excluded > 0
+            ? '아직 단계 고정으로 한 기록이 없어요.'
+            : '아직 이 게임 기록이 없어요.'}
         </p>
       ) : (
         <>

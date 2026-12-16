@@ -1262,6 +1262,8 @@ def test_adaptive_levels_follow_block_scores(client):
     assert res["adaptive"] == {"levels": [2, 3, 2], "scores": [100, 50, 100]}
     assert res["level"] == 2 and res["next_level"] == 3
     assert len(res["items"]) == 30  # 판정 칸 10개 × 3구간
+    # 결과 화면이 구간별로 1번부터 번호를 매길 수 있게 각 줄에 구간 번호가 있음
+    assert [sum(1 for it in res["items"] if it["block"] == b) for b in range(3)] == [10, 10, 10]
     hist = _post(client, h, {"mode": "history"}).json()["result"]["items"][0]
     assert hist["adaptive_levels"] == [2, 3, 2] and hist["level"] == 2
 
@@ -1315,7 +1317,8 @@ def test_adaptive_results_left_out_of_comparisons(client):
     assert stand["reason"] == "adaptive" and stand["band"] is None
     assert _post(client, h, {"mode": "standing", "game": "nback", "level": 4}).json()["result"]["reason"] == "no_record"
     growth = _post(client, h, {"mode": "growth", "game": "nback"}).json()["result"]
-    assert growth["points"] == []
+    assert growth["points"] == [] and growth["adaptive_excluded"] == 1  # 빠진 판 수를 알려 줌
+    assert _post(client, h, {"mode": "growth", "game": "rule"}).json()["result"]["adaptive_excluded"] == 0
     # 연습한 날·추천 횟수에는 들어감
     habit_out = _post(client, h, {"mode": "habit", "tz_offset_min": 540}).json()["result"]
     assert habit_out["today_games"] == 1 and habit_out["recommend"]["game"] == "rule"
