@@ -34,6 +34,7 @@ SERVICE_CATEGORY_MAP: dict[str, list[str]] = {
     "app-17": ["Tools"],
     "app-18": ["Tools"],
     "app-19": ["Tools"],
+    "app-20": ["Tools"],
     "next-pickit": ["게임"],
     "next-greenways": ["일상생활"],
     "next-careermate": ["역량강화"],
@@ -289,6 +290,16 @@ DEFAULT_SERVICES = [
         "route_path": "/apps/next-careermate",
         "is_active": True,
         "default_order": 22,
+    },
+    {
+        "slug": "app-20",
+        "name": "EDA Tool",
+        "description": "CSV·Excel 파일 및 폴더를 불러와 최대 100줄 미리보기, Column/Sub Column 통계 그래프 분석, AI 기준 CSV 파일 자동 분리를 지원합니다",
+        "icon_key": "BarChart",
+        "badge_color": "indigo",
+        "route_path": "/apps/app-20",
+        "is_active": True,
+        "default_order": 23,
     },
 ]
 

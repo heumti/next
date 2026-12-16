@@ -349,6 +349,19 @@ SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
         ],
     },
     {
+        "service_key": "app-20",
+        "service_name": "EDA Tool",
+        "description": "CSV 파일 분리 기준을 해석해 조건별/항목별 분류 계획을 생성하는 모델을 설정합니다.",
+        "slots": [
+            {
+                "slot_key": "text",
+                "label": "AI CSV 분류 · 파일 분리 모델",
+                "kind": "text",
+                "description": "사용자가 입력한 자연어 분리 기준으로 CSV 분류 규칙을 생성합니다.",
+            },
+        ],
+    },
+    {
         "service_key": "assistant",
         "service_name": "비서 챗봇",
         "description": "로그인 브리핑 인사와 비서 대화에 사용할 모델을 설정합니다.",
