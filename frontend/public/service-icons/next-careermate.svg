@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="CareerMate">
+  <defs>
+    <linearGradient id="cmbg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8B6BE8"/>
+      <stop offset="1" stop-color="#4B2FA6"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#cmbg)"/>
+  <polygon points="64,20 102,42 102,86 64,108 26,86 26,42" fill="#FFFFFF" fill-opacity=".14" stroke="#FFFFFF" stroke-opacity=".55" stroke-width="3"/>
+  <polygon points="64,44 84,53 84,75 64,86 44,75 44,53" fill="none" stroke="#FFFFFF" stroke-opacity=".35" stroke-width="2"/>
+  <polygon points="64,30 92,50 80,80 64,92 38,78 50,52" fill="#FFFFFF" fill-opacity=".85"/>
+  <circle cx="64" cy="30" r="6" fill="#2E9C86" stroke="#fff" stroke-width="2"/>
+  <circle cx="92" cy="50" r="6" fill="#D64545" stroke="#fff" stroke-width="2"/>
+  <circle cx="80" cy="80" r="5" fill="#4E9E6E" stroke="#fff" stroke-width="2"/>
+  <circle cx="64" cy="92" r="5" fill="#D08A12" stroke="#fff" stroke-width="2"/>
+  <circle cx="38" cy="78" r="5" fill="#5B95CC" stroke="#fff" stroke-width="2"/>
+  <circle cx="50" cy="52" r="5" fill="#4F7CC9" stroke="#fff" stroke-width="2"/>
+</svg>
