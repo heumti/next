@@ -100,10 +100,21 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await expect(page.getByTestId(`${SLUG}-fortune-range`)).toContainText('이번 주');
     await expect(page.getByTestId(`${SLUG}-fortune-message`)).toContainText('이번 주');
 
+    // 막대를 누르면 그날 점수·설명이 열리고, 같은 막대를 다시 누르면 닫힌다
+    const detail = page.getByTestId(`${SLUG}-zodiac-selected-day`);
+    await expect(detail).toHaveCount(0);
+    const firstBar = week.locator(`[data-testid^="${SLUG}-zodiac-day-"]`).first();
+    await firstBar.click();
+    await expect(firstBar).toHaveAttribute('aria-pressed', 'true');
+    await expect(detail).toContainText('(월)');
+    await expect(detail).toContainText(/총운 \d점/);
+    await firstBar.click();
+    await expect(detail).toHaveCount(0);
+
     // 결과를 본 뒤에는 기간 단추만 눌러도 같은 생일로 바로 다시 보여 준다
     await page.getByTestId(`${SLUG}-zodiac-period-month`).click();
     await page.getByTestId(`${SLUG}-zodiac-offset-1`).click();
-    const month = page.getByTestId(`${SLUG}-zodiac-month`);
+    const month = page.getByTestId(`${SLUG}-zodiac-calendar`);
     await expect(page.getByTestId(`${SLUG}-fortune-range`)).toContainText('다음 달');
     const days = await month.locator(`[data-testid^="${SLUG}-zodiac-day-"]`).count();
     expect(days).toBeGreaterThanOrEqual(28);
@@ -121,8 +132,12 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     const rel = page.getByTestId(`${SLUG}-saju-relations`);
     await expect(rel).toBeVisible();
     const total = (await rel.innerText()).match(/(\d+)일/g)!.reduce((a, x) => a + parseInt(x, 10), 0);
-    const sajuDays = await page.getByTestId(`${SLUG}-saju-month`).locator(`[data-testid^="${SLUG}-saju-day-"]`).count();
+    const sajuDays = await page.getByTestId(`${SLUG}-saju-calendar`).locator(`[data-testid^="${SLUG}-saju-day-"]`).count();
     expect(total).toBe(sajuDays);
+
+    // 사주 달력의 날짜를 누르면 그날의 관계 이름과 설명까지 보인다
+    await page.getByTestId(`${SLUG}-saju-calendar`).locator(`[data-testid^="${SLUG}-saju-day-"]`).nth(9).click();
+    await expect(page.getByTestId(`${SLUG}-saju-selected-day`)).toContainText(/날 — /);
   });
 
   test('일하는 스타일: 안내 → 40문항 → 결과', async ({ page }) => {

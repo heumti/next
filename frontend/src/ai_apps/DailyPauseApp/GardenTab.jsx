@@ -92,7 +92,8 @@ function Missions({ missions, busy, onClaim, onGoTab }) {
                 {m.title}
                 {m.service_name && <span className="text-slate-500"> · {m.service_name}</span>}
               </span>
-              {action}
+              {/* 버튼 글자(「써 보러 가기」)가 좁은 화면에서 세 줄로 접히지 않게 한 줄로 고정한다. */}
+              <span className="shrink-0 whitespace-nowrap">{action}</span>
             </li>
           );
         })}
