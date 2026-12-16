@@ -515,6 +515,10 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
   test('리더보드: 별명을 정해 참여하면 내 최고 점수가 순위표에 나오고, 끄면 사라진다', async ({ page }) => {
     await page.goto(`/apps/${SLUG}`);
     await page.getByTestId('brain-check-tab-leaderboard').click();
+    // 홈 위쪽 미리보기 카드: 처음에는 기록이 없고 참여를 권합니다.
+    const peek = page.getByTestId('brain-check-lb-peek');
+    await expect(peek).toContainText('이번 주에는 아직 기록이 없어요');
+    await expect(page.getByTestId('brain-check-lb-peek-me')).toHaveText('별명을 정하고 참여하면 이번 주 순위에 들어가요.');
     await page.getByTestId('brain-check-lb-game-rule').click();
     // 기본은 「이번 주」 순위입니다.
     await expect(page.getByTestId('brain-check-lb-period-week')).toHaveAttribute('aria-pressed', 'true');
@@ -539,7 +543,16 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     }
     await expect(page.getByTestId('brain-check-result')).toBeVisible();
     await page.getByTestId('brain-check-home').click();
-    await page.getByTestId('brain-check-tab-leaderboard').click();
+    // 미리보기 카드는 가장 최근에 한 게임(규칙 찾기)의 이번 주 상위와 내 위치를 보여 줍니다.
+    await expect(peek).toContainText('규칙 찾기');
+    await expect(page.getByTestId('brain-check-lb-peek-row')).toHaveCount(1);
+    await expect(page.getByTestId('brain-check-lb-peek-row')).toHaveAttribute('data-me', 'true');
+    await expect(page.getByTestId('brain-check-lb-peek-me')).toHaveText('나: 1위 · 지금 1위예요.');
+    // 「전체 순위 보기」는 아래 리더보드 탭으로 이어 줍니다.
+    await page.getByTestId('brain-check-tab-history').click();
+    await page.getByTestId('brain-check-lb-peek-open').click();
+    await expect(page.getByTestId('brain-check-tab-leaderboard')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('brain-check-leaderboard')).toBeInViewport();
     await page.getByTestId('brain-check-lb-game-rule').click();
     const row = page.getByTestId('brain-check-lb-row');
     await expect(row).toHaveCount(1);

@@ -114,6 +114,87 @@ export function LeaderboardPanel({ run }) {
   );
 }
 
+// 홈 위쪽의 리더보드 미리보기(§15-10). 리더보드 탭은 게임 카드 아래에 있어 스크롤해야 보이므로,
+// 첫 화면에서 이번 주 상위 3명과 내 위치만 짧게 보여 주고 「전체 순위 보기」로 탭에 이어 줍니다.
+// 게임은 가장 최근에 한 게임(기록이 없으면 규칙 찾기)을 보여 줍니다. 내가 하고 있는 게임의 순위가 가장 궁금하기 때문.
+const PEEK_TOP = 3;
+
+export function LeaderboardPeek({ run, history, onOpen }) {
+  const last = history.find((h) => !h.adaptive_levels); // 자동 단계 판은 순위에 없으므로 고를 때도 건너뜀
+  const game = last?.game ?? 'rule';
+  const level = game === 'nback' ? (last?.level ?? NBACK_DEFAULT_LEVEL) : null;
+  const [board, setBoard] = useState(null);
+
+  useEffect(() => {
+    let alive = true;
+    const payload = { mode: 'leaderboard', game, period: 'week', tz_offset_min: tzOffsetMin() };
+    if (level) payload.level = level;
+    run(payload).then(({ result }) => {
+      if (alive && result) setBoard(result);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [run, game, level]);
+
+  if (!board) return null;
+  const top = board.entries.slice(0, PEEK_TOP);
+  const { me } = board;
+  return (
+    <section data-testid="brain-check-lb-peek" className="rounded-2xl border border-amber-200 bg-amber-50/40 p-5">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-base font-bold text-slate-900">
+          이번 주 리더보드
+          <span className="ml-2 text-sm font-semibold text-slate-500">
+            {GAME_INFO[game].title}
+            {level ? ` ${level}단계` : ''}
+          </span>
+        </h2>
+        <button
+          type="button"
+          data-testid="brain-check-lb-peek-open"
+          onClick={onOpen}
+          className="text-xs font-semibold text-indigo-700 hover:underline"
+        >
+          전체 순위 보기 ›
+        </button>
+      </div>
+      {top.length === 0 ? (
+        <p className="mt-3 text-sm text-slate-500">이번 주에는 아직 기록이 없어요. 첫 1위가 되어 보세요.</p>
+      ) : (
+        <ol className="mt-3 grid gap-2 sm:grid-cols-3">
+          {top.map((e) => (
+            <li
+              key={e.rank}
+              data-testid="brain-check-lb-peek-row"
+              data-me={e.is_me}
+              className={`flex items-center gap-2 rounded-xl px-3 py-2 text-sm ${
+                e.is_me ? 'bg-indigo-600 font-semibold text-white' : 'bg-white text-slate-700'
+              }`}
+            >
+              <span className="w-5 font-bold">{e.rank}</span>
+              <span className="flex-1 truncate">
+                {e.nickname}
+                {e.is_me ? ' (나)' : ''}
+              </span>
+              <span className="font-bold tabular-nums">{e.score}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      <p data-testid="brain-check-lb-peek-me" className="mt-3 text-xs text-slate-600">
+        {me
+          ? me.gap === null
+            ? `나: ${me.rank}위 · 지금 1위예요.`
+            : me.gap === 0
+              ? `나: ${me.rank}위 · ${me.rank - 1}위와 같은 점수예요.`
+              : `나: ${me.rank}위 · ${me.rank - 1}위와 ${me.gap}점 차이예요.`
+          : '별명을 정하고 참여하면 이번 주 순위에 들어가요.'}
+      </p>
+    </section>
+  );
+}
+
 const PERIODS = [
   ['week', '이번 주'],
   ['all', '전체'],
