@@ -606,9 +606,18 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     await expect(page.getByTestId('brain-check-result')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId('brain-check-adaptive-flow')).toContainText('2단계 → 1단계 → 1단계');
     await expect(page.getByTestId('brain-check-adaptive-flow')).toContainText('50점 · 50점 · 50점');
+    // 문항은 구간별로 나눠 1번부터 다시 매깁니다(띄엄띄엄한 번호가 나오지 않게).
+    const block2 = page.getByTestId('brain-check-items-block-1');
+    await expect(block2).toContainText('구간 2 · 1단계');
+    await expect(block2.locator('[data-correct]')).toHaveCount(10);
+    await expect(block2.locator('[data-correct]').first()).toHaveText('1');
     await page.getByTestId('brain-check-home').click();
     await page.getByTestId('brain-check-tab-history').click();
     await expect(page.getByTestId('brain-check-history-item').first()).toContainText('자동 2→1→1단계');
+    // 성장 그래프는 자동 단계 판을 넣지 않고, 그 이유를 알려 줍니다.
+    await page.getByTestId('brain-check-tab-growth').click();
+    await expect(page.getByTestId('brain-check-growth-adaptive-note')).toContainText('자동 단계로 한 1판');
+    await expect(page.getByTestId('brain-check-growth-empty')).toHaveText('아직 단계 고정으로 한 기록이 없어요.');
   });
 
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {

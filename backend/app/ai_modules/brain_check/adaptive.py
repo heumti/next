@@ -116,6 +116,9 @@ def finish(session, answers: list[dict[str, Any]]) -> dict[str, Any]:
     all_answers = {a["index"]: a for a in [*config["block_answers"], *given]}
     # 판 전체 점수·정답률·평균 시간은 모든 구간 칸을 합쳐 같은 식으로 매깁니다.
     scored = games.score_nback(session.items, all_answers)
+    # 결과 화면이 문항을 구간별로 나눠 1번부터 보여 주도록 각 줄에 구간 번호를 붙입니다.
+    block_of = {it["index"]: it["block"] for it in session.items}
+    scored["items"] = [{**row, "block": block_of[row["index"]]} for row in scored["items"]]
     final_level = blocks[last]["level"]
     scored["adaptive"] = {
         "levels": [b["level"] for b in blocks],
