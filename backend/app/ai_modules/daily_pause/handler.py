@@ -2,7 +2,7 @@
 
 import logging
 
-from . import db, garden, garden_db, message_cache, portal_usage, saju, tarot, work_style
+from . import db, garden, garden_db, message_cache, portal_usage, saju, showcase_db, tarot, work_style
 from ._compat import ServiceContext, with_json_chat
 from . import tarot_cards as tc
 from . import work_style_questions as wq
@@ -32,9 +32,17 @@ from .schema import (
     GardenCollectRequest,
     GardenPlantRequest,
     GardenPotStyleRequest,
+    GardenHeartRequest,
     GardenRequest,
     GardenResult,
+    GardenShowcaseListRequest,
+    GardenShowcaseSetRequest,
     GardenState,
+    HeartResult,
+    MyShowcaseOut,
+    ShowcaseCardOut,
+    ShowcaseListResult,
+    ShowcasePotOut,
     PotStyleOut,
     GardenWaterRequest,
     MissionOut,
@@ -96,7 +104,17 @@ async def run(req: DailyPauseRequest, ctx: ServiceContext):
     if isinstance(body, TarotRequest):
         return await _tarot(body, ctx)
     # 쉼 화분도 AI를 쓰지 않는다: 단계·꽃·뱃지는 모두 코드가 정한다.
-    if isinstance(body, (GardenRequest, GardenPlantRequest, GardenWaterRequest, GardenCollectRequest, GardenClaimRequest, GardenPotStyleRequest)):
+    if isinstance(body, GardenShowcaseListRequest):
+        return _showcase_list(body, ctx)
+    if isinstance(body, GardenHeartRequest):
+        return _heart(body, ctx)
+    if isinstance(
+        body,
+        (
+            GardenRequest, GardenPlantRequest, GardenWaterRequest, GardenCollectRequest, GardenClaimRequest,
+            GardenPotStyleRequest, GardenShowcaseSetRequest,
+        ),
+    ):
         return _garden(body, ctx)
     raise ValueError(f"지원하지 않는 mode: {body.mode}")  # 스키마가 막으므로 실제로는 오지 않는다
 
@@ -458,7 +476,7 @@ def _badge_out(b: garden.Badge, stats: dict[str, garden_db.BadgeStats]) -> Badge
     )
 
 
-def _garden_state(snap: garden_db.GardenSnapshot) -> GardenState:
+def _garden_state(snap: garden_db.GardenSnapshot, mine: showcase_db.MyShowcase) -> GardenState:
     pot = None
     if snap.pot is not None:
         p = snap.pot
@@ -507,6 +525,13 @@ def _garden_state(snap: garden_db.GardenSnapshot) -> GardenState:
             PotStyleOut(id=st.style.id, kind=st.style.kind, name=st.style.name, unlocked=st.unlocked, unlock_text=st.unlock_text)
             for st in snap.pot_styles
         ],
+        my_showcase=MyShowcaseOut(
+            is_on=mine.is_on,
+            nickname=mine.nickname,
+            flowers=mine.flowers,
+            hearts_total=mine.hearts_total,
+            hearts_today=mine.hearts_today,
+        ),
     )
 
 
@@ -524,6 +549,10 @@ def _garden(req, ctx: ServiceContext) -> GardenResult:
         out = garden_db.claim(uid, now, req.mission_id, req.target, portal, url)
     elif isinstance(req, GardenPotStyleRequest):
         out = garden_db.set_pot_style(uid, now, req.pot_style, portal, url)
+    elif isinstance(req, GardenShowcaseSetRequest):
+        # 전시 설정을 저장한 뒤, 화면이 한 번에 다시 그릴 수 있게 화분 상태 전체를 함께 돌려준다.
+        res = showcase_db.set_showcase(uid, now, req.is_on, req.nickname, list(req.flowers), url)
+        out = garden_db.Outcome(res.ok, res.reason, garden_db.get_garden(uid, now, portal, url))
     else:
         out = garden_db.Outcome(True, None, garden_db.get_garden(uid, now, portal, url))
     return GardenResult(
@@ -533,5 +562,31 @@ def _garden(req, ctx: ServiceContext) -> GardenResult:
         stage_up=out.stage_up,
         new_badges=[_badge_out(b, out.snapshot.badge_stats) for b in out.new_badges],
         new_pot_styles=out.new_pot_styles,
-        garden=_garden_state(out.snapshot),
+        garden=_garden_state(out.snapshot, showcase_db.get_mine(uid, now.date(), url)),
     )
+
+
+def _showcase_list(req: GardenShowcaseListRequest, ctx: ServiceContext) -> ShowcaseListResult:
+    now = now_kst()
+    cards, more = showcase_db.list_showcases(ctx.user.id, now.date(), req.sort, req.page, _core_db_url(ctx))
+    items = [
+        ShowcaseCardOut(
+            showcase_id=c.showcase_id,
+            nickname=c.nickname,
+            pot=ShowcasePotOut(**vars(c.pot)) if c.pot else None,
+            pot_style=c.pot_style,
+            flowers=c.flowers,
+            badge_count=c.badge_count,
+            book_count=c.book_count,
+            hearts=c.hearts,
+            hearted_today=c.hearted_today,
+            is_mine=c.is_mine,
+        )
+        for c in cards
+    ]
+    return ShowcaseListResult(sort=req.sort, page=req.page, items=items, has_more=more)
+
+
+def _heart(req: GardenHeartRequest, ctx: ServiceContext) -> HeartResult:
+    out = showcase_db.give_heart(ctx.user.id, now_kst(), req.showcase_id, _core_db_url(ctx))
+    return HeartResult(ok=out.ok, reason=out.reason, showcase_id=req.showcase_id, hearts=out.hearts, hearted_today=out.hearted_today)

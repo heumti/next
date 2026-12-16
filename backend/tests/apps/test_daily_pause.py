@@ -1530,3 +1530,158 @@ def test_period_picks_days_from_today_onward(client, monkeypatch):
     monkeypatch.setattr(daily_handler, "today_kst", lambda: date(2026, 12, 13))  # 일요일: 남은 날 1일
     week = _fortune(client, h, mode="zodiac", birth_month=7, birth_day=1, period="week")
     assert len(week["best_days"]) == 1 and len(week["rest_days"]) == 1
+
+
+# ---------- 쉼 화분 전시관 (§15) ----------
+def _show(client, h, is_on=True, nickname="쉼표정원사", flowers=()):
+    """전시 설정 저장. nickname=None이면 보내지 않는다(저장된 별명 유지)."""
+    extra = {"nickname": nickname} if nickname is not None else {}
+    return _garden(client, h, "garden_showcase_set", is_on=is_on, flowers=list(flowers), **extra)
+
+
+def _gallery(client, h, **extra):
+    r = client.post(RUN_URL, headers=h, json={"mode": "garden_showcase_list", **extra})
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+def _heart(client, h, showcase_id):
+    r = client.post(RUN_URL, headers=h, json={"mode": "garden_heart", "showcase_id": showcase_id})
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+def test_showcase_starts_off_and_hidden(client, clock):
+    h = _headers(client)
+    mine = _garden(client, h)["garden"]["my_showcase"]
+    assert mine == {"is_on": False, "nickname": None, "flowers": [], "hearts_total": 0, "hearts_today": 0}
+    assert _gallery(client, h)["items"] == []
+
+
+def test_showcase_on_shows_card_and_off_hides_it(client, clock):
+    h = _headers(client)
+    _bloomed(_user_id(), "sunflower", datetime(2026, 11, 1, 3))
+    _garden(client, h, "garden_plant", seed="chosen", flower="tulip")
+    res = _show(client, h, nickname="  쉼표   정원사 ", flowers=["sunflower"])
+    assert res["ok"] and res["garden"]["my_showcase"]["nickname"] == "쉼표 정원사"  # 공백 정리
+
+    other = _second_user_headers(client)
+    [card] = _gallery(client, other)["items"]
+    assert card["nickname"] == "쉼표 정원사" and card["flowers"] == ["sunflower"]
+    assert card["pot"]["flower_name"] == "분홍 튤립" and card["is_mine"] is False
+    assert (card["book_count"], card["badge_count"]) == (1, 1)
+    # 다른 사람을 가리키는 값은 무작위 showcase_id뿐: 사용자 번호·아이디가 없다
+    assert "user_id" not in card and "daily_pause_user" not in str(card)
+    assert _gallery(client, h)["items"][0]["is_mine"] is True
+
+    off = _show(client, h, is_on=False, nickname=None)
+    assert off["ok"] and off["garden"]["my_showcase"]["nickname"] == "쉼표 정원사"  # 끄더라도 별명은 남는다
+    assert _gallery(client, other)["items"] == []
+
+
+@pytest.mark.parametrize(
+    ("nickname", "reason"),
+    [("가", "nickname_invalid"), ("열한글자가넘는긴별명이야", "nickname_invalid"), ("ㅋㅋ", "nickname_invalid"),
+     ("정원사!", "nickname_invalid"), ("관 리 자", "nickname_banned"), ("ADMIN kim", "nickname_banned"), (None, "nickname_invalid")],
+)
+def test_showcase_nickname_rules(client, clock, nickname, reason):
+    h = _headers(client)
+    res = _show(client, h, nickname=nickname)
+    assert (res["ok"], res["reason"]) == (False, reason)
+    assert res["garden"]["my_showcase"]["is_on"] is False
+
+
+def test_showcase_nickname_must_be_unique_ignoring_case_and_spaces(client, clock):
+    h = _headers(client)
+    assert _show(client, h, nickname="Pause Fan")["ok"]
+    res = _show(client, _second_user_headers(client), nickname="pausefan")
+    assert (res["ok"], res["reason"]) == (False, "nickname_taken")
+    assert _show(client, h, nickname="pause fan")["ok"]  # 내 별명을 대소문자만 바꾸는 것은 된다
+
+
+def test_showcase_flowers_must_be_collected(client, clock):
+    h = _headers(client)
+    res = _show(client, h, flowers=["sunflower"])
+    assert (res["ok"], res["reason"]) == (False, "flower_not_collected")
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"flowers": ["sunflower", "tulip", "daisy", "lavender"]}, {"flowers": ["sunflower", "sunflower"]}, {"flowers": ["rose"]}],
+)
+def test_showcase_flowers_validation(client, extra):
+    r = client.post(RUN_URL, headers=_headers(client), json={"mode": "garden_showcase_set", "is_on": True, "nickname": "정원사", **extra})
+    assert r.status_code == 422
+
+
+def test_showcase_hides_random_flower_until_bloom(client, clock):
+    h = _headers(client)
+    _garden(client, h, "garden_plant", seed="random")
+    _show(client, h)
+    card = _gallery(client, _second_user_headers(client))["items"][0]
+    assert card["pot"]["flower_name"] is None and card["pot"]["stage"] == 0
+
+
+def test_showcase_heart_once_per_day(client, clock):
+    h = _headers(client)
+    _show(client, h)
+    sid = _gallery(client, h)["items"][0]["showcase_id"]
+    assert _heart(client, h, sid)["reason"] == "own"  # 내 화분에는 못 누른다
+
+    other = _second_user_headers(client)
+    first = _heart(client, other, sid)
+    assert (first["ok"], first["hearts"], first["hearted_today"]) == (True, 1, True)
+    again = _heart(client, other, sid)
+    assert (again["ok"], again["reason"], again["hearts"]) == (False, "already", 1)
+    assert _gallery(client, other)["items"][0]["hearted_today"] is True
+
+    clock.now += timedelta(days=1)
+    assert _heart(client, other, sid)["hearts"] == 2  # 다음 날 다시
+    mine = _garden(client, h)["garden"]["my_showcase"]
+    assert (mine["hearts_total"], mine["hearts_today"]) == (2, 1)
+
+
+def test_showcase_heart_on_hidden_or_unknown_is_not_found(client, clock):
+    h = _headers(client)
+    _show(client, h)
+    sid = _gallery(client, h)["items"][0]["showcase_id"]
+    _show(client, h, is_on=False, nickname=None)
+    other = _second_user_headers(client)
+    assert _heart(client, other, sid)["reason"] == "not_found"
+    assert _heart(client, other, "no-such-id")["reason"] == "not_found"
+
+
+def test_showcase_sort_and_paging(client, clock):
+    """하트 많은 순·최근 가꾼 순 정렬, 12개씩 더 보기. 다른 사용자는 쉼표 DB에 번호로만 적는다."""
+    from app.ai_modules.daily_pause.db import GardenHeart, GardenShowcase, GardenWater, service_session
+
+    h = _headers(client)
+    stamp = datetime(2026, 12, 1)
+    with service_session() as s:
+        for i in range(13):
+            uid = 9100 + i
+            s.add(GardenShowcase(user_id=uid, showcase_id=f"sc{i}", nickname=f"정원사{i}", nickname_key=f"정원사{i}",
+                                 is_on=True, flowers="", created_at=stamp, updated_at=stamp))
+            s.add(GardenWater(user_id=uid, pot_id=0, day=date(2026, 12, 1), seq=1, watered_at=stamp + timedelta(hours=i)))
+        for v in range(3):  # 정원사0에게 하트 3개
+            s.add(GardenHeart(viewer_id=9900 + v, owner_id=9100, day=date(2026, 12, 1), created_at=stamp))
+
+    first = _gallery(client, h)
+    assert len(first["items"]) == 12 and first["has_more"] is True
+    assert first["items"][0]["nickname"] == "정원사12"  # 가장 최근에 물 준 정원
+    rest = _gallery(client, h, page=1)
+    assert [c["nickname"] for c in rest["items"]] == ["정원사0"] and rest["has_more"] is False
+    top = _gallery(client, h, sort="hearts")["items"][0]
+    assert (top["nickname"], top["hearts"]) == ("정원사0", 3)
+
+
+def test_showcase_purge_removes_showcase_and_hearts(client, clock):
+    from app.ai_modules.daily_pause import db as service_db
+
+    h = _headers(client)
+    _show(client, h)
+    sid = _gallery(client, h)["items"][0]["showcase_id"]
+    other = _second_user_headers(client)
+    _heart(client, other, sid)
+    assert service_db.purge_user_data(_user_id()) == 2  # 전시 1줄 + 받은 하트 1줄
+    assert _gallery(client, other)["items"] == []
