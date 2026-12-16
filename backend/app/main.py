@@ -1,6 +1,9 @@
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+import os
+from pathlib import Path
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from sqlalchemy import text
 
 from app.core.config import get_settings
@@ -97,3 +100,30 @@ app.include_router(life_doc_router)
 @app.get("/api/health")
 def health_check():
     return {"status": "ok"}
+
+
+def _resolve_frontend_dist() -> Path | None:
+    env_path = (os.getenv("FRONTEND_DIST_DIR") or "").strip()
+    candidates = [
+        Path(env_path) if env_path else None,
+        Path(__file__).resolve().parents[2] / "frontend" / "dist",
+        Path(__file__).resolve().parents[3] / "frontend" / "dist",
+    ]
+    for cand in candidates:
+        if cand is not None and (cand / "index.html").is_file():
+            return cand.resolve()
+    return None
+
+
+_FRONTEND_DIST = _resolve_frontend_dist()
+
+if _FRONTEND_DIST is not None:
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_frontend_spa(full_path: str):
+        if full_path == "api" or full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Not Found")
+        if full_path:
+            target = (_FRONTEND_DIST / full_path).resolve()
+            if target.is_relative_to(_FRONTEND_DIST) and target.is_file():
+                return FileResponse(target)
+        return FileResponse(_FRONTEND_DIST / "index.html")
