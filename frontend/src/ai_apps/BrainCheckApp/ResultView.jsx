@@ -199,19 +199,29 @@ export default function ResultView({ result, run, onRetry, onHome, footer }) {
 
       <section>
         <h3 className="mb-2 text-sm font-semibold text-slate-700">문항별 결과</h3>
-        <div className="flex flex-wrap gap-1.5">
-          {result.items.map((it) => (
-            <span
-              key={it.index}
-              title={`${it.index + 1}번`}
-              className={`flex h-7 w-7 items-center justify-center rounded-md text-xs font-bold ${
-                it.correct ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-600'
-              }`}
-            >
-              {it.index + 1}
-            </span>
-          ))}
-        </div>
+        {result.adaptive ? (
+          // 자동 단계는 구간마다 앞의 비교용 칸이 판정에서 빠져 번호가 띄엄띄엄해집니다. 구간별로 1번부터 다시 매깁니다.
+          <div className="space-y-2">
+            {result.adaptive.levels.map((lv, b) => (
+              <div key={b} data-testid={`brain-check-items-block-${b}`} className="flex flex-wrap items-center gap-1.5">
+                <span className="w-24 text-xs text-slate-500">
+                  구간 {b + 1} · {lv}단계
+                </span>
+                {result.items
+                  .filter((it) => it.block === b)
+                  .map((it, i) => (
+                    <ItemMark key={it.index} item={it} label={i + 1} />
+                  ))}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="flex flex-wrap gap-1.5">
+            {result.items.map((it) => (
+              <ItemMark key={it.index} item={it} label={it.index + 1} />
+            ))}
+          </div>
+        )}
         {result.flags.length > 0 && (
           <p data-testid="brain-check-flags" className="mt-2 text-xs text-amber-700">
             사람이 반응하기 어려운 속도(0.15초 미만)로 누른 응답 {result.flags.length}개는 오답으로 처리했어요.
@@ -280,5 +290,19 @@ export default function ResultView({ result, run, onRetry, onHome, footer }) {
       </div>
       )}
     </div>
+  );
+}
+
+function ItemMark({ item, label }) {
+  return (
+    <span
+      title={`${label}번`}
+      data-correct={item.correct}
+      className={`flex h-7 w-7 items-center justify-center rounded-md text-xs font-bold ${
+        item.correct ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-600'
+      }`}
+    >
+      {label}
+    </span>
   );
 }

@@ -236,6 +236,8 @@ def growth(db, user_id: int, game: str, level: Optional[int]) -> dict[str, Any]:
         .all()
     )
     # 자동 단계 판은 판 도중 단계가 바뀌어 단계별 점수선에 넣을 수 없어 뺍니다(§17-4).
+    # 빠진 판 수는 화면에 알려 줍니다. 안 알리면 방금 한 판이 「기록 없음」으로 보여 고장으로 오해합니다(팀 main 점검).
+    adaptive_excluded = sum(1 for r, _ in rows if r.details.get("adaptive"))
     rows = [(r, c) for r, c in rows if not r.details.get("adaptive")]
     levels = sorted({r.details.get("level") for r, _ in rows if r.details.get("level")})
     if game == "nback":
@@ -251,4 +253,5 @@ def growth(db, user_id: int, game: str, level: Optional[int]) -> dict[str, Any]:
         }
         for r, config in rows[:GROWTH_LIMIT]
     ]
-    return {"game": game, "level": level if game == "nback" else None, "levels": levels, "points": list(reversed(points))}
+    return {"game": game, "level": level if game == "nback" else None, "levels": levels, "points": list(reversed(points)),
+            "adaptive_excluded": adaptive_excluded}

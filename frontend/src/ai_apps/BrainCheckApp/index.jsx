@@ -9,7 +9,7 @@ import RotationGame, { CellShape } from './RotationGame';
 import RuleGame from './RuleGame';
 import ResultView from './ResultView';
 import { HabitCard, TodayNote } from './HabitViews';
-import { LeaderboardPanel } from './LeaderboardViews';
+import { LeaderboardPanel, LeaderboardPeek } from './LeaderboardViews';
 import { GrowthPanel, ReportList, SetCard, SetIntro, SetProgress, SetReport, SetResultActions } from './SetViews';
 import StroopGame, { STROOP_COLORS } from './StroopGame';
 import { GAME_INFO, NBACK_DEFAULT_LEVEL, NBACK_LEVELS, nbackTarget } from './gameInfo';
@@ -375,6 +375,17 @@ function Home({ history, onPick, setStatus, onContinueSet, onNewSet, tab, onTab,
   return (
     <div data-testid="brain-check-home-view" className="space-y-8">
       <HabitCard run={run} onPick={onPick} />
+      <LeaderboardPeek
+        run={run}
+        history={history}
+        onOpen={() => {
+          // 탭을 리더보드로 바꾸고 그 자리로 내려 줍니다(탭 묶음이 게임 카드 아래에 있어서).
+          onTab('leaderboard');
+          requestAnimationFrame(() =>
+            document.querySelector('[data-testid="brain-check-home-tabs"]')?.scrollIntoView({ behavior: 'smooth' })
+          );
+        }}
+      />
       <SetCard
         current={setStatus.current}
         lastExpired={setStatus.last_expired}
@@ -404,7 +415,7 @@ function Home({ history, onPick, setStatus, onContinueSet, onNewSet, tab, onTab,
         ))}
       </div>
 
-      <div>
+      <div data-testid="brain-check-home-tabs" className="scroll-mt-4">
         <div className="mb-4 flex gap-1 border-b border-slate-200" role="tablist">
           {HOME_TABS.map(([key, label]) => (
             <button
