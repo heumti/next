@@ -183,6 +183,15 @@ export default function QuestionPanel({
         </span>
         <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs">{question.topic}</span>
       </div>
+      {/* 코드 점검에서 고치지 않은 지적과 이어진 질문 (설계서 §27). 문구는 서버가 채점 단어 흘림을 검사해 만듭니다. */}
+      {question.review_link && (
+        <p
+          data-testid="interview-coach-review-link"
+          className="w-fit rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-800"
+        >
+          {question.review_link}
+        </p>
+      )}
       <p data-testid="interview-coach-question" className="text-lg font-semibold text-slate-900">
         Q. <TermText text={question.text} terms={terms} activeId={activeTerm?.id} onPick={pickTerm} />
       </p>

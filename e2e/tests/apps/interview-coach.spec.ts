@@ -232,7 +232,7 @@ test.describe('기술 면접 모의 코치 (interview-coach)', () => {
     await expect(page.getByTestId(`${ID}-code-mistake-py-mutable-default`)).toContainText('직접 짚은 비율 0%');
   });
 
-  test('코드 점검: 건너뛰면 비교 없이 리뷰만 보고, 연습하기로 이어 간다', async ({ page }) => {
+  test('코드 점검: 건너뛰면 비교 없이 리뷰만 보고, 연습하기로 이어 가면 이어진 질문이 먼저 나온다', async ({ page }) => {
     await openApp(page);
     await page.getByTestId(`${ID}-tab-review`).click();
     await page.getByTestId(`${ID}-review-lang-javascript`).click();
@@ -246,6 +246,11 @@ test.describe('기술 면접 모의 코치 (interview-coach)', () => {
     await xss.getByTestId(`${ID}-review-practice`).click();
     await expect(page.getByTestId(`${ID}-setup`)).toBeVisible();
     await expect(page.getByTestId(`${ID}-track-frontend`)).toHaveAttribute('aria-pressed', 'true');
+    // 설계서 §27: 고치지 않은 지적과 이어진 질문이 먼저 나오고, 질문 위에 꼬리표가 붙습니다.
+    await page.getByTestId(`${ID}-start`).click();
+    const link = page.getByTestId(`${ID}-review-link`);
+    await expect(link).toBeVisible();
+    await expect(link).toContainText('코드 점검과 이어진 질문');
   });
 
   test('코드 점검: 보는 것과 보지 않는 것을 안내하고, 확인한 항목과 AI 의견 없음을 보여 준다', async ({ page }) => {
