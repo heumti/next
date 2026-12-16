@@ -122,6 +122,13 @@ def test_request_model_validation_and_context(client, monkeypatch):
     bad = client.post("/api/ai-apps/sample-echo/run", headers=headers, json={})
     assert bad.status_code == 422
 
+    # 틀린 입력값은 응답에 되돌려 싣지 않고, 어느 칸이 왜 틀렸는지만 알려 줌 (큰 이미지·개인정보 보호)
+    secret = "개인정보-원문-" + "가" * 500
+    wrong = client.post("/api/ai-apps/sample-echo/run", headers=headers, json={"text": 123, "memo": secret})
+    assert wrong.status_code == 422
+    assert secret not in wrong.text and "123" not in wrong.text
+    assert all("input" not in e and e["loc"] and e["msg"] for e in wrong.json()["detail"])
+
     ok = client.post("/api/ai-apps/sample-echo/run", headers=headers, json={"text": "hi"})
     assert ok.status_code == 200, ok.text
     assert ok.json()["result"] == {"echo": "hi", "slug": "sample-echo"}

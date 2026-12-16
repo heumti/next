@@ -4,7 +4,7 @@ import logging
 
 from app.ai_modules.base import ServiceContext
 
-from . import db, garden, garden_db, message_cache, saju, tarot, work_style
+from . import db, garden, garden_db, message_cache, portal_usage, saju, tarot, work_style
 from . import tarot_cards as tc
 from . import work_style_questions as wq
 from . import work_style_types as wt
@@ -23,13 +23,17 @@ from .schema import (
     AxisOut,
     BadgeOut,
     CollectionOut,
+    GardenClaimRequest,
     FlowerInfo,
     GardenCollectRequest,
     GardenPlantRequest,
+    GardenPotStyleRequest,
     GardenRequest,
     GardenResult,
     GardenState,
+    PotStyleOut,
     GardenWaterRequest,
+    MissionOut,
     PotOut,
     DailyPauseRequest,
     PeerOut,
@@ -66,22 +70,40 @@ logger = logging.getLogger(__name__)
 async def run(req: DailyPauseRequest, ctx: ServiceContext):
     body = req.root
     if isinstance(body, ZodiacRequest):
-        return await _zodiac(body, ctx)
+        result = await _zodiac(body, ctx)
+        _mark(ctx, "fortune")
+        return result
     if isinstance(body, SajuRequest):
-        return await _saju(body, ctx)
+        result = await _saju(body, ctx)
+        _mark(ctx, "fortune")
+        return result
     # 성향테스트는 AI를 쓰지 않는다: 결과 글을 미리 써 두어 빠르고 비용이 없다.
     if isinstance(body, TestListRequest):
         return _test_list()
     if isinstance(body, TestSubmitRequest):
-        return _test_submit(body)
+        result = _test_submit(body)
+        _mark(ctx, "test")
+        return result
     if isinstance(body, TarotTodayRequest):
         return await _tarot_today(body, ctx)
     if isinstance(body, TarotRequest):
         return await _tarot(body, ctx)
     # 쉼 화분도 AI를 쓰지 않는다: 단계·꽃·뱃지는 모두 코드가 정한다.
-    if isinstance(body, (GardenRequest, GardenPlantRequest, GardenWaterRequest, GardenCollectRequest)):
+    if isinstance(body, (GardenRequest, GardenPlantRequest, GardenWaterRequest, GardenCollectRequest, GardenClaimRequest, GardenPotStyleRequest)):
         return _garden(body, ctx)
     raise ValueError(f"지원하지 않는 mode: {body.mode}")  # 스키마가 막으므로 실제로는 오지 않는다
+
+
+def _mark(ctx: ServiceContext, kind: str) -> None:
+    """쉼 화분 미션용으로 '오늘 운세를 봤다/테스트를 끝냈다'만 남긴다.
+
+    기록에 실패해도 사용자가 이미 받은 운세·테스트 결과를 망치면 안 되므로 로그만 남기고 넘어간다.
+    """
+    try:
+        # 화분과 같은 시계(now_kst)로 날짜를 정해야 '오늘 한 미션'과 '오늘 준 물'의 하루가 어긋나지 않는다.
+        db.mark_activity(ctx.user.id, now_kst().date(), kind, _core_db_url(ctx))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("daily-pause: 미션 기록 실패 (%s)", type(exc).__name__)
 
 
 async def _write_message(
@@ -309,8 +331,13 @@ async def _tarot(req: TarotRequest, ctx: ServiceContext) -> TarotResult:
 
 
 # ---------- 쉼 화분 (§13) ----------
-def _badge_out(b: garden.Badge) -> BadgeOut:
-    return BadgeOut(id=b.id, kind=b.kind, flower=b.flower, name=b.name, earned_on=b.earned_on.isoformat())
+def _badge_out(b: garden.Badge, stats: dict[str, garden_db.BadgeStats]) -> BadgeOut:
+    # 통계가 없을 일은 없지만(내가 받은 뱃지는 나도 집계됨), 혹시 비면 '나 혼자 1번째'로 둔다.
+    st = stats.get(b.id) or garden_db.BadgeStats(holders=1, my_rank=1, percent=None)
+    return BadgeOut(
+        id=b.id, kind=b.kind, flower=b.flower, name=b.name, earned_on=b.earned_on.isoformat(),
+        holders=st.holders, my_rank=st.my_rank, percent=st.percent,
+    )
 
 
 def _garden_state(snap: garden_db.GardenSnapshot) -> GardenState:
@@ -335,8 +362,10 @@ def _garden_state(snap: garden_db.GardenSnapshot) -> GardenState:
         pot=pot,
         today_waters=snap.today_waters,
         daily_limit=garden.DAILY_LIMIT,
-        cooldown_sec=garden.COOLDOWN_SEC,
-        retry_after_sec=snap.retry_after_sec,
+        base_water=garden.BASE_WATER,
+        water_left=snap.water_left,
+        test_mode=garden.water_test_mode(),
+        missions=[MissionOut(**vars(m)) for m in snap.missions],
         collection=[
             CollectionOut(
                 flower=c.flower,
@@ -349,30 +378,42 @@ def _garden_state(snap: garden_db.GardenSnapshot) -> GardenState:
             )
             for c in snap.collection
         ],
-        badges=[_badge_out(b) for b in snap.badges],
+        badges=[_badge_out(b, snap.badge_stats) for b in snap.badges],
         catalog=[
             FlowerInfo(id=f.id, name=f.name, group=f.group, meaning=f.meaning, meaning_line=f.line)
             for f in garden.FLOWERS.values()
         ],
         message=snap.message,
+        pot_style=snap.pot_style,
+        pot_styles=[
+            PotStyleOut(id=st.style.id, kind=st.style.kind, name=st.style.name, unlocked=st.unlocked, unlock_text=st.unlock_text)
+            for st in snap.pot_styles
+        ],
     )
 
 
 def _garden(req, ctx: ServiceContext) -> GardenResult:
     now, url, uid = now_kst(), _core_db_url(ctx), ctx.user.id
+    # 포털 미션 판정용 이용 기록. 못 읽으면 None → 포털 미션만 '확인할 수 없음', 나머지는 그대로 동작한다.
+    portal = portal_usage.read_services(uid, now.date(), ctx.slug)
     if isinstance(req, GardenPlantRequest):
-        out = garden_db.plant(uid, now, req.seed, req.flower, url)
+        out = garden_db.plant(uid, now, req.seed, req.flower, portal, url)
     elif isinstance(req, GardenWaterRequest):
-        out = garden_db.water(uid, now, url)
+        out = garden_db.water(uid, now, portal, url)
     elif isinstance(req, GardenCollectRequest):
-        out = garden_db.collect(uid, now, url)
+        out = garden_db.collect(uid, now, portal, url)
+    elif isinstance(req, GardenClaimRequest):
+        out = garden_db.claim(uid, now, req.mission_id, req.target, portal, url)
+    elif isinstance(req, GardenPotStyleRequest):
+        out = garden_db.set_pot_style(uid, now, req.pot_style, portal, url)
     else:
-        out = garden_db.Outcome(True, None, garden_db.get_garden(uid, now, url))
+        out = garden_db.Outcome(True, None, garden_db.get_garden(uid, now, portal, url))
     return GardenResult(
         mode=req.mode,
         ok=out.ok,
         reason=out.reason,
         stage_up=out.stage_up,
-        new_badges=[_badge_out(b) for b in out.new_badges],
+        new_badges=[_badge_out(b, out.snapshot.badge_stats) for b in out.new_badges],
+        new_pot_styles=out.new_pot_styles,
         garden=_garden_state(out.snapshot),
     )

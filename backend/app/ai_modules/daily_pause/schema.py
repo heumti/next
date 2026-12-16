@@ -6,7 +6,7 @@ from typing import Annotated, Literal, Optional, Union
 from pydantic import BaseModel, Field, RootModel, model_validator
 
 from .clock import today_kst
-from .garden import CHOSEN_IDS
+from .garden import CHOSEN_IDS, MISSION_IDS, POT_STYLE_IDS
 from .tarot import DECK_SIZE, SPREAD_SIZE
 from .work_style_questions import QUESTIONS, TEST_ID
 
@@ -114,6 +114,22 @@ class GardenCollectRequest(BaseModel):
     mode: Literal["garden_collect"]
 
 
+class GardenClaimRequest(BaseModel):
+    """완료한 미션의 물 받기 (§13-11). 완료 여부는 서버가 다시 판정하므로 화면이 보낸 값을 믿지 않는다."""
+
+    mode: Literal["garden_claim"]
+    mission_id: Literal[MISSION_IDS]  # type: ignore[valid-type]  # 없는 미션은 422
+    # 포털 미션이면 서비스 slug. 쉼표 안 미션은 비워 둔다.
+    target: Optional[str] = Field(default=None, max_length=64)
+
+
+class GardenPotStyleRequest(BaseModel):
+    """화분 디자인 고르기 (§13-13). 없는 디자인은 422, 잠긴 디자인은 서버가 다시 판정해 ok=false."""
+
+    mode: Literal["garden_pot_style"]
+    pot_style: Literal[POT_STYLE_IDS]  # type: ignore[valid-type]
+
+
 AnyRequest = Annotated[
     Union[
         ZodiacRequest,
@@ -126,6 +142,8 @@ AnyRequest = Annotated[
         GardenPlantRequest,
         GardenWaterRequest,
         GardenCollectRequest,
+        GardenClaimRequest,
+        GardenPotStyleRequest,
     ],
     Field(discriminator="mode"),
 ]
@@ -351,31 +369,64 @@ class BadgeOut(BaseModel):
     flower: Optional[str]
     name: str
     earned_on: str
+    # 뱃지 통계 (§13-12): 숫자만 싣고 다른 사람 정보는 싣지 않는다
+    holders: int
+    my_rank: int
+    percent: Optional[int]  # 화분을 심어 본 사람이 5명 미만이면 null
+
+
+class MissionOut(BaseModel):
+    id: str
+    slot: int
+    title: str
+    target: str  # 「물 받기」 때 그대로 돌려보낼 값 (포털 미션의 서비스 slug)
+    service_name: Optional[str]  # 완료한 서비스, 아직이면 권하는 서비스
+    route: Optional[str]  # 그 서비스 주소 (포털 미션)
+    tab: Optional[str]  # 그 일을 하는 쉼표 탭 (쉼표 안 미션)
+    done: bool
+    claimed: bool
+    available: bool  # 포털 이용 기록을 읽지 못했으면 false
+
+
+class PotStyleOut(BaseModel):
+    id: str
+    kind: Literal["milestone", "flower"]
+    name: str
+    unlocked: bool
+    unlock_text: str  # 잠겨 있으면 여는 방법 안내
 
 
 class GardenState(BaseModel):
     pot: Optional[PotOut]
     today_waters: int
     daily_limit: int
-    cooldown_sec: int
-    retry_after_sec: int  # 0이면 지금 물을 줄 수 있음 (하루 횟수는 따로 확인)
+    base_water: int  # 미션 없이 매일 받는 물
+    water_left: int  # 지금 줄 수 있는 물 (기본 + 받은 미션 − 오늘 준 물)
+    test_mode: bool  # 물 제한 없는 테스트 모드인지 (미리보기 서버 전용, 화면에 표시)
+    missions: list[MissionOut]
     collection: list[CollectionOut]
     badges: list[BadgeOut]
     catalog: list[FlowerInfo]  # 꽃 20종 이름표 (그림은 화면이 id로 그린다)
     message: str
+    pot_style: str  # 지금 쓰는 화분 디자인 (§13-13)
+    pot_styles: list[PotStyleOut]  # 화분 25종과 열림 여부
 
 
-GardenReason = Literal["pot_exists", "no_pot", "bloomed", "daily_limit", "cooldown", "not_bloomed"]
+GardenReason = Literal[
+    "pot_exists", "no_pot", "bloomed", "daily_limit", "no_water", "duplicate", "not_bloomed", "not_done", "claimed",
+    "pot_locked",
+]
 
 
 class GardenResult(BaseModel):
-    """네 가지 화분 요청의 공통 응답. 막힌 요청도 오류가 아니라 ok=false와 이유로 돌려준다."""
+    """화분 요청의 공통 응답. 막힌 요청도 오류가 아니라 ok=false와 이유로 돌려준다."""
 
-    mode: Literal["garden", "garden_plant", "garden_water", "garden_collect"]
+    mode: Literal["garden", "garden_plant", "garden_water", "garden_collect", "garden_claim", "garden_pot_style"]
     ok: bool
     reason: Optional[GardenReason]
     stage_up: bool
     new_badges: list[BadgeOut]
+    new_pot_styles: list[str]  # 이번에 새로 열린 화분 id (도감에 담을 때)
     garden: GardenState
 
 

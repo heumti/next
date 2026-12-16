@@ -29,7 +29,8 @@ function resetServiceDb() {
 import sqlite3, sys
 conn = sqlite3.connect(sys.argv[1])
 # 물 기록이 화분을 가리키므로 물 → 화분 순서로 비운다.
-for table in ("app_daily_pause_tarot_draws", "app_daily_pause_garden_waters", "app_daily_pause_garden_pots"):
+for table in ("app_daily_pause_tarot_draws", "app_daily_pause_garden_waters", "app_daily_pause_garden_pots",
+              "app_daily_pause_garden_missions", "app_daily_pause_activity"):
     if conn.execute("SELECT 1 FROM sqlite_master WHERE name=?", (table,)).fetchone():
         conn.execute(f"DELETE FROM {table}")
 conn.commit()
@@ -50,8 +51,10 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
   });
 
   test('별자리 운세를 보여 준다 (백엔드 Mock 모드)', async ({ page }) => {
-    await page.getByTestId(`${SLUG}-zodiac-month`).selectOption('3');
-    await page.getByTestId(`${SLUG}-zodiac-day`).selectOption('14');
+    await page.getByTestId(`${SLUG}-zodiac-month-3`).click();
+    await page.getByTestId(`${SLUG}-zodiac-day-14`).click();
+    // 고르는 즉시 별자리를 미리 보여 준다
+    await expect(page.getByTestId(`${SLUG}-zodiac-preview`)).toContainText('물고기자리');
     await page.getByTestId(`${SLUG}-zodiac-submit`).click();
 
     const result = page.getByTestId(`${SLUG}-fortune-result`);
@@ -62,8 +65,11 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
 
   test('사주 일주와 시주를 보여 준다', async ({ page }) => {
     await page.getByTestId(`${SLUG}-tab-saju`).click();
-    await page.getByTestId(`${SLUG}-saju-date`).fill('2000-01-01');
-    await page.getByTestId(`${SLUG}-saju-hour`).selectOption('12');
+    await page.getByTestId(`${SLUG}-saju-year`).selectOption('2000');
+    await page.getByTestId(`${SLUG}-saju-month`).selectOption('1');
+    await page.getByTestId(`${SLUG}-saju-day`).selectOption('1');
+    await page.getByTestId(`${SLUG}-saju-sijin-6`).click(); // 오시(11~13시) → 서버에는 12시로 보낸다
+    await expect(page.getByTestId(`${SLUG}-saju-preview`)).toContainText('2000년 1월 1일, 오시');
     await page.getByTestId(`${SLUG}-saju-submit`).click();
 
     const result = page.getByTestId(`${SLUG}-fortune-result`).filter({ hasText: '일주' });
@@ -134,7 +140,7 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await expect(page.getByTestId(`${SLUG}-tarot-message`)).toHaveText(first ?? '');
   });
 
-  test('쉼 화분: 씨앗 심기 → 물 주기 → 3분 대기, 머리말 화분과 새로고침 뒤에도 유지', async ({ page }) => {
+  test('쉼 화분: 씨앗 심기 → 기본 물 3번 → 미션(운세)으로 물 받기, 머리말 화분과 새로고침 뒤에도 유지', async ({ page }) => {
     const G = `${SLUG}-garden`;
     // 처음에는 씨앗이 없어 머리말 화분이 '씨앗 심기'를 안내한다
     await expect(page.getByTestId(`${SLUG}-minipot`)).toContainText('씨앗 심기');
@@ -150,23 +156,137 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     // 화분 아래에는 응원 글귀: 씨앗 단계 글귀로 시작해 물을 줄 때마다 바뀐다
     await expect(page.getByTestId(`${G}-cheer`)).toContainText('시작은 늘 작아요');
 
+    // 기다리지 않고 기본 물 3번을 바로 줄 수 있다
     const water = page.getByTestId(`${G}-water`);
+    await expect(water).toContainText('남은 물 3');
     await water.click();
     await expect(page.getByTestId(`${G}-drops`)).toContainText('1 / 30방울');
     await expect(page.getByTestId(`${G}-notice`)).toContainText('한 방울');
     await expect(page.getByTestId(`${G}-cheer`)).not.toContainText('시작은 늘 작아요');
     await expect(page.getByTestId(`${G}-meaning`)).toHaveCount(0); // 꽃말은 만개 때만
-    // 한 번 주면 3분 동안 버튼이 잠기고 남은 시간을 보여 준다
+    for (const n of [2, 3]) {
+      await expect(water).toBeEnabled(); // 물 주는 애니메이션이 끝나면 다시 누를 수 있다
+      await water.click();
+      await expect(page.getByTestId(`${G}-drops`)).toContainText(`${n} / 30방울`);
+    }
     await expect(water).toBeDisabled();
-    await expect(water).toContainText('뒤에 다시');
-    await expect(page.getByTestId(`${SLUG}-minipot-today`)).toHaveText('오늘 1/10');
+    await expect(water).toContainText('미션을 하면');
+    await expect(page.getByTestId(`${SLUG}-minipot-today`)).toHaveText('💧 0');
 
-    // 새로고침해도 방울과 대기 시간은 서버 기록을 따른다
+    // 미션: 「하러 가기」 → 운세 보기 → 화분으로 돌아와 「물 받기」 → 한 방울 더
+    await expect(page.getByTestId(`${G}-mission-fortune-1`)).toHaveAttribute('data-done', 'false');
+    await page.getByTestId(`${G}-go-fortune-1`).click();
+    await page.getByTestId(`${SLUG}-zodiac-month-3`).click();
+    await page.getByTestId(`${SLUG}-zodiac-day-14`).click();
+    await page.getByTestId(`${SLUG}-zodiac-submit`).click();
+    await expect(page.getByTestId(`${SLUG}-fortune-result`)).toBeVisible();
+    await page.getByTestId(`${SLUG}-tab-garden`).click();
+    await page.getByTestId(`${G}-claim-fortune-1`).click();
+    await expect(page.getByTestId(`${G}-notice`)).toContainText('물을 한 번 받았어요');
+    await expect(page.getByTestId(`${SLUG}-minipot-today`)).toHaveText('💧 1');
+    await water.click();
+    await expect(page.getByTestId(`${G}-drops`)).toContainText('4 / 30방울');
+
+    // 새로고침해도 방울·받은 미션은 서버 기록을 따른다
     await page.reload();
     await page.getByTestId(`${SLUG}-tab-garden`).click();
-    await expect(page.getByTestId(`${G}-drops`)).toContainText('1 / 30방울');
+    await expect(page.getByTestId(`${G}-drops`)).toContainText('4 / 30방울');
     await expect(page.getByTestId(`${G}-water`)).toBeDisabled();
+    await expect(page.getByTestId(`${G}-mission-fortune-1`)).toContainText('받았어요');
     await expect(page.getByTestId(`${G}-book-tulip`)).toHaveAttribute('data-collected', 'false');
+  });
+
+  test('쉼 화분 뱃지: 마우스 올리면 통계 말풍선, 누르면 고정·Esc로 닫기, 좁은 화면에서도 화면 안', async ({ page }) => {
+    const G = `${SLUG}-garden`;
+    // 뱃지는 만개(30방울)해야 받으므로, 실제 서버 응답에 뱃지만 덧붙인다. 모킹은 이 서비스 주소로만 한정한다.
+    // 맨 왼쪽은 이름이 짧은(버튼이 좁은) 뱃지에 긴 안내 문구(percent=null)를 넣어, 말풍선을 가운데 맞추면
+    // 화면 왼쪽 밖으로 넘치는 경우를 재현한다.
+    const badges = [
+      { id: 'flower:daisy', kind: 'flower', flower: 'daisy', name: '데이지 뱃지', earned_on: '2026-12-01', holders: 3, my_rank: 2, percent: null },
+      { id: 'flower:sunflower', kind: 'flower', flower: 'sunflower', name: '해바라기 뱃지', earned_on: '2026-12-02', holders: 12, my_rank: 3, percent: 18 },
+    ];
+    await page.route('**/api/ai-apps/daily-pause/**', async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      if (json?.result?.garden) json.result.garden.badges = badges;
+      await route.fulfill({ response, json });
+    });
+    await page.setViewportSize({ width: 320, height: 720 }); // 좁은 휴대폰
+    await page.reload();
+    await page.getByTestId(`${SLUG}-tab-garden`).click();
+
+    const daisy = page.getByTestId(`${G}-badge-flower-daisy`);
+    const tip = page.getByTestId(`${G}-badge-stats-flower-daisy`);
+    await expect(daisy).toBeVisible();
+    await expect(tip).toHaveCount(0);
+
+    // 마우스를 올리면 열리고(화면 안에 들어옴), 치우면 닫힌다
+    await daisy.hover();
+    await expect(tip).toContainText('3명이 받았어요');
+    await expect(tip).toContainText('나는 2번째');
+    await expect(tip).toContainText('아직 함께 키우는 사람이 적어요'); // 심어 본 사람이 적으면 % 대신 안내
+    const box = await tip.boundingBox();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(320);
+    await page.mouse.move(2, 2);
+    await expect(tip).toHaveCount(0);
+
+    // 누르면 마우스를 치워도 열린 채로 고정되고, Esc로 닫힌다
+    const sun = page.getByTestId(`${G}-badge-flower-sunflower`);
+    const sunTip = page.getByTestId(`${G}-badge-stats-flower-sunflower`);
+    await sun.click();
+    await page.mouse.move(2, 2);
+    await expect(sunTip).toContainText('화분 키우는 사람의 18%');
+    await expect(sun).toHaveAttribute('aria-expanded', 'true');
+    await page.keyboard.press('Escape');
+    await expect(sunTip).toHaveCount(0);
+  });
+
+  test('쉼 화분 꾸미기: 잠긴 화분은 여는 방법 안내, 열린 화분을 고르면 큰 화분·머리말 화분이 바뀐다', async ({ page }) => {
+    const G = `${SLUG}-garden`;
+    // 화분이 열리려면 뱃지(만개 30방울)가 필요하므로, 실제 서버 응답에서 튤립 화분만 열린 것으로 바꾼다.
+    // 화분 고르기 요청은 서버가 잠김을 다시 판정하므로(pytest가 확인), 여기서는 고른 결과만 흉내 낸다.
+    // 모킹은 이 서비스 주소로만 한정한다.
+    await page.route('**/api/ai-apps/daily-pause/**', async (route) => {
+      const body = route.request().postDataJSON() ?? {};
+      const choosing = body.mode === 'garden_pot_style';
+      const response = await route.fetch(choosing ? { postData: JSON.stringify({ mode: 'garden' }) } : undefined);
+      const json = await response.json();
+      const garden = json?.result?.garden;
+      if (garden) {
+        for (const st of garden.pot_styles) if (st.id === 'flower:tulip') st.unlocked = true;
+        if (choosing) {
+          Object.assign(json.result, { mode: 'garden_pot_style', ok: true, reason: null });
+          garden.pot_style = body.pot_style;
+          garden.message = '델프트 블루 화분에 옮겨 심었어요.';
+        }
+      }
+      await route.fulfill({ response, json });
+    });
+    await page.reload();
+    await page.getByTestId(`${SLUG}-tab-garden`).click();
+    await page.getByTestId(`${G}-seed-tulip`).click();
+    await page.getByTestId(`${G}-plant`).click();
+    await expect(page.getByTestId(`${G}-stage`)).toHaveText('씨앗');
+
+    // 처음에는 기본 토분
+    const basic = page.getByTestId(`${G}-potstyle-basic`);
+    await expect(basic).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId(`${G}-pot`).locator('[data-pot-style]')).toHaveAttribute('data-pot-style', 'basic');
+
+    // 잠긴 화분: 누르면 여는 방법을 알려 주고 고르지 않는다
+    await page.getByTestId(`${G}-potstyle-gold`).click();
+    await expect(page.getByTestId(`${G}-potstyle-hint`)).toContainText('무작위 꽃 10종을 모두 피우면 열려요');
+    await expect(page.getByTestId(`${G}-potstyle-gold`)).toHaveAttribute('aria-pressed', 'false');
+
+    // 열린 화분: 고르면 큰 화분과 머리말 작은 화분이 함께 바뀐다
+    const tulip = page.getByTestId(`${G}-potstyle-flower-tulip`);
+    await expect(tulip).toHaveAttribute('data-unlocked', 'true');
+    await tulip.click();
+    await expect(tulip).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId(`${G}-message`)).toContainText('델프트 블루 화분');
+    await expect(page.getByTestId(`${G}-pot`).locator('[data-pot-style]')).toHaveAttribute('data-pot-style', 'flower:tulip');
+    await expect(page.getByTestId(`${SLUG}-minipot`).locator('[data-pot-style]')).toHaveAttribute('data-pot-style', 'flower:tulip');
   });
 
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {
@@ -177,8 +297,8 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
         body: JSON.stringify({ detail: 'injected' }),
       })
     );
-    await page.getByTestId(`${SLUG}-zodiac-month`).selectOption('7');
-    await page.getByTestId(`${SLUG}-zodiac-day`).selectOption('1');
+    await page.getByTestId(`${SLUG}-zodiac-month-7`).click();
+    await page.getByTestId(`${SLUG}-zodiac-day-1`).click();
     await page.getByTestId(`${SLUG}-zodiac-submit`).click();
     await expect(page.getByTestId('service-error-fallback')).toBeVisible();
     await expect(page.getByTestId('back-to-dashboard-btn')).toBeVisible();

@@ -1,6 +1,8 @@
 """daily-pause 단독 테스트: pytest tests/apps/test_daily_pause.py"""
 
-from datetime import date, datetime, timedelta
+import re
+from pathlib import Path
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -83,6 +85,20 @@ def test_daily_pause_is_listed_on_dashboard(client):
 )
 def test_find_sign_boundaries(month, day, key):
     assert find_sign(month, day).key == key
+
+
+def test_screen_zodiac_table_matches_server():
+    """입력 화면의 미리보기 별자리표(ZodiacTab.jsx)가 서버 표(zodiac.py)와 같아야 한다: 미리보기와 결과가 어긋나지 않게."""
+    import re
+    from pathlib import Path
+
+    from app.ai_modules.daily_pause.zodiac import SIGNS
+
+    jsx = Path(__file__).resolve().parents[3] / "frontend/src/ai_apps/DailyPauseApp/ZodiacTab.jsx"
+    rows = re.findall(r"\['(\w+)', '([^']+)', '(.)', (\d+), (\d+), '([^']+)'\]", jsx.read_text(encoding="utf-8"))
+    assert [(k, n, sym, (int(m), int(d)), p) for k, n, sym, m, d, p in rows] == [
+        (s.key, s.name, s.symbol, s.start, s.period) for s in SIGNS
+    ]
 
 
 def test_every_day_of_year_has_exactly_one_sign():
@@ -706,15 +722,15 @@ def _garden(client, h, mode="garden", **extra):
 
 
 def _grow(client, h, clock, times):
-    """물을 times번 준다. 3분씩 기다리고, 하루 10번을 채우면 다음 날 아침으로 넘긴다."""
+    """물을 times번 준다. 그날 물이 떨어지면(기본 물 3번) 다음 날 아침으로 넘긴다."""
     last = None
     for _ in range(times):
         last = _garden(client, h, "garden_water")
-        if last["reason"] == "daily_limit":
+        if last["reason"] in ("no_water", "daily_limit"):
             clock.now = (clock.now + timedelta(days=1)).replace(hour=9, minute=0)
             last = _garden(client, h, "garden_water")
         assert last["ok"], last
-        clock.advance(seconds=gd.COOLDOWN_SEC)
+        clock.advance(minutes=1)
     return last
 
 
@@ -770,7 +786,11 @@ def test_garden_starts_empty(client, clock):
     assert res["ok"] is True and res["garden"]["pot"] is None
     assert res["garden"]["message"] in gd.MESSAGES["no_pot"]
     assert len(res["garden"]["catalog"]) == 20
-    assert res["garden"]["daily_limit"] == 10 and res["garden"]["cooldown_sec"] == 180
+    g = res["garden"]
+    assert g["daily_limit"] == 10 and g["base_water"] == 3 and g["water_left"] == 3
+    # 쉼표 안 미션 3개 + 다른 서비스 써 보기 3칸 + 처음 써 보는 서비스 1칸
+    assert [m["id"] for m in g["missions"]] == ["fortune", "tarot", "test"] + ["explore"] * 3 + ["first_visit"]
+    assert not any(m["done"] or m["claimed"] for m in g["missions"])
 
 
 def test_garden_plant_chosen_flower_and_only_one_pot(client, clock):
@@ -802,35 +822,46 @@ def test_garden_random_seed_name_is_hidden_until_bloom(client, clock):
     assert bloomed["stage_name"] == "만개" and bloomed["flower_name"] == gd.FLOWERS[saved].name
 
 
-def test_garden_water_cooldown(client, clock):
+def test_garden_base_water_then_no_water_and_next_day(client, clock):
+    """대기 시간 없이 기본 물 3번을 바로 줄 수 있고, 다 쓰면 no_water, 다음 날 다시 3번 (§13-11-1)."""
     h = _headers(client)
     first = _garden(client, h, "garden_water")
     assert first["ok"] is False and first["reason"] == "no_pot"
-    _garden(client, h, "garden_plant", seed="chosen", flower="geranium")
-    ok = _garden(client, h, "garden_water")
-    assert ok["ok"] and ok["garden"]["pot"]["drops"] == 1 and ok["garden"]["today_waters"] == 1
-    assert ok["garden"]["retry_after_sec"] == 180
-    blocked = _garden(client, h, "garden_water")
-    assert blocked["ok"] is False and blocked["reason"] == "cooldown"
-    assert blocked["garden"]["pot"]["drops"] == 1
-    clock.advance(seconds=179)
-    assert _garden(client, h, "garden_water")["garden"]["retry_after_sec"] == 1
-    clock.advance(seconds=1)
-    assert _garden(client, h, "garden_water")["garden"]["pot"]["drops"] == 2
-
-
-def test_garden_daily_limit_resets_next_day(client, clock):
-    h = _headers(client)
     _garden(client, h, "garden_plant", seed="chosen", flower="daisy")
-    for _ in range(10):
-        assert _garden(client, h, "garden_water")["ok"]
-        clock.advance(minutes=3)
+    for left in (2, 1, 0):
+        res = _garden(client, h, "garden_water")  # 시계를 움직이지 않아도 된다: 3분 대기 규칙이 없어졌다
+        assert res["ok"] and res["garden"]["water_left"] == left
     over = _garden(client, h, "garden_water")
-    assert over["reason"] == "daily_limit" and over["garden"]["pot"]["drops"] == 10
-    assert over["garden"]["message"] in gd.MESSAGES["daily_limit"]
+    assert over["ok"] is False and over["reason"] == "no_water" and over["garden"]["pot"]["drops"] == 3
+    assert over["garden"]["message"] in gd.MESSAGES["no_water"]
     clock.now = datetime(2026, 12, 10, 0, 1, tzinfo=KST)  # 한국 날짜로 다음 날
     nxt = _garden(client, h, "garden_water")
-    assert nxt["ok"] and nxt["garden"]["today_waters"] == 1 and nxt["garden"]["pot"]["drops"] == 11
+    assert nxt["ok"] and nxt["garden"]["today_waters"] == 1 and nxt["garden"]["water_left"] == 2
+    assert nxt["garden"]["pot"]["drops"] == 4  # 남은 물은 넘어가지 않지만 자란 방울은 그대로
+
+
+def test_garden_test_mode_is_off_by_default(client, clock, monkeypatch):
+    """테스트 모드는 환경 변수를 일부러 넣었을 때만 켜진다 (실서비스에서 실수로 제한이 풀리지 않게)."""
+    monkeypatch.delenv(gd.TEST_MODE_ENV, raising=False)
+    h = _headers(client)
+    g = _garden(client, h)["garden"]
+    assert g["test_mode"] is False and g["water_left"] == gd.BASE_WATER
+
+
+def test_garden_test_mode_waters_without_limit(client, clock, monkeypatch):
+    """테스트 모드: 하루 최대·남은 물 제한만 풀리고, 만개 뒤 물 금지 같은 나머지 규칙은 그대로다."""
+    monkeypatch.setenv(gd.TEST_MODE_ENV, "true")
+    h = _headers(client)
+    _garden(client, h, "garden_plant", seed="chosen", flower="tulip")
+    for n in range(1, gd.BLOOM_DROPS + 1):  # 같은 날, 미션 없이 만개까지 (하루 최대 10번을 넘어간다)
+        res = _garden(client, h, "garden_water")
+        assert res["ok"], (n, res.get("reason"))
+    g = res["garden"]
+    assert g["test_mode"] is True and g["water_left"] == gd.TEST_WATER_LEFT
+    assert g["today_waters"] == gd.BLOOM_DROPS > gd.DAILY_LIMIT
+    assert g["pot"]["stage"] == gd.BLOOM_STAGE
+    more = _garden(client, h, "garden_water")
+    assert more["ok"] is False and more["reason"] == "bloomed"
 
 
 def test_garden_grows_through_stages_and_stops_at_bloom(client, clock):
@@ -891,11 +922,132 @@ def test_garden_grand_badge_after_all_random_flowers(client, clock):
     assert len(done["garden"]["badges"]) == 11
 
 
+def _bloomed(uid, flower, day, pot_no=1, collected=True):
+    """도감 기록을 직접 적는다 (다른 사용자는 포털 회원 없이 번호만: 쉼표 DB에는 외래키가 없다)."""
+    from app.ai_modules.daily_pause.db import GardenPot, service_session
+
+    with service_session() as s:
+        s.add(GardenPot(user_id=uid, pot_no=pot_no, seed_kind="chosen", flower=flower,
+                        planted_at=datetime(2026, 10, 1), collected_at=day if collected else None))
+
+
+def _badge(garden_state, badge_id):
+    return next(b for b in garden_state["badges"] if b["id"] == badge_id)
+
+
+def test_badge_stats_holders_rank_and_ties(client, clock):
+    """§13-12: 받은 사람 수, 나보다 엄격히 빨리 받은 사람 수 + 1 = 내 순위 (같은 시각이면 같은 순위)."""
+    h = _headers(client)
+    me = _user_id()
+    _bloomed(9001, "sunflower", datetime(2026, 11, 1, 3))
+    _bloomed(me, "sunflower", datetime(2026, 11, 2, 3))
+    _bloomed(9002, "sunflower", datetime(2026, 11, 2, 3))  # 나와 같은 시각
+    _bloomed(9003, "sunflower", datetime(2026, 11, 3, 3))
+    _bloomed(9003, "daisy", datetime(2026, 11, 1, 3), pot_no=2)  # 다른 꽃은 세지 않는다
+    b = _badge(_garden(client, h)["garden"], "flower:sunflower")
+    assert (b["holders"], b["my_rank"]) == (3 + 1, 2)
+    # 화분을 심어 본 사람이 4명(<5)이라 %는 숨긴다
+    assert b["percent"] is None
+    # 다른 사람 정보는 숫자로만: 응답 항목에 사용자 번호·이름이 없다
+    assert set(b) == {"id", "kind", "flower", "name", "earned_on", "holders", "my_rank", "percent"}
+
+
+def test_badge_stats_percent_of_gardeners(client, clock):
+    h = _headers(client)
+    me = _user_id()
+    _bloomed(me, "tulip", datetime(2026, 11, 2, 3))
+    _bloomed(9001, "tulip", datetime(2026, 11, 1, 3))
+    for uid in (9002, 9003, 9004, 9005):  # 심었지만 아직 튤립을 피우지 않은 사람도 분모에 든다
+        _bloomed(uid, "daisy", None, collected=False)
+    b = _badge(_garden(client, h)["garden"], "flower:tulip")
+    assert (b["holders"], b["my_rank"], b["percent"]) == (2, 2, round(2 * 100 / 6))
+
+
+def test_badge_stats_grand_badge_ranks_by_last_flower(client, clock):
+    """큰 뱃지는 무작위 10종 중 마지막 종을 담은 시각으로 줄 세운다."""
+    h = _headers(client)
+    me = _user_id()
+    for i, f in enumerate(gd.RANDOM_FLOWERS, start=1):
+        _bloomed(me, f.id, datetime(2026, 11, i, 3), pot_no=i)  # 마지막 종: 11월 10일
+        _bloomed(9001, f.id, datetime(2026, 11, 1, 3) + timedelta(hours=i), pot_no=i)  # 마지막 종: 11월 1일
+    g = _garden(client, h)["garden"]
+    grand = _badge(g, gd.GRAND_BADGE_ID)
+    assert (grand["holders"], grand["my_rank"]) == (2, 2)
+    # 꽃 뱃지는 꽃마다 따로: 첫 꽃은 나 11월 1일 3시, 9001은 4시 → 내가 1번째
+    first = _badge(g, f"flower:{gd.RANDOM_FLOWERS[0].id}")
+    assert first["my_rank"] == 1
+
+
+# ---------- 화분 꾸미기 (§13-13) ----------
+def _styles(garden_state):
+    return {st["id"]: st for st in garden_state["pot_styles"]}
+
+
+def test_pot_styles_start_with_basic_only(client, clock):
+    h = _headers(client)
+    g = _garden(client, h)["garden"]
+    styles = _styles(g)
+    assert len(styles) == 25 and g["pot_style"] == "basic"
+    assert [i for i, st in styles.items() if st["unlocked"]] == ["basic"]
+    assert styles["glaze"]["unlock_text"] == "꽃 뱃지 3개 모으면 열려요(지금 0개)"
+    assert styles["flower:tulip"]["unlock_text"] == "분홍 튤립을 피우면 열려요"
+    assert styles["flower:geranium"]["unlock_text"] == "제라늄을 피우면 열려요"
+
+
+def test_pot_styles_unlock_by_badge_count_flower_and_grand(client, clock):
+    h = _headers(client)
+    me = _user_id()
+    for i, f in enumerate(("tulip", "daisy"), start=1):
+        _bloomed(me, f, datetime(2026, 11, i, 3), pot_no=i)
+    styles = _styles(_garden(client, h)["garden"])
+    assert styles["flower:tulip"]["unlocked"] and styles["flower:daisy"]["unlocked"]
+    assert not styles["glaze"]["unlocked"]  # 꽃 뱃지 2개 < 3
+    _bloomed(me, "sunflower", datetime(2026, 11, 3, 3), pot_no=3)
+    styles = _styles(_garden(client, h)["garden"])
+    assert styles["glaze"]["unlocked"] and not styles["stripe"]["unlocked"] and not styles["gold"]["unlocked"]
+    for i, f in enumerate(gd.RANDOM_FLOWERS, start=10):
+        _bloomed(me, f.id, datetime(2026, 11, 5, 3), pot_no=i)
+    styles = _styles(_garden(client, h)["garden"])
+    # 꽃 뱃지 13개 → 단계 화분 모두, 큰 뱃지 → 황금 화분
+    assert all(styles[i]["unlocked"] for i in ("glaze", "stripe", "crate", "gold"))
+
+
+def test_pot_style_choose_saved_locked_refused_unknown_422(client, clock):
+    h = _headers(client)
+    locked = _garden(client, h, "garden_pot_style", pot_style="flower:tulip")
+    assert locked["ok"] is False and locked["reason"] == "pot_locked"
+    assert locked["garden"]["pot_style"] == "basic"  # 저장되지 않음
+    r = client.post(RUN_URL, headers=h, json={"mode": "garden_pot_style", "pot_style": "flower:rose"})
+    assert r.status_code == 422
+
+    _bloomed(_user_id(), "tulip", datetime(2026, 11, 1, 3))
+    done = _garden(client, h, "garden_pot_style", pot_style="flower:tulip")
+    assert done["ok"] and done["garden"]["pot_style"] == "flower:tulip"
+    assert "델프트 블루 화분" in done["garden"]["message"]
+    # 다시 불러와도(새로고침) 고른 화분이 유지된다
+    assert _garden(client, h)["garden"]["pot_style"] == "flower:tulip"
+    # 기본 토분으로 되돌리기
+    assert _garden(client, h, "garden_pot_style", pot_style="basic")["garden"]["pot_style"] == "basic"
+
+
+def test_collect_reports_new_pot_styles(client, clock):
+    h = _headers(client)
+    me = _user_id()
+    _bloomed(me, "daisy", datetime(2026, 11, 1, 3), pot_no=1)
+    _bloomed(me, "sunflower", datetime(2026, 11, 2, 3), pot_no=2)
+    _garden(client, h, "garden_plant", seed="chosen", flower="tulip")
+    _grow(client, h, clock, 30)
+    done = _garden(client, h, "garden_collect")
+    # 튤립 전용 화분 + 꽃 뱃지 3개째로 하늘색 유약 화분 (표 순서: 단계 화분 먼저)
+    assert done["new_pot_styles"] == ["glaze", "flower:tulip"]
+    assert _garden(client, h)["new_pot_styles"] == []
+
+
 def test_garden_welcome_back_after_three_days(client, clock):
     h = _headers(client)
     _garden(client, h, "garden_plant", seed="chosen", flower="petunia")
     _garden(client, h, "garden_water")
-    assert _garden(client, h)["garden"]["message"] in gd.MESSAGES["cooldown"]
+    assert _garden(client, h)["garden"]["message"] in gd.MESSAGES["growing"]
     clock.advance(days=3)
     back = _garden(client, h)["garden"]
     assert back["message"] in gd.MESSAGES["welcome_back"]
@@ -907,18 +1059,17 @@ def test_garden_is_separate_per_user(client, clock):
     _garden(client, h1, "garden_plant", seed="chosen", flower="geranium")
     _garden(client, h1, "garden_water")
     other = _garden(client, _second_user_headers(client))["garden"]
-    assert other["pot"] is None and other["today_waters"] == 0 and other["retry_after_sec"] == 0
+    assert other["pot"] is None and other["today_waters"] == 0 and other["water_left"] == 3
 
 
 def test_garden_simultaneous_water_counts_once(client, clock, monkeypatch):
-    """대기 시간 확인을 둘 다 통과한 두 요청(동시 클릭)이어도 DB의 (날짜, 순번) 유일 조건이 한 방울만 남긴다."""
+    """남은 물 확인을 둘 다 통과한 두 요청(동시 클릭)이어도 DB의 (날짜, 순번) 유일 조건이 한 방울만 남긴다."""
     h = _headers(client)
     _garden(client, h, "garden_plant", seed="chosen", flower="gerbera")
     assert _garden(client, h, "garden_water")["ok"]
-    monkeypatch.setattr(garden_db, "_retry_after", lambda last, now: 0)
     monkeypatch.setattr(garden_db, "_today_waters", lambda session, uid, today: 0)  # 둘 다 '오늘 첫 물'로 봄
     raced = _garden(client, h, "garden_water")
-    assert raced["ok"] is False and raced["reason"] == "cooldown"
+    assert raced["ok"] is False and raced["reason"] == "duplicate"
     assert raced["garden"]["pot"]["drops"] == 1
 
 
@@ -974,6 +1125,221 @@ def test_garden_meaning_is_revealed_only_at_bloom(client, clock):
     assert pot["cheer"] == gd.STAGE_CHEERS[0] and pot["meaning"] is None
     watered = _garden(client, h, "garden_water")["garden"]["pot"]
     assert watered["cheer"] in gd.CHEERS and watered["meaning"] is None
-    clock.advance(seconds=gd.COOLDOWN_SEC)
     bloomed = _grow(client, h, clock, 29)["garden"]["pot"]
     assert bloomed["meaning"] == "반드시 오고야 말 행복" and bloomed["meaning_line"] == "행복은 반드시 와요."
+
+
+# ---------- 오늘의 미션으로 받는 물 (§13-11) ----------
+@pytest.fixture
+def day_clock(clock, monkeypatch):
+    """운세·타로가 쓰는 '오늘'(today_kst)도 화분 시계와 같은 날로 맞춘다."""
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: clock.now.date())
+    return clock
+
+
+def _user_id(username="daily_pause_user"):
+    from app.db.database import SessionLocal
+    from app.models.user import User
+
+    with SessionLocal() as s:
+        return s.query(User.id).filter(User.username == username).scalar()
+
+
+def _portal_services(n=2):
+    """미션 대상이 될 수 있는 포털 서비스(쉼표·placeholder·테스트 전용 제외)."""
+    from app.db.database import SessionLocal
+    from app.models.service import AIService
+
+    with SessionLocal() as s:
+        rows = (
+            s.query(AIService.id, AIService.slug, AIService.name)
+            .filter(AIService.is_active.is_(True))
+            .order_by(AIService.id)
+            .all()
+        )
+    picked = [
+        (i, slug) for i, slug, name in rows
+        if slug != SLUG and not slug.startswith("fx-") and not re.match(r"^AI Service \d+$", name)
+    ]
+    assert len(picked) >= n, "테스트에 쓸 포털 서비스가 부족합니다"
+    return picked[:n]
+
+
+def _use(user_id, service_slug, when, seconds):
+    """포털이 남기는 이용 기록을 직접 적는다 (포털 tracker가 하는 일)."""
+    from app.db.database import SessionLocal
+    from app.models.service import AIService
+    from app.models.usage import ServiceUsageLog
+
+    with SessionLocal() as s:
+        sid = s.query(AIService.id).filter(AIService.slug == service_slug).scalar()
+        utc = when.astimezone(timezone.utc).replace(tzinfo=None)
+        s.add(ServiceUsageLog(user_id=user_id, service_id=sid, clicked_at=utc, last_active_at=utc,
+                              duration_seconds=seconds, status="ENDED"))
+        s.commit()
+
+
+def _mission(garden_state, mission_id, target=None):
+    items = [m for m in garden_state["missions"] if m["id"] == mission_id]
+    return items if target is None else next(m for m in items if m["target"] == target)
+
+
+def test_garden_mission_rules_fill_the_daily_limit():
+    # 기본 물 + 미션을 모두 받으면 정확히 하루 최대치가 된다 (한쪽만 바꾸면 여기서 알려 준다).
+    assert gd.BASE_WATER + sum(m.per_day for m in gd.MISSIONS) == gd.DAILY_LIMIT
+    assert {m.id for m in gd.MISSIONS} == {"fortune", "tarot", "test", "explore", "first_visit"}
+
+
+def test_garden_own_missions_give_water_once(client, day_clock):
+    h = _headers(client)
+    g0 = _garden(client, h)["garden"]
+    assert _mission(g0, "fortune")[0]["tab"] == "zodiac"
+    early = _garden(client, h, "garden_claim", mission_id="fortune")
+    assert early["ok"] is False and early["reason"] == "not_done" and early["garden"]["water_left"] == 3
+
+    client.post(RUN_URL, headers=h, json={"mode": "zodiac", "birth_month": 3, "birth_day": 14})
+    client.post(RUN_URL, headers=h, json={"mode": "tarot", "spread": "one", "topic": "today", "picks": [3]})
+    client.post(RUN_URL, headers=h, json={"mode": "test_submit", "test_id": "work-style", "answers": _answers_for("TRCX")})
+    g1 = _garden(client, h)["garden"]
+    assert all(_mission(g1, mid)[0]["done"] for mid in ("fortune", "tarot", "test"))
+
+    got = _garden(client, h, "garden_claim", mission_id="fortune")
+    assert got["ok"] and got["garden"]["water_left"] == 4 and _mission(got["garden"], "fortune")[0]["claimed"]
+    again = _garden(client, h, "garden_claim", mission_id="fortune")
+    assert again["ok"] is False and again["reason"] == "claimed" and again["garden"]["water_left"] == 4
+    for mid in ("tarot", "test"):
+        assert _garden(client, h, "garden_claim", mission_id=mid)["ok"]
+    assert _garden(client, h)["garden"]["water_left"] == 6
+
+    # 다음 날에는 미션이 다시 '아직'이 된다
+    day_clock.advance(days=1)
+    g2 = _garden(client, h)["garden"]
+    assert g2["water_left"] == 3 and not _mission(g2, "fortune")[0]["done"]
+
+
+def test_garden_mission_water_can_be_poured(client, day_clock):
+    h = _headers(client)
+    _garden(client, h, "garden_plant", seed="chosen", flower="lavender")
+    for _ in range(3):
+        assert _garden(client, h, "garden_water")["ok"]
+    assert _garden(client, h, "garden_water")["reason"] == "no_water"
+    client.post(RUN_URL, headers=h, json={"mode": "zodiac", "birth_month": 7, "birth_day": 1})
+    assert _garden(client, h, "garden_claim", mission_id="fortune")["garden"]["message"] in gd.MESSAGES["claimed"]
+    poured = _garden(client, h, "garden_water")
+    assert poured["ok"] and poured["garden"]["pot"]["drops"] == 4 and poured["garden"]["water_left"] == 0
+
+
+def test_garden_explore_mission_needs_three_minutes_in_another_service(client, day_clock):
+    h = _headers(client)
+    uid = _user_id()
+    (_, a), (_, b) = _portal_services(2)
+    now = day_clock.now
+    _use(uid, SLUG, now, 600)  # 쉼표 자신은 세지 않는다
+    _use(uid, a, now, 120)
+    g1 = _garden(client, h)["garden"]
+    assert not any(m["done"] for m in _mission(g1, "explore"))
+    # 권하는 서비스 이름과 주소가 함께 온다 (권할 서비스가 칸 수보다 적으면 남는 칸은 비워 둔다)
+    hint = _mission(g1, "explore")[0]
+    assert hint["service_name"] and hint["route"] and hint["target"] == ""
+
+    _use(uid, a, now + timedelta(minutes=10), 60)  # 그날 합계 3분
+    g2 = _garden(client, h)["garden"]
+    done = [m for m in _mission(g2, "explore") if m["done"]]
+    assert [m["target"] for m in done] == [a]
+    assert _garden(client, h, "garden_claim", mission_id="explore", target=b)["reason"] == "not_done"
+    got = _garden(client, h, "garden_claim", mission_id="explore", target=a)
+    assert got["ok"] and got["garden"]["water_left"] == 4
+    assert _garden(client, h, "garden_claim", mission_id="explore", target=a)["reason"] == "claimed"
+
+
+def test_garden_first_visit_mission_only_for_new_service(client, day_clock):
+    h = _headers(client)
+    uid = _user_id()
+    (_, old), (_, new) = _portal_services(2)
+    _use(uid, old, day_clock.now - timedelta(days=5), 30)
+    _use(uid, old, day_clock.now, 30)
+    g1 = _garden(client, h)["garden"]
+    fv = _mission(g1, "first_visit")[0]
+    assert fv["done"] is False and fv["service_name"] and fv["route"]  # 아직 안 써 본 서비스를 권한다
+
+    _use(uid, new, day_clock.now, 5)  # 처음 열어 보기만 해도 된다
+    fv = _mission(_garden(client, h)["garden"], "first_visit")[0]
+    assert fv["done"] and fv["target"] == new
+    assert _garden(client, h, "garden_claim", mission_id="first_visit", target=old)["reason"] == "not_done"
+    got = _garden(client, h, "garden_claim", mission_id="first_visit", target=new)
+    assert got["ok"] and _mission(got["garden"], "first_visit")[0]["claimed"]
+
+
+def test_portal_usage_reads_through_core_and_skips_placeholders(monkeypatch):
+    """포털 기록은 코어 함수로만 읽고, 빈 자리는 이름으로 뺀다 (팀 포털은 실제 서비스도 주소가 app-0N)."""
+    from app.ai_modules.daily_pause import portal_usage
+    from app.core.usage_summary import ServiceUsage
+
+    today = date(2026, 12, 10)
+    seen = {}
+
+    def fake(user_id, start, end):
+        seen.update(user_id=user_id, start=start, end=end)
+        first = datetime(2026, 12, 9, 15, 30, tzinfo=timezone.utc)  # 한국 시각 12월 10일 0시 30분
+        return [
+            ServiceUsage("app-03", "주식 정보 30초 체크", "/apps/app-03", first, 200, True),
+            ServiceUsage("app-06", "오늘의 쉼표", "/apps/app-06", None, 0, False),
+            ServiceUsage("app-09", "AI Service 09", "/apps/app-09", None, 0, False),
+            ServiceUsage("fx-01", "Fixture 01", "/apps/fx-01", None, 0, False),
+        ]
+
+    monkeypatch.setattr(portal_usage, "get_user_service_usage", fake)
+    got = portal_usage.read_services(7, today, own_slug="app-06")
+    assert [s.slug for s in got] == ["app-03"]  # 자기 자신·빈 자리·테스트 전용은 빠진다
+    assert got[0].first_used_on == today and got[0].today_sec == 200 and got[0].used_today
+    # '오늘'은 한국 날짜 하루: 한국 자정부터 다음 자정까지
+    assert seen["user_id"] == 7
+    assert seen["start"].astimezone(timezone.utc) == datetime(2026, 12, 9, 15, 0, tzinfo=timezone.utc)
+    assert seen["end"] - seen["start"] == timedelta(days=1)
+
+
+def test_portal_usage_module_does_not_touch_core_db():
+    """팀 규칙(restriction.md): 서비스는 코어 DB 세션·표를 직접 다루지 않는다."""
+    src = (Path(__file__).resolve().parents[2] / "app/ai_modules/daily_pause/portal_usage.py").read_text(encoding="utf-8")
+    for banned in ("SessionLocal", "app.models", "app.db"):
+        assert banned not in src, banned
+
+
+def test_garden_without_portal_usage_still_works(client, day_clock, monkeypatch):
+    """포털 이용 기록을 못 읽어도 기본 물과 쉼표 안 미션은 그대로 동작한다 (부분 결과)."""
+    from app.ai_modules.daily_pause import portal_usage
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("no table")
+
+    monkeypatch.setattr(portal_usage, "get_user_service_usage", broken)
+    h = _headers(client)
+    g = _garden(client, h)["garden"]
+    assert g["water_left"] == 3
+    assert not any(m["available"] for m in g["missions"] if m["id"] in ("explore", "first_visit"))
+    assert all(m["available"] for m in g["missions"] if m["id"] == "fortune")
+    client.post(RUN_URL, headers=h, json={"mode": "zodiac", "birth_month": 1, "birth_day": 1})
+    assert _garden(client, h, "garden_claim", mission_id="fortune")["ok"]
+    assert _garden(client, h, "garden_claim", mission_id="explore", target="anything")["reason"] == "not_done"
+
+
+def test_garden_purge_removes_missions_and_activity(client, day_clock):
+    from app.ai_modules.daily_pause import db as service_db
+
+    h = _headers(client)
+    client.post(RUN_URL, headers=h, json={"mode": "zodiac", "birth_month": 5, "birth_day": 5})
+    _garden(client, h, "garden_claim", mission_id="fortune")
+    assert service_db.purge_user_data(_user_id()) == 2  # 활동 1줄 + 받은 미션 1줄
+    assert not _mission(_garden(client, h)["garden"], "fortune")[0]["done"]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"mode": "garden_claim"},
+        {"mode": "garden_claim", "mission_id": "jump"},
+        {"mode": "garden_claim", "mission_id": "explore", "target": "x" * 65},
+    ],
+)
+def test_garden_rejects_invalid_claim(client, payload):
+    assert client.post(RUN_URL, headers=_headers(client), json=payload).status_code == 422
