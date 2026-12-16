@@ -380,21 +380,27 @@ def compare_points(prev: list[dict], now: list[dict]) -> dict[str, list[dict]]:
     """같은 질문의 두 판정(지난번, 이번)을 비교합니다 (설계서 §24-5). 둘 다 최종 판정이어야 합니다.
 
     '부분'은 다룬 것으로 치지 않습니다(§21 기준). 그래서 부분 → 다룸만 '새로 다룸', 다룸 → 부분은 '놓침'입니다.
-    순서는 이번 판정(채점표 순서)을 따릅니다.
+
+    포인트마다 지난번·이번 판정(prev·now)과 경계 변화 여부(edge)를 함께 싣습니다(§26).
+    edge = 두 판정이 다르고 그중 하나가 '부분'. 같은 답도 가끔 이 경계에서 판정이 바뀌므로(§25-8),
+    화면이 '확실한 변화(안 다룸 ↔ 다룸)'와 구분해 보여 줍니다. 묶음(gained·still·lost)은 그대로 둡니다.
+    순서는 채점표 순서를 따르되, 각 묶음 안에서 확실한 변화를 경계 변화보다 앞에 둡니다.
     """
     before = {r["id"]: r["status"] for r in prev}
     out: dict[str, list[dict]] = {"gained": [], "still": [], "lost": []}
     for r in now:
-        was = before.get(r["id"]) == "covered"
-        is_ = r["status"] == "covered"
-        ref = {"id": r["id"], "label": r["label"]}
+        old = before.get(r["id"], "missing")
+        new = r["status"]
+        was, is_ = old == "covered", new == "covered"
+        ref = {"id": r["id"], "label": r["label"], "prev": old, "now": new,
+               "edge": old != new and "partial" in (old, new)}
         if is_ and not was:
             out["gained"].append(ref)
         elif was and not is_:
             out["lost"].append(ref)
         elif not was and not is_:
             out["still"].append(ref)
-    return out
+    return {k: sorted(v, key=lambda ref: ref["edge"]) for k, v in out.items()}  # 안정 정렬: 확실한 변화 먼저
 
 
 def summarize(items: list[tuple[Question, int, str, list[dict]]]) -> dict:

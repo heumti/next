@@ -573,6 +573,8 @@ test.describe('기술 면접 모의 코치 (interview-coach)', () => {
     await expect(page.getByTestId(`${ID}-compare-score`)).toContainText('0점 → 0점');
     await expect(page.getByTestId(`${ID}-compare-still`)).toBeVisible();
     await expect(page.getByTestId(`${ID}-compare-gained`)).toHaveCount(0);
+    // 두 번 다 '안 다룸'이라 판정 변화가 없어, 경계 안내도 나오지 않습니다 (설계서 §26).
+    await expect(page.getByTestId(`${ID}-compare-edge-note`)).toHaveCount(0);
     // 지난번 답은 접힌 상자를 열어야 보입니다.
     await expect(page.getByTestId(`${ID}-compare-prev-answer`)).toBeHidden();
     await compare.locator('summary').click();
@@ -604,7 +606,7 @@ test.describe('기술 면접 모의 코치 (interview-coach)', () => {
     await expect(page.getByTestId(`${ID}-base-question`)).toContainText(firstQuestion.slice(0, 15));
   });
 
-  test('비교 상자는 점수 차이와 새로 다룬·놓친 포인트를 나눠 보여 준다', async ({ page }) => {
+  test('비교 상자는 점수 차이와 새로 다룬·놓친 포인트를 나누고, 경계 변화를 따로 표시한다', async ({ page }) => {
     // Mock 채점으로는 질문마다 다른 채점표 단어를 맞히기 어려워, 서버 응답의 비교 부분만 바꿔 화면 표시를 확인합니다.
     // (비교를 나누는 규칙 자체는 pytest의 compare_points 테스트가 확인합니다.)
     await page.route('**/api/ai-apps/interview-coach/**', async (route) => {
@@ -617,9 +619,10 @@ test.describe('기술 면접 모의 코치 (interview-coach)', () => {
         json.result.compare = {
           ...json.result.compare,
           prev_score: 40,
-          gained: [{ id: a.id, label: a.label }],
-          lost: [{ id: b.id, label: b.label }],
-          still: rest.map((p) => ({ id: p.id, label: p.label })),
+          // a: 부분 → 다룸(경계 변화), b: 다룸 → 안 다룸(확실한 변화), 나머지: 두 번 다 안 다룸
+          gained: [{ id: a.id, label: a.label, prev: 'partial', now: 'covered', edge: true }],
+          lost: [{ id: b.id, label: b.label, prev: 'covered', now: 'missing', edge: false }],
+          still: rest.map((p) => ({ id: p.id, label: p.label, prev: 'missing', now: 'missing', edge: false })),
         };
       }
       return route.fulfill({ response, json });
@@ -634,6 +637,14 @@ test.describe('기술 면접 모의 코치 (interview-coach)', () => {
     await expect(page.getByTestId(`${ID}-compare-score`)).toContainText('+30');
     await expect(page.getByTestId(`${ID}-compare-gained`).locator('li')).toHaveCount(1);
     await expect(page.getByTestId(`${ID}-compare-lost`).locator('li')).toHaveCount(1);
+    // 설계서 §26: 판정 변화 기호, '부분'이 낀 변화에만 '경계' 꼬리표, 그리고 안내 문장
+    const gained = page.getByTestId(`${ID}-compare-gained`).locator('li');
+    await expect(gained).toContainText('△ → ✓');
+    await expect(gained.locator(`[data-testid^="${ID}-compare-edge-"]`)).toHaveText('경계');
+    const lost = page.getByTestId(`${ID}-compare-lost`).locator('li');
+    await expect(lost).toContainText('✓ → ✕');
+    await expect(lost.locator(`[data-testid^="${ID}-compare-edge-"]`)).toHaveCount(0);
+    await expect(page.getByTestId(`${ID}-compare-edge-note`)).toContainText('측정 약 1%');
   });
 });
 
