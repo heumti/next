@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from . import bank, mock, prompt, scoring
-from .consistency_samples import SAMPLES, Sample
+from .consistency_samples import SAMPLE_SETS, SAMPLES, Sample
 from .schema import Evaluation
 
 RATE_LIMIT_WAIT_SEC = 30  # 한도에 걸리면 쉬는 시간
@@ -172,8 +172,9 @@ async def judge_once(chat: Any, sample: Sample, delay: float = 0.0) -> RunResult
     raise AssertionError("unreachable")
 
 
-def pick_samples(tracks: Optional[list[str]] = None, limit: Optional[int] = None) -> list[Sample]:
-    chosen = [s for s in SAMPLES if not tracks or bank.get(s.question_id).track in tracks]
+def pick_samples(tracks: Optional[list[str]] = None, limit: Optional[int] = None, set_name: str = "main") -> list[Sample]:
+    """set_name: main = §25 일관성 표본 18개, new = §28 새 질문 시험 채점 표본 24개."""
+    chosen = [s for s in SAMPLE_SETS[set_name] if not tracks or bank.get(s.question_id).track in tracks]
     return chosen[:limit] if limit else chosen
 
 
@@ -230,6 +231,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--limit", type=int, default=None, help="앞에서부터 이 개수의 답만 (시험 실행용)")
     parser.add_argument("--delay", type=float, default=None, help="호출 사이 대기(초). 기본: 실제 3초, Mock 0초")
     parser.add_argument("--out", type=Path, default=None, help="결과 파일 경로 (기본: docs/services/…local.md)")
+    parser.add_argument("--set", dest="set_name", choices=sorted(SAMPLE_SETS), default="main",
+                        help="표본 묶음: main(§25 일관성 18개) / new(§28 새 질문 시험 채점 24개)")
     args = parser.parse_args(argv)
 
     from app.core.config import get_settings
@@ -242,7 +245,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     mock_mode = bool(settings.OPENAI_MOCK_MODE)
     model = "mock" if mock_mode else settings.OPENAI_DEFAULT_MODEL
     delay = args.delay if args.delay is not None else (0.0 if mock_mode else 3.0)
-    samples = pick_samples(args.tracks, args.limit)
+    samples = pick_samples(args.tracks, args.limit, args.set_name)
 
     results = asyncio.run(measure(chat, samples, args.runs, delay))
     summary = summarize(samples, results)

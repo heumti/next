@@ -37,7 +37,7 @@ class Rule:
 # AI가 이 목록 밖의 분류를 보내면 그 의견은 버립니다. 연결은 AI가 아니라 이 표가 정합니다.
 AI_CATEGORIES: dict[str, tuple[str, Optional[tuple[str, str]]]] = {
     "injection": ("입력이 코드로 실행될 위험", ("be-validation", "injection")),
-    "secret": ("비밀 값 노출", ("ai-privacy", "key_safety")),
+    "secret": ("비밀 값 노출", ("be-secret", "not_in_code")),  # §28: 비밀 값 관리 질문이 생겨 옮김
     "input-validation": ("입력 검증", ("be-validation", "never_trust")),
     "timeout": ("기다림 상한", ("ai-failure", "timeout")),
     "xss": ("화면 스크립트 삽입", ("fe-xss", "dangerous")),
@@ -46,7 +46,7 @@ AI_CATEGORIES: dict[str, tuple[str, Optional[tuple[str, str]]]] = {
     "n-plus-1": ("반복 조회(N+1)", ("be-n-plus-1", "definition")),
     "list-key": ("목록 key", ("fe-key", "identity")),
     "resource": ("자원 정리(연결·파일 닫기)", None),
-    "error-handling": ("오류 처리", None),
+    "error-handling": ("오류 처리", ("be-error-logging", "no_swallow")),  # §28: 오류 처리·로그 질문이 생겨 연결
     "bug-risk": ("버그 위험", None),
     "performance": ("성능", None),
     "readability": ("읽기 쉬움", None),
