@@ -28,7 +28,7 @@
 | `team_entry.py` | **팀 포털 라우터가 부르는 입구** `run_team(payload, user_id)` |
 | `_compat.py` | 실행 환경 차이를 모은 곳 (`ServiceContext`, `redact`, `JsonChat`, `ServiceSettings`) |
 | `handler.py` | 요청을 `action`별로 나눠 처리 |
-| `bank.py` | 질문 은행(트랙당 12개), 채점표, 꼬리질문용 면접관 질문, 모범 답안 요지, 상황 변형 문장 |
+| `bank.py` | 질문 은행(트랙당 16개), 채점표, 꼬리질문용 면접관 질문, 모범 답안 요지, 상황 변형 문장 |
 | `scoring.py` | 근거 확인·점수·등급·꼬리질문 후보·출제 순서·약점 집계·변형 질문과 꼬리질문의 정답 누출 검사·보여 줄 용어 고르기 (AI를 쓰지 않음) |
 | `review_rules.py` | 코드 점검 규칙 11개(Python은 `ast`, JS는 주석·문자열을 지운 뒤 정규식)와 고정 설명 문장, 면접 질문 연결표, 비밀 값 가리기 |
 | `code_review.py` / `review_prompt.py` / `review_mock.py` | 코드 점검 처리·AI 의견 검증·하루 제한 / AI 지시문 / 테스트용 가짜 AI 답 |
