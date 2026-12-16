@@ -46,6 +46,12 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     const result = page.getByTestId(`${ID}-fortune-result`);
     await expect(result).toBeVisible();
     await expect(result).toContainText('물고기자리');
+    // 총운은 100점 게이지: 「82/100 좋음」처럼 숫자·단계 이름과 막대(meter)
+    const overall = page.getByTestId(`${ID}-fortune-overall`);
+    await expect(overall).toContainText(/\d+\/100(아주 좋음|좋음|보통|숨 고르기|쉬어 가기)/);
+    const now = Number(await overall.getByRole('meter').getAttribute('aria-valuenow'));
+    expect(now).toBeGreaterThanOrEqual(30);
+    expect(now).toBeLessThanOrEqual(100);
     await expect(page.getByTestId(`${ID}-fortune-message`)).toContainText('(예시 문장)');
   });
 
@@ -86,7 +92,7 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await firstBar.click();
     await expect(firstBar).toHaveAttribute('aria-pressed', 'true');
     await expect(detail).toContainText('(월)');
-    await expect(detail).toContainText(/총운 \d점/);
+    await expect(detail).toContainText(/총운 \d+점 · /);
     await firstBar.click();
     await expect(detail).toHaveCount(0);
 
