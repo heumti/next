@@ -13,7 +13,8 @@ from app.ai_modules.daily_pause.clock import KST
 from app.ai_modules.daily_pause.prompt import ieyo
 from app.ai_modules.daily_pause import work_style_questions as wq
 from app.ai_modules.daily_pause import work_style_types as wt
-from app.ai_modules.daily_pause.fortune_seed import daily_lucky, daily_scores
+from app.ai_modules.daily_pause.fortune_seed import daily_lucky, daily_scores, saju_overall, two_dice
+from app.ai_modules.daily_pause.grades import overall_grade
 from app.ai_modules.daily_pause.zodiac import find_sign
 from app.core.openai_client import OpenAIClientWrapper
 
@@ -136,7 +137,11 @@ def test_zodiac_runs_in_mock_mode(client, fixed_today):
     assert result["date"] == "2026-12-08"
     assert result["sign"]["key"] == "pisces"
     assert result["sign"]["period"] == "2/19~3/20"
-    assert all(1 <= v <= 5 for v in result["scores"].values())
+    sc = result["scores"]
+    # 총운만 100점(30~100), 나머지는 별 5개 (설계서 §16). 단계는 서버가 계산해 함께 준다.
+    assert 30 <= sc["overall"] <= 100
+    assert all(1 <= sc[k] <= 5 for k in ("work", "relation", "rest"))
+    assert (sc["overall_grade"], sc["overall_label"]) == overall_grade(sc["overall"])
     assert result["message_source"] == "ai"
     assert result["message"].startswith("(예시 문장)")
 
@@ -288,10 +293,11 @@ def test_saju_runs_in_mock_mode(client, fixed_today):
     assert result["day_pillar"]["stem_element"] == "토(흙)"
     assert result["hour_pillar"]["hanja"] == "戊午"  # 戊일 午시 → 戊午
     assert result["today_pillar"]["hanja"] == saju.day_pillar(fixed_today).hanja
-    # 총운은 오행 관계가 정한다
+    # 총운은 오행 관계의 구간 안에서 날짜마다 정한다
     expected = saju.relation("토", saju.day_pillar(fixed_today).element)
     assert result["relation"]["key"] == expected.key
-    assert result["scores"]["overall"] == expected.overall
+    lo, hi = expected.band
+    assert lo <= result["scores"]["overall"] <= hi
     assert result["message"].startswith("(예시 문장)")
 
 
@@ -1424,7 +1430,9 @@ def test_saju_month_counts_relations_and_matches_daily(client, fixed_today, monk
     mine = saju.day_pillar(date(1995, 5, 5))
     for d in month["days"][:5]:
         rel = saju.relation(mine.element, saju.day_pillar(date.fromisoformat(d["date"])).element)
-        assert (d["relation_key"], d["overall"]) == (rel.key, rel.overall)
+        assert d["relation_key"] == rel.key
+        assert d["overall"] == saju_overall(date.fromisoformat(d["date"]), str(mine.index), rel.band)
+        assert d["grade"] == overall_grade(d["overall"])[0]
     assert "다음 달에는" in month["message"]
 
 
@@ -1651,3 +1659,65 @@ def test_showcase_purge_removes_showcase_and_hearts(client, clock):
     _heart(client, other, sid)
     assert service_db.purge_user_data(_user_id()) == 2  # 전시 1줄 + 받은 하트 1줄
     assert _gallery(client, other)["items"] == []
+
+
+# ---------- 총운 100점 (설계서 §16) ----------
+from collections import Counter  # noqa: E402
+
+from app.ai_modules.daily_pause.prompt import describe_scores, fallback_message  # noqa: E402
+from app.ai_modules.daily_pause.schema import Lucky, Scores  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    "score,grade,label",
+    [(30, 1, "쉬어 가기"), (44, 1, "쉬어 가기"), (45, 2, "숨 고르기"), (59, 2, "숨 고르기"), (60, 3, "보통"),
+     (74, 3, "보통"), (75, 4, "좋음"), (89, 4, "좋음"), (90, 5, "아주 좋음"), (100, 5, "아주 좋음")],
+)
+def test_overall_grade_boundaries(score, grade, label):
+    assert overall_grade(score) == (grade, label)
+
+
+def test_zodiac_overall_is_30_to_100_and_bell_shaped():
+    """3년치를 돌려 보면 늘 30~100이고, 가운데(보통) 단계가 양 끝 단계보다 훨씬 흔하다."""
+    start = date(2026, 1, 1)
+    values = [daily_scores(start + timedelta(days=i), "zodiac", "virgo").overall for i in range(1095)]
+    assert min(values) >= 30 and max(values) <= 100
+    grades = Counter(overall_grade(v)[0] for v in values)
+    assert grades[3] > grades[5] * 3 and grades[3] > grades[1] * 3
+    # 같은 날 같은 별자리면 언제나 같은 점수 (새로고침해도 그대로)
+    assert daily_scores(start, "zodiac", "virgo") == daily_scores(start, "zodiac", "virgo")
+
+
+def test_two_dice_covers_both_ends():
+    assert two_dice(bytes([0, 0, 0, 0]), 30, 100) == 30
+    # 각 쌍이 고를 수 있는 가장 큰 값: 35(0~35)와 35(0~35) → 100
+    assert two_dice((35).to_bytes(2, "big") + (35).to_bytes(2, "big"), 30, 100) == 100
+
+
+@pytest.mark.parametrize("key", ["same", "supported", "giving", "leading", "resting"])
+def test_saju_overall_stays_in_relation_band(key):
+    band = saju._RELATIONS[key].band
+    values = [saju_overall(date(2026, 1, 1) + timedelta(days=i), "12", band) for i in range(400)]
+    assert band[0] <= min(values) and max(values) <= band[1]
+    assert len(set(values)) > 5  # 관계가 같아도 날마다 점수가 다르다
+
+
+def test_saju_band_order_keeps_relation_meaning():
+    """구간 가운데값 순서: 도움 > 같음 > 이끎 > 나눔 > 쉼 (별 5개 시절 5·4·4·3·2 순서를 지킨다)."""
+    mid = {k: sum(r.band) / 2 for k, r in saju._RELATIONS.items()}
+    assert mid["supported"] > mid["same"] > mid["leading"] > mid["giving"] > mid["resting"]
+
+
+def test_describe_scores_tells_ai_100_scale_and_grade():
+    text = describe_scores(Scores(overall=82, work=4, relation=3, rest=5))
+    assert text == "총운 82/100 (좋음), 일 4/5, 관계 3/5, 휴식 5/5"
+
+
+def test_lowest_grade_fallback_is_gentle():
+    msg = fallback_message("처녀자리", Scores(overall=31, work=2, relation=2, rest=2), Lucky(color="민트", number=3, keyword="산책"))
+    assert msg.startswith("처녀자리님, 오늘은 나를 돌보는")
+
+
+def test_scores_reject_old_5_point_overall():
+    with pytest.raises(ValueError):
+        Scores(overall=5, work=3, relation=3, rest=3)

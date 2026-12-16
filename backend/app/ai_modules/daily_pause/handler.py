@@ -9,7 +9,7 @@ from . import tarot_cards as tc
 from . import work_style_questions as wq
 from . import work_style_types as wt
 from .clock import now_kst, today_kst
-from .fortune_seed import daily_lucky, daily_scores, seed_lucky
+from .fortune_seed import daily_lucky, daily_scores, saju_overall, seed_lucky
 from .mock import mock_fortune
 from .period import PICK_COUNT, WEEKDAYS, Period, average, period_of, pick_days
 from .prompt import (
@@ -331,9 +331,9 @@ async def _saju(req: SajuRequest, ctx: ServiceContext) -> SajuResult:
     if req.period != "day":
         return await _saju_period(period_of(req.period, today, req.offset), today, mine, hour, today_p, rel, ctx)
 
-    # 총운은 오행 관계가 정하고, 나머지는 '오늘 + 일주 번호' 씨앗으로 뽑는다.
+    # 총운은 오행 관계의 구간 안에서 정하고(§16), 나머지는 '오늘 + 일주 번호' 씨앗으로 뽑는다.
     key = str(mine.index)
-    scores = daily_scores(today, "saju", key, overall=rel.overall)
+    scores = daily_scores(today, "saju", key, overall=saju_overall(today, key, rel.band))
     lucky = daily_lucky(today, "saju", key)
 
     message, source = await _write_message(
@@ -365,7 +365,7 @@ async def _saju_period(p: Period, today, mine, hour, today_p, rel, ctx: ServiceC
     key = str(mine.index)
     # 날마다 그날 일진과 내 일주의 관계로 총운을 정한다 (일간 사주와 같은 규칙).
     rels = [saju.relation(mine.element, saju.day_pillar(d).element) for d in p.days]
-    daily = [(d, daily_scores(d, "saju", key, overall=r.overall)) for d, r in zip(p.days, rels)]
+    daily = [(d, daily_scores(d, "saju", key, overall=saju_overall(d, key, r.band))) for d, r in zip(p.days, rels)]
     scores = _period_scores(daily)
     lucky = seed_lucky(p.seed, "saju", key)
     fields, overall_by_day, best, rest = _period_fields(p, today, daily, [r.key for r in rels])
