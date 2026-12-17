@@ -1,4 +1,6 @@
 import { test, expect } from '@playwright/test';
+import { execFileSync } from 'child_process';
+import path from 'path';
 import {
   BACKEND_URL,
   loginViaUI,
@@ -18,6 +20,35 @@ const user = {
   email: 'daily_pause_e2e@example.com',
   password: 'Password!123',
 };
+
+// 쉼 포인트가 필요한 E2E(§17)용: 만개해 도감에 담은 튤립 화분(물 30방울) + 지금 키우는 씨앗 화분을 서비스 DB에 직접 적는다.
+// 포인트는 서버가 이 기록에서 계산하므로(튤립 60 + 새 꽃 뱃지 20 = 80P), 교환·놓기는 실제 서버 판정을 그대로 거친다.
+// 브라우저로 물을 30번 주려면 하루 물 제한 때문에 며칠이 걸려서 기록을 바로 넣는다.
+function seedFinishedTulip(username: string) {
+  const backendDir = path.resolve(__dirname, '../../../backend');
+  const script = `
+import sqlite3, sys
+core = sqlite3.connect(sys.argv[1])
+uid = core.execute("SELECT id FROM users WHERE username=?", (sys.argv[3],)).fetchone()[0]
+core.close()
+conn = sqlite3.connect(sys.argv[2])
+cur = conn.execute("INSERT INTO app_daily_pause_garden_pots (user_id, pot_no, seed_kind, flower, planted_at, collected_at) "
+                   "VALUES (?, 1, 'chosen', 'tulip', '2026-11-01 00:00:00', '2026-11-05 00:00:00')", (uid,))
+pot_id = cur.lastrowid
+for n in range(30):
+    conn.execute("INSERT INTO app_daily_pause_garden_waters (user_id, pot_id, day, seq, watered_at) VALUES (?, ?, ?, ?, '2026-11-01 00:00:00')",
+                 (uid, pot_id, f"2026-11-0{1 + n // 10}", n % 10 + 1))
+conn.execute("INSERT INTO app_daily_pause_garden_pots (user_id, pot_no, seed_kind, flower, planted_at, collected_at) "
+             "VALUES (?, 2, 'random', 'iris', '2026-11-06 00:00:00', NULL)", (uid,))
+conn.commit()
+conn.close()
+`;
+  execFileSync(
+    path.join(backendDir, '.venv', 'Scripts', 'python.exe'),
+    ['-c', script, path.join(backendDir, 'test_app.db'), path.join(backendDir, 'test_service_dbs', 'daily_pause.db'), username],
+    { cwd: backendDir },
+  );
+}
 
 test.describe('오늘의 쉼표 (daily-pause)', () => {
   test.beforeEach(async ({ page, request }) => {
@@ -381,6 +412,37 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     // 이웃이 받은 하트는 이웃의 내 전시 설정에 숫자로만 보인다
     const nbGarden = await (await call({ mode: 'garden' })).json();
     expect(nbGarden.result.garden.my_showcase.hearts_total).toBe(1);
+  });
+
+  test('쉼 포인트와 장식: 모은 포인트로 교환 → 화분에 바로 놓임 → 빼기·놓기, 모자라면 교환 버튼이 잠긴다', async ({ page }) => {
+    const G = `${ID}-garden`;
+    // 먼저 화분 탭을 한 번 열어 서비스 DB의 표가 만들어지게 한 뒤 기록을 넣는다.
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await expect(page.getByTestId(`${G}-points`)).toHaveText('0');
+    seedFinishedTulip(user.username);
+    await page.reload();
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await expect(page.getByTestId(`${G}-points`)).toHaveText('80');
+
+    // 나비(90P)는 10P가 모자라 잠겨 있다
+    await expect(page.getByTestId(`${G}-decor-buy-butterfly`)).toBeDisabled();
+    await expect(page.getByTestId(`${G}-decor-butterfly`)).toContainText('10P 더 필요');
+
+    // 빨간 버섯(50P) 교환 → 빈 자리라 바로 화분에 놓인다
+    await page.getByTestId(`${G}-decor-buy-mushroom`).click();
+    await expect(page.getByTestId(`${G}-decor-note`)).toContainText('빨간 버섯을 교환해 화분에 놓았어요');
+    await expect(page.getByTestId(`${G}-points`)).toHaveText('30');
+    const placeBtn = page.getByTestId(`${G}-decor-place-mushroom`);
+    await expect(placeBtn).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('[data-decor="mushroom"]').first()).toBeAttached();
+
+    // 빼면 그림에서 사라지고, 다시 놓으면 돌아온다 (가진 장식은 그대로)
+    await placeBtn.click();
+    await expect(placeBtn).toHaveText('놓기');
+    await expect(page.locator('[data-decor="mushroom"]')).toHaveCount(0);
+    await placeBtn.click();
+    await expect(placeBtn).toHaveText('빼기');
+    await expect(page.locator('[data-decor="mushroom"]').first()).toBeAttached();
   });
 
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {

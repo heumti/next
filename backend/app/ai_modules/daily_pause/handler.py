@@ -2,7 +2,7 @@
 
 import logging
 
-from . import db, garden, garden_db, message_cache, portal_usage, saju, showcase_db, tarot, work_style
+from . import db, decor, decor_db, garden, garden_db, message_cache, portal_usage, saju, showcase_db, tarot, work_style
 from ._compat import ServiceContext, with_json_chat
 from . import tarot_cards as tc
 from . import work_style_questions as wq
@@ -27,7 +27,11 @@ from .schema import (
     AxisOut,
     BadgeOut,
     CollectionOut,
+    DecorLayoutOut,
+    DecorOut,
     GardenClaimRequest,
+    GardenDecorBuyRequest,
+    GardenDecorPlaceRequest,
     FlowerInfo,
     GardenCollectRequest,
     GardenPlantRequest,
@@ -44,6 +48,7 @@ from .schema import (
     ShowcaseListResult,
     ShowcasePotOut,
     PotStyleOut,
+    PointsOut,
     GardenWaterRequest,
     MissionOut,
     PotOut,
@@ -112,7 +117,7 @@ async def run(req: DailyPauseRequest, ctx: ServiceContext):
         body,
         (
             GardenRequest, GardenPlantRequest, GardenWaterRequest, GardenCollectRequest, GardenClaimRequest,
-            GardenPotStyleRequest, GardenShowcaseSetRequest,
+            GardenPotStyleRequest, GardenShowcaseSetRequest, GardenDecorBuyRequest, GardenDecorPlaceRequest,
         ),
     ):
         return _garden(body, ctx)
@@ -476,7 +481,7 @@ def _badge_out(b: garden.Badge, stats: dict[str, garden_db.BadgeStats]) -> Badge
     )
 
 
-def _garden_state(snap: garden_db.GardenSnapshot, mine: showcase_db.MyShowcase) -> GardenState:
+def _garden_state(snap: garden_db.GardenSnapshot, mine: showcase_db.MyShowcase, deco: decor_db.DecorState) -> GardenState:
     pot = None
     if snap.pot is not None:
         p = snap.pot
@@ -532,6 +537,9 @@ def _garden_state(snap: garden_db.GardenSnapshot, mine: showcase_db.MyShowcase) 
             hearts_total=mine.hearts_total,
             hearts_today=mine.hearts_today,
         ),
+        points=PointsOut(earned=deco.points.earned, spent=deco.points.spent, balance=deco.points.balance),
+        decor=[DecorOut(id=d.id, name=d.name, slot=d.slot, price=d.price, owned=d.id in deco.owned) for d in decor.DECORS],
+        decor_layout=DecorLayoutOut(**deco.layout),
     )
 
 
@@ -539,6 +547,10 @@ def _garden(req, ctx: ServiceContext) -> GardenResult:
     now, url, uid = now_kst(), _core_db_url(ctx), ctx.user.id
     # 포털 미션 판정용 이용 기록. 못 읽으면 None → 포털 미션만 '확인할 수 없음', 나머지는 그대로 동작한다.
     portal = portal_usage.read_services(uid, now.date(), ctx.slug)
+    # 물 주기·도감 담기는 포인트를 늘릴 수 있어(단계 오름·새 뱃지), 전후 차이로 「+10 포인트」를 알린다.
+    # 받은 포인트는 기록에서 계산하므로 따로 '지급'하지 않는다 (§17-1).
+    gains = isinstance(req, (GardenWaterRequest, GardenCollectRequest))
+    before = decor_db.get_decor(uid, url).points.earned if gains else 0
     if isinstance(req, GardenPlantRequest):
         out = garden_db.plant(uid, now, req.seed, req.flower, portal, url)
     elif isinstance(req, GardenWaterRequest):
@@ -553,8 +565,15 @@ def _garden(req, ctx: ServiceContext) -> GardenResult:
         # 전시 설정을 저장한 뒤, 화면이 한 번에 다시 그릴 수 있게 화분 상태 전체를 함께 돌려준다.
         res = showcase_db.set_showcase(uid, now, req.is_on, req.nickname, list(req.flowers), url)
         out = garden_db.Outcome(res.ok, res.reason, garden_db.get_garden(uid, now, portal, url))
+    elif isinstance(req, GardenDecorBuyRequest):
+        res = decor_db.buy(uid, now, req.decor_id, url)
+        out = garden_db.Outcome(res.ok, res.reason, garden_db.get_garden(uid, now, portal, url))
+    elif isinstance(req, GardenDecorPlaceRequest):
+        res = decor_db.place(uid, now, req.slot, req.decor_id, url)
+        out = garden_db.Outcome(res.ok, res.reason, garden_db.get_garden(uid, now, portal, url))
     else:
         out = garden_db.Outcome(True, None, garden_db.get_garden(uid, now, portal, url))
+    deco = decor_db.get_decor(uid, url)
     return GardenResult(
         mode=req.mode,
         ok=out.ok,
@@ -562,7 +581,8 @@ def _garden(req, ctx: ServiceContext) -> GardenResult:
         stage_up=out.stage_up,
         new_badges=[_badge_out(b, out.snapshot.badge_stats) for b in out.new_badges],
         new_pot_styles=out.new_pot_styles,
-        garden=_garden_state(out.snapshot, showcase_db.get_mine(uid, now.date(), url)),
+        points_gained=max(0, deco.points.earned - before) if gains else 0,
+        garden=_garden_state(out.snapshot, showcase_db.get_mine(uid, now.date(), url), deco),
     )
 
 
@@ -575,6 +595,7 @@ def _showcase_list(req: GardenShowcaseListRequest, ctx: ServiceContext) -> Showc
             nickname=c.nickname,
             pot=ShowcasePotOut(**vars(c.pot)) if c.pot else None,
             pot_style=c.pot_style,
+            decor_layout=DecorLayoutOut(**c.decor_layout),
             flowers=c.flowers,
             badge_count=c.badge_count,
             book_count=c.book_count,

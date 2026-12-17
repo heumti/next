@@ -1,0 +1,58 @@
+"""쉼 포인트와 화분 장식 규칙 (설계서 §17). DB를 모르는 순수한 표·계산만 둔다 (저장은 decor_db.py).
+
+포인트는 '받은 기록'을 따로 두지 않고, 이미 있는 기록(물 기록 → 도달 단계, 도감 → 뱃지)에서 계산한다.
+그래서 같은 단계로 두 번 받는 일이 구조상 없고, 이 기능 전에 키운 화분도 자동으로 소급된다.
+"""
+
+from dataclasses import dataclass
+
+from . import garden as g
+
+# 단계 번호(garden.STAGES 순서) → 그 단계에 처음 닿을 때 받는 포인트. 화분 하나에 모두 60.
+# 줄기·꽃몽우리는 비워 둔다: 받는 때가 너무 잦으면 하나하나의 기쁨이 줄어서다.
+STAGE_POINTS: dict[int, int] = {1: 5, 2: 10, 5: 15, 6: 30}
+FLOWER_BADGE_POINTS = 20  # 새 꽃을 처음 도감에 담을 때 (같은 꽃 두 번째는 뱃지가 없으니 포인트도 없다)
+GRAND_BADGE_POINTS = 100  # 무작위 씨앗 10종을 모두 모았을 때
+
+SLOTS: tuple[str, ...] = ("soil", "ground", "air")
+SLOT_NAMES = {"soil": "흙 위", "ground": "화분 옆", "air": "위쪽 하늘"}
+
+
+@dataclass(frozen=True)
+class Decor:
+    id: str
+    name: str
+    slot: str  # 놓을 수 있는 자리 (자리마다 장식 하나)
+    price: int
+
+
+DECORS: tuple[Decor, ...] = (
+    Decor("pebbles", "조약돌", "soil", 30),
+    Decor("mushroom", "빨간 버섯", "soil", 50),
+    Decor("ladybug", "무당벌레", "soil", 60),
+    Decor("sign", "꼬마 팻말", "soil", 80),
+    Decor("snail", "달팽이", "ground", 70),
+    Decor("can", "꼬마 물뿌리개", "ground", 100),
+    Decor("lantern", "작은 랜턴", "ground", 150),
+    Decor("cat", "고양이 인형", "ground", 200),
+    Decor("bee", "꿀벌", "air", 60),
+    Decor("butterfly", "나비", "air", 90),
+    Decor("star", "반짝 별", "air", 120),
+    Decor("rainbow", "작은 무지개", "air", 250),
+)
+DECOR_BY_ID: dict[str, Decor] = {d.id: d for d in DECORS}
+DECOR_IDS: tuple[str, ...] = tuple(DECOR_BY_ID)
+
+
+def stage_points(stage_index: int) -> int:
+    """그 단계까지 오는 동안 받은 포인트 합 (예: 새싹이면 발아 5 + 새싹 10 = 15)."""
+    return sum(p for idx, p in STAGE_POINTS.items() if idx <= stage_index)
+
+
+def badge_points(badges: list[g.Badge]) -> int:
+    return sum(GRAND_BADGE_POINTS if b.kind == "grand" else FLOWER_BADGE_POINTS for b in badges)
+
+
+def earned_points(pot_drops: list[int], badges: list[g.Badge]) -> int:
+    """받은 포인트 = 화분마다 닿은 단계의 포인트 + 뱃지 포인트. pot_drops: 그 사람의 모든 화분의 방울 수."""
+    return sum(stage_points(g.stage_of(min(d, g.BLOOM_DROPS)).index) for d in pot_drops) + badge_points(badges)
