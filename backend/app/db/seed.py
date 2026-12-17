@@ -38,6 +38,7 @@ SERVICE_CATEGORY_MAP: dict[str, list[str]] = {
     "next-pickit": ["게임"],
     "next-greenways": ["일상생활"],
     "next-careermate": ["역량강화"],
+    "next-buddytrip": ["일상생활"],
 }
 
 
@@ -300,6 +301,16 @@ DEFAULT_SERVICES = [
         "route_path": "/apps/app-20",
         "is_active": True,
         "default_order": 23,
+    },
+    {
+        "slug": "next-buddytrip",
+        "name": "BuddyTrip 반려동물 동반 여행",
+        "description": "반려동물과 함께 갈 수 있는 관광지·식당·숙소를 지도·날씨로 찾고, 여행 코스와 준비물, 다녀온 곳 사진·메모를 내 기록에 남겨요",
+        "icon_key": "Sparkles",
+        "badge_color": "amber",
+        "route_path": "/apps/next-buddytrip",
+        "is_active": True,
+        "default_order": 24,
     },
 ]
 

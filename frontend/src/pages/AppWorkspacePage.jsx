@@ -114,7 +114,8 @@ export default function AppWorkspacePage() {
           slug === 'app-20' ||
           slug === 'next-pickit' ||
           slug === 'next-greenways' ||
-          slug === 'next-careermate'
+          slug === 'next-careermate' ||
+          slug === 'next-buddytrip'
             ? 'max-w-7xl px-3 sm:px-4 lg:px-5'
             : 'max-w-5xl px-4 sm:px-6 lg:px-8'
         } mx-auto py-4 sm:py-6`}

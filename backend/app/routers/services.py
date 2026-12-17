@@ -60,6 +60,7 @@ def get_services_readiness(
     data_go_key = _read_env_value("DATA_GO_KR_API_KEY")
     kakao_key = (settings.KAKAO_REST_API_KEY or "").strip() or _read_env_value("KAKAO_REST_API_KEY")
     greenways_key = _read_env_value("GREENWAYS_DATA_KEY")
+    buddytrip_key = _read_env_value("BUDDYTRIP_DATA_KEY") or greenways_key
 
     readiness: dict[str, list[dict[str, str]]] = {}
 
@@ -68,7 +69,7 @@ def get_services_readiness(
         issues: list[dict[str, str]] = []
 
         # 1) Active AI provider API key / base URL check (skipped in OPENAI_MOCK_MODE or non-AI services)
-        if not settings.OPENAI_MOCK_MODE and slug not in ("next-pickit", "next-greenways", "next-careermate"):
+        if not settings.OPENAI_MOCK_MODE and slug not in ("next-pickit", "next-greenways", "next-careermate", "next-buddytrip"):
             active_cfg = build_active_ai_config(db, current_user.id, service_key=slug)
             provider = active_cfg.provider
             if provider == "openai" and not settings.is_key_configured(settings.OPENAI_API_KEY):
@@ -136,6 +137,16 @@ def get_services_readiness(
                     "code": "missing_greenways_key",
                     "title": "GREENWAYS_DATA_KEY가 설정되지 않았습니다 (선택)",
                     "detail": "backend/.env에 공공데이터포털 인증키(GREENWAYS_DATA_KEY)를 등록하면 실제 코리아둘레길·관광사진·기상청 날씨를 조회할 수 있습니다. 미설정 상태에서는 예시 둘레길 5개와 전국 자전거길(CSV)만 표시됩니다.",
+                    "action_hint": "env_config",
+                }
+            )
+
+        if slug == "next-buddytrip" and not buddytrip_key:
+            issues.append(
+                {
+                    "code": "missing_buddytrip_key",
+                    "title": "BUDDYTRIP_DATA_KEY가 설정되지 않았습니다 (선택)",
+                    "detail": "backend/.env에 공공데이터포털 인증키(BUDDYTRIP_DATA_KEY 또는 GREENWAYS_DATA_KEY)를 등록하면 실제 반려동물 동반 여행지·날씨를 조회할 수 있습니다. 미설정 상태에서는 예시 장소 8곳으로 동작합니다.",
                     "action_hint": "env_config",
                 }
             )
