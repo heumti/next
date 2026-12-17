@@ -47,11 +47,11 @@
 - 쉼 화분: `app_daily_pause_garden_pots(user_id, pot_no, seed_kind, flower, planted_at, collected_at)` — (user_id, pot_no) 유일, `app_daily_pause_garden_waters(user_id, pot_id, day, seq, watered_at)` — (user_id, day, seq) 유일(같은 순간 두 번 눌러도 한 방울). 단계·도감·뱃지는 저장하지 않고 이 기록으로 계산합니다. 시각은 시간대 없는 UTC로 적습니다.
 - 화분 꾸미기: `app_daily_pause_garden_prefs(user_id PK, pot_style, updated_at)` — 고른 화분 디자인만 저장합니다(사람마다 한 줄). 어떤 화분이 열렸는지는 저장하지 않고 뱃지로 계산합니다.
 - 전시관: `app_daily_pause_garden_showcase(user_id PK, showcase_id 유일, nickname, nickname_key 유일, is_on, flowers, created_at, updated_at)` — 켠 사람만 목록에 나옵니다. `app_daily_pause_garden_hearts(viewer_id, owner_id, day, created_at)` — (viewer_id, owner_id, day) 유일(한 화분에 하루 한 번).
-- 장식: `app_daily_pause_garden_decor_owned(user_id, seq, decor_id, price, acquired_at)` — 교환 한 번 = 한 줄, (user_id, seq)·(user_id, decor_id) 유일. `app_daily_pause_garden_decor_layout(user_id PK, soil, ground, air, updated_at)` — 놓은 장식.
+- 장식: `app_daily_pause_garden_decor_owned(user_id, seq, decor_id, price, acquired_at)` — 교환 한 번 = 한 줄, (user_id, seq)·(user_id, decor_id) 유일. `app_daily_pause_garden_decor_layout(user_id PK, soil, ground, air, updated_at)` — 놓은 장식. `app_daily_pause_garden_decor_pos(user_id PK, soil_x, soil_y, ground_x, ground_y, air_x, air_y, updated_at)` — 옮겨 둔 장식 위치(비면 기본 위치).
 - 미션: `app_daily_pause_garden_missions(user_id, day, mission_id, slot, target, claimed_at)` — (user_id, day, mission_id, slot)·(user_id, day, mission_id, target) 유일(같은 미션 두 번 수령 불가). `app_daily_pause_activity(user_id, day, kind)` — 오늘 운세·테스트를 했는지 표시, 30일 지나면 지움.
   - 물 기록의 `pot_id`에는 외래키를 걸지 않았습니다. 팀 E2E 초기화(`resetTestDb`)가 외래키 검사를 켠 채 표를 만든 순서대로 비우기 때문입니다.
 - 새로 저장할 때 30일 지난 타로 기록을 함께 지웁니다(쉼 화분은 성장 기록이라 지우지 않음, 한 사람 하루 최대 10줄).
-- 회원 삭제 때 지울 수 있게 `db.purge_user_data(user_id)`를 둡니다(타로·화분·물·미션·활동·화분 꾸미기·전시·하트·장식 기록 모두). 팀 포털에 서비스별 삭제 훅이 생기면 여기에 등록하면 됩니다(지금은 `users.id`를 재사용하지 않아 기록이 섞이지 않습니다).
+- 회원 삭제 때 지울 수 있게 `db.purge_user_data(user_id)`를 둡니다(타로·화분·물·미션·활동·화분 꾸미기·전시·하트·장식·장식 위치 기록 모두). 팀 포털에 서비스별 삭제 훅이 생기면 여기에 등록하면 됩니다(지금은 `users.id`를 재사용하지 않아 기록이 섞이지 않습니다).
 
 ## 운세 기간: 오늘 · 주간 · 월간
 - 요청에 `period`(`day`·`week`·`month`, 기본 `day`)와 `offset`(0 이번, 1 다음)을 더합니다. 두 칸이 없으면 예전과 같은 오늘 운세이고, `day`에 `offset` 1은 422입니다.
@@ -93,6 +93,12 @@
 - 모자란 포인트·이미 가진 장식·안 가진 장식 놓기는 `ok=false`와 이유(`points_short`, `decor_owned`, `decor_not_owned`), 자리와 장식이 안 맞으면 422.
 - 교환한 장식은 그 자리가 비어 있으면 바로 놓입니다. 큰 화분과 전시관 카드에 장식이 그려집니다(코드로 그린 SVG, 식물이 흔들려도 장식은 가만히).
 - 화면에서는 "구매" 대신 "교환"이라고 씁니다. 진짜 돈이 아니고 결제 기능은 없습니다.
+- **자유 배치**: 큰 화분 아래 「✋ 장식 옮기기」를 누르면 놓은 장식을 끌어 옮길 수 있습니다.
+  - 키보드는 화살표로 2칸씩 옮깁니다. 손을 떼거나 키를 놓을 때 한 번 저장합니다(`garden_decor_move`).
+  - 좌표는 화분 그림 칸(120 × 150)의 정수입니다. 큰 화분·전시 카드에 같은 곳에 그려집니다.
+  - 장식이 잘리지 않게 자리마다 범위(`decor.py`의 `POS_BOUNDS`)를 두고, 서버가 범위 안으로 맞춰 저장합니다. 그림 칸 밖 값은 422입니다.
+  - 위치는 자리에 붙어서, 같은 자리 장식을 바꿔도 옮겨 둔 곳에 그려집니다. 「제자리로」(x·y 모두 null)로 기본 위치로 돌아갑니다.
+  - 장식이 없는 자리를 옮기면 `ok=false`, 이유 `decor_slot_empty`.
 
 ## 휴대폰 화면
 서비스 바깥 상자에 `break-keep`을 걸어 한국어가 글자 단위가 아니라 낱말 단위로 줄바꿈됩니다. 휴대폰 폭(375px)에서는 탭 글자를 줄여 5개가 한 줄에 보이고, 미션 버튼은 한 줄로 고정합니다. 모든 탭에서 가로 넘침이 없습니다.

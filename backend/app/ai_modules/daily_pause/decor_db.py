@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from . import decor as dc
 from . import garden as g
-from .db import GardenDecorLayout, GardenDecorOwned, GardenPot, GardenWater, service_session
+from .db import GardenDecorLayout, GardenDecorOwned, GardenDecorPos, GardenPot, GardenWater, service_session
 from .garden_db import _first_bloomed, _utc_naive
 
 
@@ -34,12 +34,13 @@ class DecorState:
     points: Points
     owned: set[str]
     layout: dict[str, Optional[str]] = field(default_factory=dict)  # 자리 → 장식 id (비면 None)
+    positions: dict[str, Optional[tuple[int, int]]] = field(default_factory=dict)  # 자리 → 옮겨 둔 (x, y) (기본 위치면 None)
 
 
 @dataclass(frozen=True)
 class DecorOutcome:
     ok: bool
-    reason: Optional[str]  # points_short / decor_owned / decor_not_owned / duplicate
+    reason: Optional[str]  # points_short / decor_owned / decor_not_owned / decor_slot_empty / duplicate
 
 
 def _pot_drops(session: Session, user_id: int) -> list[int]:
@@ -80,9 +81,24 @@ def layout_of(session: Session, user_id: int, owned: Optional[set[str]] = None) 
     return out
 
 
+def positions_of(session: Session, user_id: int) -> dict[str, Optional[tuple[int, int]]]:
+    """옮겨 둔 위치. 범위 규칙이 나중에 좁아져도 그림 밖으로 나가지 않게 읽을 때도 범위 안으로 맞춘다."""
+    row = session.get(GardenDecorPos, user_id)
+    out: dict[str, Optional[tuple[int, int]]] = {}
+    for slot in dc.SLOTS:
+        x, y = (getattr(row, f"{slot}_x"), getattr(row, f"{slot}_y")) if row else (None, None)
+        out[slot] = dc.clamp_pos(slot, x, y) if x is not None and y is not None else None
+    return out
+
+
 def _state(session: Session, user_id: int) -> DecorState:
     owned = _owned(session, user_id)
-    return DecorState(Points(earned(session, user_id), _spent(session, user_id)), owned, layout_of(session, user_id, owned))
+    return DecorState(
+        Points(earned(session, user_id), _spent(session, user_id)),
+        owned,
+        layout_of(session, user_id, owned),
+        positions_of(session, user_id),
+    )
 
 
 def get_decor(user_id: int, core_database_url: Optional[str] = None) -> DecorState:
@@ -128,4 +144,23 @@ def place(user_id: int, now: datetime, slot: str, decor_id: Optional[str], core_
         if decor_id is not None and decor_id not in _owned(session, user_id):
             return DecorOutcome(False, "decor_not_owned")
         _set_slot(session, user_id, slot, decor_id, now)
+        return DecorOutcome(True, None)
+
+
+def move(
+    user_id: int, now: datetime, slot: str, x: Optional[int], y: Optional[int], core_database_url: Optional[str] = None
+) -> DecorOutcome:
+    """놓은 장식 옮기기(x, y) 또는 제자리로(둘 다 None). 둘 중 하나만 None인 요청은 스키마가 이미 막았다."""
+    with service_session(core_database_url) as session:
+        if layout_of(session, user_id)[slot] is None:
+            return DecorOutcome(False, "decor_slot_empty")
+        row = session.get(GardenDecorPos, user_id)
+        if row is None:
+            row = GardenDecorPos(user_id=user_id, updated_at=_utc_naive(now))
+            session.add(row)
+        if x is not None and y is not None:
+            x, y = dc.clamp_pos(slot, x, y)  # 화면이 보낸 값은 믿지 않고 범위 안으로 맞춘다
+        setattr(row, f"{slot}_x", x)
+        setattr(row, f"{slot}_y", y)
+        row.updated_at = _utc_naive(now)
         return DecorOutcome(True, None)

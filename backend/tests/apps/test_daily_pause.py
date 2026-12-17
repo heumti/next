@@ -1930,3 +1930,100 @@ def test_purge_removes_decor(client, clock):
     assert service_db.purge_user_data(uid) == made + 2
     g = _garden(client, h)["garden"]
     assert g["points"] == {"earned": 0, "spent": 0, "balance": 0}
+
+
+# ---------- 장식 자유 배치 (설계서 §17-9) ----------
+def test_clamp_pos_keeps_decor_inside_picture():
+    assert dc.clamp_pos("soil", 60, 100) == (60, 100)  # 범위 안은 그대로
+    assert dc.clamp_pos("soil", 0, 0) == (10, 19)  # 왼쪽 위로 넘치면 모서리로
+    assert dc.clamp_pos("air", 120, 150) == (105, 140)
+    for slot, (x_min, x_max, y_min, y_max) in dc.POS_BOUNDS.items():
+        assert 0 < x_min < x_max < dc.CANVAS_W and 0 < y_min < y_max <= dc.CANVAS_H, slot
+
+
+def test_move_decor_saves_position_and_reset(client, clock):
+    h = _headers(client)
+    _rich(_user_id(), ["tulip"])  # 80
+    _garden(client, h, "garden_decor_buy", decor_id="mushroom")  # 흙 위에 바로 놓임
+    assert _garden(client, h)["garden"]["decor_pos"] == {"soil": None, "ground": None, "air": None}
+
+    moved = _garden(client, h, "garden_decor_move", slot="soil", x=80, y=120)
+    assert moved["ok"] and moved["mode"] == "garden_decor_move"
+    assert moved["garden"]["decor_pos"]["soil"] == {"x": 80, "y": 120}
+    # 새로 불러와도 그대로 (저장됨)
+    assert _garden(client, h)["garden"]["decor_pos"]["soil"] == {"x": 80, "y": 120}
+
+    back = _garden(client, h, "garden_decor_move", slot="soil", x=None, y=None)
+    assert back["ok"] and back["garden"]["decor_pos"]["soil"] is None
+
+
+def test_move_clamps_out_of_range_to_picture(client, clock):
+    """그림 칸 안이지만 장식이 잘리는 곳(오른쪽 아래 끝)은 서버가 범위 안으로 맞춰 저장한다."""
+    h = _headers(client)
+    _rich(_user_id(), ["tulip"])
+    _garden(client, h, "garden_decor_buy", decor_id="bee")
+    r = _garden(client, h, "garden_decor_move", slot="air", x=120, y=0)
+    assert r["ok"] and r["garden"]["decor_pos"]["air"] == {"x": 105, "y": 12}
+
+
+def test_move_empty_slot_is_refused(client, clock):
+    h = _headers(client)
+    _rich(_user_id(), ["tulip"])
+    _garden(client, h, "garden_decor_buy", decor_id="mushroom")
+    r = _garden(client, h, "garden_decor_move", slot="ground", x=50, y=140)  # 화분 옆엔 아무것도 없다
+    assert (r["ok"], r["reason"]) == (False, "decor_slot_empty")
+    assert r["garden"]["decor_pos"]["ground"] is None
+
+
+def test_position_belongs_to_slot_not_decor(client, clock):
+    """같은 자리 장식을 바꿔 놓거나 빼도, 옮겨 둔 위치는 자리에 남는다."""
+    h = _headers(client)
+    _rich(_user_id(), ["tulip", "iris"])  # 160
+    _garden(client, h, "garden_decor_buy", decor_id="mushroom")
+    _garden(client, h, "garden_decor_buy", decor_id="pebbles")
+    _garden(client, h, "garden_decor_move", slot="soil", x=30, y=140)
+    swap = _garden(client, h, "garden_decor_place", slot="soil", decor_id="pebbles")
+    assert swap["garden"]["decor_layout"]["soil"] == "pebbles"
+    assert swap["garden"]["decor_pos"]["soil"] == {"x": 30, "y": 140}
+    off = _garden(client, h, "garden_decor_place", slot="soil", decor_id=None)
+    assert off["garden"]["decor_pos"]["soil"] == {"x": 30, "y": 140}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"slot": "soil", "x": 50},  # y 없이 x만
+        {"slot": "soil", "x": None, "y": 40},  # 하나만 null
+        {"slot": "soil", "x": 121, "y": 40},  # 그림 칸 밖
+        {"slot": "soil", "x": 50, "y": -1},
+        {"slot": "roof", "x": 50, "y": 40},  # 없는 자리
+        {"slot": "soil", "x": 50.5, "y": 40},  # 정수만
+    ],
+)
+def test_move_rejects_bad_input(client, payload):
+    r = client.post(RUN_URL, headers=_headers(client), json={"mode": "garden_decor_move", **payload})
+    assert r.status_code == 422
+
+
+def test_showcase_card_shows_moved_decor(client, clock):
+    h = _headers(client)
+    _rich(_user_id(), ["tulip"])
+    _garden(client, h, "garden_decor_buy", decor_id="bee")
+    _garden(client, h, "garden_decor_move", slot="air", x=90, y=40)
+    _show(client, h)
+    card = _gallery(client, _second_user_headers(client))["items"][0]
+    assert card["decor_pos"] == {"soil": None, "ground": None, "air": {"x": 90, "y": 40}}
+
+
+def test_purge_removes_decor_position(client, clock):
+    from app.ai_modules.daily_pause import db as service_db
+    from app.ai_modules.daily_pause.db import GardenDecorPos, service_session
+
+    h = _headers(client)
+    uid = _user_id()
+    _rich(uid, ["tulip"])
+    _garden(client, h, "garden_decor_buy", decor_id="pebbles")
+    _garden(client, h, "garden_decor_move", slot="soil", x=70, y=110)
+    service_db.purge_user_data(uid)
+    with service_session() as s:
+        assert s.query(GardenDecorPos).filter_by(user_id=uid).count() == 0

@@ -6,6 +6,7 @@ import { PotBody } from './PotStyles';
 import { SHOWCASE_REASON_TEXT, ShowcaseGallery, ShowcaseSettings } from './ShowcaseViews';
 
 const T = 'daily-pause-garden';
+const SLOT_ORDER = ['soil', 'ground', 'air']; // 장식 자리: 흙 위 · 화분 옆 · 위쪽 하늘 (§17)
 const POUR_MS = 1800;
 
 const reducedMotion = () =>
@@ -463,6 +464,10 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
   const placeDecor = (slot, id) =>
     decorAct({ mode: 'garden_decor_place', slot, decor_id: id }, () => (id ? '화분에 놓았어요.' : '장식을 뺐어요.'));
 
+  // 장식 자유 배치 (§17-9): 옮기기 모드에서 끌어 놓을 때마다 한 번 저장한다. x·y가 null이면 제자리로.
+  const [moving, setMoving] = useState(false);
+  const moveDecor = (slot, x, y) => act({ mode: 'garden_decor_move', slot, x, y });
+
   const saveShowcase = async (settings) => {
     setShowcaseNote(null);
     const result = await act({ mode: 'garden_showcase_set', ...settings });
@@ -481,6 +486,8 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
 
   const { pot } = garden;
   const bloomed = pot && pot.stage === 6;
+  const hasDecor = SLOT_ORDER.some((slot) => garden.decor_layout?.[slot]);
+  const decorNames = Object.fromEntries((garden.decor ?? []).map((d) => [d.id, d.name]));
   // 테스트 모드(미리보기 서버 전용)에서는 서버가 하루 최대·남은 물 제한을 건너뛴다 → 화면도 막지 않는다.
   const testMode = garden.test_mode;
   const limitReached = !testMode && garden.today_waters >= garden.daily_limit;
@@ -558,7 +565,18 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
         <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-center sm:gap-8">
           <div className="flex w-full flex-col items-center gap-3 sm:w-60 sm:shrink-0">
           <div className="relative" data-testid={`${T}-pot`} data-stage={pot.stage}>
-            <PotArt stage={pot.stage} flower={pot.flower} size={170} sway={pouring ? POUR_MS : 0} potStyle={garden.pot_style} decor={garden.decor_layout} />
+            <PotArt
+              stage={pot.stage}
+              flower={pot.flower}
+              size={170}
+              sway={pouring ? POUR_MS : 0}
+              potStyle={garden.pot_style}
+              decor={garden.decor_layout}
+              decorPos={garden.decor_pos}
+              decorEdit={moving && hasDecor}
+              onDecorMove={moveDecor}
+              decorLabels={decorNames}
+            />
             {pouring && (
               // 흙 오른쪽 위에 물 주는 장면을 겹친다 (물줄기 끝이 흙 가운데쯤에 닿는 자리)
               <div data-testid={`${T}-pouring`} className="pointer-events-none absolute left-[72px] top-[-44px]">
@@ -566,6 +584,49 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
               </div>
             )}
           </div>
+
+          {hasDecor && (
+            <div className="flex w-full flex-col items-center gap-2" data-testid={`${T}-decor-move-box`}>
+              {moving ? (
+                <>
+                  <p className="text-center text-xs text-slate-600" data-testid={`${T}-decor-move-hint`}>
+                    점선 상자를 끌어 옮겨 보세요. 손을 떼면 저장돼요.
+                  </p>
+                  <div className="flex flex-wrap justify-center gap-1.5">
+                    {SLOT_ORDER.filter((slot) => garden.decor_layout[slot] && garden.decor_pos?.[slot]).map((slot) => (
+                      <button
+                        key={slot}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => moveDecor(slot, null, null)}
+                        data-testid={`${T}-decor-reset-${slot}`}
+                        className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        {decorNames[garden.decor_layout[slot]]} 제자리로
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setMoving(false)}
+                      data-testid={`${T}-decor-move-done`}
+                      className="rounded-full bg-violet-600 px-4 py-1 text-xs font-semibold text-white hover:bg-violet-700"
+                    >
+                      완료
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setMoving(true)}
+                  data-testid={`${T}-decor-move`}
+                  className="rounded-full border border-violet-200 bg-white px-3 py-1 text-xs font-medium text-violet-700 hover:bg-violet-50"
+                >
+                  ✋ 장식 옮기기
+                </button>
+              )}
+            </div>
+          )}
 
           {/* 화분 아래: 자라는 동안엔 응원 글귀, 만개하면 마지막 선물로 꽃말 카드 (§13-5-1) */}
           {bloomed && pot.meaning ? (
