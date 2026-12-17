@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, RootModel, computed_field, model_validato
 
 from .clock import today_kst
 from .grades import overall_grade
+from .decor import DECOR_BY_ID, DECOR_IDS, SLOTS
 from .garden import CHOSEN_IDS, FLOWERS, MISSION_IDS, POT_STYLE_IDS
 from .tarot import DECK_SIZE, SPREAD_SIZE
 from .work_style_questions import QUESTIONS, TEST_ID
@@ -180,6 +181,29 @@ class GardenHeartRequest(BaseModel):
     showcase_id: str = Field(min_length=1, max_length=24)
 
 
+# ---------- 쉼 포인트와 화분 장식 (§17) ----------
+class GardenDecorBuyRequest(BaseModel):
+    """장식 교환. 없는 장식은 422, 포인트가 모자라거나 이미 가진 장식은 서버가 판정해 ok=false."""
+
+    mode: Literal["garden_decor_buy"]
+    decor_id: Literal[DECOR_IDS]  # type: ignore[valid-type]
+
+
+class GardenDecorPlaceRequest(BaseModel):
+    """자리에 장식 놓기. decor_id가 null이면 그 자리를 비운다."""
+
+    mode: Literal["garden_decor_place"]
+    slot: Literal[SLOTS]  # type: ignore[valid-type]
+    decor_id: Optional[Literal[DECOR_IDS]] = None  # type: ignore[valid-type]
+
+    @model_validator(mode="after")
+    def _decor_fits_slot(self):
+        # 자리와 장식 종류는 고정된 표의 규칙이라 입력 형식 오류(422)로 막는다 (버섯을 하늘에 놓기 등).
+        if self.decor_id is not None and DECOR_BY_ID[self.decor_id].slot != self.slot:
+            raise ValueError("이 장식은 그 자리에 놓을 수 없습니다.")
+        return self
+
+
 AnyRequest = Annotated[
     Union[
         ZodiacRequest,
@@ -197,6 +221,8 @@ AnyRequest = Annotated[
         GardenShowcaseSetRequest,
         GardenShowcaseListRequest,
         GardenHeartRequest,
+        GardenDecorBuyRequest,
+        GardenDecorPlaceRequest,
     ],
     Field(discriminator="mode"),
 ]
@@ -501,6 +527,26 @@ class MyShowcaseOut(BaseModel):
     hearts_today: int
 
 
+class PointsOut(BaseModel):
+    earned: int  # 지금까지 받은 포인트 (기록에서 계산)
+    spent: int  # 교환에 쓴 포인트
+    balance: int
+
+
+class DecorOut(BaseModel):
+    id: str
+    name: str
+    slot: Literal["soil", "ground", "air"]
+    price: int
+    owned: bool
+
+
+class DecorLayoutOut(BaseModel):
+    soil: Optional[str]
+    ground: Optional[str]
+    air: Optional[str]
+
+
 class GardenState(BaseModel):
     pot: Optional[PotOut]
     today_waters: int
@@ -516,11 +562,15 @@ class GardenState(BaseModel):
     pot_style: str  # 지금 쓰는 화분 디자인 (§13-13)
     pot_styles: list[PotStyleOut]  # 화분 25종과 열림 여부
     my_showcase: MyShowcaseOut  # 전시관 설정 (§15)
+    points: PointsOut  # 쉼 포인트 (§17)
+    decor: list[DecorOut]  # 장식 12종과 가졌는지
+    decor_layout: DecorLayoutOut  # 놓은 장식
 
 
 GardenReason = Literal[
     "pot_exists", "no_pot", "bloomed", "daily_limit", "no_water", "duplicate", "not_bloomed", "not_done", "claimed",
     "pot_locked", "nickname_invalid", "nickname_banned", "nickname_taken", "flower_not_collected",
+    "points_short", "decor_owned", "decor_not_owned",
 ]
 
 
@@ -528,13 +578,15 @@ class GardenResult(BaseModel):
     """화분 요청의 공통 응답. 막힌 요청도 오류가 아니라 ok=false와 이유로 돌려준다."""
 
     mode: Literal[
-        "garden", "garden_plant", "garden_water", "garden_collect", "garden_claim", "garden_pot_style", "garden_showcase_set"
+        "garden", "garden_plant", "garden_water", "garden_collect", "garden_claim", "garden_pot_style", "garden_showcase_set",
+        "garden_decor_buy", "garden_decor_place",
     ]
     ok: bool
     reason: Optional[GardenReason]
     stage_up: bool
     new_badges: list[BadgeOut]
     new_pot_styles: list[str]  # 이번에 새로 열린 화분 id (도감에 담을 때)
+    points_gained: int  # 이번 요청으로 늘어난 포인트 (물 주기로 단계가 오르거나, 도감에 담아 새 뱃지를 받을 때)
     garden: GardenState
 
 
@@ -552,6 +604,7 @@ class ShowcaseCardOut(BaseModel):
     nickname: str
     pot: Optional[ShowcasePotOut]  # null이면 「잠시 쉬는 중」
     pot_style: str
+    decor_layout: DecorLayoutOut  # 놓은 장식 (§17)
     flowers: list[str]
     badge_count: int
     book_count: int

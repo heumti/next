@@ -158,6 +158,38 @@ class GardenHeart(DailyPauseBase):
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
+class GardenDecorOwned(DailyPauseBase):
+    """장식 교환 한 번 = 한 줄 (§17). 잔액 = 받은 포인트(기록에서 계산) − 여기 적힌 값의 합."""
+
+    __tablename__ = "app_daily_pause_garden_decor_owned"
+    __table_args__ = (
+        # seq: 그 사람의 몇 번째 교환인지. 두 요청이 동시에 교환하려 하면 같은 seq를 쓰려다 DB가 하나를 막는다
+        # → 잔액을 두 번 확인하고 둘 다 통과해 음수가 되는 일을 막는다 (물 기록의 seq와 같은 방식).
+        UniqueConstraint("user_id", "seq"),
+        UniqueConstraint("user_id", "decor_id"),  # 같은 장식은 한 번만
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    decor_id: Mapped[str] = mapped_column(String(24), nullable=False)
+    # 교환할 때의 값을 적어 둔다: 나중에 장식 값을 바꿔도 이미 쓴 포인트는 달라지지 않는다.
+    price: Mapped[int] = mapped_column(Integer, nullable=False)
+    acquired_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)  # 시간대 없는 UTC
+
+
+class GardenDecorLayout(DailyPauseBase):
+    """화분에 놓은 장식 (§17). 사람마다 한 줄, 자리마다 장식 하나. 화분을 바꾸거나 새로 심어도 그대로다."""
+
+    __tablename__ = "app_daily_pause_garden_decor_layout"
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    soil: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    ground: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    air: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
 def resolve_db_url(core_database_url: Optional[str]) -> str:
     url = os.getenv("DAILY_PAUSE_DATABASE_URL")
     if url:
@@ -277,6 +309,9 @@ def purge_user_data(user_id: int, core_database_url: Optional[str] = None) -> in
             .filter((GardenHeart.viewer_id == user_id) | (GardenHeart.owner_id == user_id))
             .delete(synchronize_session=False)
         )
+        # 장식: 교환 기록과 놓은 자리 (§17)
+        removed += session.query(GardenDecorOwned).filter(GardenDecorOwned.user_id == user_id).delete()
+        removed += session.query(GardenDecorLayout).filter(GardenDecorLayout.user_id == user_id).delete()
         return removed
 
 
