@@ -1,3 +1,5 @@
+import { useEffect, useRef, useState } from 'react';
+
 // 화분 장식 12종 그림 (설계서 §17). 화분·식물과 같은 좌표(viewBox 0 0 120 150)에 얹는다.
 // 그림 파일 대신 코드로 그리는 이유: 크기·색을 화분 디자인에 맞추기 쉽고, 전시 카드처럼 작게 그려도 선명하다.
 // 장식 하나하나는 '자기 기준점(0, 0)'에 그린다: 흙 위·화분 옆 장식은 바닥이 y=0, 하늘 장식은 가운데가 (0, 0).
@@ -130,18 +132,119 @@ const DECOR_ART = {
   ),
 };
 
+// 자유 배치(§17-9)에서 장식 기준점이 갈 수 있는 범위 [x 최소, x 최대, y 최소, y 최대].
+// 서버(decor.py POS_BOUNDS)와 같은 값이다. 화면은 끄는 동안 그림 밖으로 나가 보이지 않게 막는 용도이고,
+// 저장할 때는 서버가 다시 범위 안으로 맞춘다(판정은 서버).
+const POS_BOUNDS = {
+  soil: [10, 110, 19, 148],
+  ground: [13, 106, 26, 148],
+  air: [15, 105, 12, 140],
+};
+const clampPos = (slot, x, y) => {
+  const [x0, x1, y0, y1] = POS_BOUNDS[slot];
+  return [Math.round(Math.min(Math.max(x, x0), x1)), Math.round(Math.min(Math.max(y, y0), y1))];
+};
+const KEY_STEP = 2; // 화살표 한 번에 옮기는 칸 수
+const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+
+// 화면 좌표(마우스·손가락)를 화분 그림 좌표(120 × 150)로 바꾼다. 화분을 몇 px로 그리든 같은 값이 나온다.
+function toArtPoint(el, e) {
+  const svg = el.ownerSVGElement;
+  const pt = svg.createSVGPoint();
+  pt.x = e.clientX;
+  pt.y = e.clientY;
+  const p = pt.matrixTransform(svg.getScreenCTM().inverse());
+  return [p.x, p.y];
+}
+
 // 놓은 장식을 화분 그림 위에 그린다. PotArt의 <svg> 안에서 식물보다 나중에 그려 가려지지 않게 한다.
-export function DecorLayer({ layout }) {
+// pos: 자리마다 옮겨 둔 {x, y} (null이면 기본 위치 ANCHOR).
+// editable이면 장식을 끌거나 화살표 키로 옮길 수 있고, 손을 떼거나 키를 놓을 때 onMove(slot, x, y)로 한 번 저장한다.
+export function DecorLayer({ layout, pos = null, editable = false, onMove = null, labels = {} }) {
+  // 끄는 중이거나 저장을 기다리는 동안 보여 줄 위치. 서버 답(pos)이 바뀌면 비운다 → 저장 전 원래 자리로 튀지 않는다.
+  const [local, setLocal] = useState({});
+  const drag = useRef(null); // { slot, dx, dy }: 잡은 곳과 기준점의 차이 (잡은 곳이 그대로 손가락 아래 있게)
+  useEffect(() => setLocal({}), [pos]);
   if (!layout) return null;
+
+  const where = (slot) => local[slot] ?? (pos?.[slot] ? [pos[slot].x, pos[slot].y] : ANCHOR[slot]);
+  const commit = (slot, xy) => onMove?.(slot, xy[0], xy[1]);
+
   return (
     <g data-decor-layer="on">
-      {Object.entries(ANCHOR).map(([slot, [x, y]]) => {
+      {Object.keys(ANCHOR).map((slot) => {
         const id = layout[slot];
         const Art = id && DECOR_ART[id];
         if (!Art) return null;
+        const [x, y] = where(slot);
+        const art = <Art />;
+        if (!editable) {
+          return (
+            <g key={slot} transform={`translate(${x} ${y})`} data-decor={id}>
+              {art}
+            </g>
+          );
+        }
+        // 옮기기 모드: 장식이 작아 손가락으로 잡기 어려워, 조금 넓은 투명 손잡이(점선 테두리)를 함께 그린다.
+        const [bx, by, bw, bh] = ICON_BOX[slot].split(' ').map(Number);
         return (
-          <g key={slot} transform={`translate(${x} ${y})`} data-decor={id}>
-            <Art />
+          <g
+            key={slot}
+            transform={`translate(${x} ${y})`}
+            data-decor={id}
+            data-testid={`daily-pause-garden-decor-handle-${slot}`}
+            data-x={x}
+            data-y={y}
+            role="button"
+            tabIndex={0}
+            aria-label={`${labels[id] ?? '장식'} 옮기기 (끌거나 화살표 키)`}
+            style={{ cursor: 'grab', outline: 'none' }}
+            className="group"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.currentTarget.setPointerCapture(e.pointerId);
+              const [px, py] = toArtPoint(e.currentTarget, e);
+              drag.current = { slot, dx: x - px, dy: y - py };
+            }}
+            onPointerMove={(e) => {
+              if (drag.current?.slot !== slot) return;
+              const [px, py] = toArtPoint(e.currentTarget, e);
+              const xy = clampPos(slot, px + drag.current.dx, py + drag.current.dy);
+              setLocal((m) => ({ ...m, [slot]: xy }));
+            }}
+            onPointerUp={() => {
+              if (drag.current?.slot !== slot) return;
+              drag.current = null;
+              if (local[slot]) commit(slot, local[slot]);
+            }}
+            onPointerCancel={() => {
+              drag.current = null;
+              setLocal((m) => ({ ...m, [slot]: undefined }));
+            }}
+            onKeyDown={(e) => {
+              const d = ARROWS[e.key];
+              if (!d) return;
+              e.preventDefault(); // 화살표로 화면이 스크롤되지 않게
+              setLocal((m) => ({ ...m, [slot]: clampPos(slot, x + d[0] * KEY_STEP, y + d[1] * KEY_STEP) }));
+            }}
+            onKeyUp={(e) => {
+              if (ARROWS[e.key] && local[slot]) commit(slot, local[slot]);
+            }}
+          >
+            <rect
+              x={bx - 2}
+              y={by - 2}
+              width={bw + 4}
+              height={bh + 4}
+              rx="3"
+              fill="#ffffff"
+              fillOpacity=".35"
+              stroke="#8b5cf6"
+              strokeWidth=".8"
+              strokeDasharray="2 1.5"
+              className="group-focus-visible:[stroke-width:1.6]"
+            />
+            {art}
           </g>
         );
       })}

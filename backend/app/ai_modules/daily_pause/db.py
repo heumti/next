@@ -190,6 +190,25 @@ class GardenDecorLayout(DailyPauseBase):
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
+class GardenDecorPos(DailyPauseBase):
+    """옮겨 둔 장식 위치 (§17-9). 사람마다 한 줄, 자리마다 (x, y). 비어 있으면 기본 위치에 그린다.
+
+    놓은 장식 표에 칸을 더하지 않고 표를 따로 두는 이유: create_all은 이미 만들어진 표에 칸을 더하지 못한다.
+    위치는 장식이 아니라 자리에 붙는다 → 같은 자리 장식을 바꿔 놓아도 옮겨 둔 곳에 그려진다.
+    """
+
+    __tablename__ = "app_daily_pause_garden_decor_pos"
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    soil_x: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    soil_y: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    ground_x: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    ground_y: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    air_x: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    air_y: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
 def resolve_db_url(core_database_url: Optional[str]) -> str:
     url = os.getenv("DAILY_PAUSE_DATABASE_URL")
     if url:
@@ -312,6 +331,7 @@ def purge_user_data(user_id: int, core_database_url: Optional[str] = None) -> in
         # 장식: 교환 기록과 놓은 자리 (§17)
         removed += session.query(GardenDecorOwned).filter(GardenDecorOwned.user_id == user_id).delete()
         removed += session.query(GardenDecorLayout).filter(GardenDecorLayout.user_id == user_id).delete()
+        removed += session.query(GardenDecorPos).filter(GardenDecorPos.user_id == user_id).delete()
         return removed
 
 
