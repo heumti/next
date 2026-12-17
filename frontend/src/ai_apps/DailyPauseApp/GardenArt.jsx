@@ -3,6 +3,7 @@
 // 여기서는 id → 모양만 정한다.
 // 새싹(2)~만개(6)는 GPT 이미지 생성으로 만든 식물 그림(garden/<꽃 id>-<단계>.webp)이 있으면 그 그림을 흙 위에 얹는다.
 // 그림이 아직 없는 꽃·단계는 아래 SVG로 그린다 → 그림을 한 장씩 늘려 가도 화면이 깨지지 않는다.
+import { DecorLayer } from './DecorArt';
 import { PotBody } from './PotStyles';
 
 // Vite가 빌드할 때 garden 폴더의 그림 목록을 만들어 준다(파일을 추가하기만 하면 코드 수정 없이 연결됨).
@@ -354,7 +355,8 @@ function layout(gr, stage) {
 // 화분 한 개. stage 0 씨앗 ~ 6 만개. flower는 꽃 id (무작위 씨앗도 받는다: 이름만 화면에서 숨긴다).
 // sway: 물을 받는 동안(밀리초) 식물이 밑동을 축으로 살랑 흔들린다(만화식 표현). 0이면 가만히.
 // potStyle: 화분 디자인 id(§13-13). 몸통·무늬만 바뀌고 흙 높이·식물 자리는 그대로다.
-export function PotArt({ stage = 0, flower = null, size = 160, className = '', sway = 0, potStyle = 'basic' }) {
+// decor: 놓은 장식 {soil, ground, air} (§17). 장식은 흔들리지 않게 식물 묶음 밖에 그린다.
+export function PotArt({ stage = 0, flower = null, size = 160, className = '', sway = 0, potStyle = 'basic', decor = null }) {
   const style = flower ? FLOWER_STYLES[flower] : null;
   const gr = { ...DEFAULT_GROWTH, ...(GROWTH[flower] || {}) };
   const leafColor = gr.leafColor || LEAF;
@@ -408,6 +410,7 @@ export function PotArt({ stage = 0, flower = null, size = 160, className = '', s
           <path d="M98 24 l1.5 4 4 1.5 -4 1.5 -1.5 4 -1.5 -4 -4 -1.5 4 -1.5Z" />
         </g>
       )}
+      <DecorLayer layout={decor} />
 
     </svg>
   );

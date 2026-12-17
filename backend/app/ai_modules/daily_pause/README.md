@@ -35,6 +35,7 @@
 | `db.py` | 서비스 전용 DB: 타로 '오늘 고른 자리' 잠금 기록, 쉼 화분·물·미션 수령 기록, 오늘 한 일(운세·테스트) 표시 |
 | `garden.py` / `garden_db.py` | 쉼 화분 규칙(단계·꽃 20종과 꽃말·뱃지·응원 글귀, 기본 물·미션 표, DB 없음) / 물 주기·심기·도감 담기·미션 판정과 상태 계산 |
 | `showcase.py` / `showcase_db.py` | 쉼 화분 전시관 규칙(별명 검사·금칙어, DB 없음) / 전시 켜기·끄기, 전시관 목록, 응원 하트 |
+| `decor.py` / `decor_db.py` | 쉼 포인트·장식 12종 표와 포인트 계산(DB 없음) / 잔액 계산, 장식 교환·놓기 |
 | `portal_usage.py` | 포털 이용 기록을 코어 `app.core.usage_summary.get_user_service_usage`로만 읽기 (코어 DB 직접 접근 없음, 못 읽으면 포털 미션만 '확인할 수 없음') |
 | `schema.py` | 요청·응답 형식 (`mode`로 구분) |
 
@@ -46,10 +47,11 @@
 - 쉼 화분: `app_daily_pause_garden_pots(user_id, pot_no, seed_kind, flower, planted_at, collected_at)` — (user_id, pot_no) 유일, `app_daily_pause_garden_waters(user_id, pot_id, day, seq, watered_at)` — (user_id, day, seq) 유일(같은 순간 두 번 눌러도 한 방울). 단계·도감·뱃지는 저장하지 않고 이 기록으로 계산합니다. 시각은 시간대 없는 UTC로 적습니다.
 - 화분 꾸미기: `app_daily_pause_garden_prefs(user_id PK, pot_style, updated_at)` — 고른 화분 디자인만 저장합니다(사람마다 한 줄). 어떤 화분이 열렸는지는 저장하지 않고 뱃지로 계산합니다.
 - 전시관: `app_daily_pause_garden_showcase(user_id PK, showcase_id 유일, nickname, nickname_key 유일, is_on, flowers, created_at, updated_at)` — 켠 사람만 목록에 나옵니다. `app_daily_pause_garden_hearts(viewer_id, owner_id, day, created_at)` — (viewer_id, owner_id, day) 유일(한 화분에 하루 한 번).
+- 장식: `app_daily_pause_garden_decor_owned(user_id, seq, decor_id, price, acquired_at)` — 교환 한 번 = 한 줄, (user_id, seq)·(user_id, decor_id) 유일. `app_daily_pause_garden_decor_layout(user_id PK, soil, ground, air, updated_at)` — 놓은 장식.
 - 미션: `app_daily_pause_garden_missions(user_id, day, mission_id, slot, target, claimed_at)` — (user_id, day, mission_id, slot)·(user_id, day, mission_id, target) 유일(같은 미션 두 번 수령 불가). `app_daily_pause_activity(user_id, day, kind)` — 오늘 운세·테스트를 했는지 표시, 30일 지나면 지움.
   - 물 기록의 `pot_id`에는 외래키를 걸지 않았습니다. 팀 E2E 초기화(`resetTestDb`)가 외래키 검사를 켠 채 표를 만든 순서대로 비우기 때문입니다.
 - 새로 저장할 때 30일 지난 타로 기록을 함께 지웁니다(쉼 화분은 성장 기록이라 지우지 않음, 한 사람 하루 최대 10줄).
-- 회원 삭제 때 지울 수 있게 `db.purge_user_data(user_id)`를 둡니다(타로·화분·물·미션·활동·화분 꾸미기·전시·하트 기록 모두). 팀 포털에 서비스별 삭제 훅이 생기면 여기에 등록하면 됩니다(지금은 `users.id`를 재사용하지 않아 기록이 섞이지 않습니다).
+- 회원 삭제 때 지울 수 있게 `db.purge_user_data(user_id)`를 둡니다(타로·화분·물·미션·활동·화분 꾸미기·전시·하트·장식 기록 모두). 팀 포털에 서비스별 삭제 훅이 생기면 여기에 등록하면 됩니다(지금은 `users.id`를 재사용하지 않아 기록이 섞이지 않습니다).
 
 ## 운세 기간: 오늘 · 주간 · 월간
 - 요청에 `period`(`day`·`week`·`month`, 기본 `day`)와 `offset`(0 이번, 1 다음)을 더합니다. 두 칸이 없으면 예전과 같은 오늘 운세이고, `day`에 `offset` 1은 422입니다.
@@ -75,6 +77,22 @@
 - 응원 하트: 한 화분에 하루 한 번, 내 화분에는 불가. 주인은 받은 하트 수만 보고 누가 눌렀는지는 아무도 모릅니다. 하트는 물·미션과 연결하지 않습니다.
 - 목록: 최근 물 준 순(기본)·하트 많은 순, 12개씩 「더 보기」. 끄면 그 즉시 빠지고, 별명·대표 꽃은 남아 다시 켜면 그대로 돌아옵니다.
 - 요청: `garden_showcase_set`(켜기·별명·대표 꽃), `garden_showcase_list`, `garden_heart`. 화분 응답에 `my_showcase`가 붙습니다.
+
+## 쉼 포인트와 화분 장식
+- 화분을 키우며 **쉼 포인트**를 받습니다: 발아 5, 새싹 10, 꽃 15, 만개 30(화분 하나에 60), 새 꽃 뱃지 20, 무작위 10종 완성 100.
+- **받은 포인트는 저장하지 않고 기록에서 계산**합니다(화분마다 물 기록 수 → 도달 단계, 도감 → 뱃지).
+  - 같은 단계로 두 번 받는 일이 구조상 없습니다(새로고침·동시 요청 걱정 없음).
+  - 이 기능 전에 키운 화분도 자동으로 들어갑니다.
+- 응원 하트·미션은 포인트와 연결하지 않습니다(서로 눌러 모으기 방지).
+- **장식 12종**을 포인트로 교환해 자리 3칸에 하나씩 놓습니다.
+  - 흙 위: 조약돌 30 · 빨간 버섯 50 · 무당벌레 60 · 꼬마 팻말 80
+  - 화분 옆: 달팽이 70 · 꼬마 물뿌리개 100 · 작은 랜턴 150 · 고양이 인형 200
+  - 위쪽 하늘: 꿀벌 60 · 나비 90 · 반짝 별 120 · 작은 무지개 250
+- 잔액 = 받은 포인트 − 교환 기록 값의 합. 교환 당시 값을 적어 두어 나중에 값을 바꿔도 쓴 포인트는 그대로입니다.
+- 교환 기록마다 그 사람의 몇 번째 교환인지(`seq`)를 유일 조건으로 두어, 동시에 두 개를 교환해 잔액이 음수가 되는 일을 막습니다.
+- 모자란 포인트·이미 가진 장식·안 가진 장식 놓기는 `ok=false`와 이유(`points_short`, `decor_owned`, `decor_not_owned`), 자리와 장식이 안 맞으면 422.
+- 교환한 장식은 그 자리가 비어 있으면 바로 놓입니다. 큰 화분과 전시관 카드에 장식이 그려집니다(코드로 그린 SVG, 식물이 흔들려도 장식은 가만히).
+- 화면에서는 "구매" 대신 "교환"이라고 씁니다. 진짜 돈이 아니고 결제 기능은 없습니다.
 
 ## 휴대폰 화면
 서비스 바깥 상자에 `break-keep`을 걸어 한국어가 글자 단위가 아니라 낱말 단위로 줄바꿈됩니다. 휴대폰 폭(375px)에서는 탭 글자를 줄여 5개가 한 줄에 보이고, 미션 버튼은 한 줄로 고정합니다. 모든 탭에서 가로 넘침이 없습니다.
