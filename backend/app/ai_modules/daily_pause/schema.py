@@ -219,6 +219,15 @@ class GardenDecorMoveRequest(BaseModel):
         return self
 
 
+class GardenDecorPoseRequest(BaseModel):
+    """놓은 장식 좌우 반전·회전 (§17-10). flip·angle 모두 필수, 각도는 0~359 정수(시계 방향)."""
+
+    mode: Literal["garden_decor_pose"]
+    slot: Literal[SLOTS]  # type: ignore[valid-type]
+    flip: bool
+    angle: int = Field(ge=0, le=359)
+
+
 AnyRequest = Annotated[
     Union[
         ZodiacRequest,
@@ -239,6 +248,7 @@ AnyRequest = Annotated[
         GardenDecorBuyRequest,
         GardenDecorPlaceRequest,
         GardenDecorMoveRequest,
+        GardenDecorPoseRequest,
     ],
     Field(discriminator="mode"),
 ]
@@ -576,6 +586,19 @@ class DecorPositionsOut(BaseModel):
     air: Optional[DecorPosOut]
 
 
+class DecorPoseOut(BaseModel):
+    flip: bool
+    angle: int
+
+
+class DecorPosesOut(BaseModel):
+    """자리마다 장식 모양 (좌우 반전·각도). 기록이 없어도 늘 값이 있다(뒤집지 않음·0도)."""
+
+    soil: DecorPoseOut
+    ground: DecorPoseOut
+    air: DecorPoseOut
+
+
 class GardenState(BaseModel):
     pot: Optional[PotOut]
     today_waters: int
@@ -595,6 +618,7 @@ class GardenState(BaseModel):
     decor: list[DecorOut]  # 장식 12종과 가졌는지
     decor_layout: DecorLayoutOut  # 놓은 장식
     decor_pos: DecorPositionsOut  # 옮겨 둔 장식 위치 (§17-9)
+    decor_pose: DecorPosesOut  # 장식 좌우 반전·각도 (§17-10)
 
 
 GardenReason = Literal[
@@ -609,7 +633,7 @@ class GardenResult(BaseModel):
 
     mode: Literal[
         "garden", "garden_plant", "garden_water", "garden_collect", "garden_claim", "garden_pot_style", "garden_showcase_set",
-        "garden_decor_buy", "garden_decor_place", "garden_decor_move",
+        "garden_decor_buy", "garden_decor_place", "garden_decor_move", "garden_decor_pose",
     ]
     ok: bool
     reason: Optional[GardenReason]
@@ -636,6 +660,7 @@ class ShowcaseCardOut(BaseModel):
     pot_style: str
     decor_layout: DecorLayoutOut  # 놓은 장식 (§17)
     decor_pos: DecorPositionsOut  # 옮겨 둔 장식 위치 (§17-9)
+    decor_pose: DecorPosesOut  # 장식 좌우 반전·각도 (§17-10)
     flowers: list[str]
     badge_count: int
     book_count: int
