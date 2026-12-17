@@ -1,3 +1,5 @@
+import { useEffect, useRef, useState } from 'react';
+
 // 화분 장식 12종 그림 (설계서 §17). 화분·식물과 같은 좌표(viewBox 0 0 120 150)에 얹는다.
 // 그림 파일 대신 코드로 그리는 이유: 크기·색을 화분 디자인에 맞추기 쉽고, 전시 카드처럼 작게 그려도 선명하다.
 // 장식 하나하나는 '자기 기준점(0, 0)'에 그린다: 흙 위·화분 옆 장식은 바닥이 y=0, 하늘 장식은 가운데가 (0, 0).
@@ -5,7 +7,7 @@
 // 자리마다 기준점. 흙 위는 줄기(60) 왼쪽, 화분 옆은 화분 오른쪽 바닥, 하늘은 왼쪽 위(만개 반짝이와 겹치지 않게).
 const ANCHOR = {
   soil: [44, 104],
-  ground: [108, 148],
+  ground: [106, 148], // 화분 옆 장식이 오른쪽으로 13칸까지 뻗어, 108이면 그림 밖으로 1칸 넘친다
   air: [17, 60],
 };
 
@@ -130,18 +132,218 @@ const DECOR_ART = {
   ),
 };
 
+// 자유 배치(§17-9)에서 장식 기준점이 갈 수 있는 범위 [x 최소, x 최대, y 최소, y 최대].
+// 서버(decor.py POS_BOUNDS)와 같은 값이다. 화면은 끄는 동안 그림 밖으로 나가 보이지 않게 막는 용도이고,
+// 저장할 때는 서버가 다시 범위 안으로 맞춘다(판정은 서버).
+const POS_BOUNDS = {
+  soil: [10, 110, 19, 148],
+  ground: [13, 106, 26, 148],
+  air: [15, 105, 12, 140],
+};
+// 좌우 반전·회전(§17-10)의 중심 = 장식 상자 가운데, 회전 원의 반지름. 서버(decor.py PIVOT·TURN_RADIUS)와 같은 값.
+const PIVOT = { soil: [0, -8.5], ground: [0.5, -12], air: [0.5, -1] };
+const TURN_RADIUS = { soil: 15, ground: 20, air: 18 };
+const CANVAS = [120, 150];
+
+// 각도가 있으면 '어느 각도로 돌려도 장식이 들어가는 원'이 그림 안에 있도록 범위를 바꾼다 (서버 bounds_for와 같은 규칙).
+function boundsFor(slot, angle = 0) {
+  if (angle % 360 === 0) return POS_BOUNDS[slot];
+  const [cx, cy] = PIVOT[slot];
+  const r = TURN_RADIUS[slot];
+  return [Math.ceil(r - cx), Math.floor(CANVAS[0] - r - cx), Math.ceil(r - cy), Math.floor(CANVAS[1] - r - cy)];
+}
+const clampPos = (slot, x, y, angle = 0) => {
+  const [x0, x1, y0, y1] = boundsFor(slot, angle);
+  return [Math.round(Math.min(Math.max(x, x0), x1)), Math.round(Math.min(Math.max(y, y0), y1))];
+};
+export const normAngle = (a) => ((Math.round(a) % 360) + 360) % 360;
+// 손잡이로 돌릴 때 반듯한 각도(0·90·180·270) 근처면 딱 맞춰 준다 → 다시 똑바로 세우기 쉽다.
+const SNAP = 4;
+const snapAngle = (a) => {
+  const n = normAngle(a);
+  for (const t of [0, 90, 180, 270, 360]) if (Math.abs(n - t) <= SNAP) return t % 360;
+  return n;
+};
+const KEY_STEP = 2; // 화살표 한 번에 옮기는 칸 수
+const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+
+// 장식 모양 변환: 좌우 반전은 상자 가운데 세로줄 기준, 회전은 상자 가운데 기준 (SVG transform은 오른쪽부터 적용).
+function poseTransform(slot, pose) {
+  const [cx, cy] = PIVOT[slot];
+  const parts = [];
+  if (pose.angle) parts.push(`rotate(${pose.angle} ${cx} ${cy})`);
+  if (pose.flip) parts.push(`translate(${2 * cx} 0) scale(-1 1)`);
+  return parts.length ? parts.join(' ') : undefined;
+}
+
+// 화면 좌표(마우스·손가락)를 화분 그림 좌표(120 × 150)로 바꾼다. 화분을 몇 px로 그리든 같은 값이 나온다.
+function toArtPoint(el, e) {
+  const svg = el.ownerSVGElement;
+  const pt = svg.createSVGPoint();
+  pt.x = e.clientX;
+  pt.y = e.clientY;
+  const p = pt.matrixTransform(svg.getScreenCTM().inverse());
+  return [p.x, p.y];
+}
+
 // 놓은 장식을 화분 그림 위에 그린다. PotArt의 <svg> 안에서 식물보다 나중에 그려 가려지지 않게 한다.
-export function DecorLayer({ layout }) {
+// pos: 자리마다 옮겨 둔 {x, y} (null이면 기본 위치 ANCHOR). pose: 자리마다 {flip, angle} (§17-10).
+// editable이면 장식을 끌거나 화살표 키로 옮기고(onMove), 고른 장식(selected)의 회전 손잡이를 끌어 돌린다(onPose).
+// 손을 떼거나 키를 놓을 때만 한 번 저장한다.
+export function DecorLayer({
+  layout,
+  pos = null,
+  pose = null,
+  editable = false,
+  selected = null,
+  onSelect = null,
+  onMove = null,
+  onPose = null,
+  labels = {},
+}) {
+  // 끄는 중이거나 저장을 기다리는 동안 보여 줄 위치·각도. 서버 답이 바뀌면 비운다 → 저장 전 원래대로 튀지 않는다.
+  const [local, setLocal] = useState({});
+  const [localAngle, setLocalAngle] = useState({});
+  // { slot, mode: 'move' | 'turn', dx, dy }: 옮길 때는 잡은 곳과 기준점의 차이(잡은 곳이 손가락 아래 그대로 있게)
+  const drag = useRef(null);
+  useEffect(() => {
+    setLocal({});
+    setLocalAngle({});
+  }, [pos, pose]);
   if (!layout) return null;
+
+  const poseOf = (slot) => ({ flip: !!pose?.[slot]?.flip, angle: localAngle[slot] ?? pose?.[slot]?.angle ?? 0 });
+  const where = (slot) => local[slot] ?? (pos?.[slot] ? [pos[slot].x, pos[slot].y] : ANCHOR[slot]);
+
   return (
     <g data-decor-layer="on">
-      {Object.entries(ANCHOR).map(([slot, [x, y]]) => {
+      {Object.keys(ANCHOR).map((slot) => {
         const id = layout[slot];
         const Art = id && DECOR_ART[id];
         if (!Art) return null;
-        return (
-          <g key={slot} transform={`translate(${x} ${y})`} data-decor={id}>
+        const [x, y] = where(slot);
+        const p = poseOf(slot);
+        const art = (
+          <g transform={poseTransform(slot, p)}>
             <Art />
+          </g>
+        );
+        const facts = { 'data-decor': id, 'data-flip': p.flip ? 'on' : 'off', 'data-angle': p.angle };
+        if (!editable) {
+          return (
+            <g key={slot} transform={`translate(${x} ${y})`} {...facts}>
+              {art}
+            </g>
+          );
+        }
+        // 옮기기 모드: 장식이 작아 손가락으로 잡기 어려워, 조금 넓은 투명 손잡이(점선 테두리)를 함께 그린다.
+        const [bx, by, bw, bh] = ICON_BOX[slot].split(' ').map(Number);
+        const [cx, cy] = PIVOT[slot];
+        const isSel = selected === slot;
+        // 회전 손잡이: 회전 원 바로 바깥, 지금 각도 방향(0도면 위쪽).
+        const arm = TURN_RADIUS[slot] + 5;
+        const rad = (p.angle * Math.PI) / 180;
+        const [hx, hy] = [cx + arm * Math.sin(rad), cy - arm * Math.cos(rad)];
+        return (
+          <g
+            key={slot}
+            transform={`translate(${x} ${y})`}
+            {...facts}
+            data-testid={`daily-pause-garden-decor-handle-${slot}`}
+            data-x={x}
+            data-y={y}
+            data-selected={isSel ? 'on' : 'off'}
+            role="button"
+            tabIndex={0}
+            aria-label={`${labels[id] ?? '장식'} 옮기기 (끌거나 화살표 키)`}
+            aria-pressed={isSel}
+            style={{ cursor: 'grab', outline: 'none' }}
+            className="group"
+            onFocus={() => onSelect?.(slot)}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              onSelect?.(slot);
+              e.currentTarget.setPointerCapture(e.pointerId);
+              const [px, py] = toArtPoint(e.currentTarget, e);
+              drag.current = { slot, mode: 'move', dx: x - px, dy: y - py };
+            }}
+            onPointerMove={(e) => {
+              const d = drag.current;
+              if (d?.slot !== slot || d.mode !== 'move') return;
+              const [px, py] = toArtPoint(e.currentTarget, e);
+              setLocal((m) => ({ ...m, [slot]: clampPos(slot, px + d.dx, py + d.dy, p.angle) }));
+            }}
+            onPointerUp={() => {
+              if (drag.current?.slot !== slot || drag.current.mode !== 'move') return;
+              drag.current = null;
+              if (local[slot]) onMove?.(slot, local[slot][0], local[slot][1]);
+            }}
+            onPointerCancel={() => {
+              drag.current = null;
+              setLocal((m) => ({ ...m, [slot]: undefined }));
+            }}
+            onKeyDown={(e) => {
+              const d = ARROWS[e.key];
+              if (!d) return;
+              e.preventDefault(); // 화살표로 화면이 스크롤되지 않게
+              setLocal((m) => ({ ...m, [slot]: clampPos(slot, x + d[0] * KEY_STEP, y + d[1] * KEY_STEP, p.angle) }));
+            }}
+            onKeyUp={(e) => {
+              if (ARROWS[e.key] && local[slot]) onMove?.(slot, local[slot][0], local[slot][1]);
+            }}
+          >
+            {/* 점선 테두리는 장식과 함께 돌아, 지금 기울기가 한눈에 보인다 */}
+            <g transform={p.angle ? `rotate(${p.angle} ${cx} ${cy})` : undefined}>
+              <rect
+                x={bx - 2}
+                y={by - 2}
+                width={bw + 4}
+                height={bh + 4}
+                rx="3"
+                fill="#ffffff"
+                fillOpacity=".35"
+                stroke="#8b5cf6"
+                strokeWidth={isSel ? 1.4 : 0.8}
+                strokeDasharray={isSel ? undefined : '2 1.5'}
+                className="group-focus-visible:[stroke-width:1.6]"
+              />
+            </g>
+            {art}
+            {isSel && (
+              <g
+                data-testid={`daily-pause-garden-decor-turn-${slot}`}
+                style={{ cursor: 'grabbing' }}
+                onPointerDown={(e) => {
+                  // 장식 옮기기(부모)로 번지지 않게 막고, 손잡이만 따로 끈다.
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  drag.current = { slot, mode: 'turn' };
+                }}
+                onPointerMove={(e) => {
+                  if (drag.current?.slot !== slot || drag.current.mode !== 'turn') return;
+                  const [px, py] = toArtPoint(e.currentTarget, e);
+                  // 회전 중심에서 손가락까지의 방향 → 각도 (위쪽이 0도, 시계 방향).
+                  const deg = (Math.atan2(px - (x + cx), -(py - (y + cy))) * 180) / Math.PI;
+                  setLocalAngle((m) => ({ ...m, [slot]: snapAngle(deg) }));
+                }}
+                onPointerUp={() => {
+                  if (drag.current?.slot !== slot || drag.current.mode !== 'turn') return;
+                  drag.current = null;
+                  if (localAngle[slot] !== undefined) onPose?.(slot, p.flip, localAngle[slot]);
+                }}
+                onPointerCancel={() => {
+                  drag.current = null;
+                  setLocalAngle((m) => ({ ...m, [slot]: undefined }));
+                }}
+              >
+                <line x1={cx} y1={cy} x2={hx} y2={hy} stroke="#8b5cf6" strokeWidth=".8" strokeDasharray="1.5 1" />
+                {/* 눈에 보이는 손잡이는 작게, 손가락이 닿는 투명 원은 크게 */}
+                <circle cx={hx} cy={hy} r="8" fill="transparent" />
+                <circle cx={hx} cy={hy} r="3.4" fill="#ffffff" stroke="#7c3aed" strokeWidth="1.2" />
+                <path d={`M${hx - 1.6} ${hy + 0.6} a1.7 1.7 0 1 1 1.6 1.1`} stroke="#7c3aed" strokeWidth=".7" fill="none" />
+              </g>
+            )}
           </g>
         );
       })}

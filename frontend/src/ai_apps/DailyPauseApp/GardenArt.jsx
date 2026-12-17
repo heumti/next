@@ -356,7 +356,25 @@ function layout(gr, stage) {
 // sway: 물을 받는 동안(밀리초) 식물이 밑동을 축으로 살랑 흔들린다(만화식 표현). 0이면 가만히.
 // potStyle: 화분 디자인 id(§13-13). 몸통·무늬만 바뀌고 흙 높이·식물 자리는 그대로다.
 // decor: 놓은 장식 {soil, ground, air} (§17). 장식은 흔들리지 않게 식물 묶음 밖에 그린다.
-export function PotArt({ stage = 0, flower = null, size = 160, className = '', sway = 0, potStyle = 'basic', decor = null }) {
+// decorPos: 옮겨 둔 장식 위치 (§17-9). decorEdit이면 장식을 끌어 옮길 수 있고 onDecorMove(slot, x, y)로 저장한다.
+// decorPose: 장식 좌우 반전·각도 (§17-10). 고른 장식(decorSelected)의 손잡이로 돌리면 onDecorPose(slot, flip, angle).
+export function PotArt({
+  stage = 0,
+  flower = null,
+  size = 160,
+  className = '',
+  sway = 0,
+  potStyle = 'basic',
+  decor = null,
+  decorPos = null,
+  decorPose = null,
+  decorEdit = false,
+  decorSelected = null,
+  onDecorSelect = null,
+  onDecorMove = null,
+  onDecorPose = null,
+  decorLabels = {},
+}) {
   const style = flower ? FLOWER_STYLES[flower] : null;
   const gr = { ...DEFAULT_GROWTH, ...(GROWTH[flower] || {}) };
   const leafColor = gr.leafColor || LEAF;
@@ -364,7 +382,18 @@ export function PotArt({ stage = 0, flower = null, size = 160, className = '', s
   const plant = stage >= 2 && !art ? layout(gr, stage) : null;
   const multi = plant && plant.heads.length > 1;
   return (
-    <svg viewBox="0 0 120 150" width={size} height={(size * 150) / 120} className={className} aria-hidden="true">
+    <svg
+      viewBox="0 0 120 150"
+      width={size}
+      height={(size * 150) / 120}
+      className={className}
+      // 평소엔 꾸밈 그림이라 화면 읽기에서 숨기고, 옮기기 모드에서만 장식 손잡이를 읽을 수 있게 연다.
+      aria-hidden={decorEdit ? undefined : 'true'}
+      role={decorEdit ? 'group' : undefined}
+      aria-label={decorEdit ? '장식 옮기기' : undefined}
+      // 옮기기 모드에서 손가락으로 끌 때 화면이 같이 스크롤되지 않게 한다.
+      style={decorEdit ? { touchAction: 'none', overflow: 'visible' } : undefined}
+    >
       {/* 화분 → 흙 → 씨앗·새싹 순서: 흙과 씨앗이 테두리 위에 보이게 */}
       <PotBody style={potStyle} />
       {/* 식물 묶음: 흔들림은 밑동(60, 흙 높이)을 축으로 돌린다. 화분·흙은 가만히 있다 */}
@@ -410,7 +439,17 @@ export function PotArt({ stage = 0, flower = null, size = 160, className = '', s
           <path d="M98 24 l1.5 4 4 1.5 -4 1.5 -1.5 4 -1.5 -4 -4 -1.5 4 -1.5Z" />
         </g>
       )}
-      <DecorLayer layout={decor} />
+      <DecorLayer
+        layout={decor}
+        pos={decorPos}
+        pose={decorPose}
+        editable={decorEdit}
+        selected={decorSelected}
+        onSelect={onDecorSelect}
+        onMove={onDecorMove}
+        onPose={onDecorPose}
+        labels={decorLabels}
+      />
 
     </svg>
   );

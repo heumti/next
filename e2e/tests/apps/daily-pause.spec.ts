@@ -445,6 +445,112 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await expect(page.locator('[data-decor="mushroom"]').first()).toBeAttached();
   });
 
+  test('장식 자유 배치: 옮기기 모드에서 끌어 놓으면 저장되어 새로고침 뒤에도 그 자리, 제자리로 돌아가기', async ({ page }) => {
+    const G = `${ID}-garden`;
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await expect(page.getByTestId(`${G}-points`)).toHaveText('0');
+    seedFinishedTulip(user.username);
+    await page.reload();
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await page.getByTestId(`${G}-decor-buy-mushroom`).click();
+    await expect(page.getByTestId(`${G}-decor-place-mushroom`)).toHaveAttribute('aria-pressed', 'true');
+
+    const pot = page.getByTestId(`${G}-pot`);
+    const mushroom = pot.locator('[data-decor="mushroom"]');
+    await expect(mushroom).toHaveAttribute('transform', 'translate(44 104)'); // 기본 위치
+
+    // 옮기기 모드에 들어가 점선 손잡이를 오른쪽 아래로 끈다
+    await page.getByTestId(`${G}-decor-move`).click();
+    const handle = page.getByTestId(`${G}-decor-handle-soil`);
+    await handle.scrollIntoViewIfNeeded();
+    const box = (await handle.boundingBox())!;
+    const saved = page.waitForResponse((r) => r.url().includes(`/api/ai-apps/${SLUG}/`) && r.request().postDataJSON()?.mode === 'garden_decor_move');
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i++) await page.mouse.move(box.x + box.width / 2 + i * 5, box.y + box.height / 2 + i * 3);
+    await page.mouse.up();
+    const body = (await (await saved).json()).result;
+    expect(body.ok).toBe(true);
+    const moved = body.garden.decor_pos.soil;
+    expect(moved.x).toBeGreaterThan(44);
+    expect(moved.y).toBeGreaterThan(104);
+    await page.getByTestId(`${G}-decor-move-done`).click();
+    await expect(mushroom).toHaveAttribute('transform', `translate(${moved.x} ${moved.y})`);
+
+    // 새로고침해도 옮긴 자리에 있다 (서버에 저장됨)
+    await page.reload();
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await expect(mushroom).toHaveAttribute('transform', `translate(${moved.x} ${moved.y})`);
+
+    // 제자리로
+    await page.getByTestId(`${G}-decor-move`).click();
+    await page.getByTestId(`${G}-decor-reset-soil`).click();
+    await expect(mushroom).toHaveAttribute('transform', 'translate(44 104)');
+    await expect(page.getByTestId(`${G}-decor-reset-soil`)).toHaveCount(0);
+  });
+
+  test('장식 뒤집기·돌리기: 버튼으로 반전·15°, 새로고침 뒤 유지, 회전 손잡이를 끌면 90°에 딱 맞춰진다', async ({ page }) => {
+    const G = `${ID}-garden`;
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await expect(page.getByTestId(`${G}-points`)).toHaveText('0');
+    seedFinishedTulip(user.username);
+    await page.reload();
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await page.getByTestId(`${G}-decor-buy-mushroom`).click();
+    await expect(page.getByTestId(`${G}-decor-place-mushroom`)).toHaveAttribute('aria-pressed', 'true');
+
+    const pot = page.getByTestId(`${G}-pot`);
+    const mushroom = pot.locator('[data-decor="mushroom"]');
+    await page.getByTestId(`${G}-decor-move`).click();
+    const handle = page.getByTestId(`${G}-decor-handle-soil`);
+    await handle.scrollIntoViewIfNeeded();
+    await handle.click(); // 누르면 골라지고 뒤집기·돌리기 버튼이 나온다
+    await expect(handle).toHaveAttribute('data-selected', 'on');
+    await expect(page.getByTestId(`${G}-decor-pose-bar`)).toContainText('빨간 버섯');
+
+    await page.getByTestId(`${G}-decor-flip`).click();
+    await expect(mushroom).toHaveAttribute('data-flip', 'on');
+    await page.getByTestId(`${G}-decor-turn-right`).click();
+    await expect(mushroom).toHaveAttribute('data-angle', '15');
+    await expect(page.getByTestId(`${G}-decor-angle`)).toHaveText('15°');
+
+    // 새로고침해도 그대로 (서버에 저장됨)
+    await page.reload();
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await expect(mushroom).toHaveAttribute('data-flip', 'on');
+    await expect(mushroom).toHaveAttribute('data-angle', '15');
+
+    // 회전 손잡이를 회전 중심의 오른쪽(시계 방향 90°, 3°만큼 덜)으로 끌면 90°에 딱 맞춰져 저장된다
+    await page.getByTestId(`${G}-decor-move`).click();
+    await handle.scrollIntoViewIfNeeded();
+    await handle.click();
+    const turn = page.getByTestId(`${G}-decor-turn-soil`);
+    await expect(turn).toBeVisible();
+    const center = await handle.evaluate((el) => {
+      const m = (el as SVGGraphicsElement).getScreenCTM()!; // 장식 기준점까지 옮긴 좌표계 → 화면
+      const [cx, cy] = [0, -8.5]; // 흙 위 장식의 회전 중심
+      return { x: m.a * cx + m.c * cy + m.e, y: m.b * cx + m.d * cy + m.f };
+    });
+    const tb = (await turn.locator('circle').nth(1).boundingBox())!;
+    const saved = page.waitForResponse((r) => r.url().includes(`/api/ai-apps/${SLUG}/`) && r.request().postDataJSON()?.mode === 'garden_decor_pose');
+    await page.mouse.move(tb.x + tb.width / 2, tb.y + tb.height / 2);
+    await page.mouse.down();
+    const R = 50;
+    for (let i = 1; i <= 10; i++) {
+      const a = ((15 + (87 - 15) * (i / 10)) * Math.PI) / 180;
+      await page.mouse.move(center.x + R * Math.sin(a), center.y - R * Math.cos(a));
+    }
+    await page.mouse.up();
+    const body = (await (await saved).json()).result;
+    expect(body.garden.decor_pose.soil).toEqual({ flip: true, angle: 90 });
+    await expect(mushroom).toHaveAttribute('data-angle', '90');
+
+    // 제자리로: 위치와 모양이 함께 처음으로
+    await page.getByTestId(`${G}-decor-reset-soil`).click();
+    await expect(mushroom).toHaveAttribute('data-flip', 'off');
+    await expect(mushroom).toHaveAttribute('data-angle', '0');
+  });
+
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {
     await page.route(`**/api/ai-apps/${SLUG}/**`, (route) =>
       route.fulfill({

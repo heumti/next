@@ -204,6 +204,30 @@ class GardenDecorPlaceRequest(BaseModel):
         return self
 
 
+class GardenDecorMoveRequest(BaseModel):
+    """놓은 장식 옮기기 (§17-9). x·y는 화분 그림 칸(120 × 150) 안의 정수, 둘 다 null이면 제자리로."""
+
+    mode: Literal["garden_decor_move"]
+    slot: Literal[SLOTS]  # type: ignore[valid-type]
+    x: Optional[int] = Field(default=None, ge=0, le=120)
+    y: Optional[int] = Field(default=None, ge=0, le=150)
+
+    @model_validator(mode="after")
+    def _both_or_neither(self):
+        if (self.x is None) != (self.y is None):
+            raise ValueError("x와 y는 함께 보내거나 둘 다 비워야 합니다.")
+        return self
+
+
+class GardenDecorPoseRequest(BaseModel):
+    """놓은 장식 좌우 반전·회전 (§17-10). flip·angle 모두 필수, 각도는 0~359 정수(시계 방향)."""
+
+    mode: Literal["garden_decor_pose"]
+    slot: Literal[SLOTS]  # type: ignore[valid-type]
+    flip: bool
+    angle: int = Field(ge=0, le=359)
+
+
 AnyRequest = Annotated[
     Union[
         ZodiacRequest,
@@ -223,6 +247,8 @@ AnyRequest = Annotated[
         GardenHeartRequest,
         GardenDecorBuyRequest,
         GardenDecorPlaceRequest,
+        GardenDecorMoveRequest,
+        GardenDecorPoseRequest,
     ],
     Field(discriminator="mode"),
 ]
@@ -547,6 +573,32 @@ class DecorLayoutOut(BaseModel):
     air: Optional[str]
 
 
+class DecorPosOut(BaseModel):
+    x: int
+    y: int
+
+
+class DecorPositionsOut(BaseModel):
+    """자리마다 옮겨 둔 위치. null이면 처음 정해 둔 기본 위치에 그린다 (기본 위치는 화면 그림 코드가 안다)."""
+
+    soil: Optional[DecorPosOut]
+    ground: Optional[DecorPosOut]
+    air: Optional[DecorPosOut]
+
+
+class DecorPoseOut(BaseModel):
+    flip: bool
+    angle: int
+
+
+class DecorPosesOut(BaseModel):
+    """자리마다 장식 모양 (좌우 반전·각도). 기록이 없어도 늘 값이 있다(뒤집지 않음·0도)."""
+
+    soil: DecorPoseOut
+    ground: DecorPoseOut
+    air: DecorPoseOut
+
+
 class GardenState(BaseModel):
     pot: Optional[PotOut]
     today_waters: int
@@ -565,12 +617,14 @@ class GardenState(BaseModel):
     points: PointsOut  # 쉼 포인트 (§17)
     decor: list[DecorOut]  # 장식 12종과 가졌는지
     decor_layout: DecorLayoutOut  # 놓은 장식
+    decor_pos: DecorPositionsOut  # 옮겨 둔 장식 위치 (§17-9)
+    decor_pose: DecorPosesOut  # 장식 좌우 반전·각도 (§17-10)
 
 
 GardenReason = Literal[
     "pot_exists", "no_pot", "bloomed", "daily_limit", "no_water", "duplicate", "not_bloomed", "not_done", "claimed",
     "pot_locked", "nickname_invalid", "nickname_banned", "nickname_taken", "flower_not_collected",
-    "points_short", "decor_owned", "decor_not_owned",
+    "points_short", "decor_owned", "decor_not_owned", "decor_slot_empty",
 ]
 
 
@@ -579,7 +633,7 @@ class GardenResult(BaseModel):
 
     mode: Literal[
         "garden", "garden_plant", "garden_water", "garden_collect", "garden_claim", "garden_pot_style", "garden_showcase_set",
-        "garden_decor_buy", "garden_decor_place",
+        "garden_decor_buy", "garden_decor_place", "garden_decor_move", "garden_decor_pose",
     ]
     ok: bool
     reason: Optional[GardenReason]
@@ -605,6 +659,8 @@ class ShowcaseCardOut(BaseModel):
     pot: Optional[ShowcasePotOut]  # null이면 「잠시 쉬는 중」
     pot_style: str
     decor_layout: DecorLayoutOut  # 놓은 장식 (§17)
+    decor_pos: DecorPositionsOut  # 옮겨 둔 장식 위치 (§17-9)
+    decor_pose: DecorPosesOut  # 장식 좌우 반전·각도 (§17-10)
     flowers: list[str]
     badge_count: int
     book_count: int

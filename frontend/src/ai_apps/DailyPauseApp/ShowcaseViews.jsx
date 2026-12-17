@@ -132,7 +132,7 @@ function ShowcaseCard({ card, names, busy, onHeart }) {
         {card.nickname}
         {card.is_mine && <span className="ml-1 rounded bg-rose-100 px-1 text-[10px] font-medium text-rose-700">내 화분</span>}
       </p>
-      <PotArt stage={pot ? pot.stage : 0} flower={pot ? pot.flower : null} size={96} potStyle={card.pot_style} decor={card.decor_layout} />
+      <PotArt stage={pot ? pot.stage : 0} flower={pot ? pot.flower : null} size={96} potStyle={card.pot_style} decor={card.decor_layout} decorPos={card.decor_pos} decorPose={card.decor_pose} />
       <p className="text-xs text-slate-500">
         {pot ? `${pot.stage_name}${pot.flower_name ? ` · ${pot.flower_name}` : ''}` : '잠시 쉬는 중'}
       </p>
