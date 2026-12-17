@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BadgeArt, FlowerIcon, PotArt, PouringCan } from './GardenArt';
+import { normAngle } from './DecorArt';
 import DecorShop, { DECOR_REASON_TEXT, eulReul } from './DecorShop';
 import { PotBody } from './PotStyles';
 import { SHOWCASE_REASON_TEXT, ShowcaseGallery, ShowcaseSettings } from './ShowcaseViews';
@@ -467,6 +468,9 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
   // 장식 자유 배치 (§17-9): 옮기기 모드에서 끌어 놓을 때마다 한 번 저장한다. x·y가 null이면 제자리로.
   const [moving, setMoving] = useState(false);
   const moveDecor = (slot, x, y) => act({ mode: 'garden_decor_move', slot, x, y });
+  // 좌우 반전·회전 (§17-10): 옮기기 모드에서 누른(고른) 장식에 적용한다.
+  const [selectedSlot, setSelectedSlot] = useState(null);
+  const poseDecor = (slot, flip, angle) => act({ mode: 'garden_decor_pose', slot, flip, angle: normAngle(angle) });
 
   const saveShowcase = async (settings) => {
     setShowcaseNote(null);
@@ -488,6 +492,11 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
   const bloomed = pot && pot.stage === 6;
   const hasDecor = SLOT_ORDER.some((slot) => garden.decor_layout?.[slot]);
   const decorNames = Object.fromEntries((garden.decor ?? []).map((d) => [d.id, d.name]));
+  // 고른 자리의 장식이 빠졌으면(다른 화면에서 빼기 등) 고르기를 푼다.
+  const selected = selectedSlot && garden.decor_layout?.[selectedSlot] ? selectedSlot : null;
+  const poseAt = (slot) => garden.decor_pose?.[slot] ?? { flip: false, angle: 0 };
+  const posed = (slot) => poseAt(slot).flip || poseAt(slot).angle !== 0;
+  const selPose = selected ? poseAt(selected) : null;
   // 테스트 모드(미리보기 서버 전용)에서는 서버가 하루 최대·남은 물 제한을 건너뛴다 → 화면도 막지 않는다.
   const testMode = garden.test_mode;
   const limitReached = !testMode && garden.today_waters >= garden.daily_limit;
@@ -573,8 +582,12 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
               potStyle={garden.pot_style}
               decor={garden.decor_layout}
               decorPos={garden.decor_pos}
+              decorPose={garden.decor_pose}
               decorEdit={moving && hasDecor}
+              decorSelected={selected}
+              onDecorSelect={setSelectedSlot}
               onDecorMove={moveDecor}
+              onDecorPose={poseDecor}
               decorLabels={decorNames}
             />
             {pouring && (
@@ -590,10 +603,50 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
               {moving ? (
                 <>
                   <p className="text-center text-xs text-slate-600" data-testid={`${T}-decor-move-hint`}>
-                    점선 상자를 끌어 옮겨 보세요. 손을 떼면 저장돼요.
+                    점선 상자를 끌어 옮기고, 장식을 누르면 생기는 동그란 손잡이로 돌려 보세요. 손을 떼면 저장돼요.
                   </p>
+                  {selected ? (
+                    <div className="flex flex-wrap items-center justify-center gap-1.5" data-testid={`${T}-decor-pose-bar`}>
+                      <span className="text-xs font-semibold text-violet-800">{decorNames[garden.decor_layout[selected]]}</span>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => poseDecor(selected, !selPose.flip, selPose.angle)}
+                        aria-pressed={selPose.flip}
+                        data-testid={`${T}-decor-flip`}
+                        className="rounded-full border border-violet-200 bg-white px-2.5 py-1 text-xs text-violet-700 hover:bg-violet-50 disabled:opacity-50"
+                      >
+                        ⇆ 좌우 반전
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => poseDecor(selected, selPose.flip, selPose.angle - 15)}
+                        aria-label="왼쪽으로 15도 돌리기"
+                        data-testid={`${T}-decor-turn-left`}
+                        className="rounded-full border border-violet-200 bg-white px-2.5 py-1 text-xs text-violet-700 hover:bg-violet-50 disabled:opacity-50"
+                      >
+                        ↺ 15°
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => poseDecor(selected, selPose.flip, selPose.angle + 15)}
+                        aria-label="오른쪽으로 15도 돌리기"
+                        data-testid={`${T}-decor-turn-right`}
+                        className="rounded-full border border-violet-200 bg-white px-2.5 py-1 text-xs text-violet-700 hover:bg-violet-50 disabled:opacity-50"
+                      >
+                        ↻ 15°
+                      </button>
+                      <span className="min-w-[2.5rem] text-center text-xs tabular-nums text-slate-500" data-testid={`${T}-decor-angle`}>
+                        {selPose.angle}°
+                      </span>
+                    </div>
+                  ) : (
+                    <p className="text-center text-xs text-slate-400">장식을 누르면 뒤집기·돌리기 버튼이 나와요.</p>
+                  )}
                   <div className="flex flex-wrap justify-center gap-1.5">
-                    {SLOT_ORDER.filter((slot) => garden.decor_layout[slot] && garden.decor_pos?.[slot]).map((slot) => (
+                    {SLOT_ORDER.filter((slot) => garden.decor_layout[slot] && (garden.decor_pos?.[slot] || posed(slot))).map((slot) => (
                       <button
                         key={slot}
                         type="button"
@@ -607,7 +660,10 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
                     ))}
                     <button
                       type="button"
-                      onClick={() => setMoving(false)}
+                      onClick={() => {
+                        setMoving(false);
+                        setSelectedSlot(null);
+                      }}
                       data-testid={`${T}-decor-move-done`}
                       className="rounded-full bg-violet-600 px-4 py-1 text-xs font-semibold text-white hover:bg-violet-700"
                     >

@@ -2027,3 +2027,123 @@ def test_purge_removes_decor_position(client, clock):
     service_db.purge_user_data(uid)
     with service_session() as s:
         assert s.query(GardenDecorPos).filter_by(user_id=uid).count() == 0
+
+
+# ---------- 장식 좌우 반전과 자유 회전 (설계서 §17-10) ----------
+def test_rotated_bounds_keep_turning_circle_inside_picture():
+    for slot in dc.SLOTS:
+        x_min, x_max, y_min, y_max = dc.bounds_for(slot, 45)
+        cx, cy = dc.PIVOT[slot]
+        r = dc.TURN_RADIUS[slot]
+        # 범위 양 끝에서도 회전 원이 그림 칸 안에 있다
+        assert x_min + cx - r >= 0 and x_max + cx + r <= dc.CANVAS_W, slot
+        assert y_min + cy - r >= 0 and y_max + cy + r <= dc.CANVAS_H, slot
+    assert dc.bounds_for("soil", 0) == dc.POS_BOUNDS["soil"]  # 돌리지 않으면 원래 범위
+    assert dc.bounds_for("soil", 360) == dc.POS_BOUNDS["soil"]
+
+
+def test_default_pos_matches_unrotated_bounds():
+    for slot, (x, y) in dc.DEFAULT_POS.items():
+        assert dc.clamp_pos(slot, x, y) == (x, y), slot
+
+
+def test_pose_saves_flip_and_angle(client, clock):
+    h = _headers(client)
+    _rich(_user_id(), ["tulip"])
+    _garden(client, h, "garden_decor_buy", decor_id="mushroom")
+    g = _garden(client, h)["garden"]
+    assert g["decor_pose"]["soil"] == {"flip": False, "angle": 0}
+
+    r = _garden(client, h, "garden_decor_pose", slot="soil", flip=True, angle=30)
+    assert r["ok"] and r["mode"] == "garden_decor_pose"
+    assert r["garden"]["decor_pose"]["soil"] == {"flip": True, "angle": 30}
+    assert _garden(client, h)["garden"]["decor_pose"]["soil"] == {"flip": True, "angle": 30}  # 저장됨
+
+
+def test_pose_moves_default_position_inside_when_rotation_would_clip(client, clock):
+    """화분 옆 기본 위치(106, 148)는 돌리면 오른쪽 아래가 잘린다 → 돌릴 때 범위 안으로 옮겨 저장."""
+    h = _headers(client)
+    _rich(_user_id(), ["tulip", "iris", "daisy"])  # 240
+    _garden(client, h, "garden_decor_buy", decor_id="cat")  # 200, 화분 옆
+    assert _garden(client, h)["garden"]["decor_pos"]["ground"] is None
+    r = _garden(client, h, "garden_decor_pose", slot="ground", flip=False, angle=45)
+    assert r["garden"]["decor_pos"]["ground"] == {"x": 99, "y": 142}
+    # 뒤집기만 하면(0도) 칸이 바뀌지 않아 위치를 건드리지 않는다
+    _garden(client, h, "garden_decor_move", slot="ground", x=None, y=None)
+    flip_only = _garden(client, h, "garden_decor_pose", slot="ground", flip=True, angle=0)
+    assert flip_only["garden"]["decor_pos"]["ground"] is None
+
+
+def test_move_while_rotated_uses_turning_bounds(client, clock):
+    h = _headers(client)
+    _rich(_user_id(), ["tulip"])
+    _garden(client, h, "garden_decor_buy", decor_id="mushroom")
+    _garden(client, h, "garden_decor_pose", slot="soil", flip=False, angle=90)
+    r = _garden(client, h, "garden_decor_move", slot="soil", x=10, y=148)  # 돌리지 않았다면 (10, 148) 그대로
+    assert r["garden"]["decor_pos"]["soil"] == {"x": 15, "y": 143}
+
+
+def test_reset_clears_position_and_pose(client, clock):
+    h = _headers(client)
+    _rich(_user_id(), ["tulip"])
+    _garden(client, h, "garden_decor_buy", decor_id="mushroom")
+    _garden(client, h, "garden_decor_move", slot="soil", x=70, y=120)
+    _garden(client, h, "garden_decor_pose", slot="soil", flip=True, angle=200)
+    back = _garden(client, h, "garden_decor_move", slot="soil", x=None, y=None)["garden"]
+    assert back["decor_pos"]["soil"] is None
+    assert back["decor_pose"]["soil"] == {"flip": False, "angle": 0}
+
+
+def test_pose_belongs_to_slot_and_empty_slot_is_refused(client, clock):
+    h = _headers(client)
+    _rich(_user_id(), ["tulip", "iris"])  # 160
+    _garden(client, h, "garden_decor_buy", decor_id="mushroom")
+    _garden(client, h, "garden_decor_buy", decor_id="pebbles")
+    _garden(client, h, "garden_decor_pose", slot="soil", flip=True, angle=15)
+    swap = _garden(client, h, "garden_decor_place", slot="soil", decor_id="pebbles")
+    assert swap["garden"]["decor_pose"]["soil"] == {"flip": True, "angle": 15}
+
+    empty = _garden(client, h, "garden_decor_pose", slot="air", flip=True, angle=0)
+    assert (empty["ok"], empty["reason"]) == (False, "decor_slot_empty")
+    assert empty["garden"]["decor_pose"]["air"] == {"flip": False, "angle": 0}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"slot": "soil", "flip": True, "angle": 360},  # 0~359만
+        {"slot": "soil", "flip": True, "angle": -15},
+        {"slot": "soil", "flip": True, "angle": 12.5},  # 정수만
+        {"slot": "soil", "angle": 30},  # flip 빠짐
+        {"slot": "soil", "flip": True},  # angle 빠짐
+        {"slot": "roof", "flip": True, "angle": 0},  # 없는 자리
+    ],
+)
+def test_pose_rejects_bad_input(client, payload):
+    r = client.post(RUN_URL, headers=_headers(client), json={"mode": "garden_decor_pose", **payload})
+    assert r.status_code == 422
+
+
+def test_showcase_card_shows_pose(client, clock):
+    h = _headers(client)
+    _rich(_user_id(), ["tulip"])
+    _garden(client, h, "garden_decor_buy", decor_id="bee")
+    _garden(client, h, "garden_decor_pose", slot="air", flip=True, angle=330)
+    _show(client, h)
+    card = _gallery(client, _second_user_headers(client))["items"][0]
+    assert card["decor_pose"]["air"] == {"flip": True, "angle": 330}
+    assert card["decor_pose"]["soil"] == {"flip": False, "angle": 0}
+
+
+def test_purge_removes_decor_pose(client, clock):
+    from app.ai_modules.daily_pause import db as service_db
+    from app.ai_modules.daily_pause.db import GardenDecorPose, service_session
+
+    h = _headers(client)
+    uid = _user_id()
+    _rich(uid, ["tulip"])
+    _garden(client, h, "garden_decor_buy", decor_id="pebbles")
+    _garden(client, h, "garden_decor_pose", slot="soil", flip=True, angle=90)
+    service_db.purge_user_data(uid)
+    with service_session() as s:
+        assert s.query(GardenDecorPose).filter_by(user_id=uid).count() == 0

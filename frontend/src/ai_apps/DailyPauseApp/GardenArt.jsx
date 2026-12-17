@@ -357,6 +357,7 @@ function layout(gr, stage) {
 // potStyle: 화분 디자인 id(§13-13). 몸통·무늬만 바뀌고 흙 높이·식물 자리는 그대로다.
 // decor: 놓은 장식 {soil, ground, air} (§17). 장식은 흔들리지 않게 식물 묶음 밖에 그린다.
 // decorPos: 옮겨 둔 장식 위치 (§17-9). decorEdit이면 장식을 끌어 옮길 수 있고 onDecorMove(slot, x, y)로 저장한다.
+// decorPose: 장식 좌우 반전·각도 (§17-10). 고른 장식(decorSelected)의 손잡이로 돌리면 onDecorPose(slot, flip, angle).
 export function PotArt({
   stage = 0,
   flower = null,
@@ -366,8 +367,12 @@ export function PotArt({
   potStyle = 'basic',
   decor = null,
   decorPos = null,
+  decorPose = null,
   decorEdit = false,
+  decorSelected = null,
+  onDecorSelect = null,
   onDecorMove = null,
+  onDecorPose = null,
   decorLabels = {},
 }) {
   const style = flower ? FLOWER_STYLES[flower] : null;
@@ -434,7 +439,17 @@ export function PotArt({
           <path d="M98 24 l1.5 4 4 1.5 -4 1.5 -1.5 4 -1.5 -4 -4 -1.5 4 -1.5Z" />
         </g>
       )}
-      <DecorLayer layout={decor} pos={decorPos} editable={decorEdit} onMove={onDecorMove} labels={decorLabels} />
+      <DecorLayer
+        layout={decor}
+        pos={decorPos}
+        pose={decorPose}
+        editable={decorEdit}
+        selected={decorSelected}
+        onSelect={onDecorSelect}
+        onMove={onDecorMove}
+        onPose={onDecorPose}
+        labels={decorLabels}
+      />
 
     </svg>
   );

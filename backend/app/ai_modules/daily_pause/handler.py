@@ -29,11 +29,13 @@ from .schema import (
     CollectionOut,
     DecorLayoutOut,
     DecorOut,
+    DecorPosesOut,
     DecorPositionsOut,
     GardenClaimRequest,
     GardenDecorBuyRequest,
     GardenDecorMoveRequest,
     GardenDecorPlaceRequest,
+    GardenDecorPoseRequest,
     FlowerInfo,
     GardenCollectRequest,
     GardenPlantRequest,
@@ -120,7 +122,7 @@ async def run(req: DailyPauseRequest, ctx: ServiceContext):
         (
             GardenRequest, GardenPlantRequest, GardenWaterRequest, GardenCollectRequest, GardenClaimRequest,
             GardenPotStyleRequest, GardenShowcaseSetRequest, GardenDecorBuyRequest, GardenDecorPlaceRequest,
-            GardenDecorMoveRequest,
+            GardenDecorMoveRequest, GardenDecorPoseRequest,
         ),
     ):
         return _garden(body, ctx)
@@ -488,6 +490,10 @@ def _decor_pos_out(positions: dict) -> DecorPositionsOut:
     return DecorPositionsOut(**{slot: ({"x": p[0], "y": p[1]} if p else None) for slot, p in positions.items()})
 
 
+def _decor_pose_out(poses: dict) -> DecorPosesOut:
+    return DecorPosesOut(**{slot: {"flip": f, "angle": a} for slot, (f, a) in poses.items()})
+
+
 def _garden_state(snap: garden_db.GardenSnapshot, mine: showcase_db.MyShowcase, deco: decor_db.DecorState) -> GardenState:
     pot = None
     if snap.pot is not None:
@@ -548,6 +554,7 @@ def _garden_state(snap: garden_db.GardenSnapshot, mine: showcase_db.MyShowcase, 
         decor=[DecorOut(id=d.id, name=d.name, slot=d.slot, price=d.price, owned=d.id in deco.owned) for d in decor.DECORS],
         decor_layout=DecorLayoutOut(**deco.layout),
         decor_pos=_decor_pos_out(deco.positions),
+        decor_pose=_decor_pose_out(deco.poses),
     )
 
 
@@ -582,6 +589,9 @@ def _garden(req, ctx: ServiceContext) -> GardenResult:
     elif isinstance(req, GardenDecorMoveRequest):
         res = decor_db.move(uid, now, req.slot, req.x, req.y, url)
         out = garden_db.Outcome(res.ok, res.reason, garden_db.get_garden(uid, now, portal, url))
+    elif isinstance(req, GardenDecorPoseRequest):
+        res = decor_db.pose(uid, now, req.slot, req.flip, req.angle, url)
+        out = garden_db.Outcome(res.ok, res.reason, garden_db.get_garden(uid, now, portal, url))
     else:
         out = garden_db.Outcome(True, None, garden_db.get_garden(uid, now, portal, url))
     deco = decor_db.get_decor(uid, url)
@@ -608,6 +618,7 @@ def _showcase_list(req: GardenShowcaseListRequest, ctx: ServiceContext) -> Showc
             pot_style=c.pot_style,
             decor_layout=DecorLayoutOut(**c.decor_layout),
             decor_pos=_decor_pos_out(c.decor_pos),
+            decor_pose=_decor_pose_out(c.decor_pose),
             flowers=c.flowers,
             badge_count=c.badge_count,
             book_count=c.book_count,
