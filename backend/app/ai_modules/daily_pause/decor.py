@@ -4,6 +4,7 @@
 그래서 같은 단계로 두 번 받는 일이 구조상 없고, 이 기능 전에 키운 화분도 자동으로 소급된다.
 """
 
+import math
 from dataclasses import dataclass
 
 from . import garden as g
@@ -57,9 +58,29 @@ POS_BOUNDS: dict[str, tuple[int, int, int, int]] = {
 }
 
 
-def clamp_pos(slot: str, x: int, y: int) -> tuple[int, int]:
+# 처음 놓았을 때의 기준점 (화면 DecorArt.jsx의 ANCHOR와 같은 값). 돌린 뒤 잘리는지 볼 때 쓴다.
+DEFAULT_POS: dict[str, tuple[int, int]] = {"soil": (44, 104), "ground": (106, 148), "air": (17, 60)}
+
+# ---------- 좌우 반전과 자유 회전 (§17-10) ----------
+# 회전 중심 = 장식 그림 상자의 가운데 (기준점에서 떨어진 정도). 화면 DecorArt.jsx의 PIVOT과 같은 값.
+PIVOT: dict[str, tuple[float, float]] = {"soil": (0.0, -8.5), "ground": (0.5, -12.0), "air": (0.5, -1.0)}
+# 어느 각도로 돌려도 장식 그림이 들어가는 원의 반지름 (상자 대각선의 절반을 올림).
+TURN_RADIUS: dict[str, int] = {"soil": 15, "ground": 20, "air": 18}
+
+
+def bounds_for(slot: str, angle: int = 0) -> tuple[int, int, int, int]:
+    """기준점이 갈 수 있는 범위. 돌리면 장식이 차지하는 칸이 바뀌므로, 각도가 있으면
+    '회전 원'이 그림 안에 들어가는 범위를 쓴다 (각도마다 다르게 계산하지 않아 규칙이 단순하다)."""
+    if angle % 360 == 0:
+        return POS_BOUNDS[slot]
+    cx, cy = PIVOT[slot]
+    r = TURN_RADIUS[slot]
+    return (math.ceil(r - cx), math.floor(CANVAS_W - r - cx), math.ceil(r - cy), math.floor(CANVAS_H - r - cy))
+
+
+def clamp_pos(slot: str, x: int, y: int, angle: int = 0) -> tuple[int, int]:
     """범위 밖으로 끌어 놓은 값을 가장 가까운 범위 안 좌표로 맞춘다 (거절하지 않고 맞춰 주는 편이 쓰기 편하다)."""
-    x_min, x_max, y_min, y_max = POS_BOUNDS[slot]
+    x_min, x_max, y_min, y_max = bounds_for(slot, angle)
     return min(max(x, x_min), x_max), min(max(y, y_min), y_max)
 
 

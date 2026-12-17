@@ -209,6 +209,24 @@ class GardenDecorPos(DailyPauseBase):
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
+class GardenDecorPose(DailyPauseBase):
+    """장식 모양: 좌우 반전·회전 각도 (§17-10). 사람마다 한 줄, 자리마다. 비어 있으면 뒤집지 않음·0도.
+
+    위치 표(decor_pos)에 칸을 더하지 않고 표를 따로 두는 이유는 위치 표와 같다 (create_all은 칸을 더하지 못한다).
+    """
+
+    __tablename__ = "app_daily_pause_garden_decor_pose"
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    soil_flip: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    soil_angle: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    ground_flip: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    ground_angle: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    air_flip: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    air_angle: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
 def resolve_db_url(core_database_url: Optional[str]) -> str:
     url = os.getenv("DAILY_PAUSE_DATABASE_URL")
     if url:
@@ -332,6 +350,7 @@ def purge_user_data(user_id: int, core_database_url: Optional[str] = None) -> in
         removed += session.query(GardenDecorOwned).filter(GardenDecorOwned.user_id == user_id).delete()
         removed += session.query(GardenDecorLayout).filter(GardenDecorLayout.user_id == user_id).delete()
         removed += session.query(GardenDecorPos).filter(GardenDecorPos.user_id == user_id).delete()
+        removed += session.query(GardenDecorPose).filter(GardenDecorPose.user_id == user_id).delete()
         return removed
 
 

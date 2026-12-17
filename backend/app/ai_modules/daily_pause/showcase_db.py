@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from . import garden as g
 from . import showcase as rules
 from .db import GardenHeart, GardenShowcase, GardenWater, service_session
-from .decor_db import layout_of, positions_of
+from .decor_db import layout_of, poses_of, positions_of
 from .garden_db import _active_pot, _current_pot_style, _drops, _first_bloomed, _utc_naive
 
 
@@ -49,6 +49,7 @@ class ShowcaseCard:
     pot_style: str
     decor_layout: dict  # 자리 → 놓은 장식 id (§17)
     decor_pos: dict  # 자리 → 옮겨 둔 (x, y) 또는 None (§17-9)
+    decor_pose: dict  # 자리 → (좌우 반전, 각도) (§17-10)
     flowers: list[str]
     badge_count: int
     book_count: int
@@ -176,6 +177,7 @@ def _card(session: Session, row: GardenShowcase, viewer_id: int, today: date, he
         pot_style=_current_pot_style(session, uid, badges),
         decor_layout=layout_of(session, uid),
         decor_pos=positions_of(session, uid),
+        decor_pose=poses_of(session, uid),
         # 도감에서 빠지는 일은 없지만, 꽃 표가 바뀌어 없는 id가 남았을 때를 대비해 걸러 준다.
         flowers=[f for f in _flowers(row) if f in bloomed],
         badge_count=len(badges),

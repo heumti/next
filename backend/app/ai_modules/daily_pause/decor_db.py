@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from . import decor as dc
 from . import garden as g
-from .db import GardenDecorLayout, GardenDecorOwned, GardenDecorPos, GardenPot, GardenWater, service_session
+from .db import GardenDecorLayout, GardenDecorOwned, GardenDecorPos, GardenDecorPose, GardenPot, GardenWater, service_session
 from .garden_db import _first_bloomed, _utc_naive
 
 
@@ -35,6 +35,7 @@ class DecorState:
     owned: set[str]
     layout: dict[str, Optional[str]] = field(default_factory=dict)  # 자리 → 장식 id (비면 None)
     positions: dict[str, Optional[tuple[int, int]]] = field(default_factory=dict)  # 자리 → 옮겨 둔 (x, y) (기본 위치면 None)
+    poses: dict[str, tuple[bool, int]] = field(default_factory=dict)  # 자리 → (좌우 반전, 각도)
 
 
 @dataclass(frozen=True)
@@ -81,23 +82,59 @@ def layout_of(session: Session, user_id: int, owned: Optional[set[str]] = None) 
     return out
 
 
-def positions_of(session: Session, user_id: int) -> dict[str, Optional[tuple[int, int]]]:
-    """옮겨 둔 위치. 범위 규칙이 나중에 좁아져도 그림 밖으로 나가지 않게 읽을 때도 범위 안으로 맞춘다."""
+def poses_of(session: Session, user_id: int) -> dict[str, tuple[bool, int]]:
+    """자리마다 (좌우 반전, 각도 0~359). 기록이 없으면 뒤집지 않음·0도."""
+    row = session.get(GardenDecorPose, user_id)
+    out: dict[str, tuple[bool, int]] = {}
+    for slot in dc.SLOTS:
+        flip = bool(getattr(row, f"{slot}_flip")) if row else False
+        angle = (getattr(row, f"{slot}_angle") or 0) % 360 if row else 0
+        out[slot] = (flip, angle)
+    return out
+
+
+def positions_of(
+    session: Session, user_id: int, poses: Optional[dict[str, tuple[bool, int]]] = None
+) -> dict[str, Optional[tuple[int, int]]]:
+    """옮겨 둔 위치. 범위 규칙이 나중에 좁아져도 그림 밖으로 나가지 않게 읽을 때도 (각도에 맞는) 범위 안으로 맞춘다."""
+    poses = poses_of(session, user_id) if poses is None else poses
     row = session.get(GardenDecorPos, user_id)
     out: dict[str, Optional[tuple[int, int]]] = {}
     for slot in dc.SLOTS:
         x, y = (getattr(row, f"{slot}_x"), getattr(row, f"{slot}_y")) if row else (None, None)
-        out[slot] = dc.clamp_pos(slot, x, y) if x is not None and y is not None else None
+        out[slot] = dc.clamp_pos(slot, x, y, poses[slot][1]) if x is not None and y is not None else None
     return out
+
+
+def _save_pos(session: Session, user_id: int, slot: str, xy: Optional[tuple[int, int]], now: datetime) -> None:
+    row = session.get(GardenDecorPos, user_id)
+    if row is None:
+        row = GardenDecorPos(user_id=user_id, updated_at=_utc_naive(now))
+        session.add(row)
+    setattr(row, f"{slot}_x", xy[0] if xy else None)
+    setattr(row, f"{slot}_y", xy[1] if xy else None)
+    row.updated_at = _utc_naive(now)
+
+
+def _save_pose(session: Session, user_id: int, slot: str, flip: bool, angle: int, now: datetime) -> None:
+    row = session.get(GardenDecorPose, user_id)
+    if row is None:
+        row = GardenDecorPose(user_id=user_id, updated_at=_utc_naive(now))
+        session.add(row)
+    setattr(row, f"{slot}_flip", flip)
+    setattr(row, f"{slot}_angle", angle % 360)
+    row.updated_at = _utc_naive(now)
 
 
 def _state(session: Session, user_id: int) -> DecorState:
     owned = _owned(session, user_id)
+    poses = poses_of(session, user_id)
     return DecorState(
         Points(earned(session, user_id), _spent(session, user_id)),
         owned,
         layout_of(session, user_id, owned),
-        positions_of(session, user_id),
+        positions_of(session, user_id, poses),
+        poses,
     )
 
 
@@ -150,17 +187,33 @@ def place(user_id: int, now: datetime, slot: str, decor_id: Optional[str], core_
 def move(
     user_id: int, now: datetime, slot: str, x: Optional[int], y: Optional[int], core_database_url: Optional[str] = None
 ) -> DecorOutcome:
-    """놓은 장식 옮기기(x, y) 또는 제자리로(둘 다 None). 둘 중 하나만 None인 요청은 스키마가 이미 막았다."""
+    """놓은 장식 옮기기(x, y) 또는 제자리로(둘 다 None). 둘 중 하나만 None인 요청은 스키마가 이미 막았다.
+    제자리로는 위치와 모양(뒤집기·각도)을 함께 처음으로 돌린다 (§17-10)."""
     with service_session(core_database_url) as session:
         if layout_of(session, user_id)[slot] is None:
             return DecorOutcome(False, "decor_slot_empty")
+        if x is None or y is None:
+            _save_pos(session, user_id, slot, None, now)
+            _save_pose(session, user_id, slot, False, 0, now)
+            return DecorOutcome(True, None)
+        angle = poses_of(session, user_id)[slot][1]
+        # 화면이 보낸 값은 믿지 않고, 지금 각도에서 잘리지 않는 범위 안으로 맞춘다.
+        _save_pos(session, user_id, slot, dc.clamp_pos(slot, x, y, angle), now)
+        return DecorOutcome(True, None)
+
+
+def pose(
+    user_id: int, now: datetime, slot: str, flip: bool, angle: int, core_database_url: Optional[str] = None
+) -> DecorOutcome:
+    """놓은 장식 좌우 반전·회전 (§17-10). 돌린 뒤 지금 위치(기본 위치 포함)가 잘리면 범위 안으로 옮겨 저장한다."""
+    with service_session(core_database_url) as session:
+        if layout_of(session, user_id)[slot] is None:
+            return DecorOutcome(False, "decor_slot_empty")
+        _save_pose(session, user_id, slot, flip, angle, now)
         row = session.get(GardenDecorPos, user_id)
-        if row is None:
-            row = GardenDecorPos(user_id=user_id, updated_at=_utc_naive(now))
-            session.add(row)
-        if x is not None and y is not None:
-            x, y = dc.clamp_pos(slot, x, y)  # 화면이 보낸 값은 믿지 않고 범위 안으로 맞춘다
-        setattr(row, f"{slot}_x", x)
-        setattr(row, f"{slot}_y", y)
-        row.updated_at = _utc_naive(now)
+        stored = (getattr(row, f"{slot}_x"), getattr(row, f"{slot}_y")) if row else (None, None)
+        current = stored if None not in stored else dc.DEFAULT_POS[slot]
+        fitted = dc.clamp_pos(slot, current[0], current[1], angle)
+        if fitted != tuple(current) or None not in stored:
+            _save_pos(session, user_id, slot, fitted, now)
         return DecorOutcome(True, None)
