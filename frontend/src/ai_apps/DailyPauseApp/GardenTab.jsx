@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BadgeArt, FlowerIcon, PotArt, PouringCan } from './GardenArt';
+import DecorShop, { DECOR_REASON_TEXT, eulReul } from './DecorShop';
 import { PotBody } from './PotStyles';
 import { SHOWCASE_REASON_TEXT, ShowcaseGallery, ShowcaseSettings } from './ShowcaseViews';
 
@@ -33,6 +34,7 @@ const REASON_TEXT = {
   not_bloomed: '아직 만개하지 않았어요.',
   pot_locked: '아직 잠긴 화분이에요. 뱃지를 모으면 열려요.',
   ...SHOWCASE_REASON_TEXT,
+  ...DECOR_REASON_TEXT,
 };
 
 // 오늘의 미션 (§13-11). 완료 여부는 서버가 판정해 보내 주고, 화면은 '받기'와 '하러 가기'만 보여 준다.
@@ -417,7 +419,10 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
       clearTimeout(timer.current);
       timer.current = setTimeout(() => setPouring(false), POUR_MS);
     }
-    if (result?.ok) setNotice(result.stage_up ? `🌱 ${result.garden.pot.stage_name} 단계가 되었어요!` : '💧 한 방울 쏙!');
+    if (!result?.ok) return;
+    // 단계가 오르면 받은 포인트도 함께 알린다 (포인트는 서버가 기록으로 계산해 차이를 보내 준다, §17)
+    const plus = result.points_gained ? ` +${result.points_gained} 포인트` : '';
+    setNotice(result.stage_up ? `🌱 ${result.garden.pot.stage_name} 단계가 되었어요!${plus}` : '💧 한 방울 쏙!');
   };
 
   const plant = (choice) =>
@@ -434,10 +439,29 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
       setNewBadges(result.new_badges);
       const names = Object.fromEntries(result.garden.pot_styles.map((st) => [st.id, st.name]));
       setNewPots(result.new_pot_styles.map((id) => names[id]));
+      if (result.points_gained) setNotice(`🌟 새 꽃 뱃지로 +${result.points_gained} 포인트를 받았어요!`);
     }
   };
 
   const choosePot = (id) => act({ mode: 'garden_pot_style', pot_style: id });
+
+  // 장식 교환·놓기 (§17). 결과 안내는 교환소 상자 바로 아래에 보여 준다.
+  const [decorNote, setDecorNote] = useState(null);
+  const decorAct = async (payload, okText) => {
+    setDecorNote(null);
+    const result = await act(payload);
+    if (!result) return;
+    setNotice(null);
+    setDecorNote(result.ok ? okText(result.garden) : (REASON_TEXT[result.reason] ?? '바꾸지 못했어요.'));
+  };
+  const buyDecor = (id) =>
+    decorAct({ mode: 'garden_decor_buy', decor_id: id }, (g) => {
+      const d = g.decor.find((x) => x.id === id);
+      const placed = Object.values(g.decor_layout).includes(id);
+      return `✨ ${eulReul(d.name)} ${placed ? '교환해 화분에 놓았어요.' : '교환했어요. 「놓기」를 누르면 바꿔 놓을 수 있어요.'}`;
+    });
+  const placeDecor = (slot, id) =>
+    decorAct({ mode: 'garden_decor_place', slot, decor_id: id }, () => (id ? '화분에 놓았어요.' : '장식을 뺐어요.'));
 
   const saveShowcase = async (settings) => {
     setShowcaseNote(null);
@@ -534,7 +558,7 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
         <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-center sm:gap-8">
           <div className="flex w-full flex-col items-center gap-3 sm:w-60 sm:shrink-0">
           <div className="relative" data-testid={`${T}-pot`} data-stage={pot.stage}>
-            <PotArt stage={pot.stage} flower={pot.flower} size={170} sway={pouring ? POUR_MS : 0} potStyle={garden.pot_style} />
+            <PotArt stage={pot.stage} flower={pot.flower} size={170} sway={pouring ? POUR_MS : 0} potStyle={garden.pot_style} decor={garden.decor_layout} />
             {pouring && (
               // 흙 오른쪽 위에 물 주는 장면을 겹친다 (물줄기 끝이 흙 가운데쯤에 닿는 자리)
               <div data-testid={`${T}-pouring`} className="pointer-events-none absolute left-[72px] top-[-44px]">
@@ -631,6 +655,15 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
       <section className="space-y-3 border-t border-slate-100 pt-5">
         <h3 className="text-sm font-semibold text-slate-800">화분 꾸미기</h3>
         <PotStyles styles={garden.pot_styles} current={garden.pot_style} busy={busy} onChoose={choosePot} />
+      </section>
+      <section className="space-y-2 border-t border-slate-100 pt-5">
+        <h3 className="text-sm font-semibold text-slate-800">장식 교환소</h3>
+        <DecorShop garden={garden} busy={busy} onBuy={buyDecor} onPlace={placeDecor} />
+        {decorNote && (
+          <p data-testid={`${T}-decor-note`} role="status" className="text-sm text-slate-600">
+            {decorNote}
+          </p>
+        )}
       </section>
       <section className="space-y-2 border-t border-slate-100 pt-5">
         <h3 className="text-sm font-semibold text-slate-800">전시관</h3>
