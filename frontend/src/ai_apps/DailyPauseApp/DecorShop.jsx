@@ -9,6 +9,7 @@ export const DECOR_REASON_TEXT = {
   points_short: '포인트가 조금 모자라요. 화분을 키우면 더 모을 수 있어요.',
   decor_owned: '이미 가진 장식이에요.',
   decor_not_owned: '아직 교환하지 않은 장식이에요.',
+  decor_slot_empty: '그 자리에 놓은 장식이 없어요.',
 };
 
 // 목적격 조사 을/를: 마지막 글자에 받침이 있으면 '을'(조약돌을), 없으면 '를'(나비를).

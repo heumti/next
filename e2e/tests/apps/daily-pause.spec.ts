@@ -33,7 +33,8 @@ conn = sqlite3.connect(sys.argv[1])
 for table in ("app_daily_pause_tarot_draws", "app_daily_pause_garden_waters", "app_daily_pause_garden_pots",
               "app_daily_pause_garden_missions", "app_daily_pause_activity", "app_daily_pause_garden_prefs",
               "app_daily_pause_garden_showcase", "app_daily_pause_garden_hearts",
-              "app_daily_pause_garden_decor_owned", "app_daily_pause_garden_decor_layout"):
+              "app_daily_pause_garden_decor_owned", "app_daily_pause_garden_decor_layout",
+              "app_daily_pause_garden_decor_pos"):
     if conn.execute("SELECT 1 FROM sqlite_master WHERE name=?", (table,)).fetchone():
         conn.execute(f"DELETE FROM {table}")
 conn.commit()
@@ -465,6 +466,50 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await placeBtn.click();
     await expect(placeBtn).toHaveText('빼기');
     await expect(page.locator('[data-decor="mushroom"]').first()).toBeAttached();
+  });
+
+  test('장식 자유 배치: 옮기기 모드에서 끌어 놓으면 저장되어 새로고침 뒤에도 그 자리, 제자리로 돌아가기', async ({ page }) => {
+    const G = `${SLUG}-garden`;
+    await page.getByTestId(`${SLUG}-tab-garden`).click();
+    await expect(page.getByTestId(`${G}-points`)).toHaveText('0');
+    seedFinishedTulip(user.username);
+    await page.reload();
+    await page.getByTestId(`${SLUG}-tab-garden`).click();
+    await page.getByTestId(`${G}-decor-buy-mushroom`).click();
+    await expect(page.getByTestId(`${G}-decor-place-mushroom`)).toHaveAttribute('aria-pressed', 'true');
+
+    const pot = page.getByTestId(`${G}-pot`);
+    const mushroom = pot.locator('[data-decor="mushroom"]');
+    await expect(mushroom).toHaveAttribute('transform', 'translate(44 104)'); // 기본 위치
+
+    // 옮기기 모드에 들어가 점선 손잡이를 오른쪽 아래로 끈다
+    await page.getByTestId(`${G}-decor-move`).click();
+    const handle = page.getByTestId(`${G}-decor-handle-soil`);
+    await handle.scrollIntoViewIfNeeded();
+    const box = (await handle.boundingBox())!;
+    const saved = page.waitForResponse((r) => r.url().includes(`/api/ai-apps/${SLUG}/`) && r.request().postDataJSON()?.mode === 'garden_decor_move');
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i++) await page.mouse.move(box.x + box.width / 2 + i * 5, box.y + box.height / 2 + i * 3);
+    await page.mouse.up();
+    const body = (await (await saved).json()).result;
+    expect(body.ok).toBe(true);
+    const moved = body.garden.decor_pos.soil;
+    expect(moved.x).toBeGreaterThan(44);
+    expect(moved.y).toBeGreaterThan(104);
+    await page.getByTestId(`${G}-decor-move-done`).click();
+    await expect(mushroom).toHaveAttribute('transform', `translate(${moved.x} ${moved.y})`);
+
+    // 새로고침해도 옮긴 자리에 있다 (서버에 저장됨)
+    await page.reload();
+    await page.getByTestId(`${SLUG}-tab-garden`).click();
+    await expect(mushroom).toHaveAttribute('transform', `translate(${moved.x} ${moved.y})`);
+
+    // 제자리로
+    await page.getByTestId(`${G}-decor-move`).click();
+    await page.getByTestId(`${G}-decor-reset-soil`).click();
+    await expect(mushroom).toHaveAttribute('transform', 'translate(44 104)');
+    await expect(page.getByTestId(`${G}-decor-reset-soil`)).toHaveCount(0);
   });
 
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {

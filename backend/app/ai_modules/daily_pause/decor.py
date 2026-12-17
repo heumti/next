@@ -44,6 +44,25 @@ DECOR_BY_ID: dict[str, Decor] = {d.id: d for d in DECORS}
 DECOR_IDS: tuple[str, ...] = tuple(DECOR_BY_ID)
 
 
+# ---------- 장식 자유 배치 (§17-9) ----------
+# 좌표는 화분 그림과 같은 칸(가로 120 × 세로 150). (x, y)는 장식의 기준점(바닥 가운데, 하늘 장식은 가운데)이다.
+CANVAS_W, CANVAS_H = 120, 150
+# 자리마다 기준점이 갈 수 있는 범위 (x 최소, x 최대, y 최소, y 최대).
+# 장식 그림이 기준점에서 뻗는 크기만큼 안쪽으로 줄여, 어디에 놓아도 그림 밖으로 잘리지 않게 한다.
+# 화면(DecorArt.jsx의 POS_BOUNDS)도 같은 값으로 끌기를 막지만, 저장할 때는 여기 값으로 다시 맞춘다.
+POS_BOUNDS: dict[str, tuple[int, int, int, int]] = {
+    "soil": (10, 110, 19, 148),
+    "ground": (13, 106, 26, 148),
+    "air": (15, 105, 12, 140),
+}
+
+
+def clamp_pos(slot: str, x: int, y: int) -> tuple[int, int]:
+    """범위 밖으로 끌어 놓은 값을 가장 가까운 범위 안 좌표로 맞춘다 (거절하지 않고 맞춰 주는 편이 쓰기 편하다)."""
+    x_min, x_max, y_min, y_max = POS_BOUNDS[slot]
+    return min(max(x, x_min), x_max), min(max(y, y_min), y_max)
+
+
 def stage_points(stage_index: int) -> int:
     """그 단계까지 오는 동안 받은 포인트 합 (예: 새싹이면 발아 5 + 새싹 10 = 15)."""
     return sum(p for idx, p in STAGE_POINTS.items() if idx <= stage_index)
