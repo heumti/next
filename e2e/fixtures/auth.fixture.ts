@@ -7,8 +7,11 @@ export const BACKEND_URL = `http://localhost:${process.env.E2E_BACKEND_PORT || '
 
 export function readBackendEnv(): Record<string, string> {
   const envPath = path.resolve(__dirname, '../../backend/.env');
-  const content = fs.readFileSync(envPath, 'utf-8');
   const result: Record<string, string> = {};
+  if (!fs.existsSync(envPath)) {
+    return result;
+  }
+  const content = fs.readFileSync(envPath, 'utf-8');
   for (const line of content.split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith('#')) continue;
@@ -25,16 +28,23 @@ export function readBackendEnv(): Record<string, string> {
 export function getAdminCredentials() {
   const env = readBackendEnv();
   return {
-    username: env.ADMIN_USERNAME || 'admin',
-    password: env.ADMIN_PASSWORD,
+    username: env.ADMIN_USERNAME || process.env.ADMIN_USERNAME || 'admin',
+    password: env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD || '',
   };
 }
 
 export function resetTestDb() {
   const backendDir = path.resolve(__dirname, '../../backend');
-  const backendVenvPython = path.join(backendDir, '.venv', 'Scripts', 'python.exe');
-  const rootVenvPython = path.resolve(__dirname, '../../.venv/Scripts/python.exe');
-  const pythonExe = fs.existsSync(backendVenvPython) ? backendVenvPython : rootVenvPython;
+  const candidates = [
+    process.env.E2E_PYTHON,
+    path.join(backendDir, '.venv', 'Scripts', 'python.exe'),
+    path.resolve(__dirname, '../../.venv/Scripts/python.exe'),
+    path.join(backendDir, '.venv', 'bin', 'python'),
+    path.resolve(__dirname, '../../.venv/bin/python'),
+  ].filter((p): p is string => Boolean(p));
+  const pythonExe =
+    candidates.find((p) => fs.existsSync(p)) ||
+    (process.platform === 'win32' ? 'python' : 'python3');
   const dbPath = path.join(backendDir, 'test_app.db');
   if (!fs.existsSync(dbPath)) return;
 
@@ -44,7 +54,7 @@ export function resetTestDb() {
       '-c',
       [
         'import sqlite3, sys, glob, os',
-        'conn = sqlite3.connect(sys.argv[1])',
+        'conn = sqlite3.connect(sys.argv[1], timeout=15.0)',
         'conn.execute("PRAGMA foreign_keys=ON")',
         'conn.execute("DELETE FROM service_usage_logs")',
         'conn.execute("DELETE FROM user_service_stats")',
@@ -55,7 +65,7 @@ export function resetTestDb() {
         'conn.close()',
         'svc_dir = os.path.join(os.path.dirname(sys.argv[1]), "test_service_dbs")',
         'for sdb in glob.glob(os.path.join(svc_dir, "*.db")):',
-        '    sc = sqlite3.connect(sdb)',
+        '    sc = sqlite3.connect(sdb, timeout=15.0)',
         '    sc.execute("PRAGMA foreign_keys=ON")',
         '    for (tbl,) in sc.execute("SELECT name FROM sqlite_master WHERE type=\'table\' AND name NOT LIKE \'sqlite_%\'").fetchall():',
         '        sc.execute(f"DELETE FROM \\"{tbl}\\"")',
@@ -81,7 +91,10 @@ export async function registerUserViaApi(
   const res = await request.post(`${BACKEND_URL}/api/auth/register`, {
     data: user,
   });
-  expect(res.status()).toBe(201);
+  if (res.status() !== 201) {
+    const body = await res.text();
+    throw new Error(`registerUserViaApi failed (${res.status()}): ${body}`);
+  }
   return res.json();
 }
 

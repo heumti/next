@@ -343,11 +343,13 @@ def test_purge_user_data(client):
         assert s.query(bc_db.GameResult).count() == 0
 
 
-def test_resolve_db_url_follows_core_test_db(monkeypatch):
+def test_resolve_db_url_follows_core_test_db(monkeypatch, tmp_path):
     monkeypatch.delenv("BRAIN_CHECK_DATABASE_URL", raising=False)
     monkeypatch.delenv("SERVICE_DB_DIR", raising=False)
-    url = bc_db.resolve_db_url("sqlite:///D:/x/test_app.db")
-    assert url == "sqlite:///D:/x/service_dbs/brain_check.test_app.db"
+    core_db = (tmp_path / "test_app.db").as_posix()
+    expected = (tmp_path / "service_dbs" / "brain_check.test_app.db").as_posix()
+    url = bc_db.resolve_db_url(f"sqlite:///{core_db}")
+    assert url == f"sqlite:///{expected}"
 
 
 # ---------- 2차: 색 글자 집중 · 도형 회전 판단 · 연습 라운드 (설계서 §9) ----------
