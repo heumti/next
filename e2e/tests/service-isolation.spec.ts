@@ -44,7 +44,12 @@ test.describe('Service Fault Isolation (TC-07)', () => {
 
     await page.getByTestId('service-icon-app-02').click();
     const prereqProceed = page.getByTestId('prereq-proceed-btn');
-    if (await prereqProceed.isVisible({ timeout: 500 }).catch(() => false)) {
+    if (
+      await prereqProceed
+        .waitFor({ state: 'visible', timeout: 2000 })
+        .then(() => true)
+        .catch(() => false)
+    ) {
       await prereqProceed.click();
     }
     await expect(page).toHaveURL(/\/apps\/app-02/);
