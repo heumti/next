@@ -77,6 +77,7 @@ export const SERVICE_IMAGE_MAP = {
   'next-pickit': '/service-icons/next-pickit.svg',
   'next-greenways': '/service-icons/next-greenways.svg',
   'next-careermate': '/service-icons/next-careermate.svg',
+  'next-buddytrip': '/service-icons/next-buddytrip.svg',
 };
 
 export function getServiceImageUrl(slug) {

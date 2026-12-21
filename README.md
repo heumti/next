@@ -10,7 +10,7 @@
 
 ## 1. 제공 서비스 목록 및 카테고리 분류
 
-전체 21개 서비스(`app-01` ~ `app-19`, `next-pickit`, `next-greenways`)와 대시보드 내 **비서 챗봇**이 등록되어 있습니다. 하나의 서비스는 성격에 따라 **여러 카테고리에 중복 포함**될 수 있습니다.
+전체 22개 서비스(`app-01` ~ `app-19`, `next-pickit`, `next-greenways`, `next-buddytrip`)와 대시보드 내 **비서 챗봇**이 등록되어 있습니다. 하나의 서비스는 성격에 따라 **여러 카테고리에 중복 포함**될 수 있습니다.
 
 ### 1.1 카테고리별 서비스 한눈에 보기
 
@@ -19,7 +19,7 @@
 | **그림** | 스토리북 (`app-01`), 그림해설 (`app-02`), 그림일기 (`app-09`) |
 | **게임** | 몬스터 디펜스 (`app-07`), 초원의 개구리 (`app-08`), 역량 게임 연습장 (`app-12`), Pickit 취향 월드컵 (`next-pickit`) |
 | **주식** | 주식 정보 30초 체크 (`app-03`) |
-| **일상생활** | 스케줄러 (`app-05`), 오늘의 쉼표 (`app-06`), 그림일기 (`app-09`), GreenWays 둘레길·자전거길 (`next-greenways`) |
+| **일상생활** | 스케줄러 (`app-05`), 오늘의 쉼표 (`app-06`), 그림일기 (`app-09`), GreenWays 둘레길·자전거길 (`next-greenways`), BuddyTrip 반려동물 동반 여행 (`next-buddytrip`) |
 | **역량강화** | 기술 면접 모의 코치 (`app-04`), 독서 토론 (`app-10`), 영어 공부 (`app-11`), 역량 게임 연습장 (`app-12`), 프랑스어 공부 (`app-13`), 일본어 공부 (`app-14`), 스페인어 공부 (`app-15`) |
 | **Tools** | 스케줄러 (`app-05`), PLANA (`app-16`), 생활서류 비서 (`app-17`), Formeter (`app-18`), SSH 터미널 (`app-19`) |
 
@@ -48,6 +48,7 @@
 | `app-19` | **SSH 터미널**             | Tools          |    `ssh_terminal.db`     | 외부 서버 SSH 터미널 접속, IP·ID·비밀번호 기반 AI 자동 접속 스크립트 생성, Logging Enable 시 원격 수신 데이터 실시간 필터링(일치 항목만 화면 표시·나머지는 별도 로그 파일 저장) 지원 |
 | `next-pickit` | **Pickit 취향 월드컵** | 게임          |     `next_pickit.db`     | 음식·영화·책·여행 32강 이상형 월드컵으로 내 취향을 분석하고 결과 기록과 이미지를 저장 (비AI, API 비용 없음) |
 | `next-greenways` | **GreenWays 둘레길·자전거길** | 일상생활 | `next_greenways.db` | 전국 코리아둘레길과 자전거길을 지도·사진·날씨로 조회하고, 내 주변 길 찾기·국토종주 목표 관리·완주 기록 저장 지원 (비AI, 공공데이터 키 없이도 예시 둘레길 + 전국 자전거길 CSV로 동작) |
+| `next-buddytrip` | **BuddyTrip 반려동물 동반 여행** | 일상생활 | `next_buddytrip.db` | 반려동물 동반 관광지·식당·숙소와 날씨를 조회하고, 여행 코스·준비물·방문 기록을 저장 (비AI, 키가 없으면 예시 장소로 동작) |
 |  대시보드  | **비서 챗봇**              | 포털 공통      |     `user_cache.db`     | 로그인 시 오늘의 날씨·주요 뉴스 브리핑과 자유 대화 제공, 서비스 화면 이용 후 메인 대시보드 복귀 시 당일 대화 내역 유지(날짜 변경 시 자동 초기화) |
 
 ### 1.3 서비스별 상세 README 문서 (`documents/`)
@@ -75,6 +76,7 @@
 - `app-19` [SSH 터미널_Readme.md](./documents/SSH%20터미널_Readme.md)
 - `next-pickit` [README_PICKIT.md](./README_PICKIT.md)
 - `next-greenways` [GreenWays_Readme.md](./documents/GreenWays_Readme.md)
+- `next-buddytrip` [README_BUDDYTRIP.md](./README_BUDDYTRIP.md)
 - `대시보드` [비서 챗봇_Readme.md](./documents/비서%20챗봇_Readme.md)
 
 ---
@@ -146,7 +148,8 @@ next/
 │   │   │   ├── formeter/            # app-18 Formeter
 │   │   │   ├── ssh_terminal/        # app-19 SSH 터미널
 │   │   │   ├── next_pickit/         # next-pickit Pickit 취향 월드컵
-│   │   │   └── next_greenways/      # next-greenways GreenWays 둘레길·자전거길
+│   │   │   ├── next_greenways/      # next-greenways GreenWays 둘레길·자전거길
+│   │   │   └── next_buddytrip/      # next-buddytrip BuddyTrip 반려동물 여행
 │   │   └── routers/                 # auth, admin, services, usage, ai_settings, assistant, news, weather, ai_apps
 │   └── tests/                       # pytest 단위/통합 테스트
 ├── frontend/
@@ -180,7 +183,8 @@ next/
 │       │   ├── FormeterApp/         # app-18 Formeter
 │       │   ├── SshTerminalApp/      # app-19 SSH 터미널
 │       │   ├── PickitApp/           # next-pickit Pickit 취향 월드컵
-│       │   └── GreenWaysApp/        # next-greenways GreenWays 둘레길·자전거길
+│       │   ├── GreenWaysApp/        # next-greenways GreenWays 둘레길·자전거길
+│       │   └── BuddyTripApp/        # next-buddytrip 반려동물 동반 여행
 │       └── pages/                   # LoginPage, RegisterPage, DashboardPage, AdminPage, AppWorkspacePage
 └── e2e/
     ├── package.json
@@ -204,7 +208,7 @@ next/
 | **AI 공급자** | `CUSTOM_AI_API_KEY` | 선택 | `Model 설정`에서 Custom 공급자 선택 시 | Ollama·vLLM·OpenRouter 등 OpenAI 호환 서버 인증 키 (`CUSTOM_AI_BASE_URL`과 함께 설정) |
 | **외부 데이터** | `DART_API_KEY` | 선택 | 주식 정보 30초 체크 (`app-03`) | [금융감독원 OpenDART](https://opendart.fss.or.kr/) · 미설정 시 공시 대조 부분 결과, 훈련 신규 사례 미생성 |
 | **외부 데이터** | `DATA_GO_KR_API_KEY` | 선택 | 주식 정보 30초 체크 (`app-03`) | [공공데이터포털](https://www.data.go.kr/) (금융위원회 주식시세정보) · 미설정 시 시세 대조 불가 |
-| **외부 데이터** | `GREENWAYS_DATA_KEY` | 선택 | GreenWays 둘레길·자전거길 (`next-greenways`) | [공공데이터포털](https://www.data.go.kr/) (두루누비·국문 관광정보·관광사진·기상청 단기예보) · 미설정 시 예시 둘레길 5개 + 전국 자전거길 CSV로 동작 |
+| **외부 데이터** | `PUBLIC_DATA_API_KEY` | 선택 | GreenWays (`next-greenways`), BuddyTrip (`next-buddytrip`) | [공공데이터포털](https://www.data.go.kr/) (두루누비·관광정보·관광사진·반려동물 동반여행·기상청 단기예보) · 미설정 시 예시 데이터로 동작 |
 | **지도·장소** | `KAKAO_REST_API_KEY` | 선택 | 스케줄러 (`app-05`) | [카카오 디벨로퍼스](https://developers.kakao.com/console/app) REST API 키 · 예약 매장 전화번호·주소 자동 조회 (**[제품 설정 > 카카오맵 > 활성화 ON]** 필수) |
 | **포털 보안** | `JWT_SECRET_KEY` | **필수** | 포털 전체 인증 | 임의의 64자 이상 랜덤 비밀 문자열 · 플레이스홀더 불가 |
 | **관리자 계정** | `ADMIN_PASSWORD` | **필수** | 관리자 콘솔 (`/admin`) | 초기 관리자(`ADMIN_USERNAME`) 자동 시딩 비밀번호 · 플레이스홀더 불가 |
@@ -243,7 +247,7 @@ Copy-Item backend\.env-example backend\.env
 |                      | `WEATHER_DEFAULT_CITY`, `RSS_FEED_URL`, `RSS_NEWS_LIMIT`        | 날씨 기본 도시 및 뉴스 RSS         | `수원`, Google 뉴스, `5`                         |
 |                      | `DART_API_KEY`, `DATA_GO_KR_API_KEY`, `EXTERNAL_DATA_MOCK_MODE` | 주식 정보 30초 체크 외부 API       | 선택 (`false`)                                     |
 |                      | `KAKAO_REST_API_KEY`                                             | 스케줄러 매장 전화번호·주소 조회   | 선택 (카카오맵 활성화 필요)                        |
-|                      | `GREENWAYS_DATA_KEY`                                             | GreenWays 둘레길·사진·날씨 조회    | 선택 (미설정 시 예시 둘레길 + 자전거길 CSV)        |
+|                      | `PUBLIC_DATA_API_KEY`                                            | GreenWays·BuddyTrip 공공데이터 조회 | 선택 (미설정 시 예시 데이터)                       |
 
 ### 4.3 Frontend 환경변수 (`frontend/.env`)
 

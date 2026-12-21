@@ -1,7 +1,7 @@
 """공공데이터포털(data.go.kr) API 부르기.
 
 - 두루누비(둘레길), 국문 관광정보(사진), 관광사진 정보(사진 보충), 기상청 단기예보(날씨)
-- 인증키는 backend/.env 의 GREENWAYS_DATA_KEY 하나만 써요. (data.go.kr 은 한 계정에 키가 하나예요)
+- 인증키는 backend/.env 의 PUBLIC_DATA_API_KEY 하나만 써요.
 - 키가 없으면 아무것도 부르지 않고 예시 데이터를 써요. → 테스트에서도 외부 API 를 부르지 않아요.
 - 모두 무료 API 예요. 하루 사용 횟수를 넘으면 그날만 멈추고 요금은 없어요.
 """
@@ -26,7 +26,7 @@ DURUNUBI = "https://apis.data.go.kr/B551011/Durunubi"
 TOUR = "https://apis.data.go.kr/B551011/KorService2"
 GALLERY = "https://apis.data.go.kr/B551011/PhotoGalleryService1"
 WEATHER = "https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0"
-KEY_NAME = "GREENWAYS_DATA_KEY"
+KEY_NAME = "PUBLIC_DATA_API_KEY"
 TIMEOUT = httpx.Timeout(12.0, connect=6.0)
 
 
@@ -52,7 +52,7 @@ def _read_env_file() -> dict[str, str]:
 
 
 def data_key() -> str:
-    """GREENWAYS_DATA_KEY. 환경변수에 이름이 있으면(빈 값이어도) 그것을 써요 → 테스트에서 키를 끌 수 있어요."""
+    """PUBLIC_DATA_API_KEY. 환경변수에 이름이 있으면(빈 값이어도) 그것을 써요 → 테스트에서 키를 끌 수 있어요."""
     raw = os.environ[KEY_NAME] if KEY_NAME in os.environ else _read_env_file().get(KEY_NAME, "")
     raw = (raw or "").strip()
     if "%" in raw:
@@ -83,7 +83,7 @@ def hide_key(text: str) -> str:
 async def call_api(base: str, operation: str, params: dict[str, Any], ok_code: str = "0000") -> dict[str, Any]:
     key = data_key()
     if not key:
-        raise ApiError("공공데이터 키(GREENWAYS_DATA_KEY)가 없어요.")
+        raise ApiError("공공데이터 키(PUBLIC_DATA_API_KEY)가 없어요.")
     query = {"serviceKey": key, **{k: v for k, v in params.items() if v is not None}}
     if base == WEATHER:
         query["dataType"] = "JSON"

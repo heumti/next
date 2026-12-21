@@ -9,6 +9,7 @@ from app.ai_modules.formeter.handler import run_formeter
 from app.ai_modules.french_study.handler import run_french_study
 from app.ai_modules.japanese_study.handler import run_japanese_study
 from app.ai_modules.life_doc.handler import run_life_doc
+from app.ai_modules.next_buddytrip.handler import run_next_buddytrip
 from app.ai_modules.next_careermate.handler import run_next_careermate
 from app.ai_modules.next_greenways.handler import run_next_greenways
 from app.ai_modules.next_pickit.handler import run_next_pickit
@@ -49,4 +50,5 @@ SERVICE_HANDLERS: dict[str, ServiceHandler] = {
     "next-pickit": run_next_pickit,
     "next-greenways": run_next_greenways,
     "next-careermate": run_next_careermate,
+    "next-buddytrip": run_next_buddytrip,
 }
