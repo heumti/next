@@ -35,9 +35,11 @@ SERVICE_IMAGE_MAP 맨 아래에:
   'next-buddytrip': '/service-icons/next-buddytrip.svg',
 
 ## 5. (선택) backend/.env
-공공데이터포털 인증키가 있으면 한 줄 추가해요. 없으면 예시 장소 8곳으로 작동해요.
-    BUDDYTRIP_DATA_KEY=공공데이터포털_인증키
-GREENWAYS_DATA_KEY 가 이미 있으면 그 키를 같이 써요 (같은 공공데이터포털 계정 키).
+공공데이터포털 인증키가 있으면 추가해요. 없으면 예시 장소 8곳으로 작동해요.
+    BUDDYTRIP_PET_KEY=반려동물_동반여행_인증키
+    BUDDYTRIP_WEATHER_KEY=기상청_단기예보_인증키
+WEATHER 키가 비면 PET 키를 같이 써요. 키 하나로 쓰려면 BUDDYTRIP_DATA_KEY 만 넣어도 되고,
+그것도 없으면 GREENWAYS_DATA_KEY 를 같이 써요.
 공공데이터포털에서 활용 신청할 API:
 - 한국관광공사_반려동물 동반여행 서비스 (KorPetTourService2)
 - 기상청_단기예보 조회서비스
