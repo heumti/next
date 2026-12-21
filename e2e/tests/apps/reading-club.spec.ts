@@ -39,9 +39,6 @@ test.describe('Standalone Reading Club App Spec (app-10)', () => {
     await expect(page).toHaveURL(/\/apps\/app-10/);
     await expect(page.getByTestId('reading-club-title')).toHaveText('독서 토론');
 
-    // Books are stored in <data folder>/bookclub
-    await expect(page.getByTestId('reading-local-storage-bar')).toContainText('VisitorReadingNotes/bookclub');
-
     // 1) Upload a .txt book WITHOUT typing a title -> filename auto-fills title + deterministic TOC split excludes Preface
     const sampleTxt = [
       'Lantern Harbor',

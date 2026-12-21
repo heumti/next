@@ -60,8 +60,8 @@ test.describe('All AI Apps Routing (TC-06)', () => {
 
     const slugs: string[] = [];
     for (let i = 0; i < count; i++) {
-      const testId = await allIcons.nth(i).getAttribute('data-testid');
-      if (testId) slugs.push(testId.replace('service-icon-', ''));
+      const slugAttr = await allIcons.nth(i).getAttribute('data-service-slug');
+      if (slugAttr && !slugs.includes(slugAttr)) slugs.push(slugAttr);
     }
 
     for (const slug of slugs) {

@@ -49,7 +49,7 @@ test.describe('Standalone AI Smart Memo Scheduler Spec (app-05)', () => {
       .getByTestId('scheduler-memo-input')
       .fill(`${d1} 오후 6시 분기 실적 보고서 작성 중. 팀장님께 검수 요청.`);
     await page.getByTestId('scheduler-analyze-btn').click();
-    await expect(page.getByTestId('scheduler-notice-banner')).toContainText(`${d1} 18:00`);
+    await expect(page.getByTestId('detail-target-datetime')).toContainText(`${d1} 18:00`);
     await expect(page.getByTestId('detail-current-status')).toHaveText('진행중');
 
     await page

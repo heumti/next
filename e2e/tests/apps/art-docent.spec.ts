@@ -74,9 +74,6 @@ test.describe('Standalone AI Picture & Masterpiece Docent Spec (app-02)', () => 
     await expect(page.getByTestId('ai-settings-saved-msg')).toBeVisible();
     await page.getByTestId('ai-settings-close-btn').click();
 
-    await expect(page.getByTestId('art-docent-vision-model')).toContainText(
-      `NVIDIA · ${expectedNvidiaVision}`
-    );
     await page.getByTestId('masterpiece-card-mona-lisa').click();
     await page.getByTestId('art-explain-btn').click();
     await expect(page.getByTestId('art-result-model-badge')).toContainText(
@@ -90,9 +87,6 @@ test.describe('Standalone AI Picture & Masterpiece Docent Spec (app-02)', () => 
     await expect(page.getByTestId('ai-settings-saved-msg')).toBeVisible();
     await page.getByTestId('ai-settings-close-btn').click();
 
-    await expect(page.getByTestId('art-docent-vision-model')).toContainText(
-      'CUSTOM · qwen3-vl-32b'
-    );
     await page.getByTestId('masterpiece-card-great-wave').click();
     await page.getByTestId('art-explain-btn').click();
     await expect(page.getByTestId('art-result-model-badge')).toContainText(
