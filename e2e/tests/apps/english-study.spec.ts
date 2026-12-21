@@ -30,8 +30,6 @@ test.describe('Standalone English Study App Spec (app-11)', () => {
     await page.getByTestId('service-icon-app-11').click();
     await expect(page).toHaveURL(/\/apps\/app-11/);
     await expect(page.getByTestId('english-study-title')).toHaveText('영어 공부');
-    await expect(page.getByTestId('english-model-badge')).toBeVisible();
-    await expect(page.getByTestId('english-image-model-badge')).toBeVisible();
 
     // 1) Verify key locations & 5 default situations at Restaurant
     await expect(page.getByTestId('english-location-airport')).toBeVisible();

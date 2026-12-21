@@ -88,26 +88,25 @@ test.describe('Header AI Model Settings & Per-Service Multi-Model Config', () =>
     );
     await page.getByTestId('ai-settings-close-btn').click();
 
-    // Navigate into AI 스토리북 스튜디오 and verify BOTH per-service models are active!
+    // Navigate into app-01 and verify Header "Model 설정" modal persists per-service settings!
     await page.getByTestId('service-icon-app-01').click();
     await expect(page).toHaveURL(/\/apps\/app-01/);
-    await expect(page.getByTestId('storybook-active-ai-badge')).toContainText(
+
+    // Change app-01 image model directly from Header "Model 설정" while INSIDE app-01 -> persists cleanly!
+    await page.getByTestId('ai-model-settings-toggle').click();
+    await expect(page.getByTestId('slot-effective-app-01-text')).toContainText(
       'CUSTOM · solar-open-100b'
     );
-    await expect(page.getByTestId('storybook-active-ai-badge')).toContainText(
+    await expect(page.getByTestId('slot-effective-app-01-image')).toContainText(
       'OPENAI · gpt-image-2.5-flare'
     );
-
-    // Change app-01 image model directly from Header "Model 설정" while INSIDE app-01 -> live updates immediately!
-    await page.getByTestId('ai-model-settings-toggle').click();
     await page.getByTestId('slot-provider-app-01-image').selectOption('nvidia');
     await page.getByTestId('slot-model-app-01-image').fill('Qwen-Image');
     await page.getByTestId('ai-settings-save-btn').click();
     await expect(page.getByTestId('ai-settings-saved-msg')).toBeVisible();
-    await page.getByTestId('ai-settings-close-btn').click();
-
-    await expect(page.getByTestId('storybook-active-ai-badge')).toContainText(
+    await expect(page.getByTestId('slot-effective-app-01-image')).toContainText(
       'NVIDIA · Qwen-Image'
     );
+    await page.getByTestId('ai-settings-close-btn').click();
   });
 });

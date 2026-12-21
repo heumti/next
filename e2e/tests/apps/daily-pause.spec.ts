@@ -6,6 +6,7 @@ import {
   loginViaUI,
   registerUserViaApi,
   resetTestDb,
+  resolvePythonExe,
 } from '../../fixtures/auth.fixture';
 
 // daily-pause 단독 스펙: npx playwright test tests/apps/daily-pause.spec.ts
@@ -44,7 +45,7 @@ conn.commit()
 conn.close()
 `;
   execFileSync(
-    path.join(backendDir, '.venv', 'Scripts', 'python.exe'),
+    resolvePythonExe(),
     ['-c', script, path.join(backendDir, 'test_app.db'), path.join(backendDir, 'test_service_dbs', 'daily_pause.db'), username],
     { cwd: backendDir },
   );

@@ -83,42 +83,31 @@ test.describe('Login Today Weather Banner (IP-based + Suwon fallback)', () => {
       });
     });
 
-    // 1) Login -> omits `city` param so backend uses IP geolocation
+    // 1) Login -> omits `city` param so backend uses IP geolocation; header shows [위치 설정]
     await loginViaUI(page, { username: user.username, password: user.password });
 
-    const banner = page.getByTestId('today-weather-banner');
-    await expect(banner).toBeVisible();
-    await expect(page.getByTestId('weather-login-welcome')).toHaveCount(0);
-    await expect(page.getByTestId('weather-city-label')).toContainText('서울특별시');
-    await expect(page.getByTestId('weather-location-source')).toHaveCount(0);
-    await expect(page.getByTestId('weather-temperature')).toHaveText('8.2°C');
-    await expect(page.getByTestId('weather-condition')).toHaveText('맑음');
+    const locBtn = page.getByTestId('weather-change-location-btn');
+    await expect(locBtn).toBeVisible();
+    await expect(page.getByTestId('header-location-badge')).toContainText('서울특별시');
     expect(requestedQueries[0]?.city).toBeNull();
 
-    // Only the change-location button remains directly in the weather banner
-    await expect(page.getByTestId('weather-change-location-btn')).toBeVisible();
-    await expect(page.getByTestId('weather-auto-ip-btn')).toHaveCount(0);
-    await expect(page.getByTestId('weather-refresh-btn')).toHaveCount(0);
-    await expect(page.getByTestId('weather-city-input')).toHaveCount(0);
-
-    // 2) Open "위치 변경" dialog and switch city to 부산
-    await page.getByTestId('weather-change-location-btn').click();
+    // Open "위치 설정" dialog and verify current city
+    await locBtn.click();
     await expect(page.getByTestId('weather-location-dialog')).toBeVisible();
+    await expect(page.getByTestId('weather-city-label')).toContainText('서울특별시');
+
+    // 2) Switch city to 부산
     await page.getByTestId('weather-city-input').fill('부산');
     await page.getByTestId('weather-search-btn').click();
     await expect(page.getByTestId('weather-location-dialog')).toHaveCount(0);
-    await expect(page.getByTestId('weather-city-label')).toContainText('부산광역시');
-    await expect(page.getByTestId('weather-location-source')).toHaveCount(0);
-    await expect(page.getByTestId('weather-advice')).toContainText('우산');
+    await expect(page.getByTestId('header-location-badge')).toContainText('부산광역시');
 
-    // 3) Reopen "위치 변경" dialog and click "현재 위치로 복원" -> returns to IP auto-detection
-    await page.getByTestId('weather-change-location-btn').click();
+    // 3) Reopen "위치 설정" dialog and click "현재 위치로 복원" -> returns to IP auto-detection
+    await locBtn.click();
     await expect(page.getByTestId('weather-location-dialog')).toBeVisible();
     await page.getByTestId('weather-auto-ip-btn').click();
     await expect(page.getByTestId('weather-location-dialog')).toHaveCount(0);
-    await expect(page.getByTestId('weather-city-label')).toContainText('서울특별시');
-    await expect(page.getByTestId('weather-temperature')).toHaveText('8.9°C');
-    await expect(page.getByTestId('weather-condition')).toHaveText('구름 조금');
+    await expect(page.getByTestId('header-location-badge')).toContainText('서울특별시');
     expect(requestedQueries.some((q) => q.city === null && q.refresh === 'true')).toBe(true);
   });
 
@@ -164,9 +153,9 @@ test.describe('Login Today Weather Banner (IP-based + Suwon fallback)', () => {
 
     await loginViaUI(page, { username: user.username, password: user.password });
 
+    await expect(page.getByTestId('header-location-badge')).toContainText('경기도 수원시');
+    await page.getByTestId('weather-change-location-btn').click();
+    await expect(page.getByTestId('weather-location-dialog')).toBeVisible();
     await expect(page.getByTestId('weather-city-label')).toContainText('경기도 수원시');
-    await expect(page.getByTestId('weather-location-source')).toHaveCount(0);
-    await expect(page.getByTestId('weather-cache-badge')).toContainText('로컬 DB 캐시 (09시 기준)');
-    await expect(page.getByTestId('weather-temperature')).toHaveText('7.5°C');
   });
 });

@@ -28,7 +28,9 @@ test.describe('Standalone Reading Club App Spec (app-10)', () => {
     await loginViaUI(page, { username: user.username, password: user.password });
 
     // 0) The data folder is chosen once on the main screen (sub folders diary/ and bookclub/)
+    await page.getByTestId('data-directory-toggle').click();
     await pickMainDataFolder(page, 'VisitorReadingNotes');
+    await page.getByRole('button', { name: '폴더 설정 닫기' }).click();
 
     // Dashboard shows 독서 토론 in 역량강화 (and hides 기타 when no uncategorized services exist)
     await expect(page.getByTestId('service-category-section-역량강화')).toContainText('독서 토론');

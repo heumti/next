@@ -33,7 +33,7 @@ export function getAdminCredentials() {
   };
 }
 
-export function resetTestDb() {
+export function resolvePythonExe(): string {
   const backendDir = path.resolve(__dirname, '../../backend');
   const candidates = [
     process.env.E2E_PYTHON,
@@ -42,9 +42,15 @@ export function resetTestDb() {
     path.join(backendDir, '.venv', 'bin', 'python'),
     path.resolve(__dirname, '../../.venv/bin/python'),
   ].filter((p): p is string => Boolean(p));
-  const pythonExe =
+  return (
     candidates.find((p) => fs.existsSync(p)) ||
-    (process.platform === 'win32' ? 'python' : 'python3');
+    (process.platform === 'win32' ? 'python' : 'python3')
+  );
+}
+
+export function resetTestDb() {
+  const backendDir = path.resolve(__dirname, '../../backend');
+  const pythonExe = resolvePythonExe();
   const dbPath = path.join(backendDir, 'test_app.db');
   if (!fs.existsSync(dbPath)) return;
 
