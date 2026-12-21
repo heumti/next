@@ -84,7 +84,27 @@ jobs:
       group: render-deploy-production
       cancel-in-progress: false
     steps:
+      - name: Check if this commit is still latest on main
+        id: check_latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          LATEST_SHA=$(curl -fsSL \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/commits/main" \
+            | python3 -c "import sys, json; print(json.load(sys.stdin)['sha'])")
+          echo "Current SHA: ${GITHUB_SHA}"
+          echo "Latest  SHA: ${LATEST_SHA}"
+          if [ "${GITHUB_SHA}" = "${LATEST_SHA}" ]; then
+            echo "is_latest=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_latest=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping deploy: a newer commit exists on main."
+          fi
+
       - name: Call Render Deploy Hook
+        if: steps.check_latest.outputs.is_latest == 'true'
         env:
           RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
         run: |
