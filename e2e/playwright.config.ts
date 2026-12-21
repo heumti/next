@@ -30,30 +30,38 @@ const pythonExe =
   pythonCandidates.find((p) => fs.existsSync(p)) ||
   (process.platform === 'win32' ? 'python' : 'python3');
 
-for (const suffix of ['', '-journal', '-wal', '-shm']) {
-  const target = `${testDbPath}${suffix}`;
-  if (fs.existsSync(target)) {
+// Only clean up stale test DBs in the main Playwright process (NOT in worker processes).
+// On Linux, unlinking an SQLite file while uvicorn has it open leaves a readonly unlinked fd.
+const isPlaywrightWorker =
+  process.env.TEST_WORKER_INDEX !== undefined ||
+  process.env.TEST_PARALLEL_INDEX !== undefined;
+
+if (!isPlaywrightWorker) {
+  for (const suffix of ['', '-journal', '-wal', '-shm']) {
+    const target = `${testDbPath}${suffix}`;
+    if (fs.existsSync(target)) {
+      try {
+        fs.unlinkSync(target);
+      } catch {
+        // ignore if locked
+      }
+    }
+  }
+
+  if (fs.existsSync(testServiceDbDir)) {
     try {
-      fs.unlinkSync(target);
+      fs.rmSync(testServiceDbDir, { recursive: true, force: true });
     } catch {
       // ignore if locked
     }
   }
-}
 
-if (fs.existsSync(testServiceDbDir)) {
-  try {
-    fs.rmSync(testServiceDbDir, { recursive: true, force: true });
-  } catch {
-    // ignore if locked
-  }
-}
-
-if (fs.existsSync(testUserCacheDbDir)) {
-  try {
-    fs.rmSync(testUserCacheDbDir, { recursive: true, force: true });
-  } catch {
-    // ignore if locked
+  if (fs.existsSync(testUserCacheDbDir)) {
+    try {
+      fs.rmSync(testUserCacheDbDir, { recursive: true, force: true });
+    } catch {
+      // ignore if locked
+    }
   }
 }
 
@@ -81,6 +89,7 @@ export default defineConfig({
       url: `${BACKEND_URL}/api/health`,
       reuseExistingServer: false,
       timeout: 30_000,
+      stderr: 'pipe',
       env: {
         ...process.env,
         DATABASE_URL: 'sqlite:///./test_app.db',
@@ -99,6 +108,7 @@ export default defineConfig({
       url: FRONTEND_URL,
       reuseExistingServer: false,
       timeout: 30_000,
+      stderr: 'pipe',
       env: {
         ...process.env,
         VITE_API_BASE_URL: BACKEND_URL,
