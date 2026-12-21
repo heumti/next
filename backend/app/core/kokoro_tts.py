@@ -164,7 +164,8 @@ def _japanese_to_phonemes(text: str) -> str:
             from misaki import ja
 
             _ja_g2p = ja.JAG2P()
-        return _ja_g2p(text)
+        out = _ja_g2p(text)
+        return out[0] if isinstance(out, tuple) else out
 
 
 def _synthesize_sync(text: str, voice: str, lang: str, speed: float) -> bytes:
