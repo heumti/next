@@ -402,3 +402,43 @@ def test_smart_scheduler_kakao_place_auto_lookup_and_search(client, monkeypatch)
     assert payload["places"][0]["phone"] == "031-234-5678"
 
 
+def test_smart_scheduler_excludes_reservation_noise_from_place_prompt_and_query():
+    import asyncio
+    from unittest.mock import MagicMock
+
+    from app.ai_modules.smart_scheduler import analyzer as sched_analyzer
+    from app.ai_modules.smart_scheduler.kakao_place import extract_place_query
+
+    # Deterministic query cleaner strips '예약', '방문', '식사', '예정', etc.
+    q = extract_place_query("정초손만두 인계본점 예약 확인 24일 12시 식사 예정")
+    assert q == "정초손만두 인계본점"
+    assert "예약" not in q
+    assert "식사" not in q
+    assert "예정" not in q
+
+    # Verify LLM system_prompt explicitly instructs excluding non-place words like '예약'
+    captured = {}
+
+    class _FakeClient:
+        provider = "openai"
+        default_model = "gpt-test"
+
+        async def chat_completion(self, *, messages, **kwargs):
+            captured["system"] = messages[0]["content"]
+            return '{"target_date":"2026-12-24","target_time":"12:00","status":"시작예정","todo_title":"점심 식사","todo_summary":"점심","analysis_detail":"상세","place_query":"정초손만두 인계본점"}'
+
+    orig_get_client = sched_analyzer.get_openai_client
+    orig_get_settings = sched_analyzer.get_settings
+    fake_settings = MagicMock(OPENAI_MOCK_MODE=False, CUSTOM_AI_SCHEDULER_MODEL="")
+    sched_analyzer.get_openai_client = lambda: _FakeClient()
+    sched_analyzer.get_settings = lambda: fake_settings
+    try:
+        res = asyncio.run(sched_analyzer.analyze_memo_with_llm("정초손만두 인계본점 예약 24일 12시"))
+        assert "예약" in captured["system"]
+        assert "제외" in captured["system"]
+        assert res["place_query"] == "정초손만두 인계본점"
+    finally:
+        sched_analyzer.get_openai_client = orig_get_client
+        sched_analyzer.get_settings = orig_get_settings
+
+

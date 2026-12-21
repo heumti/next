@@ -3,6 +3,7 @@ import { AuthProvider } from './context/AuthContext';
 import { DataDirectoryProvider } from './context/DataDirectoryContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import AdminRoute from './components/AdminRoute';
+import AiErrorAlert from './components/AiErrorAlert';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
 import DashboardPage from './pages/DashboardPage';
@@ -13,6 +14,7 @@ export default function App() {
   return (
     <AuthProvider>
       <DataDirectoryProvider>
+      <AiErrorAlert />
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<LoginPage />} />

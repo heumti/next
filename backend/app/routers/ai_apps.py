@@ -69,7 +69,9 @@ async def run_ai_app(
     except HTTPException:
         raise
     except Exception as exc:
+        err_type = type(exc).__name__
+        err_msg = str(exc).strip() or "상세 원인 메시지가 없습니다."
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"AI 서비스({slug}) 실행 중 격리된 오류가 발생했습니다: {str(exc)}",
+            detail=f"AI 서비스({slug}) 모델 호출 실패 [{err_type}]: {err_msg}",
         )

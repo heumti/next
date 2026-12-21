@@ -199,3 +199,111 @@ def test_conversations_take_place_in_the_study_language_country(lang, country):
         assert f"Setting: in {country}." in scene
     finally:
         handler._CURRENT_LANG.reset(token)
+
+
+@pytest.mark.parametrize("slug,code,name_ko", [("app-13", "fr", "프랑스어"), ("app-14", "ja", "일본어"), ("app-15", "es", "스페인어")])
+def test_language_study_full_english_feature_parity(client, isolated_review_dbs, slug, code, name_ko):
+    """FR/JA/ES must support every English Study action: translate, special condition, 3-way partner, speak, review delete."""
+    headers = _register_and_login(client, f"parity_{code}_user")
+    situation = {
+        "id": "restaurant_1",
+        "title_ko": "예약 확인하기",
+        "title_en": "Confirming a reservation",
+        "partner_role": "Host",
+    }
+
+    # 1) Start conversation
+    st_res = client.post(
+        f"/api/ai-apps/{slug}/run",
+        json={"action": "start_conversation", "location_id": "restaurant", "situation": situation},
+        headers=headers,
+    )
+    assert st_res.status_code == 200
+    st = st_res.json()["result"]
+    opening = st["opening_message"]
+
+    # 2) Translate partner message
+    tr_res = client.post(
+        f"/api/ai-apps/{slug}/run",
+        json={"action": "translate_message", "text": opening["text"]},
+        headers=headers,
+    )
+    assert tr_res.status_code == 200
+    assert tr_res.json()["result"]["korean_translation"]
+
+    # 3) Apply mid-conversation special condition (interruption)
+    sc_res = client.post(
+        f"/api/ai-apps/{slug}/run",
+        json={
+            "action": "apply_special_condition",
+            "location": st["location"],
+            "situation": st["situation"],
+            "history": [opening],
+            "special_condition": "원하는 스테이크가 방금 품절됨",
+        },
+        headers=headers,
+    )
+    assert sc_res.status_code == 200
+    sc_data = sc_res.json()["result"]
+    assert sc_data["assistant_message"]["text"]
+
+    # 4) Add second conversation partner (3-way conversation)
+    p2_res = client.post(
+        f"/api/ai-apps/{slug}/run",
+        json={
+            "action": "add_second_partner",
+            "location": st["location"],
+            "situation": st["situation"],
+            "history": [opening, sc_data["assistant_message"]],
+            "interruption": "매니저가 갑자기 와서 예약 확인을 도와줍니다",
+            "second_role": "Restaurant Manager",
+            "second_gender": "male",
+        },
+        headers=headers,
+    )
+    assert p2_res.status_code == 200
+    p2_data = p2_res.json()["result"]
+    assert p2_data["assistant_message"]["text"]
+
+    # 5) TTS speak action
+    spk_res = client.post(
+        f"/api/ai-apps/{slug}/run",
+        json={"action": "speak", "text": opening["text"], "gender": "female"},
+        headers=headers,
+    )
+    assert spk_res.status_code == 200
+
+    # 6) Send awkward message -> review saved -> list -> delete
+    sent = client.post(
+        f"/api/ai-apps/{slug}/run",
+        json={
+            "action": "send_message",
+            "location": st["location"],
+            "situation": st["situation"],
+            "history": [opening],
+            "message": "물 주세요",
+        },
+        headers=headers,
+    ).json()["result"]
+    assert sent["review_saved"] is True
+
+    rev = client.post(
+        f"/api/ai-apps/{slug}/run",
+        json={"action": "get_review_items"},
+        headers=headers,
+    ).json()["result"]
+    assert rev["count"] >= 1
+    item_id = rev["items"][0]["id"]
+
+    del_res = client.post(
+        f"/api/ai-apps/{slug}/run",
+        json={"action": "delete_review_item", "note_id": item_id},
+        headers=headers,
+    )
+    assert del_res.status_code == 200
+    rev_after = client.post(
+        f"/api/ai-apps/{slug}/run",
+        json={"action": "get_review_items"},
+        headers=headers,
+    ).json()["result"]
+    assert rev_after["count"] == rev["count"] - 1

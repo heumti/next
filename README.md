@@ -305,30 +305,80 @@ npm run dev
 
 ---
 
-## 7. 테스트 실행 방법
+## 7. 테스트 실행 방법 및 의존성 분리
 
-### 7.1 Backend 단위·통합 테스트 (`pytest`)
+배포용 패키지와 테스트용 패키지를 분리해 운영 배포 이미지에 `pytest-cov` 등이 포함되지 않도록 관리합니다.
+
+- **배포용**: `backend/requirements.txt` (`pytest`, `pytest-asyncio`, `pytest-cov` 제외)
+- **테스트용**: `backend/requirements-test.txt` (`-r requirements.txt` + `pytest`, `pytest-asyncio`, `pytest-cov`)
 
 ```powershell
+# 테스트용 패키지 설치 (최초 1회)
+.\.venv\Scripts\python.exe -m pip install -r backend\requirements-test.txt
+```
+
+### 7.1 실행 스크립트 (`OPENAI_MOCK_MODE=true` 강제)
+
+```powershell
+# 1) Backend 단위·통합 테스트 (pytest)
+.\run_pytest.bat
+.\run_pytest.bat tests\test_eda_tool.py -v
+
+# 2) Backend 테스트 + 라인 커버리지 측정 (backend\htmlcov\index.html 생성)
+.\run_pytest_cov.bat
+.\run_pytest_cov.bat tests\test_eda_tool.py
+
+# 3) Web E2E 테스트 (Playwright, 기본 포트 8123 / 5273)
+.\run_e2e.bat
+.\run_e2e.bat tests/main-dashboard.spec.ts
+```
+
+### 7.2 서비스별 필수 요구사항 · API Key · 환경변수 총정리 (24개 App)
+
+> 공통 AI 공급자 키는 **사용하는 공급자 1개 이상**만 `backend/.env`에 설정하면 됩니다 (`OPENAI_API_KEY` / `NVIDIA_API_KEY` / `CUSTOM_AI_API_KEY`).  
+> 테스트 시에는 `OPENAI_MOCK_MODE=true`, `EXTERNAL_DATA_MOCK_MODE=true`를 사용하여 외부 API Key가 소비되지 않습니다.  
+> 모든 서비스는 AI 모델 호출 실패 시 상단 전역 알림(`AiErrorAlert`, `role="alert"`)으로 **실패한 서비스 슬롯 · HTTP 상태 코드 · 상세 원인**을 즉시 표시합니다.
+
+| 슬롯 | 서비스명 | 필수 AI API Key / 슬롯 | 추가 API Key / 외부 설정 | 추가 패키지 / 로컬 요구사항 |
+| :---: | :--- | :--- | :--- | :--- |
+| `app-01` | 스토리북 | 텍스트 + 이미지 (`OPENAI_STORY_MODEL` 등) | - | - |
+| `app-02` | 그림해설 | 비전(`VISION`) + 텍스트 (`OPENAI_DOCENT_TEXT_MODEL`) | - | 명화 10선 정적 이미지 (`frontend/public/artworks`) |
+| `app-03` | 주식 정보 30초 체크 | 텍스트 (`OPENAI_STOCK_MODEL`) | `DART_API_KEY`, `DATA_GO_KR_API_KEY` (선택, Mock 가능) | `EXTERNAL_DATA_MOCK_MODE=true` 테스트 가능 |
+| `app-04` | 기술 면접 모의 코치 | 텍스트 (`OPENAI_INTERVIEW_MODEL`) | - | - |
+| `app-05` | 스케줄러 | 텍스트 (`OPENAI_SCHEDULER_MODEL`) | `KAKAO_REST_API_KEY` (선택, 매장 전화·지도 조회) | 카카오 디벨로퍼스 `[카카오맵/로컬]` 활성화 |
+| `app-06` | 오늘의 쉼표 | 텍스트 (`OPENAI_DEFAULT_MODEL`) | - | - |
+| `app-07` | 몬스터 디펜스 | 텍스트 (`OPENAI_BATTLE_MODEL`) | - | - |
+| `app-08` | 초원의 개구리 | 텍스트 (`OPENAI_GAME_MODEL`) | - | 프리셋 11개는 오프라인 동작 |
+| `app-09` | 그림일기 | 임베딩(`EMBEDDING`) + 이미지(`IMAGE`) | - | **로컬 폴더 설정 필수** (`diary/` 하위 암호화 저장, Chrome/Edge) |
+| `app-10` | 독서 토론 | 텍스트 + 임베딩(`EMBEDDING`) | - | **로컬 폴더 설정 필수** (`bookclub/`), Kokoro TTS 모델(선택) |
+| `app-11` | 영어 공부 | 텍스트 + 이미지(커스텀 장소) | - | Kokoro TTS 모델(선택, 미설치 시 브라우저 TTS) |
+| `app-12` | 역량 게임 연습장 | 텍스트 (`OPENAI_GAME_MODEL`) | - | - |
+| `app-13` | 프랑스어 공부 | 텍스트 + 이미지(커스텀 장소) | - | Kokoro TTS 모델(선택) |
+| `app-14` | 일본어 공부 | 텍스트 + 이미지(커스텀 장소) | - | Kokoro TTS(`fugashi`, `unidic-lite`, `jaconv`) |
+| `app-15` | 스페인어 공부 | 텍스트 + 이미지(커스텀 장소) | - | Kokoro TTS 모델(선택) |
+| `app-16` | PLANA | 텍스트 (`OPENAI_DEFAULT_MODEL`) | - | 전용 REST Router (`plana/router.py`) |
+| `app-17` | 생활서류 비서 | 텍스트 (`OPENAI_DEFAULT_MODEL`) | - | `pypdf` (PDF 텍스트 추출), 전용 Router (`life_doc/router.py`) |
+| `app-18` | Formeter | 텍스트 (`OPENAI_DEFAULT_MODEL`) | - | - |
+| `app-19` | SSH 터미널 | 텍스트 (AI 로그 필터 생성 시) | 외부 SSH 접속 정보(호스트·계정·비밀번호) | `paramiko`, **로컬 폴더(`sshlog/`)** 1MB 분할 저장 |
+| `app-20` | EDA Tool | 텍스트 (Time 감지 · AI Python 검색 · AI CSV 분리) | - | `openpyxl` (Excel `.xlsx` 지원) |
+| `next-pickit` | Pickit 취향 월드컵 | 없음 (비AI) | - | API 비용 없음 |
+| `next-greenways` | GreenWays 둘레길·자전거길 | 없음 (비AI) | `GREENWAYS_DATA_KEY` (선택) | 미설정 시 예시 데이터로 동작 |
+| `next-careermate` | CareerMate 직업 흥미 검사 | 없음 (비AI) | - | API 비용 없음 |
+| `next-buddytrip` | BuddyTrip 반려동물 동반 여행 | 없음 (비AI) | `BUDDYTRIP_DATA_KEY` 또는 `GREENWAYS_DATA_KEY` (선택) | 미설정 시 예시 데이터로 동작 |
+| 대시보드 | 비서 챗봇 | 텍스트 (`OPENAI_ASSISTANT_MODEL`) | `WEATHER_DEFAULT_CITY`, `RSS_FEED_URL` (선택) | - |
+
+### 7.3 수동 테스트 명령어 (참고)
+
+```powershell
+# Backend
 Set-Location backend
 ..\.venv\Scripts\python.exe -m pytest -v
 
-# 특정 서비스 테스트만 실행 (예: 그림일기)
-..\.venv\Scripts\python.exe -m pytest tests/test_picture_diary.py -v
-```
-
-### 7.2 Web E2E 테스트 (`Playwright`)
-
-```powershell
+# Web E2E
 Set-Location e2e
 npm install
 npx playwright install chromium
-
-# 전체 E2E 테스트 실행
 npx playwright test
-
-# 개별 서비스 스펙 단독 실행 (예: 그림일기)
-npx playwright test tests/apps/picture-diary.spec.ts
 ```
 
 ---
