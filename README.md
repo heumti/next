@@ -2186,71 +2186,72 @@ sequenceDiagram
 
 ## 11. 테스트 케이스 현황 및 코드 커버리지 (App별 / Main 공통)
 
-전체 자동화 테스트 케이스는 **총 944개**입니다 (`pytest --collect-only` 및 `playwright test --list` 기준, 2026-12-21).
+전체 자동화 테스트 케이스는 **총 962개**입니다 (`2026-12-21 14:10` 전체 실행 기준).
 
-| 구분                              |     Backend UT (`pytest`) | Frontend E2E (`Playwright`) |            합계 |
-| :-------------------------------- | --------------------------: | ----------------------------: | --------------: |
-| **개별 Application (24개)** |           715개 (22개 파일) |              93개 (27개 파일) | **808개** |
-| **Main / 공통 기능**        |           104개 (17개 파일) |              32개 (15개 파일) | **136개** |
-| **전체 합계**               | **819개 (39개 파일)** |   **125개 (42개 파일)** | **944개** |
+- **Backend UT (`pytest`) 실행 결과**: **837 Passed / 0 Failed (100% Pass)**
+- **전체 코드 커버리지 (`app/`)**: **73.1%** (`27,409` stmts / `7,373` miss, 이전 `69.5%` → **+3.6%p**)
+- 상세 HTML 리포트: `backend/htmlcov/index.html`
 
-> 커버리지 수치는 전체 테스트 기준(`backend/.coverage`)과 2026-12-21 단위 테스트 보강 측정 결과(`.coverage_targets`, `.coverage_batch2`)를 반영한 최신 값입니다. 전체 HTML 리포트를 최신화하려면 `.\run_pytest_cov.bat`을 단독 실행하세요.
+| 구분 | Backend UT (`pytest`) | Frontend E2E (`Playwright`) | 합계 |
+| :--- | ---: | ---: | ---: |
+| **개별 Application (24개)** | 732개 (23개 파일) | 93개 (27개 파일) | **825개** |
+| **Main / 공통 기능** | 105개 (17개 파일) | 32개 (15개 파일) | **137개** |
+| **전체 합계** | **837개 (40개 파일)** | **125개 (42개 파일)** | **962개** |
 
 ### 11.1 Application별 테스트 케이스 수 및 커버리지
 
-|        슬롯        | 서비스명            | UT (`pytest`) |                          E2E (`Playwright`) | 합계 |  Backend Coverage | 비고                                       |
-| :-----------------: | :------------------ | --------------: | --------------------------------------------: | ---: | ----------------: | :----------------------------------------- |
-|     `app-01`     | 스토리북            |               7 |           4 (`app-01` 1 + `story-tree` 3) |   11 |   **82.2%** |                                            |
-|     `app-02`     | 그림해설            |               3 |                                             1 |    4 |   **96.8%** | 보강 완료 (이전 68.6%)                     |
-|     `app-03`     | 주식 정보 30초 체크 |              79 |                                             8 |   87 |   **91.1%** |                                            |
-|     `app-04`     | 기술 면접 모의 코치 |             113 |                                            25 |  138 |   **94.6%** |                                            |
-|     `app-05`     | 스케줄러            |               8 |                                             1 |    9 |   **78.0%** | 보강 완료 (이전 65.6%)                     |
-|     `app-06`     | 오늘의 쉼표         |             283 |                                            13 |  296 |   **97.4%** |                                            |
-|     `app-07`     | 몬스터 디펜스       |               2 |        3 (`squad-defense` 1 + `result` 2) |    5 |   **88.4%** |                                            |
-|     `app-08`     | 초원의 개구리       |               3 |           3 (`aqua-quest` 1 + `result` 2) |    6 |   **81.7%** |                                            |
-|     `app-09`     | 그림일기            |              18 |                                             1 |   19 |   **84.1%** | `test_diary_image_size.py`(11) 공통 별도 |
-|     `app-10`     | 독서 토론           |              17 |          2 (`reading-club` 1 + `multi` 1) |   19 |   **74.5%** | 보강 완료 (이전 70.0%)                     |
-|     `app-11`     | 영어 공부           |              12 |  2 (`english-study` 1 + `custom-scene` 1) |   14 | **76.0%**\* | 전체 스위트 기준 (단독 70.2%)              |
-|     `app-12`     | 역량 게임 연습장    |             115 |                                            17 |  132 |   **97.7%** |                                            |
-|     `app-13`     | 프랑스어 공부       |          15\*\* |   2 (`french-study` 1 + `custom-scene` 1) |   — |  **100.0%** | 래퍼 모듈 (공용 엔진 검증)                 |
-|     `app-14`     | 일본어 공부         |          15\*\* | 2 (`japanese-study` 1 + `custom-scene` 1) |   — |  **100.0%** | 래퍼 모듈 (공용 엔진 검증)                 |
-|     `app-15`     | 스페인어 공부       |          15\*\* |  2 (`spanish-study` 1 + `custom-scene` 1) |   — |  **100.0%** | 래퍼 모듈 (공용 엔진 검증)                 |
-|     `app-16`     | PLANA               |               1 |                                             0 |    1 |   **48.9%** |                                            |
-|     `app-17`     | 생활서류 비서       |               1 |                                             0 |    1 |   **24.3%** |                                            |
-|     `app-18`     | Formeter            |               3 |                                             1 |    4 |   **98.3%** | 보강 완료 (이전 68.0%)                     |
-|     `app-19`     | SSH 터미널          |               8 |                                             1 |    9 |   **94.8%** | 보강 완료 (이전 61.9%)                     |
-|     `app-20`     | EDA Tool            |               5 |                                             1 |    6 |   **85.8%** | 보강 완료 (이전 67.5%)                     |
-|   `next-pickit`   | Pickit 취향 월드컵  |               6 |                                             1 |    7 |   **93.0%** |                                            |
-| `next-greenways` | GreenWays           |               6 |                                             1 |    7 |   **48.9%** |                                            |
-| `next-careermate` | CareerMate          |               4 |                                             1 |    5 |   **94.7%** |                                            |
-| `next-buddytrip` | BuddyTrip           |               6 |                                             1 |    7 |   **80.1%** |                                            |
+| 슬롯 | 서비스명 | UT (`pytest`) | Pass / Fail | E2E (`Playwright`) | Backend Coverage | 비고 |
+| :---: | :--- | ---: | :---: | ---: | ---: | :--- |
+| `app-01` | 스토리북 | 7 | 7 / 0 | 4 (`app-01` 1 + `story-tree` 3) | **82.2%** | |
+| `app-02` | 그림해설 | 3 | 3 / 0 | 1 | **97.4%** | 보강 완료 (이전 68.6%) |
+| `app-03` | 주식 정보 30초 체크 | 79 | 79 / 0 | 8 | **91.1%** | |
+| `app-04` | 기술 면접 모의 코치 | 113 | 113 / 0 | 25 | **97.2%** | 이전 94.6% (24 Fail → 0) |
+| `app-05` | 스케줄러 | 9 | 9 / 0 | 1 | **84.9%** | 보강 완료 (이전 65.6%) |
+| `app-06` | 오늘의 쉼표 | 283 | 283 / 0 | 13 | **97.5%** | 이전 97.4% (6 Fail → 0) |
+| `app-07` | 몬스터 디펜스 | 2 | 2 / 0 | 3 (`squad-defense` 1 + `result` 2) | **88.4%** | |
+| `app-08` | 초원의 개구리 | 3 | 3 / 0 | 3 (`aqua-quest` 1 + `result` 2) | **81.7%** | |
+| `app-09` | 그림일기 | 23 | 23 / 0 | 1 | **84.1%** | `test_diary_image_size.py`(11) 공통 별도 |
+| `app-10` | 독서 토론 | 19 | 19 / 0 | 2 (`reading-club` 1 + `multi` 1) | **74.5%** | 보강 완료 (이전 70.0%) |
+| `app-11` | 영어 공부 | 19 | 19 / 0 | 2 (`english-study` 1 + `custom-scene` 1) | **76.6%** | 전체 스위트 기준 |
+| `app-12` | 역량 게임 연습장 | 115 | 115 / 0 | 17 | **97.7%** | |
+| `app-13` | 프랑스어 공부 | 15\* | 15 / 0 | 2 (`french-study` 1 + `custom-scene` 1) | **100.0%** | 래퍼 모듈 (공용 엔진 검증) |
+| `app-14` | 일본어 공부 | 15\* | 15 / 0 | 2 (`japanese-study` 1 + `custom-scene` 1) | **100.0%** | 래퍼 모듈 (공용 엔진 검증) |
+| `app-15` | 스페인어 공부 | 15\* | 15 / 0 | 2 (`spanish-study` 1 + `custom-scene` 1) | **100.0%** | 래퍼 모듈 (공용 엔진 검증) |
+| `app-16` | PLANA | 1 | 1 / 0 | 0 | **48.9%** | |
+| `app-17` | 생활서류 비서 | 1 | 1 / 0 | 0 | **24.3%** | |
+| `app-18` | Formeter | 4 | 4 / 0 | 1 | **98.3%** | 보강 완료 (이전 68.0%) |
+| `app-19` | SSH 터미널 | 9 | 9 / 0 | 1 | **94.8%** | `test_safe_ssh.py`(1) 포함, 이전 61.9% |
+| `app-20` | EDA Tool | 5 | 5 / 0 | 1 | **85.6%** | 보강 완료 (이전 67.5%) |
+| `next-pickit` | Pickit 취향 월드컵 | 6 | 6 / 0 | 1 | **93.0%** | |
+| `next-greenways` | GreenWays | 6 | 6 / 0 | 1 | **48.9%** | |
+| `next-careermate` | CareerMate | 4 | 4 / 0 | 1 | **94.7%** | |
+| `next-buddytrip` | BuddyTrip | 6 | 6 / 0 | 1 | **80.1%** | |
 
-> \* `app-11` (`english_study`)의 전체 스위트 커버리지는 `test_three_way_conversation.py`, `test_user_profile_language.py`, `test_kokoro_tts.py`가 함께 실행되어 합산된 수치입니다.
-> \*\* `app-13` / `app-14` / `app-15`는 `test_language_study.py`(총 15개)를 공유하며, 위 합계(`715`)에서는 중복 없이 1회만 집계했습니다.
+> \* `app-13` / `app-14` / `app-15`는 `test_language_study.py`(총 15개)를 공유하며, 위 합계(`732`)에서는 중복 없이 1회만 집계했습니다.
 
 ### 11.2 Main / 공통 기능 테스트 케이스 수 및 커버리지
 
-#### Backend UT (`pytest`, 104개)
+#### Backend UT (`pytest`, 105개 — 전원 Pass)
 
-| 파일                                | 케이스 수 | 대상 모듈 / Coverage                                                 |
-| :---------------------------------- | --------: | :------------------------------------------------------------------- |
-| `test_kokoro_tts.py`              |        19 | Kokoro TTS (영어/일본어 `pyopenjtalk-plus` G2P 호환 수정 완료)     |
-| `test_user_profile_language.py`   |        12 | 사용자 영어 이름·성별 프로필                                        |
-| `test_diary_image_size.py`        |        11 | 이미지 크기/생성 공용                                                |
-| `test_nvidia_vision.py`           |         9 | `app/core` (**84.7%**)                                       |
-| `test_three_way_conversation.py`  |         8 | 3자 대화 공용 (언어 공부 4종)                                        |
-| `test_nvidia_image.py`            |         7 | NVIDIA 이미지 생성 공용                                              |
-| `test_assistant.py`               |         6 | `app/services/assistant.py` (**100.0%**, 이전 66.1%)         |
-| `test_weather.py`                 |         6 | `app/services/weather.py` (**93.1%**, 이전 71.0%)            |
-| `test_portal_core.py`             |         6 | `app/routers` (**87.6%**), `app/main.py` (**80.5%**) |
-| `test_usage_summary.py`           |         6 | `app/services/tracker.py` (**92.2%**)                        |
-| `test_news_rss.py`                |         5 | `app/services/news_rss.py` (**88.0%**)                       |
-| `test_ai_settings.py`             |         2 | AI 모델 전역 설정                                                    |
-| `test_ai_settings_per_service.py` |         2 | 서비스별 다중 모델 설정                                              |
-| `test_db_seed_and_cache.py`       |         2 | `app/db` (**96.4%**, 이전 77.1%)                             |
-| `test_ai_error_alert.py`          |         1 | 전역 AI 실패 Alert                                                   |
-| `test_services_readiness.py`      |         1 | 사전 설정 누락 검사                                                  |
-| `apps/test_isolation.py`          |         1 | 서비스 간 격리 검증                                                  |
+| 파일 | 케이스 수 | Pass / Fail | 대상 모듈 / Coverage |
+| :--- | ---: | :---: | :--- |
+| `test_kokoro_tts.py` | 19 | 19 / 0 | Kokoro TTS (일본어 `pyopenjtalk-plus` G2P 호환 수정 완료) |
+| `test_user_profile_language.py` | 12 | 12 / 0 | 사용자 영어 이름·성별 프로필 |
+| `test_diary_image_size.py` | 11 | 11 / 0 | 이미지 크기/생성 공용 |
+| `test_nvidia_vision.py` | 9 | 9 / 0 | `app/core` (**84.9%**) |
+| `test_three_way_conversation.py` | 8 | 8 / 0 | 3자 대화 공용 (언어 공부 4종) |
+| `test_nvidia_image.py` | 7 | 7 / 0 | NVIDIA 이미지 생성 공용 |
+| `test_weather.py` | 7 | 7 / 0 | `app/services/weather.py` (**93.1%**, 이전 71.0%) |
+| `test_assistant.py` | 6 | 6 / 0 | `app/services/assistant.py` (**100.0%**, 이전 66.1%) |
+| `test_portal_core.py` | 6 | 6 / 0 | `app/routers` (**87.4%**), `app/main.py` (**80.5%**) |
+| `test_usage_summary.py` | 6 | 6 / 0 | `app/services/tracker.py` (**92.2%**) |
+| `test_news_rss.py` | 5 | 5 / 0 | `app/services/news_rss.py` (**88.0%**) |
+| `test_ai_settings.py` | 2 | 2 / 0 | AI 모델 전역 설정 |
+| `test_ai_settings_per_service.py` | 2 | 2 / 0 | 서비스별 다중 모델 설정 |
+| `test_db_seed_and_cache.py` | 2 | 2 / 0 | `app/db` (**98.5%**, 이전 77.1%) |
+| `test_ai_error_alert.py` | 1 | 1 / 0 | 전역 AI 실패 Alert |
+| `test_services_readiness.py` | 1 | 1 / 0 | 사전 설정 누락 검사 |
+| `apps/test_isolation.py` | 1 | 1 / 0 | 서비스 간 격리 검증 |
 
 #### Frontend E2E (`Playwright`, 32개)
 
