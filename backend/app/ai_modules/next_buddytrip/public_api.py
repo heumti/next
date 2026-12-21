@@ -1,10 +1,7 @@
 """공공데이터포털(data.go.kr) API 부르기.
 
 - 한국관광공사 반려동물 동반여행 서비스(KorPetTourService2), 기상청 단기예보(날씨)
-- 인증키는 backend/.env 에서 API 마다 따로 읽어요.
-    BUDDYTRIP_PET_KEY (반려동물 동반여행) · BUDDYTRIP_WEATHER_KEY (기상청 단기예보)
-  WEATHER 키가 비면 PET 키를 같이 써요.
-  둘 다 비면 BUDDYTRIP_DATA_KEY → GREENWAYS_DATA_KEY 순서로 찾아요.
+- 인증키는 backend/.env 의 PUBLIC_DATA_API_KEY 하나를 GreenWays와 함께 써요.
 - 키가 없으면 아무것도 부르지 않고 예시 장소를 써요. → 테스트에서도 외부 API 를 부르지 않아요.
 - 모두 무료 API 예요. 하루 사용 횟수(1,000번)를 넘으면 그날만 멈추고 요금은 없어요.
 - 같은 질문은 서비스 전용 DB(buddytrip_cache)에 기억해 두고 다시 써요.
@@ -26,12 +23,7 @@ from app.ai_modules.next_buddytrip.db import BuddytripCache, get_next_buddytrip_
 
 PET = "https://apis.data.go.kr/B551011/KorPetTourService2"
 WEATHER = "https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0"
-# API 마다 키를 찾는 순서 (앞에서부터, 비어 있으면 다음 이름)
-KEY_CHAINS = {
-    "pet": ("BUDDYTRIP_PET_KEY", "BUDDYTRIP_DATA_KEY", "GREENWAYS_DATA_KEY"),
-    "weather": ("BUDDYTRIP_WEATHER_KEY", "BUDDYTRIP_PET_KEY", "BUDDYTRIP_DATA_KEY", "GREENWAYS_DATA_KEY"),
-}
-KEY_NAMES = ("BUDDYTRIP_PET_KEY", "BUDDYTRIP_WEATHER_KEY", "BUDDYTRIP_DATA_KEY", "GREENWAYS_DATA_KEY")
+KEY_NAME = "PUBLIC_DATA_API_KEY"
 TIMEOUT = httpx.Timeout(12.0, connect=6.0)
 KST = timezone(timedelta(hours=9))
 
@@ -57,9 +49,9 @@ def _read_env_file() -> dict[str, str]:
     return values
 
 
-def _env_value(name: str, file_values: dict[str, str]) -> str:
-    """환경변수에 이름이 있으면(빈 값이어도) 그것을, 없으면 backend/.env 값을 써요 → 테스트에서 키를 끌 수 있어요."""
-    raw = os.environ[name] if name in os.environ else file_values.get(name, "")
+def data_key() -> str:
+    """PUBLIC_DATA_API_KEY. 환경변수에 이름이 있으면(빈 값이어도) 그것을 써요 → 테스트에서 키를 끌 수 있어요."""
+    raw = os.environ[KEY_NAME] if KEY_NAME in os.environ else _read_env_file().get(KEY_NAME, "")
     raw = (raw or "").strip()
     if "%" in raw:
         try:
@@ -69,28 +61,15 @@ def _env_value(name: str, file_values: dict[str, str]) -> str:
     return raw
 
 
-def data_key(kind: str = "pet") -> str:
-    """kind(pet / weather)에 맞는 키. KEY_CHAINS 순서대로 찾아요."""
-    file_values = _read_env_file()
-    for name in KEY_CHAINS[kind]:
-        value = _env_value(name, file_values)
-        if value:
-            return value
-    return ""
-
-
-def has_key(kind: str = "pet") -> bool:
-    return bool(data_key(kind))
+def has_key() -> bool:
+    return bool(data_key())
 
 
 def hide_key(text: str) -> str:
-    """오류 글에서 모든 키 글자를 *** 로 가려요."""
     out = str(text)
-    file_values = _read_env_file()
-    for name in KEY_NAMES:
-        key = _env_value(name, file_values)
-        if key:
-            out = out.replace(key, "***").replace(quote(key, safe=""), "***")
+    key = data_key()
+    if key:
+        out = out.replace(key, "***").replace(quote(key, safe=""), "***")
     return out
 
 
@@ -118,10 +97,9 @@ def _xml_error(text: str) -> str:
 # 공통 부르기
 # ---------------------------------------------------------
 async def call_api(base: str, operation: str, params: dict[str, Any], ok_code: str = "0000") -> dict[str, Any]:
-    kind = "weather" if base == WEATHER else "pet"
-    key = data_key(kind)
+    key = data_key()
     if not key:
-        raise ApiError(f"공공데이터 키({KEY_CHAINS[kind][0]})가 없어요.")
+        raise ApiError("공공데이터 키(PUBLIC_DATA_API_KEY)가 없어요.")
     query = {"serviceKey": key, **{k: v for k, v in params.items() if v not in (None, "")}}
     if base == WEATHER:
         query["dataType"] = "JSON"

@@ -1,11 +1,7 @@
 """공공데이터포털(data.go.kr) API 부르기.
 
 - 두루누비(둘레길), 국문 관광정보(사진), 관광사진 정보(사진 보충), 기상청 단기예보(날씨)
-- 인증키는 backend/.env 에서 API 마다 따로 읽어요.
-    GREENWAYS_DURUNUBI_KEY (두루누비) · GREENWAYS_TOUR_KEY (국문 관광정보)
-    GREENWAYS_PHOTO_KEY (관광사진) · GREENWAYS_WEATHER_KEY (기상청 단기예보)
-  PHOTO · WEATHER 키가 비어 있으면 TOUR 키를 같이 써요.
-  예전 이름 GREENWAYS_DATA_KEY 하나만 있어도 모든 API 에 그 키를 써요.
+- 인증키는 backend/.env 의 PUBLIC_DATA_API_KEY 하나만 써요.
 - 키가 없으면 아무것도 부르지 않고 예시 데이터를 써요. → 테스트에서도 외부 API 를 부르지 않아요.
 - 모두 무료 API 예요. 하루 사용 횟수를 넘으면 그날만 멈추고 요금은 없어요.
 """
@@ -30,20 +26,7 @@ DURUNUBI = "https://apis.data.go.kr/B551011/Durunubi"
 TOUR = "https://apis.data.go.kr/B551011/KorService2"
 GALLERY = "https://apis.data.go.kr/B551011/PhotoGalleryService1"
 WEATHER = "https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0"
-# API 마다 쓰는 키 이름
-KEY_NAMES = {
-    "durunubi": "GREENWAYS_DURUNUBI_KEY",
-    "tour": "GREENWAYS_TOUR_KEY",
-    "photo": "GREENWAYS_PHOTO_KEY",
-    "weather": "GREENWAYS_WEATHER_KEY",
-}
-# 키가 비어 있을 때 대신 쓸 키 (예전 GreenWays 와 같아요)
-KEY_FALLBACK = {"photo": "tour", "weather": "tour"}
-# 예전 이름 (키 하나로 모두 쓰던 때). 위 키가 모두 비어 있으면 이걸 써요.
-COMMON_KEY_NAME = "GREENWAYS_DATA_KEY"
-ALL_KEY_NAMES = (*KEY_NAMES.values(), COMMON_KEY_NAME)
-# 주소 → 어떤 키를 쓸지
-BASE_KIND = {DURUNUBI: "durunubi", TOUR: "tour", GALLERY: "photo", WEATHER: "weather"}
+KEY_NAME = "PUBLIC_DATA_API_KEY"
 TIMEOUT = httpx.Timeout(12.0, connect=6.0)
 
 
@@ -68,8 +51,10 @@ def _read_env_file() -> dict[str, str]:
     return values
 
 
-def _clean_key(raw: Any) -> str:
-    raw = str(raw or "").strip()
+def data_key() -> str:
+    """PUBLIC_DATA_API_KEY. 환경변수에 이름이 있으면(빈 값이어도) 그것을 써요 → 테스트에서 키를 끌 수 있어요."""
+    raw = os.environ[KEY_NAME] if KEY_NAME in os.environ else _read_env_file().get(KEY_NAME, "")
+    raw = (raw or "").strip()
     if "%" in raw:
         try:
             raw = unquote(raw)
@@ -128,7 +113,7 @@ async def call_api(base: str, operation: str, params: dict[str, Any], ok_code: s
     kind = BASE_KIND.get(base, "durunubi")
     key = data_key(kind)
     if not key:
-        raise ApiError(f"공공데이터 키({KEY_NAMES[kind]})가 없어요.")
+        raise ApiError("공공데이터 키(PUBLIC_DATA_API_KEY)가 없어요.")
     query = {"serviceKey": key, **{k: v for k, v in params.items() if v is not None}}
     if base == WEATHER:
         query["dataType"] = "JSON"

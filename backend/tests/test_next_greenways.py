@@ -22,8 +22,7 @@ RUN_URL = f"/api/ai-apps/{SLUG}/run"
 def isolated_greenways(tmp_path, monkeypatch):
     db_file = tmp_path / "test_next_greenways.db"
     monkeypatch.setenv("NEXT_GREENWAYS_DATABASE_URL", f"sqlite:///{db_file.as_posix()}")
-    for name in public_api.ALL_KEY_NAMES:              # 진짜 키를 절대 쓰지 않아요
-        monkeypatch.setenv(name, "")
+    monkeypatch.setenv("PUBLIC_DATA_API_KEY", "")      # 진짜 키를 절대 쓰지 않아요
     reset_next_greenways_engine()
     yield
     reset_next_greenways_engine()

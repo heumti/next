@@ -45,17 +45,15 @@
 `backend/.env` 에만 넣어요. 화면이나 오류 메시지에 키 글자가 나오지 않게 숨겨요.
 
 ```
+PUBLIC_DATA_API_KEY=공공데이터포털_인증키
+```
+
+- GreenWays와 같은 `PUBLIC_DATA_API_KEY` 를 사용해요.
+- 둘 다 없으면 **예시 장소 8곳**(서울 · 강원 · 경기 · 제주 · 부산)으로 작동하고, 화면에 안내가 나와요.
 BUDDYTRIP_PET_KEY=반려동물_동반여행_인증키
 BUDDYTRIP_WEATHER_KEY=기상청_단기예보_인증키
 ```
 
-| 이름 | 쓰는 곳 | 비어 있으면 |
-|---|---|---|
-| `BUDDYTRIP_PET_KEY` | 한국관광공사 반려동물 동반여행 (장소 · 상세) | `BUDDYTRIP_DATA_KEY` → `GREENWAYS_DATA_KEY` |
-| `BUDDYTRIP_WEATHER_KEY` | 기상청 단기예보 (날씨) | `BUDDYTRIP_PET_KEY` → `BUDDYTRIP_DATA_KEY` → `GREENWAYS_DATA_KEY` |
-
-- 키 하나로 모두 쓰려면 `BUDDYTRIP_DATA_KEY` 만 넣어도 돼요. 이것도 없으면 `GREENWAYS_DATA_KEY` 를 같이 써요.
-- 모두 없으면 **예시 장소 8곳**(서울 · 강원 · 경기 · 제주 · 부산)으로 작동하고, 화면에 안내가 나와요.
 
 ## 파일 구조
 

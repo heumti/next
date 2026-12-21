@@ -85,7 +85,7 @@ e2e/tests/apps/next-greenways.spec.ts
 ```
 
 - 인증키는 **백엔드에서만** 써요. 화면(프론트엔드)에는 키가 전혀 없어요.
-- 키는 `backend/.env` 에서 API 마다 따로 읽어요: `GREENWAYS_DURUNUBI_KEY`(두루누비) · `GREENWAYS_TOUR_KEY`(국문 관광정보) · `GREENWAYS_PHOTO_KEY`(관광사진) · `GREENWAYS_WEATHER_KEY`(기상청). 사진 · 날씨 키가 비면 관광정보 키를 같이 쓰고, 예전 이름 `GREENWAYS_DATA_KEY` 하나만 있어도 작동해요.
+- 키는 `backend/.env` 의 `PUBLIC_DATA_API_KEY` 예요. BuddyTrip과 같은 키를 두 앱에서 함께 써요.
 - 키가 없으면 공공데이터를 **아예 부르지 않고** 예시 둘레길 + CSV 자전거길로 동작해요.
 
 ### 2. 길 목록
@@ -148,7 +148,7 @@ GreenWays 는 처음에 혼자 쓰는 앱(Node.js + Express)으로 만들었고,
 
 | 항목           | 팀 포털 버전                                                                                                                                                              |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 공공데이터 키  | 없어도 열려요. 없으면 예시 둘레길 5개 + 진짜 자전거길(CSV) 2,600여 개가 나와요. `backend/.env` 에 `GREENWAYS_DURUNUBI_KEY` 등 API 별 키를 넣으면 진짜 둘레길 · 사진 · 날씨가 나와요 |
+| 공공데이터 키  | 없어도 열려요. 없으면 예시 둘레길 5개 + 진짜 자전거길(CSV) 2,600여 개가 나와요. `backend/.env` 에 `PUBLIC_DATA_API_KEY` 를 넣으면 진짜 둘레길 · 사진 · 날씨가 나와요 |
 | 지도(Leaflet)  | 인터넷(cdnjs)에서 불러와요. 팀 공용 `package.json` 은 바꾸지 않았어요                                                                                                   |
 | 내 기록        | 브라우저가 아니라 **로그인한 계정별로 서버(전용 DB)에 저장**돼요. 다른 컴퓨터에서 로그인해도 기록이 남아요                                                          |
 | 화면           | 탭 4개(홈 · 지도 · 종주 · 나의 기록) + 길 상세(사진 · 지도 · 날씨 · 완주 버튼)                                                                                      |
@@ -160,10 +160,7 @@ GreenWays 는 처음에 혼자 쓰는 앱(Node.js + Express)으로 만들었고,
 진짜 둘레길 · 사진 · 날씨를 보려면 `backend/.env` 에 키를 넣어요. API 마다 이름이 따로 있어요.
 
 ```
-GREENWAYS_DURUNUBI_KEY=두루누비_인증키
-GREENWAYS_TOUR_KEY=국문관광정보_인증키
-GREENWAYS_PHOTO_KEY=관광사진_인증키
-GREENWAYS_WEATHER_KEY=기상청_단기예보_인증키
+PUBLIC_DATA_API_KEY=공공데이터포털_인증키
 ```
 
 | 이름 | 쓰는 곳 | 비어 있으면 |
