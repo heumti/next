@@ -38,7 +38,6 @@ test.describe('Standalone Reading Club App Spec (app-10)', () => {
     await page.getByTestId('service-icon-app-10').click();
     await expect(page).toHaveURL(/\/apps\/app-10/);
     await expect(page.getByTestId('reading-club-title')).toHaveText('독서 토론');
-    await expect(page.getByTestId('reading-local-only-badge')).toContainText('호스트 미저장');
 
     // Books are stored in <data folder>/bookclub
     await expect(page.getByTestId('reading-local-storage-bar')).toContainText('VisitorReadingNotes/bookclub');

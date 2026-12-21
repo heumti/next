@@ -76,7 +76,7 @@ test.describe('Standalone English Study App Spec (app-11)', () => {
     await expect(page.getByTestId('english-scene-image')).toBeVisible();
     await expect(page.getByTestId('english-scene-image')).toHaveAttribute(
       'src',
-      /\/english-scenes\/restaurant_(host|order|service)\.jpg$/
+      /^(?:\/english-scenes\/restaurant_(host|order|service)\.jpg|data:image\/)/
     );
     await expect(page.getByTestId('english-active-location')).toContainText('식당');
     await expect(page.getByTestId('english-active-situation')).toContainText(

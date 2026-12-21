@@ -45,7 +45,7 @@ test.describe('Standalone AI Picture & Masterpiece Docent Spec (app-02)', () => 
 
     // 1) OpenAI default provider -> explains using OpenAI default model from backend/.env
     const expectedOpenAiDefault =
-      readBackendEnv().OPENAI_DEFAULT_MODEL || 'gpt-4o-mini';
+      readBackendEnv().OPENAI_DEFAULT_MODEL || 'gpt-6-luna';
     await page.getByTestId('art-question-input').fill('소용돌이 밤하늘의 색채 의미는?');
     await page.getByTestId('art-explain-btn').click();
     await expect(page.getByTestId('art-explanation-result')).toBeVisible();

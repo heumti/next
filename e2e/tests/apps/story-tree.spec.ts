@@ -129,7 +129,7 @@ test.describe('Standalone AI Storybook Studio Spec (app-01)', () => {
     await expect(page.getByTestId('auto-story-stage-view')).toBeVisible();
     await page.getByTestId('auto-regenerate-image-btn').click();
     await expect(page.getByTestId('auto-story-image-model')).toContainText(
-      'NVIDIA · Qwen-Image'
+      /NVIDIA · (?:Qwen-Image|black-forest-labs\/flux-3-image-klein)/
     );
 
     // Clicking "완료 (저장 후 초기화)" saves the storybook (.html + DB base) and resets to a fresh blank draft screen

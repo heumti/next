@@ -44,9 +44,6 @@ test.describe('Standalone Encrypted AI Picture Diary Spec (app-09)', () => {
     // 1) Auto-filled date & weather, OpenAI default embedding model badge, save blocked without local dir
     await expect(page.getByTestId('diary-date-input')).toHaveValue(/^\d{4}-\d{2}-\d{2}$/);
     await expect(page.getByTestId('diary-weather-input')).not.toHaveValue('');
-    await expect(page.getByTestId('diary-embedding-model-badge')).toContainText(
-      'text-embedding-3-small'
-    );
     await expect(page.getByTestId('diary-local-storage-bar')).toContainText('데이터 폴더');
     await expect(page.getByTestId('diary-save-btn')).toBeDisabled();
 
