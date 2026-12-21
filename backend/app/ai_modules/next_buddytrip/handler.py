@@ -270,8 +270,8 @@ async def _weather(payload: dict[str, Any]) -> dict[str, Any]:
     req = _parse(WeatherRequest, payload)
     if not (32 < req.lat < 39.5 and 124 < req.lng < 132):
         return {"ok": False, "message": "우리나라 안의 위치가 아니에요."}
-    if not api.has_key():
-        return {"ok": False, "message": "공공데이터 키가 없어서 날씨를 볼 수 없어요."}
+    if not api.has_key("weather"):
+        return {"ok": False, "message": "공공데이터 키(BUDDYTRIP_WEATHER_KEY)가 없어서 날씨를 볼 수 없어요."}
     try:
         return {"ok": True, "weather": await api.weather(req.lat, req.lng)}
     except api.ApiError as exc:
