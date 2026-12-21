@@ -28,8 +28,8 @@ PLACE = {"id": "sample-4", "title": "예시) 경포 바닷가 산책로", "area"
 def isolated_buddytrip(tmp_path, monkeypatch):
     db_file = tmp_path / "test_next_buddytrip.db"
     monkeypatch.setenv("NEXT_BUDDYTRIP_DATABASE_URL", f"sqlite:///{db_file.as_posix()}")
-    monkeypatch.setenv("BUDDYTRIP_DATA_KEY", "")      # 진짜 키를 절대 쓰지 않아요
-    monkeypatch.setenv("GREENWAYS_DATA_KEY", "")
+    for name in public_api.KEY_NAMES:                  # 진짜 키를 절대 쓰지 않아요
+        monkeypatch.setenv(name, "")
     reset_next_buddytrip_engine()
     yield
     reset_next_buddytrip_engine()
@@ -227,3 +227,42 @@ def test_cache_and_weather_with_fake_api(monkeypatch):
     wx = asyncio.run(public_api.weather(37.5665, 126.978))
     assert wx["temp"] == 5 and wx["text"] == "흐림" and wx["min"] == -1.0 and wx["max"] == 8.0
     assert public_api.to_grid(37.5665, 126.978) == (60, 127)       # 서울시청 격자
+
+
+def test_each_api_uses_its_own_key(monkeypatch):
+    """반려동물 동반여행은 PET 키, 날씨는 WEATHER 키를 써요. WEATHER 가 비면 PET 키를 같이 써요."""
+    monkeypatch.setattr(public_api, "_read_env_file", lambda: {})
+    monkeypatch.setenv("BUDDYTRIP_PET_KEY", "petkey")
+    monkeypatch.setenv("BUDDYTRIP_WEATHER_KEY", "wkey")
+    assert public_api.data_key("pet") == "petkey"
+    assert public_api.data_key("weather") == "wkey"
+    assert public_api.hide_key("petkey wkey") == "*** ***"
+    monkeypatch.setenv("BUDDYTRIP_WEATHER_KEY", "")
+    assert public_api.data_key("weather") == "petkey"
+
+
+def test_call_api_sends_matching_key(monkeypatch):
+    """call_api 가 주소에 맞는 키를 serviceKey 로 보내요 (진짜 인터넷 대신 가짜 응답)."""
+    import asyncio
+
+    import httpx
+
+    monkeypatch.setattr(public_api, "_read_env_file", lambda: {})
+    monkeypatch.setenv("BUDDYTRIP_PET_KEY", "petkey")
+    monkeypatch.setenv("BUDDYTRIP_WEATHER_KEY", "wkey")
+    sent = []
+
+    def handler(request):
+        sent.append(request.url.params.get("serviceKey"))
+        code = "00" if "1360000" in str(request.url) else "0000"
+        return httpx.Response(200, json={"response": {"header": {"resultCode": code}, "body": {"items": ""}}})
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
+
+    async def go():
+        await public_api.call_api(public_api.PET, "areaBasedList2", {})
+        await public_api.call_api(public_api.WEATHER, "getVilageFcst", {}, ok_code="00")
+
+    asyncio.run(go())
+    assert sent == ["petkey", "wkey"]

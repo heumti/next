@@ -37,13 +37,19 @@
 
 ## 공공데이터 키 (선택)
 
-`backend/.env` 에 아래 한 줄을 넣으면 진짜 둘레길 · 사진 · 날씨가 나와요. 없으면 예시 둘레길 + 자전거길만 나와요.
+`backend/.env` 에 아래 키를 넣으면 진짜 둘레길 · 사진 · 날씨가 나와요. 없으면 예시 둘레길 + 자전거길만 나와요.
 
 ```
-GREENWAYS_DATA_KEY=공공데이터포털_인증키
+GREENWAYS_DURUNUBI_KEY=두루누비_인증키
+GREENWAYS_TOUR_KEY=국문관광정보_인증키
+GREENWAYS_PHOTO_KEY=관광사진_인증키
+GREENWAYS_WEATHER_KEY=기상청_단기예보_인증키
 ```
 
-data.go.kr 에서 이 4개를 활용신청한 계정의 키예요 (모두 무료):
+- 사진 · 날씨 키가 비면 `GREENWAYS_TOUR_KEY` 를 같이 써요.
+- 예전 이름 `GREENWAYS_DATA_KEY` 하나만 넣어도 4개 API 에 모두 그 키를 써요.
+
+키를 받을 API (data.go.kr 활용신청, 모두 무료):
 한국관광공사_두루누비 정보 서비스_GW · 한국관광공사_국문 관광정보 서비스_GW · 한국관광공사_관광사진 정보_GW · 기상청_단기예보 ((구)_동네예보) 조회서비스
 
-테스트는 `GREENWAYS_DATA_KEY` 를 빈 값으로 두어서 외부 API 를 부르지 않아요.
+테스트는 키 이름 5개(`GREENWAYS_DURUNUBI_KEY` · `_TOUR_KEY` · `_PHOTO_KEY` · `_WEATHER_KEY` · `GREENWAYS_DATA_KEY`)를 모두 빈 값으로 두어서 외부 API 를 부르지 않아요.

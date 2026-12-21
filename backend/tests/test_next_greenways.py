@@ -22,7 +22,8 @@ RUN_URL = f"/api/ai-apps/{SLUG}/run"
 def isolated_greenways(tmp_path, monkeypatch):
     db_file = tmp_path / "test_next_greenways.db"
     monkeypatch.setenv("NEXT_GREENWAYS_DATABASE_URL", f"sqlite:///{db_file.as_posix()}")
-    monkeypatch.setenv("GREENWAYS_DATA_KEY", "")      # 진짜 키를 절대 쓰지 않아요
+    for name in public_api.ALL_KEY_NAMES:              # 진짜 키를 절대 쓰지 않아요
+        monkeypatch.setenv(name, "")
     reset_next_greenways_engine()
     yield
     reset_next_greenways_engine()
@@ -126,3 +127,57 @@ def test_service_tables_not_in_core_db(client):
     _run(client, headers, action="mark", kind="done", item_id="sample-w1", status="done")
     tables = inspect(core_engine).get_table_names()
     assert "greenways_marks" not in tables and "greenways_cache" not in tables
+
+
+def test_each_api_uses_its_own_key(monkeypatch):
+    """두루누비 · 관광정보 · 관광사진 · 날씨가 각자 이름의 키를 써요."""
+    monkeypatch.setenv("GREENWAYS_DURUNUBI_KEY", "dkey")
+    monkeypatch.setenv("GREENWAYS_TOUR_KEY", "tkey")
+    monkeypatch.setenv("GREENWAYS_PHOTO_KEY", "pkey")
+    monkeypatch.setenv("GREENWAYS_WEATHER_KEY", "wkey")
+    assert public_api.data_key("durunubi") == "dkey"
+    assert public_api.data_key("tour") == "tkey"
+    assert public_api.data_key("photo") == "pkey"
+    assert public_api.data_key("weather") == "wkey"
+    assert public_api.hide_key("dkey tkey pkey wkey") == "*** *** *** ***"
+
+
+def test_key_fallbacks(monkeypatch):
+    """사진 · 날씨 키가 비면 관광정보 키를, 모두 비면 예전 GREENWAYS_DATA_KEY 를 써요."""
+    monkeypatch.setenv("GREENWAYS_TOUR_KEY", "tkey")
+    assert public_api.data_key("photo") == "tkey"
+    assert public_api.data_key("weather") == "tkey"
+    assert public_api.has_key("durunubi") is False
+    monkeypatch.setenv("GREENWAYS_DATA_KEY", "old")
+    assert public_api.data_key("durunubi") == "old"
+    assert public_api.data_key("tour") == "tkey"
+
+
+def test_call_api_sends_matching_key(monkeypatch):
+    """call_api 가 주소에 맞는 키를 serviceKey 로 보내요 (진짜 인터넷 대신 가짜 응답)."""
+    import asyncio
+
+    import httpx
+
+    monkeypatch.setenv("GREENWAYS_DURUNUBI_KEY", "dkey")
+    monkeypatch.setenv("GREENWAYS_TOUR_KEY", "tkey")
+    monkeypatch.setenv("GREENWAYS_PHOTO_KEY", "pkey")
+    monkeypatch.setenv("GREENWAYS_WEATHER_KEY", "wkey")
+    sent = []
+
+    def handler(request):
+        sent.append(request.url.params.get("serviceKey"))
+        code = "00" if "1360000" in str(request.url) else "0000"
+        return httpx.Response(200, json={"response": {"header": {"resultCode": code}, "body": {"items": ""}}})
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
+
+    async def go():
+        await public_api.call_api(public_api.DURUNUBI, "courseList", {})
+        await public_api.call_api(public_api.TOUR, "searchKeyword2", {})
+        await public_api.call_api(public_api.GALLERY, "gallerySearchList1", {})
+        await public_api.call_api(public_api.WEATHER, "getVilageFcst", {}, ok_code="00")
+
+    asyncio.run(go())
+    assert sent == ["dkey", "tkey", "pkey", "wkey"]

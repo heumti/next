@@ -26,7 +26,7 @@
 | 파일 | 하는 일 |
 |---|---|
 | `handler.py` | action 나누기, 입력 확인 |
-| `public_api.py` | 공공데이터 API (반려동물 동반여행 · 기상청), 캐시, 키 숨기기 |
+| `public_api.py` | 공공데이터 API (반려동물 동반여행 · 기상청), 캐시, 키 숨기기. 키: `BUDDYTRIP_PET_KEY` · `BUDDYTRIP_WEATHER_KEY` (비면 `BUDDYTRIP_DATA_KEY` → `GREENWAYS_DATA_KEY`) |
 | `samples.py` | 키가 없을 때 보여줄 예시 장소 8곳 |
 | `db.py` | 서비스 전용 DB (`service_dbs/next_buddytrip.db`), `purge_user_data` |
 
