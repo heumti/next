@@ -72,8 +72,6 @@ test.describe('Standalone Reading Club App Spec (app-10)', () => {
     await expect(page.getByTestId('reading-book-title-input')).toHaveValue('lantern_harbor');
     await page.getByTestId('reading-create-book-btn').click();
 
-    await expect(page.getByTestId('reading-source-mode-badge')).toContainText('목차');
-    await expect(page.getByTestId('reading-excluded-sections')).toContainText('Preface');
     await expect(page.getByTestId('reading-open-chapter-modal-btn')).toBeVisible();
 
     // Verify files were actually written directly into the visitor's local folder handle!
@@ -93,9 +91,11 @@ test.describe('Standalone Reading Club App Spec (app-10)', () => {
     expect(createdLocalFiles.hasDiscussions).toBe(true);
     expect(createdLocalFiles.chapterFiles).toEqual(['ch_001.txt', 'ch_002.txt', 'ch_003.txt']);
 
-    // 2) Open Chapter Picker modal & select Chapter 1 -> modal closes and starts discussion with spoiler guard
+    // 2) Open Chapter Picker modal -> verify source mode badge, excluded Preface, and select Chapter 1
     await page.getByTestId('reading-open-chapter-modal-btn').click();
     await expect(page.getByTestId('reading-chapter-modal')).toBeVisible();
+    await expect(page.getByTestId('reading-source-mode-badge')).toContainText('목차');
+    await expect(page.getByTestId('reading-excluded-sections')).toContainText('Preface');
     await expect(page.getByTestId('reading-chapter-btn-1')).toBeVisible();
     await expect(page.getByTestId('reading-chapter-btn-2')).toBeVisible();
     await expect(page.getByTestId('reading-chapter-btn-3')).toBeVisible();

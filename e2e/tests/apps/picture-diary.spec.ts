@@ -47,11 +47,8 @@ test.describe('Standalone Encrypted AI Picture Diary Spec (app-09)', () => {
     await expect(page.getByTestId('diary-local-storage-bar')).toContainText('저장할 폴더가 없습니다');
     await expect(page.getByTestId('diary-save-btn')).toBeDisabled();
 
-    // 2) The folder is set on the main screen (sub folders diary/ and bookclub/), then diaries go to <folder>/diary
+    // 2) Clicking the folder-select button inside the notice picks the data folder directly (diary/ and bookclub/)
     await page.getByTestId('diary-local-go-settings-link').click();
-    await expect(page).toHaveURL('/');
-    await pickMainDataFolder(page, 'DiaryVault');
-    await page.getByTestId('service-icon-app-09').click();
     await expect(page.getByTestId('diary-local-storage-bar')).toContainText('DiaryVault/diary');
     await expect(page.getByTestId('diary-save-btn')).toBeEnabled();
 

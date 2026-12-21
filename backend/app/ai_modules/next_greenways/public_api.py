@@ -27,6 +27,24 @@ TOUR = "https://apis.data.go.kr/B551011/KorService2"
 GALLERY = "https://apis.data.go.kr/B551011/PhotoGalleryService1"
 WEATHER = "https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0"
 KEY_NAME = "PUBLIC_DATA_API_KEY"
+COMMON_KEY_NAME = "GREENWAYS_DATA_KEY"
+KEY_NAMES: dict[str, str] = {
+    "durunubi": "GREENWAYS_DURUNUBI_KEY",
+    "tour": "GREENWAYS_TOUR_KEY",
+    "photo": "GREENWAYS_PHOTO_KEY",
+    "weather": "GREENWAYS_WEATHER_KEY",
+}
+KEY_FALLBACK: dict[str, str] = {
+    "photo": "tour",
+    "weather": "tour",
+}
+ALL_KEY_NAMES: tuple[str, ...] = (*KEY_NAMES.values(), COMMON_KEY_NAME, KEY_NAME)
+BASE_KIND: dict[str, str] = {
+    DURUNUBI: "durunubi",
+    TOUR: "tour",
+    GALLERY: "photo",
+    WEATHER: "weather",
+}
 TIMEOUT = httpx.Timeout(12.0, connect=6.0)
 
 
@@ -51,16 +69,14 @@ def _read_env_file() -> dict[str, str]:
     return values
 
 
-def data_key() -> str:
-    """PUBLIC_DATA_API_KEY. 환경변수에 이름이 있으면(빈 값이어도) 그것을 써요 → 테스트에서 키를 끌 수 있어요."""
-    raw = os.environ[KEY_NAME] if KEY_NAME in os.environ else _read_env_file().get(KEY_NAME, "")
-    raw = (raw or "").strip()
-    if "%" in raw:
+def _clean_key(raw: str) -> str:
+    val = (raw or "").strip()
+    if "%" in val:
         try:
-            raw = unquote(raw)
+            val = unquote(val)
         except Exception:
             pass
-    return raw
+    return val
 
 
 def _env_value(name: str, file_values: dict[str, str]) -> str:
@@ -70,12 +86,12 @@ def _env_value(name: str, file_values: dict[str, str]) -> str:
 
 
 def data_key(kind: str = "durunubi") -> str:
-    """kind(durunubi / tour / photo / weather)에 맞는 키. 없으면 대신 쓸 키 → GREENWAYS_DATA_KEY 순서로 찾아요."""
+    """kind(durunubi / tour / photo / weather)에 맞는 키 → 대체 키 → GREENWAYS_DATA_KEY → PUBLIC_DATA_API_KEY 순서로 찾아요."""
     file_values = _read_env_file()
     names = [KEY_NAMES[kind]]
     if kind in KEY_FALLBACK:
         names.append(KEY_NAMES[KEY_FALLBACK[kind]])
-    names.append(COMMON_KEY_NAME)
+    names.extend((COMMON_KEY_NAME, KEY_NAME))
     for name in names:
         value = _env_value(name, file_values)
         if value:
@@ -101,8 +117,7 @@ def hide_key(text: str) -> str:
     for name in ALL_KEY_NAMES:
         key = _env_value(name, file_values)
         if key:
-            out = out.replace(key, "***")
-            out = out.replace(quote(key, safe=""), "***")
+            out = out.replace(key, "***").replace(quote(key, safe=""), "***")
     return out
 
 

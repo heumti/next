@@ -62,12 +62,10 @@ test.describe('Standalone AI Picture & Masterpiece Docent Spec (app-02)', () => 
     ]);
     expect(txtDl.suggestedFilename()).toMatch(/\.txt$/);
 
-    // 2) Switch AI provider to NVIDIA via top Header Model 설정 -> uses NVIDIA base (default) model
+    // 2) Switch AI provider to NVIDIA via top Header Model 설정 -> uses NVIDIA vision model (default: google/paligemma)
     const backendEnv = readBackendEnv();
     const expectedNvidiaVision =
-      backendEnv.NVIDIA_VISION_MODEL ||
-      backendEnv.NVIDIA_DEFAULT_MODEL ||
-      'meta/llama-3.1-70b-instruct';
+      backendEnv.NVIDIA_VISION_MODEL || 'google/paligemma';
     await page.getByTestId('ai-model-settings-toggle').click();
     await page.getByTestId('ai-provider-nvidia').click();
     await page.getByTestId('ai-settings-save-btn').click();
