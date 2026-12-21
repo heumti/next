@@ -838,3 +838,37 @@ def test_english_study_date_partner_prompt_and_opening_are_natural(client):
     assert "how can i help you" not in opening_text.lower()
 
 
+def test_english_study_validation_and_additional_actions(client):
+    headers = _register_and_login(client, "eng_extra_u")
+
+    # Unknown action & missing required inputs
+    assert client.post("/api/ai-apps/app-11/run", json={"action": "bad_action"}, headers=headers).status_code == 400
+    assert client.post("/api/ai-apps/app-11/run", json={"action": "translate_message", "text": ""}, headers=headers).status_code == 400
+    assert client.post("/api/ai-apps/app-11/run", json={"action": "speak", "text": ""}, headers=headers).status_code == 400
+
+    # Delete nonexistent review note (idempotent delete)
+    del_res = client.post(
+        "/api/ai-apps/app-11/run",
+        json={"action": "delete_review_item", "note_id": 99999},
+        headers=headers,
+    )
+    assert del_res.status_code == 200
+
+    # Review notes query succeeds
+    rev = client.post("/api/ai-apps/app-11/run", json={"action": "get_review_items", "days": 7}, headers=headers)
+    assert rev.status_code == 200
+    assert isinstance(rev.json()["result"]["count"], int)
+
+    # send_message validation with empty message
+    assert client.post(
+        "/api/ai-apps/app-11/run",
+        json={
+            "action": "send_message",
+            "location": {"id": "airport", "name_ko": "공항", "name_en": "Airport"},
+            "situation": {"id": "airport_1", "title_ko": "체크인", "title_en": "Check-in"},
+            "message": "   ",
+        },
+        headers=headers,
+    ).status_code == 400
+
+

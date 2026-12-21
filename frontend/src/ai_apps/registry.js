@@ -22,6 +22,7 @@ export const APP_REGISTRY = {
   'app-17': lazy(() => import('./LifeDocApp')),
   'app-18': lazy(() => import('./FormeterApp')),
   'app-19': lazy(() => import('./SshTerminalApp')),
+  'app-20': lazy(() => import('./EdaToolApp')),
   'next-pickit': lazy(() => import('./PickitApp')),
   'next-greenways': lazy(() => import('./GreenWaysApp')),
   'next-careermate': lazy(() => import('./CareerMateApp')),

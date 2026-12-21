@@ -151,3 +151,85 @@ def test_art_docent_custom_image_upload_and_validation(client):
         headers=headers,
     )
     assert bad_img.status_code == 400
+
+
+def test_art_docent_engine_helpers_non_mock_and_error_branches(client, monkeypatch):
+    import asyncio
+    from app.ai_modules.art_docent import docent_engine, handler as ad_handler
+    from app.core.openai_client import NvidiaServiceError
+
+    # _has_hangul & _parse_sections_from_text
+    assert docent_engine._has_hangul("안녕하세요") is True
+    assert docent_engine._has_hangul("Starry Night") is False
+    assert docent_engine._parse_sections_from_text("   ") == []
+    json_secs = docent_engine._parse_sections_from_text(
+        '```json\n{"sections":[{"title":"개요","content":"별밤"},{"title":"","content":"skip"}]}\n```'
+    )
+    assert json_secs == [{"title": "개요", "content": "별밤"}]
+    md_secs = docent_engine._parse_sections_from_text(
+        "### 작품 한눈에 보기\n밤하늘이 인상적입니다.\n**핵심 포인트**\n색채 대비가 강합니다."
+    )
+    assert len(md_secs) == 2
+    assert md_secs[0]["title"] == "작품 한눈에 보기"
+    assert docent_engine._parse_sections_from_text("bad {json") == [{"title": "AI 그림 해설", "content": "bad {json"}]
+
+    # Non-mock PaliGemma English caption -> Korean enrichment (fake client, zero real API calls)
+    class _FakePaliClient:
+        vision_model = "google/paligemma"
+        vision_provider = "nvidia"
+        provider = "nvidia"
+        default_model = "meta/llama"
+
+        async def vision_completion(self, **kwargs):
+            return {
+                "is_mock": False,
+                "provider": "nvidia",
+                "vision_model": "google/paligemma",
+                "text": "A swirling night sky over a quiet village.",
+            }
+
+        async def chat_completion(self, **kwargs):
+            return "### 작품 한눈에 보기\n고요한 마을 위 소용돌이치는 밤하늘입니다."
+
+    monkeypatch.setattr(docent_engine, "get_openai_client", lambda: _FakePaliClient())
+    res = asyncio.run(
+        docent_engine.explain_artwork_with_vision(
+            image_data_url="data:image/png;base64,AA==",
+            artwork=None,
+            custom_title="테스트 그림",
+            style="docent",
+            question="붓터치는 어떤가요?",
+        )
+    )
+    assert "PaliGemma 원문 시각 관찰" in res["explanation"]
+    assert len(res["sections"]) >= 2
+
+    # PaliGemma enrichment failure still returns raw caption cleanly
+    class _FakePaliFailEnrich(_FakePaliClient):
+        async def chat_completion(self, **kwargs):
+            raise RuntimeError("enrich down")
+
+    monkeypatch.setattr(docent_engine, "get_openai_client", lambda: _FakePaliFailEnrich())
+    res_raw = asyncio.run(
+        docent_engine.explain_artwork_with_vision(
+            image_data_url="data:image/png;base64,AA==",
+            artwork=None,
+            style="docent",
+        )
+    )
+    assert "swirling night sky" in res_raw["explanation"]
+
+    # Handler branches: oversized image (400), unsupported action (400), FileNotFoundError (500), NvidiaServiceError (502/503)
+    headers = _register_and_login(client, "docent_err_user")
+    huge = "data:image/png;base64," + ("A" * (8 * 1024 * 1024 + 10))
+    assert client.post("/api/ai-apps/app-02/run", json={"action": "explain_image", "image_data_url": huge}, headers=headers).status_code == 400
+    assert client.post("/api/ai-apps/app-02/run", json={"action": "unknown_action"}, headers=headers).status_code == 400
+
+    monkeypatch.setattr(ad_handler, "load_masterpiece_data_url", lambda aid: (_ for _ in ()).throw(FileNotFoundError("no file")))
+    assert client.post("/api/ai-apps/app-02/run", json={"action": "explain_image", "artwork_id": "starry-night"}, headers=headers).status_code == 500
+
+    async def _raise_nv(**kwargs):
+        raise NvidiaServiceError("nvidia down", is_transient=True)
+
+    monkeypatch.setattr(ad_handler, "explain_artwork_with_vision", _raise_nv)
+    assert client.post("/api/ai-apps/app-02/run", json={"action": "explain_image", "image_data_url": "data:image/png;base64,AA=="}, headers=headers).status_code == 502

@@ -1,0 +1,12 @@
+-r requirements.txt
+
+# Local-only TTS (Kokoro) for reading club / language study.
+# Excluded from Docker / Render production deployment (uses browser Web Speech API fallback there).
+# Model files go in backend/models/kokoro/ (run download_kokoro.bat).
+kokoro-onnx>=0.4.9,<1.0.0
+# Japanese reading for Kokoro (kanji/katakana -> phonemes); mojimoji is optional (jaconv is used instead)
+misaki>=0.7.0,<1.0.0
+fugashi>=1.3.0,<2.0.0
+unidic-lite>=1.0.8,<2.0.0
+jaconv>=0.3.4,<1.0.0
+pyopenjtalk-plus>=0.4.1,<1.0.0

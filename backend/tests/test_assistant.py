@@ -320,3 +320,90 @@ def test_assistant_history_resets_on_every_login(client, monkeypatch):
     h2 = client.get("/api/assistant/history", headers=headers2).json()
     assert h2["messages"] == []
     assert h2["total_bytes"] == 0
+
+
+def test_assistant_helpers_and_non_mock_paths(monkeypatch):
+    import asyncio
+    from app.core.config import get_settings
+    from app.schemas.assistant import ChatHistoryItem
+    from app.schemas.news import TodayNewsResponse
+    from app.schemas.weather import TodayWeatherResponse
+    from app.services import assistant
+
+    # _parse_iso_utc edge cases
+    assert assistant._parse_iso_utc(None) is None
+    assert assistant._parse_iso_utc("not-a-date") is None
+    assert assistant._parse_iso_utc("2026-12-21T00:00:00") is not None
+
+    # evaluate_login_status with invalid previous_login_at
+    monkeypatch.setattr(assistant, "read_user_login_state", lambda uid: {"previous_login_at": "bad-ts"})
+    assert assistant.evaluate_login_status(1) == ("first_login", None)
+
+    w_err = TodayWeatherResponse(
+        city="수원",
+        resolved_location="수원",
+        condition="조회 실패",
+        icon_key="cloudy",
+        advice="",
+        summary="",
+        error="offline",
+        fetched_at="2026-12-21T00:00:00Z",
+    )
+    n_empty = TodayNewsResponse(
+        feed_title="테스트 뉴스",
+        feed_url="https://news.example.com",
+        items=[],
+        error=None,
+        fetched_at="2026-12-21T00:00:00Z",
+    )
+    assert "확인 중" in assistant._format_weather_brief(w_err)
+    assert assistant._extract_news_highlights(n_empty) == []
+
+    # Mock chat replies: empty news + services + general fallback
+    r_news = asyncio.run(assistant.generate_secretary_chat_reply("홍길동", "뉴스 알려줘", [], w_err, n_empty, []))
+    assert "준비되지 않았습니다" in r_news.reply
+    r_svc = asyncio.run(assistant.generate_secretary_chat_reply("홍길동", "어떤 서비스 있어?", [], w_err, n_empty, ["A", "B"]))
+    assert "A, B" in r_svc.reply
+    r_gen = asyncio.run(assistant.generate_secretary_chat_reply("홍길동", "고마워", [], w_err, n_empty, []))
+    assert "확인했습니다" in r_gen.reply
+
+    # Non-mock greeting & chat (fake client, zero real API calls)
+    class _FakeAi:
+        provider = "openai"
+        default_model = "fake-model"
+
+        def __init__(self, reply):
+            self.reply = reply
+
+        async def chat_completion(self, **kwargs):
+            if isinstance(self.reply, Exception):
+                raise self.reply
+            return self.reply
+
+    fake_settings = get_settings().model_copy(update={"OPENAI_MOCK_MODE": False})
+    monkeypatch.setattr(assistant, "get_settings", lambda: fake_settings)
+
+    for status_ret in (("first_login", None), ("long_absence", 5), ("returning", 1)):
+        monkeypatch.setattr(assistant, "evaluate_login_status", lambda uid, s=status_ret: s)
+        monkeypatch.setattr(assistant, "get_openai_client", lambda: _FakeAi("좋은 하루입니다."))
+        g = asyncio.run(assistant.generate_secretary_greeting(1, "홍길동", w_err, n_empty))
+        assert "무엇을 도와 드릴까요?" in g.greeting
+
+    # Empty & error greeting fallback
+    monkeypatch.setattr(assistant, "get_openai_client", lambda: _FakeAi("   "))
+    assert "무엇을 도와 드릴까요?" in asyncio.run(assistant.generate_secretary_greeting(1, "홍길동", w_err, n_empty)).greeting
+    monkeypatch.setattr(assistant, "get_openai_client", lambda: _FakeAi(RuntimeError("boom")))
+    assert "무엇을 도와 드릴까요?" in asyncio.run(assistant.generate_secretary_greeting(1, "홍길동", w_err, n_empty)).greeting
+
+    # Non-mock chat reply (with history) + error fallback
+    monkeypatch.setattr(assistant, "get_openai_client", lambda: _FakeAi("답변입니다."))
+    c_ok = asyncio.run(
+        assistant.generate_secretary_chat_reply(
+            "홍길동", "안녕", [ChatHistoryItem(role="user", content="hi")], w_err, n_empty, ["스토리북"]
+        )
+    )
+    assert c_ok.reply == "답변입니다."
+
+    monkeypatch.setattr(assistant, "get_openai_client", lambda: _FakeAi(RuntimeError("llm down")))
+    c_err = asyncio.run(assistant.generate_secretary_chat_reply("홍길동", "안녕", [], w_err, n_empty, []))
+    assert "일시적인 오류" in c_err.reply

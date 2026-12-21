@@ -150,6 +150,16 @@ def get_services_readiness(
                 }
             )
 
+        if slug == "next-buddytrip" and not buddytrip_key:
+            issues.append(
+                {
+                    "code": "missing_buddytrip_key",
+                    "title": "BUDDYTRIP_DATA_KEY가 설정되지 않았습니다 (선택)",
+                    "detail": "backend/.env에 공공데이터포털 인증키(BUDDYTRIP_DATA_KEY 또는 GREENWAYS_DATA_KEY)를 등록하면 실제 반려동물 동반 여행지·날씨를 조회할 수 있습니다. 미설정 상태에서는 예시 장소 8곳으로 동작합니다.",
+                    "action_hint": "env_config",
+                }
+            )
+
         if slug == "app-19":
             from app.ai_modules.ssh_terminal.session_mgr import is_paramiko_available
 

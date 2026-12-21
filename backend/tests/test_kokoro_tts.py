@@ -8,8 +8,9 @@ import base64
 import io
 import wave
 
-import numpy as np
 import pytest
+
+np = pytest.importorskip("numpy")
 
 from app.core import kokoro_tts
 from app.core.config import get_settings
@@ -144,6 +145,7 @@ def test_speech_slot_overrides_are_dropped_and_kokoro_is_not_a_text_provider():
 def test_japanese_g2p_reads_kanji_without_mojimoji():
     pytest.importorskip("misaki")
     pytest.importorskip("fugashi")
+    pytest.importorskip("pyopenjtalk")
     phonemes = kokoro_tts._japanese_to_phonemes("パスポートを拝見できますか。")
     assert "letter" not in phonemes
     assert "haikeɴ" in phonemes

@@ -244,7 +244,7 @@ def test_mock_judgment_matches_covered_points_for_every_question():
 
 def test_bank_is_well_formed():
     for track in bank.TRACK_LABELS:
-        assert len(bank.by_track(track)) >= 12
+        assert len(bank.by_track(track)) >= 16  # 설계서 §28
     assert set(bank.SCENARIOS) <= set(bank.QUESTIONS_BY_ID)  # 오타 난 질문 id로 시나리오가 버려지지 않게
     for q in bank.QUESTIONS:
         assert any(p.required for p in q.points), q.id
@@ -706,9 +706,18 @@ def test_visible_term_explanations_never_leak_rubric_words():
 
 def test_opened_terms_are_recorded_as_help_without_changing_scores(client, monkeypatch):
     # 원래 질문으로 묻게 고정해 어떤 문항이 나와도 결과를 예측할 수 있게 합니다.
-    # (AI 트랙 원래 질문 12개 중 답하기 전에 보이는 용어가 없는 것은 3개뿐이라, 5문항이면 둘 이상은 용어가 있음)
+    # 출제 순서는 무작위(세션 id 기반)라, 답하기 전에 보이는 용어가 있는 질문만 내도록 고정합니다.
+    # (문항이 늘며 용어 없는 AI 질문이 5개가 되어, 그대로 두면 용어 없는 질문만 뽑히는 경우가 생깁니다. 설계서 §28)
+    from app.ai_modules.interview_coach import handler as coach_handler_
     from app.ai_modules.interview_coach.glossary import CORE_TERMS
 
+    real_order = scoring.order_questions
+
+    def with_terms_first(qs, *args, **kwargs):
+        has_terms = [q for q in qs if scoring.visible_terms(q, q.text, answered=False)]
+        return real_order(has_terms, *args, **kwargs)
+
+    monkeypatch.setattr(coach_handler_.scoring, "order_questions", with_terms_first)
     monkeypatch.setattr(bank, "pick_scenario", lambda q, seed: q.text)
     h = _headers(client)
     st = _post(client, h, action="start", track="ai", count=5).json()["result"]
@@ -771,17 +780,25 @@ def test_purge_user_data_removes_only_that_user(client):
     assert _post(client, b, action="report").json()["result"]["session_count"] == 1
 
 
-def test_db_location_rules(monkeypatch):
+def test_db_location_rules(monkeypatch, tmp_path):
     monkeypatch.delenv("INTERVIEW_COACH_DATABASE_URL", raising=False)
     monkeypatch.delenv("SERVICE_DB_DIR", raising=False)
-    assert coach_db.resolve_db_url("sqlite:///D:/x/app.db") == "sqlite:///D:/x/service_dbs/interview_coach.db"
-    assert coach_db.resolve_db_url("sqlite:///D:/x/test_app.db") == (
-        "sqlite:///D:/x/service_dbs/interview_coach.test_app.db"
+    app_db = (tmp_path / "app.db").as_posix()
+    test_app_db = (tmp_path / "test_app.db").as_posix()
+    svc_dir = tmp_path / "svc"
+    custom_db = (tmp_path / "coach.db").as_posix()
+    assert coach_db.resolve_db_url(f"sqlite:///{app_db}") == (
+        f"sqlite:///{(tmp_path / 'service_dbs' / 'interview_coach.db').as_posix()}"
     )
-    monkeypatch.setenv("SERVICE_DB_DIR", "D:/svc")
-    assert coach_db.resolve_db_url("sqlite:///D:/x/app.db") == "sqlite:///D:/svc/interview_coach.db"
-    monkeypatch.setenv("INTERVIEW_COACH_DATABASE_URL", "sqlite:///D:/y/coach.db")
-    assert coach_db.resolve_db_url(None) == "sqlite:///D:/y/coach.db"
+    assert coach_db.resolve_db_url(f"sqlite:///{test_app_db}") == (
+        f"sqlite:///{(tmp_path / 'service_dbs' / 'interview_coach.test_app.db').as_posix()}"
+    )
+    monkeypatch.setenv("SERVICE_DB_DIR", str(svc_dir))
+    assert coach_db.resolve_db_url(f"sqlite:///{app_db}") == (
+        f"sqlite:///{(svc_dir / 'interview_coach.db').as_posix()}"
+    )
+    monkeypatch.setenv("INTERVIEW_COACH_DATABASE_URL", f"sqlite:///{custom_db}")
+    assert coach_db.resolve_db_url(None) == f"sqlite:///{custom_db}"
 
 
 def test_team_entry_runs_and_validates(client):

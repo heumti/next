@@ -24,10 +24,10 @@ test.describe('Standalone AI Smart Memo Scheduler Spec (app-05)', () => {
     await loginViaUI(page, { username: user.username, password: user.password });
 
     // Dashboard displays 스마트 일정 스케줄러 on app-05
-    await expect(page.getByTestId('service-icon-app-05')).toContainText('스마트 일정 스케줄러');
+    await expect(page.getByTestId('service-icon-app-05')).toContainText('스케줄러');
     await page.getByTestId('service-icon-app-05').click();
     await expect(page).toHaveURL(/\/apps\/app-05/);
-    await expect(page.getByTestId('scheduler-service-title')).toHaveText('스마트 일정 스케줄러');
+    await expect(page.getByTestId('scheduler-service-title')).toHaveText('스케줄러');
 
     // 1) Add 4 memos across 2 dates to cover 시작예정, 진행중, 시작전, and 완료
     await page

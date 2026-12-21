@@ -46,7 +46,10 @@ def eul_reul(word: str) -> str:
 
 
 def describe_scores(scores: Scores) -> str:
-    return ", ".join(f"{_LABELS[k]} {v}/5" for k, v in scores.model_dump().items())
+    """총운은 '82/100 (좋음)', 나머지는 '4/5'. AI가 단계 이름을 보고 말투를 맞추게 한다."""
+    parts = [f"총운 {scores.overall}/100 ({scores.overall_label})"]
+    parts += [f"{_LABELS[k]} {getattr(scores, k)}/5" for k in ("work", "relation", "rest")]
+    return ", ".join(parts)
 
 
 def build_zodiac_messages(sign: Sign, scores: Scores, lucky: Lucky) -> list[dict[str, str]]:
@@ -101,11 +104,13 @@ _FALLBACK_BY_OVERALL = {
     4: "{name}님, 오늘은 차분하게 해 나가면 좋은 결과가 따라오는 날이에요. 작은 성취를 챙겨 보세요.",
     3: "{name}님, 오늘은 무난하게 흘러가는 날이에요. 중간중간 쉬는 시간을 꼭 챙겨 주세요.",
     2: "{name}님, 오늘은 속도를 조금 늦춰도 괜찮은 날이에요. 무리하지 말고 쉬어 가요.",
+    # 가장 낮은 단계도 '나쁜 날'이 아니라 '나를 돌보는 날'로 말한다 (불안을 주지 않는 원칙).
+    1: "{name}님, 오늘은 나를 돌보는 데 마음을 쓰기 좋은 날이에요. 해야 할 일은 줄이고 따뜻한 쉼을 챙겨 보세요.",
 }
 
 
 def fallback_message(sign_name: str, scores: Scores, lucky: Lucky) -> str:
-    base = _FALLBACK_BY_OVERALL.get(scores.overall, _FALLBACK_BY_OVERALL[3]).format(name=sign_name)
+    base = _FALLBACK_BY_OVERALL[scores.overall_grade].format(name=sign_name)
     return f"{base} 오늘의 키워드는 '{lucky.keyword}', 행운의 색은 {ieyo(lucky.color)}."
 
 
@@ -127,6 +132,7 @@ _FLOW_BY_OVERALL = {
     4: "차분히 해 나가면 좋은 결과가 따라와요.",
     3: "무난하게 흘러가요. 중간중간 쉬는 시간을 꼭 챙겨 주세요.",
     2: "속도를 조금 늦춰도 괜찮아요. 무리하지 말고 쉬어 가요.",
+    1: "해야 할 일은 줄이고 나를 돌보는 시간을 넉넉히 챙겨 주세요.",
 }
 
 
@@ -142,11 +148,11 @@ def _days(ds: list[date]) -> str:
 def _flow_lines(p: Period, overall_by_day: list[tuple[date, int]]) -> str:
     """주간은 요일별, 월간은 7일 묶음별 총운 흐름 (월간 30일을 다 보내면 길고, AI가 날짜를 집어내기 쉽다)."""
     if p.kind == "week":
-        return "요일별 총운: " + ", ".join(f"{WEEKDAYS[d.weekday()]} {v}/5" for d, v in overall_by_day)
+        return "요일별 총운: " + ", ".join(f"{WEEKDAYS[d.weekday()]} {v}/100" for d, v in overall_by_day)
     parts = []
     for i in range(0, len(overall_by_day), 7):
         chunk = overall_by_day[i : i + 7]
-        parts.append(f"{chunk[0][0].day}~{chunk[-1][0].day}일 평균 {average([v for _, v in chunk])}/5")
+        parts.append(f"{chunk[0][0].day}~{chunk[-1][0].day}일 평균 {average([v for _, v in chunk])}/100")
     return "구간별 총운: " + ", ".join(parts)
 
 
@@ -195,7 +201,7 @@ def _period_tail(p: Period, best, rest, lucky: Lucky) -> str:
 
 
 def period_fallback_message(sign_name: str, p: Period, scores: Scores, lucky: Lucky, best, rest) -> str:
-    flow = _FLOW_BY_OVERALL.get(scores.overall, _FLOW_BY_OVERALL[3])
+    flow = _FLOW_BY_OVERALL[scores.overall_grade]
     return f"{sign_name}님, {_topic(p.label)} {flow} " + _period_tail(p, best, rest, lucky)
 
 

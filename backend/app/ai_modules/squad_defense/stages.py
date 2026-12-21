@@ -365,7 +365,6 @@ def sanitize_stage_definition(raw: dict[str, Any]) -> dict[str, Any]:
         "ai_note": ai_note,
         "scroll_speed": round(scroll_speed, 1),
         "homing_y_ratio": 0.90,
-        "clear_max_survived_ratio": 0.05,
         "max_allies": 20,
         "max_fire_rate_mult": 3.0,
         "max_damage_mult": 10.0,

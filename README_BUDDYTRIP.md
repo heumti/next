@@ -50,6 +50,10 @@ PUBLIC_DATA_API_KEY=공공데이터포털_인증키
 
 - GreenWays와 같은 `PUBLIC_DATA_API_KEY` 를 사용해요.
 - 둘 다 없으면 **예시 장소 8곳**(서울 · 강원 · 경기 · 제주 · 부산)으로 작동하고, 화면에 안내가 나와요.
+BUDDYTRIP_PET_KEY=반려동물_동반여행_인증키
+BUDDYTRIP_WEATHER_KEY=기상청_단기예보_인증키
+```
+
 
 ## 파일 구조
 
@@ -79,6 +83,8 @@ frontend/
 │   ├── api.js         # 백엔드 부르기
 │   └── styles.js      # 꾸미기 (모든 이름 앞에 bt-, .bt 안에서만 적용)
 └── public/service-icons/next-buddytrip.svg
+
+e2e/tests/apps/next-buddytrip.spec.ts
 ```
 
 ## 작동 방식
@@ -155,6 +161,13 @@ cd backend
 
 - 테스트는 외부 API 를 부르지 않아요 (가짜 응답 사용).
 - 확인하는 것: 키 없을 때 예시 장소, 계정별 기록 저장 · 분리, 잘못된 입력 4xx, 전용 DB · 지우기, 키 숨기기, 캐시 · 날씨 계산.
+
+화면 자동 테스트 (e2e):
+
+```
+cd e2e
+npx playwright test tests/apps/next-buddytrip.spec.ts
+```
 
 ## 참고
 

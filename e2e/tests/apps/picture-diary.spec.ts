@@ -34,6 +34,10 @@ test.describe('Standalone Encrypted AI Picture Diary Spec (app-09)', () => {
     const card = page.getByTestId('service-icon-app-09');
     await expect(card).toContainText('그림일기');
     await card.click();
+    const prereqProceed = page.getByTestId('prereq-proceed-btn');
+    if (await prereqProceed.isVisible({ timeout: 1000 }).catch(() => false)) {
+      await prereqProceed.click();
+    }
     await expect(page).toHaveURL(/\/apps\/app-09/);
     await expect(page.getByTestId('picture-diary-title')).toHaveText('그림일기');
 

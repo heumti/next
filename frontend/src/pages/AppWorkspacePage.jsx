@@ -111,6 +111,7 @@ export default function AppWorkspacePage() {
           slug === 'app-17' ||
           slug === 'app-18' ||
           slug === 'app-19' ||
+          slug === 'app-20' ||
           slug === 'next-pickit' ||
           slug === 'next-greenways' ||
           slug === 'next-careermate' ||

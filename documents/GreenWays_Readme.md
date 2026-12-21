@@ -157,11 +157,21 @@ GreenWays 는 처음에 혼자 쓰는 앱(Node.js + Express)으로 만들었고,
 ## 공공데이터 키 (선택)
 
 키가 없어도 앱은 열려요. 이때는 **예시 둘레길 5개 + 진짜 자전거길(CSV 2,600여 개)** 이 나오고, 사진 · 날씨는 안 나와요.
-진짜 둘레길 · 사진 · 날씨를 보려면 `backend/.env` 에 한 줄을 넣어요.
+진짜 둘레길 · 사진 · 날씨를 보려면 `backend/.env` 에 키를 넣어요. API 마다 이름이 따로 있어요.
 
 ```
 PUBLIC_DATA_API_KEY=공공데이터포털_인증키
 ```
+
+| 이름 | 쓰는 곳 | 비어 있으면 |
+|---|---|---|
+| `GREENWAYS_DURUNUBI_KEY` | 두루누비 (둘레길 목록 · 길 모양) | `GREENWAYS_DATA_KEY` |
+| `GREENWAYS_TOUR_KEY` | 국문 관광정보 (길 · 장소 사진) | `GREENWAYS_DATA_KEY` |
+| `GREENWAYS_PHOTO_KEY` | 관광사진 정보 (사진 보충) | `GREENWAYS_TOUR_KEY` → `GREENWAYS_DATA_KEY` |
+| `GREENWAYS_WEATHER_KEY` | 기상청 단기예보 (날씨) | `GREENWAYS_TOUR_KEY` → `GREENWAYS_DATA_KEY` |
+
+- 예전 이름 `GREENWAYS_DATA_KEY` 하나만 넣어도 4개 API 에 모두 그 키를 써요.
+- 화면이나 오류 메시지에 키 글자가 나오지 않게 모두 `***` 로 가려요.
 
 ## 테스트
 

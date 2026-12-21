@@ -6,6 +6,7 @@ import {
   loginViaUI,
   registerUserViaApi,
   resetTestDb,
+  resolvePythonExe,
 } from '../../fixtures/auth.fixture';
 
 // brain-check 단독 스펙: npx playwright test tests/apps/brain-check.spec.ts
@@ -40,7 +41,7 @@ conn.close()
   candidates
     .filter((p) => fs.existsSync(p))
     .forEach((dbPath) =>
-      execFileSync(path.join(backendDir, '.venv', 'Scripts', 'python.exe'), ['-c', script, dbPath], {
+      execFileSync(resolvePythonExe(), ['-c', script, dbPath], {
         cwd: backendDir,
       })
     );

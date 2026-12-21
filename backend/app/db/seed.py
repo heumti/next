@@ -34,6 +34,7 @@ SERVICE_CATEGORY_MAP: dict[str, list[str]] = {
     "app-17": ["Tools"],
     "app-18": ["Tools"],
     "app-19": ["Tools"],
+    "app-20": ["Tools"],
     "next-pickit": ["게임"],
     "next-greenways": ["일상생활"],
     "next-careermate": ["역량강화"],
@@ -292,6 +293,16 @@ DEFAULT_SERVICES = [
         "default_order": 22,
     },
     {
+        "slug": "app-20",
+        "name": "EDA Tool",
+        "description": "CSV·Excel 파일 및 폴더를 불러와 최대 100줄 미리보기, Column/Sub Column 통계 그래프 분석, AI 기준 CSV 파일 자동 분리를 지원합니다",
+        "icon_key": "BarChart",
+        "badge_color": "indigo",
+        "route_path": "/apps/app-20",
+        "is_active": True,
+        "default_order": 23,
+    },
+    {
         "slug": "next-buddytrip",
         "name": "BuddyTrip 반려동물 동반 여행",
         "description": "반려동물과 함께 갈 수 있는 관광지·식당·숙소를 지도·날씨로 찾고, 여행 코스와 준비물, 다녀온 곳 사진·메모를 내 기록에 남겨요",
@@ -299,7 +310,7 @@ DEFAULT_SERVICES = [
         "badge_color": "amber",
         "route_path": "/apps/next-buddytrip",
         "is_active": True,
-        "default_order": 23,
+        "default_order": 24,
     },
 ]
 

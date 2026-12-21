@@ -158,6 +158,75 @@ class GardenHeart(DailyPauseBase):
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
+class GardenDecorOwned(DailyPauseBase):
+    """장식 교환 한 번 = 한 줄 (§17). 잔액 = 받은 포인트(기록에서 계산) − 여기 적힌 값의 합."""
+
+    __tablename__ = "app_daily_pause_garden_decor_owned"
+    __table_args__ = (
+        # seq: 그 사람의 몇 번째 교환인지. 두 요청이 동시에 교환하려 하면 같은 seq를 쓰려다 DB가 하나를 막는다
+        # → 잔액을 두 번 확인하고 둘 다 통과해 음수가 되는 일을 막는다 (물 기록의 seq와 같은 방식).
+        UniqueConstraint("user_id", "seq"),
+        UniqueConstraint("user_id", "decor_id"),  # 같은 장식은 한 번만
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    decor_id: Mapped[str] = mapped_column(String(24), nullable=False)
+    # 교환할 때의 값을 적어 둔다: 나중에 장식 값을 바꿔도 이미 쓴 포인트는 달라지지 않는다.
+    price: Mapped[int] = mapped_column(Integer, nullable=False)
+    acquired_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)  # 시간대 없는 UTC
+
+
+class GardenDecorLayout(DailyPauseBase):
+    """화분에 놓은 장식 (§17). 사람마다 한 줄, 자리마다 장식 하나. 화분을 바꾸거나 새로 심어도 그대로다."""
+
+    __tablename__ = "app_daily_pause_garden_decor_layout"
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    soil: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    ground: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    air: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class GardenDecorPos(DailyPauseBase):
+    """옮겨 둔 장식 위치 (§17-9). 사람마다 한 줄, 자리마다 (x, y). 비어 있으면 기본 위치에 그린다.
+
+    놓은 장식 표에 칸을 더하지 않고 표를 따로 두는 이유: create_all은 이미 만들어진 표에 칸을 더하지 못한다.
+    위치는 장식이 아니라 자리에 붙는다 → 같은 자리 장식을 바꿔 놓아도 옮겨 둔 곳에 그려진다.
+    """
+
+    __tablename__ = "app_daily_pause_garden_decor_pos"
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    soil_x: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    soil_y: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    ground_x: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    ground_y: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    air_x: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    air_y: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class GardenDecorPose(DailyPauseBase):
+    """장식 모양: 좌우 반전·회전 각도 (§17-10). 사람마다 한 줄, 자리마다. 비어 있으면 뒤집지 않음·0도.
+
+    위치 표(decor_pos)에 칸을 더하지 않고 표를 따로 두는 이유는 위치 표와 같다 (create_all은 칸을 더하지 못한다).
+    """
+
+    __tablename__ = "app_daily_pause_garden_decor_pose"
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    soil_flip: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    soil_angle: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    ground_flip: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    ground_angle: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    air_flip: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    air_angle: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
 def resolve_db_url(core_database_url: Optional[str]) -> str:
     url = os.getenv("DAILY_PAUSE_DATABASE_URL")
     if url:
@@ -277,6 +346,11 @@ def purge_user_data(user_id: int, core_database_url: Optional[str] = None) -> in
             .filter((GardenHeart.viewer_id == user_id) | (GardenHeart.owner_id == user_id))
             .delete(synchronize_session=False)
         )
+        # 장식: 교환 기록과 놓은 자리 (§17)
+        removed += session.query(GardenDecorOwned).filter(GardenDecorOwned.user_id == user_id).delete()
+        removed += session.query(GardenDecorLayout).filter(GardenDecorLayout.user_id == user_id).delete()
+        removed += session.query(GardenDecorPos).filter(GardenDecorPos.user_id == user_id).delete()
+        removed += session.query(GardenDecorPose).filter(GardenDecorPose.user_id == user_id).delete()
         return removed
 
 

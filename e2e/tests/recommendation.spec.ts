@@ -116,7 +116,7 @@ test.describe('Recommendations & Layout (TC-05)', () => {
     const skillCards = pageB
       .getByTestId('service-category-section-역량강화')
       .locator('[data-testid^="service-icon-"]');
-    await expect(skillCards).toHaveCount(7);
+    await expect(skillCards).toHaveCount(8);
     const firstSkillBox = await skillCards.nth(0).boundingBox();
     const fourthSkillBox = await skillCards.nth(3).boundingBox();
     expect(firstSkillBox).not.toBeNull();

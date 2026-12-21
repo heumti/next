@@ -74,6 +74,7 @@ export const SERVICE_IMAGE_MAP = {
   'app-17': '/service-icons/app-17.svg',
   'app-18': '/service-icons/app-18.svg',
   'app-19': '/service-icons/app-19.svg',
+  'app-20': '/service-icons/app-20.svg',
   'next-pickit': '/service-icons/next-pickit.svg',
   'next-greenways': '/service-icons/next-greenways.svg',
   'next-careermate': '/service-icons/next-careermate.svg',
