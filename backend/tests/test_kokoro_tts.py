@@ -8,8 +8,9 @@ import base64
 import io
 import wave
 
-import numpy as np
 import pytest
+
+np = pytest.importorskip("numpy")
 
 from app.core import kokoro_tts
 from app.core.config import get_settings

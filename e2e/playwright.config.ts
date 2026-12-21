@@ -19,9 +19,16 @@ const testDbPath = path.resolve(__dirname, '../backend/test_app.db');
 const testServiceDbDir = path.resolve(__dirname, '../backend/test_service_dbs');
 const testUserCacheDbDir = path.resolve(__dirname, '../backend/test_user_cache_dbs');
 
-const backendVenvPython = path.resolve(__dirname, '../backend/.venv/Scripts/python.exe');
-const rootVenvPython = path.resolve(__dirname, '../.venv/Scripts/python.exe');
-const pythonExe = fs.existsSync(backendVenvPython) ? backendVenvPython : rootVenvPython;
+const pythonCandidates = [
+  process.env.E2E_PYTHON,
+  path.resolve(__dirname, '../backend/.venv/Scripts/python.exe'),
+  path.resolve(__dirname, '../.venv/Scripts/python.exe'),
+  path.resolve(__dirname, '../backend/.venv/bin/python'),
+  path.resolve(__dirname, '../.venv/bin/python'),
+].filter((p): p is string => Boolean(p));
+const pythonExe =
+  pythonCandidates.find((p) => fs.existsSync(p)) ||
+  (process.platform === 'win32' ? 'python' : 'python3');
 
 for (const suffix of ['', '-journal', '-wal', '-shm']) {
   const target = `${testDbPath}${suffix}`;
