@@ -841,6 +841,111 @@ def test_reading_club_custom_selected_participants(client):
     assert answer_reply["responded_speaker_ids"] == ["ai_4"]
 
 
+def test_reading_club_storage_and_txt_splitter_edge_cases():
+    from app.ai_modules.reading_club import storage, txt_splitter
+
+    # storage.cosine_similarity edge cases
+    assert storage.cosine_similarity([], [1.0]) == 0.0
+    assert storage.cosine_similarity([1.0, 2.0], [1.0]) == 0.0
+    assert storage.cosine_similarity([0.0, 0.0], [1.0, 2.0]) == 0.0
+    assert round(storage.cosine_similarity([1.0, 0.0], [1.0, 0.0]), 4) == 1.0
+
+    # storage.rank_same_book_related_memories filtering & cross-chapter bonus
+    assert storage.rank_same_book_related_memories(
+        memories=[], query_vector=[1.0], current_chapter_index=1, allowed_chapter_indices={1}
+    ) == []
+    memories = [
+        "not-a-dict",
+        {"chapter_index": 5, "vector": [1.0, 0.0]},  # spoiler blocked
+        {"chapter_index": 1, "vector": [0.0, 1.0]},  # below min_score
+        {"chapter_index": 2, "memory_id": "m2", "vector": [0.9, 0.1], "summary_text": "ch2"},
+        {"chapter_index": 1, "memory_id": "m1", "vector": [0.92, 0.08], "summary_text": "ch1"},
+    ]
+    ranked = storage.rank_same_book_related_memories(
+        memories=memories,
+        query_vector=[1.0, 0.0],
+        current_chapter_index=1,
+        allowed_chapter_indices={1, 2},
+        top_k=2,
+        min_score=0.2,
+    )
+    assert [m["memory_id"] for m in ranked] == ["m2", "m1"]
+
+    # storage.extract_relevant_excerpt_from_text & build_current_chapter_context
+    assert storage.extract_relevant_excerpt_from_text("", "harbor") == ("", 0)
+    assert storage.extract_relevant_excerpt_from_text("some text", "!") == ("", 0)
+    assert storage.extract_relevant_excerpt_from_text("alpha beta", "zzzz") == ("", 0)
+    excerpt, overlap = storage.extract_relevant_excerpt_from_text(
+        "Intro paragraph.\n\nThe harbor dawn ship sailed away.\n\nUnrelated.",
+        "harbor ship",
+        max_chars=200,
+    )
+    assert "harbor dawn ship" in excerpt and overlap == 2
+
+    long_text = ("A" * 5000) + "\n\nThe secret lantern glowed near the harbor.\n\n" + ("B" * 4000)
+    ctx_rel = storage.build_current_chapter_context(long_text, query_text="secret lantern harbor", max_chars=8000)
+    assert "[...Relevant Passage...]" in ctx_rel
+    ctx_mid = storage.build_current_chapter_context(long_text, query_text="nonexistent_token_xyz", max_chars=8000)
+    assert "[...Middle Excerpt...]" in ctx_mid
+
+    # txt_splitter helpers
+    assert txt_splitter._roman_to_int("XIV") == 14
+    assert txt_splitter._roman_to_int("INVALID") is None
+    assert txt_splitter._roman_to_int("") is None
+    assert txt_splitter._clean_chapter_marker_title("[Chapter I.]") == "Chapter I."
+    assert txt_splitter._clean_chapter_marker_title("Chapter I.]") == "Chapter I."
+
+    gutenberg = (
+        "Header noise\n*** START OF THE PROJECT GUTENBERG EBOOK TEST ***\n"
+        "Contents\nChapter 1. Dawn\nChapter 2. Noon\n\n\n"
+        "Chapter 1. Dawn\n" + ("Morning story line. " * 20) + "\n"
+        "Chapter 2. Noon\n" + ("Noon story line. " * 20) + "\n"
+        "*** END OF THE PROJECT GUTENBERG EBOOK TEST ***\nLicense footer"
+    )
+    cleaned, offset, excluded = txt_splitter._strip_gutenberg_boilerplate(gutenberg)
+    assert "Project Gutenberg Header" in excluded
+    assert "Project Gutenberg License / Footer" in excluded
+    assert offset > 0 and "License footer" not in cleaned
+
+    has_toc, entries, body_off = txt_splitter._extract_toc_from_prefix(cleaned)
+    assert has_toc is True and len(entries) >= 2
+    positions = txt_splitter._find_heading_positions(cleaned, entries, body_off)
+    assert len(positions) == 2
+
+    # Full analyze_and_split_txt via Gutenberg + TOC text
+    result = txt_splitter.analyze_and_split_txt(gutenberg.encode("utf-8"))
+    assert len(result.chapters) >= 2
+
+
+def test_reading_club_handler_validation_and_error_branches(client):
+    headers = _register_and_login(client, "reader_val_err")
+
+    assert client.post("/api/ai-apps/app-10/run", json={"action": "unknown_action"}, headers=headers).status_code == 400
+    assert client.post("/api/ai-apps/app-10/run", json={"action": "split_book", "text": ""}, headers=headers).status_code == 400
+    assert client.post("/api/ai-apps/app-10/run", json={"action": "start_chapter"}, headers=headers).status_code == 200
+    assert client.post("/api/ai-apps/app-10/run", json={"action": "send_message", "message": ""}, headers=headers).status_code == 400
+    assert client.post("/api/ai-apps/app-10/run", json={"action": "speak", "text": ""}, headers=headers).status_code == 400
+    assert client.post("/api/ai-apps/app-10/run", json={"action": "translate", "text": ""}, headers=headers).status_code == 400
+
+    # Valid speak & translate in mock mode
+    sp = client.post(
+        "/api/ai-apps/app-10/run",
+        json={"action": "speak", "text": "Hello from reading club!", "speaker_id": "ai_1", "language": "en"},
+        headers=headers,
+    )
+    assert sp.status_code == 200
+    tr = client.post(
+        "/api/ai-apps/app-10/run",
+        json={"action": "translate_message", "text": "Hello from reading club!"},
+        headers=headers,
+    )
+    assert tr.status_code in (200, 400)
+
+    # Init endpoint
+    init_res = client.post("/api/ai-apps/app-10/run", json={"action": "init"}, headers=headers)
+    assert init_res.status_code == 200
+
+
 
 
 

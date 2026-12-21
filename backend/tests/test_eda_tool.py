@@ -419,3 +419,190 @@ def test_eda_tool_ai_analyze_and_python_search_ra_sequence():
             headers=headers,
         )
         assert bad_res.status_code == 400
+
+
+def test_eda_tool_splitter_and_time_detector_branches(monkeypatch):
+    import asyncio
+    from app.ai_modules.eda_tool import splitter, time_detector
+    from app.core.config import get_settings
+
+    # splitter helpers & all _eval_rule operators
+    assert splitter._strip_code_fences('```json\n{"a":1}\n```') == '{"a":1}'
+    assert splitter._strip_code_fences("plain") == "plain"
+    assert splitter._safe_filename("a/b:c", "fb") == "a_b_c.csv"
+    assert splitter._safe_filename("   ", "fb") == "fb.csv"
+    assert splitter._to_float_or_none("1,234.5%") == 1234.5
+    assert splitter._to_float_or_none("abc") is None
+    assert splitter._to_float_or_none(None) is None
+
+    row = {"val": "50", "txt": "ERROR timeout"}
+    assert splitter._eval_rule(row, {"column": "val", "op": ">", "value": 40}) is True
+    assert splitter._eval_rule(row, {"column": "val", "op": ">=", "value": 50}) is True
+    assert splitter._eval_rule(row, {"column": "val", "op": "<", "value": 60}) is True
+    assert splitter._eval_rule(row, {"column": "val", "op": "<=", "value": 50}) is True
+    assert splitter._eval_rule(row, {"column": "val", "op": ">", "value": "nan_x"}) is False
+    assert splitter._eval_rule(row, {"column": "val", "op": "==", "value": "50"}) is True
+    assert splitter._eval_rule(row, {"column": "val", "op": "!=", "value": "10"}) is True
+    assert splitter._eval_rule(row, {"column": "txt", "op": "contains", "value": "error"}) is True
+    assert splitter._eval_rule(row, {"column": "txt", "op": "startswith", "value": "ERR"}) is True
+    assert splitter._eval_rule(row, {"column": "txt", "op": "endswith", "value": "out"}) is True
+    assert splitter._eval_rule(row, {"column": "txt", "op": "regex", "value": r"ERR\w+"}) is True
+    assert splitter._eval_rule(row, {"column": "txt", "op": "regex", "value": "[bad("}) is False
+    assert splitter._eval_rule(row, {"column": "txt", "op": "unsupported", "value": "x"}) is False
+
+    # _mock_split_plan numeric threshold branch
+    plan_num = splitter._mock_split_plan("m.csv", ["val", "name"], "val 50 이상 분리")
+    assert plan_num["mode"] == "rules"
+    assert plan_num["rules"][0]["op"] == ">="
+
+    # generate_and_apply_split non-mock rules execution + validation
+    class _FakeSplitAi:
+        provider = "openai"
+        default_model = "fake"
+        _mock_mode = False
+
+        def __init__(self, reply):
+            self.reply = reply
+
+        async def chat_completion(self, **kwargs):
+            return self.reply
+
+    fake_settings = get_settings().model_copy(update={"OPENAI_MOCK_MODE": False})
+    monkeypatch.setattr(splitter, "get_settings", lambda: fake_settings)
+
+    res_split = asyncio.run(
+        splitter.generate_and_apply_split(
+            filename="m.csv",
+            columns=["val", "name"],
+            rows=[{"val": "10", "name": "a"}, {"val": "80", "name": "b"}],
+            criteria="val 50 이상",
+            ai_client=_FakeSplitAi(
+                '```json\n{"mode":"rules","rules":[{"filename":"high.csv","column":"val","op":">=","value":50}],"default_filename":"low.csv"}\n```'
+            ),
+        )
+    )
+    assert {f["filename"]: len(f["rows"]) for f in res_split["split_files"]} == {"high.csv": 1, "low.csv": 1}
+
+    # Fuzzy group_by fallback when column not in columns
+    res_fb = asyncio.run(
+        splitter.generate_and_apply_split(
+            filename="m.csv",
+            columns=["val", "name"],
+            rows=[{"val": "10", "name": "a"}],
+            criteria="split",
+            ai_client=_FakeSplitAi('{"mode":"group_by","column":"missing_col"}'),
+        )
+    )
+    assert len(res_fb["split_files"]) == 1
+
+    # time_detector helpers & non-mock AI path
+    assert time_detector._strip_code_fences("```json\n{}\n```") == "{}"
+    assert time_detector._parse_numeric_raw("") is None
+    assert time_detector._parse_numeric_raw("12.5ms") == 12.5
+    assert time_detector._parse_numeric_raw("nope") is None
+    assert time_detector._parse_datetime_to_seconds("") is None
+    assert time_detector._parse_datetime_to_seconds("2026-12-17T10:00:00Z") is not None
+    assert time_detector._parse_datetime_to_seconds("10:05:30") == 36330.0
+    assert time_detector.parse_value_to_seconds(None, "s") is None
+    assert time_detector.parse_value_to_seconds("1700000000", "datetime") == 1700000000.0
+    assert time_detector.parse_value_to_seconds("not-a-time", "datetime") is None
+    assert time_detector.parse_value_to_seconds("10:00:00", "s") == 36000.0
+
+    for name, vals, expected in [
+        ("ts_ns", [1], "ns"),
+        ("ts_us", [1], "us"),
+        ("ts_ms", [1], "ms"),
+        ("dur_min", [1], "min"),
+        ("dur_hr", [1], "hour"),
+        ("dur_sec", [1], "s"),
+        ("epoch", [1e18], "ns"),
+        ("epoch", [1e15], "us"),
+        ("epoch", [1e12], "ms"),
+        ("epoch", [100], "s"),
+    ]:
+        assert time_detector._guess_numeric_unit(name, vals) == expected
+
+    h_empty = time_detector.heuristic_detect_time_column([], [])
+    assert h_empty["has_time"] is False
+    h_num = time_detector.heuristic_detect_time_column(["time_ms", "v"], [{"time_ms": "10", "v": "a"}, {"time_ms": "20", "v": "b"}])
+    assert h_num["has_time"] is True and h_num["unit"] == "ms"
+    h_none = time_detector.heuristic_detect_time_column(["label"], [{"label": "foo"}])
+    assert h_none["has_time"] is False
+
+    summary = time_detector._build_100_line_summary(["a"], [{"a": "x" * 30}] * 10, max_chars=50)
+    assert "문자 한도" in summary
+
+    monkeypatch.setattr(time_detector, "get_settings", lambda: fake_settings)
+    ai_ok = asyncio.run(
+        time_detector.detect_time_column_with_ai(
+            filename="t.csv",
+            columns=["ts", "v"],
+            rows=[{"ts": "100", "v": "1"}],
+            ai_client=_FakeSplitAi('```json\n{"has_time":true,"column":"ts","unit":"ms","reason":"ok"}\n```'),
+        )
+    )
+    assert ai_ok["detected_by"] == "ai" and ai_ok["unit"] == "ms"
+
+    ai_no = asyncio.run(
+        time_detector.detect_time_column_with_ai(
+            filename="t.csv",
+            columns=["ts", "v"],
+            rows=[{"ts": "100", "v": "1"}],
+            ai_client=_FakeSplitAi('{"has_time":false,"column":null,"unit":"bad"}'),
+        )
+    )
+    assert ai_no["has_time"] is False
+
+    # apply_time_seconds when no values parse cleanly
+    cols = ["ts", "time_sec"]
+    rows = [{"ts": "abc", "time_sec": "0"}]
+    tc_empty = time_detector.apply_time_seconds(cols, rows, time_column="ts", time_unit="invalid_unit")
+    assert tc_empty["enabled"] is False
+    assert "time_sec" not in cols
+
+
+def test_eda_tool_parser_python_search_and_handler_errors(monkeypatch):
+    import pytest
+    from app.ai_modules.eda_tool import parser, python_search
+
+    # parser edge cases
+    assert parser.parse_tabular_file("empty.csv", base64.b64encode(b"").decode("ascii")) == ([], [])
+    cols, rows = parser.parse_tabular_file("ok.csv", base64.b64encode(b"a,b\n1,2\n\n").decode("ascii"))
+    assert cols == ["a", "b"] and len(rows) == 1
+    with pytest.raises(ValueError):
+        parser.parse_tabular_file("old.xls", base64.b64encode(b"123").decode("ascii"))
+    buf = io.BytesIO()
+    wb = openpyxl.Workbook()
+    wb.save(buf)
+    wb.close()
+    assert parser.parse_tabular_file("empty.xlsx", base64.b64encode(buf.getvalue()).decode("ascii")) == ([], [])
+    assert "a,b" in parser.rows_to_csv_text(cols, rows)
+
+    # python_search sandbox & helper validation
+    assert python_search._strip_code_fences("```python\nx=1\n```") == "x=1"
+    with pytest.raises(ValueError):
+        python_search._validate_safe_ast("def search(rows): return (")
+    with pytest.raises(ValueError):
+        python_search._validate_safe_ast("def search(rows): return rows.__class__")
+    with pytest.raises(ValueError):
+        python_search._validate_safe_ast("def search(rows): return eval('1')")
+    with pytest.raises(ValueError):
+        python_search.execute_python_search("def other(rows): return rows", [{"a": "1"}], ["a"])
+
+    out = python_search.execute_python_search(
+        "def search(rows):\n    return [r for r in rows if r['a'] == '1']\n",
+        [{"a": "1"}, {"a": "2"}],
+        ["a"],
+    )
+    assert out["total_matched"] == 1
+
+    # API error branches
+    with TestClient(app) as client:
+        headers = _admin_headers(client)
+        assert client.post("/api/ai-apps/app-20/run", json={"action": "unknown"}, headers=headers).status_code == 400
+        assert client.post("/api/ai-apps/app-20/run", json={"action": "load_files", "files": []}, headers=headers).status_code == 400
+        assert client.post("/api/ai-apps/app-20/run", json={"action": "analyze", "dataset_id": "missing"}, headers=headers).status_code == 404
+        assert client.post("/api/ai-apps/app-20/run", json={"action": "download_dataset", "dataset_id": "missing"}, headers=headers).status_code == 404
+        assert client.post("/api/ai-apps/app-20/run", json={"action": "delete_dataset", "dataset_id": "missing"}, headers=headers).status_code == 400
+        assert client.post("/api/ai-apps/app-20/run", json={"action": "init"}, headers=headers).status_code == 200
+        assert client.post("/api/ai-apps/app-20/run", json={"action": "clear_all"}, headers=headers).status_code == 400
