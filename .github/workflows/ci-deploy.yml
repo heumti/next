@@ -17,6 +17,12 @@ jobs:
     env:
       OPENAI_MOCK_MODE: "true"
       EXTERNAL_DATA_MOCK_MODE: "true"
+      OPENAI_API_KEY: "sk-ci-mock-key-123456"
+      JWT_SECRET_KEY: "ci-jwt-secret-key-0123456789abcdef"
+      ADMIN_USERNAME: "admin"
+      ADMIN_NAME: "테스트관리자"
+      ADMIN_EMAIL: "admin@test.local"
+      ADMIN_PASSWORD: "CiAdminPassword!123"
     steps:
       - uses: actions/checkout@v4
 
@@ -39,6 +45,12 @@ jobs:
     env:
       OPENAI_MOCK_MODE: "true"
       EXTERNAL_DATA_MOCK_MODE: "true"
+      OPENAI_API_KEY: "sk-ci-mock-key-123456"
+      JWT_SECRET_KEY: "ci-jwt-secret-key-0123456789abcdef"
+      ADMIN_USERNAME: "admin"
+      ADMIN_NAME: "테스트관리자"
+      ADMIN_EMAIL: "admin@test.local"
+      ADMIN_PASSWORD: "CiAdminPassword!123"
     steps:
       - uses: actions/checkout@v4
 
