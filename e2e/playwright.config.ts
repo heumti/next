@@ -90,6 +90,7 @@ export default defineConfig({
         OPENAI_MOCK_MODE: 'true',
         // app-03(주식 정보 30초 체크): DART·시세를 부르지 않고 고정 샘플 사용
         EXTERNAL_DATA_MOCK_MODE: 'true',
+        WEATHER_DEFAULT_CITY: '수원',
       },
     },
     {
