@@ -42,7 +42,6 @@ test.describe('Usage Tracking (TC-04)', () => {
     ]);
     expect(startRes.status()).toBe(200);
     await expect(page).toHaveURL(/\/apps\/app-03/);
-    await expect(page.getByTestId('connection-timer')).toBeVisible();
 
     // Wait > 3 seconds so elapsed duration >= 3s
     await page.waitForTimeout(3300);
@@ -53,7 +52,7 @@ test.describe('Usage Tracking (TC-04)', () => {
           res.url().includes('/api/usage/end') &&
           res.request().method() === 'POST'
       ),
-      page.getByTestId('back-to-dashboard-btn').click(),
+      page.locator('header a[href="/"]').click(),
     ]);
     expect(endRes.status()).toBe(200);
     const endBody = await endRes.json();
@@ -100,15 +99,13 @@ test.describe('Usage Tracking (TC-04)', () => {
         const app03After = dashAfter.personal_top3.find(
           (s: any) => s.slug === 'app-03'
         );
-        return {
-          clicks: app03After?.my_clicks ?? 0,
-          duration: app03After?.my_duration_seconds ?? 0,
-        };
+        // 탭을 닫을 때 보낸 종료 요청은 조금 늦게 저장된다. 클릭 수만 보고 넘어가면
+        // 이용 시간이 더해지기 전 값을 읽으므로, 시간까지 저장될 때를 기다린다.
+        return (
+          app03After?.my_clicks === 2 && app03After.my_duration_seconds >= 5
+        );
       })
-      .toEqual({
-        clicks: 2,
-        duration: expect.any(Number),
-      });
+      .toBe(true);
 
     const dashResAfterClose = await request.get(
       `${BACKEND_URL}/api/services/dashboard`,

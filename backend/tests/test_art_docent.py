@@ -73,7 +73,7 @@ def test_art_docent_lists_10_masterpieces_and_switches_vision_models_by_provider
         s["service_key"]: {sl["slot_key"]: sl["effective_model"] for sl in s["slots"]}
         for s in sw_nv.json()["service_specs"]
     }
-    assert nv_specs["app-02"]["vision"] == "google/paligemma"
+    assert nv_specs["app-02"]["vision"] == "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
 
     exp_nv = client.post(
         "/api/ai-apps/app-02/run",
@@ -83,7 +83,7 @@ def test_art_docent_lists_10_masterpieces_and_switches_vision_models_by_provider
     assert exp_nv.status_code == 200
     r_nv = exp_nv.json()["result"]
     assert r_nv["provider"] == "nvidia"
-    assert r_nv["vision_model"] == "google/paligemma"
+    assert r_nv["vision_model"] == "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
     assert r_nv["artwork"]["title_ko"] == "모나리자"
 
     # 4) Switch provider to Custom -> uses qwen3-vl-32b

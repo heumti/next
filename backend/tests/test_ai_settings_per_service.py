@@ -76,7 +76,7 @@ def test_per_service_multi_model_overrides_work_across_services(client):
     assert ai1 == {
         "provider": "custom",
         "story_model": "solar-open-100b",
-        "image_provider": "nvidia",
+        "image_provider": "custom",
         "image_model": "Qwen-Image",
     }
 

@@ -44,8 +44,12 @@ const COMPARE_GROUPS = [
   ['lost', '이번에 놓친 포인트', 'text-amber-700', '－'],
 ];
 
+// '부분'과 '다룸' 사이는 같은 답도 가끔 다르게 채점됩니다(설계서 §25-8 측정, 약 1%). 측정을 다시 하면 이 문장도 고칩니다.
+const EDGE_NOTE = "'부분'과 '다룸' 사이는 같은 답도 가끔 다르게 채점돼요(측정 약 1%). 확실한 변화(✕ ↔ ✓)를 먼저 보세요.";
+
 function CompareBox({ cmp, score, grade }) {
   const diff = score - cmp.prev_score;
+  const hasEdge = COMPARE_GROUPS.some(([key]) => cmp[key].some((p) => p.edge));
   return (
     <div data-testid="interview-coach-compare" className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-3 text-sm">
       <p className="font-semibold text-slate-800">지난번과 비교 ({cmp.prev_date})</p>
@@ -68,8 +72,22 @@ function CompareBox({ cmp, score, grade }) {
               <span className={`font-medium ${cls}`}>{title}</span>
               <ul className="ml-4">
                 {cmp[key].map((p) => (
-                  <li key={p.id} className="text-slate-700">
+                  <li key={p.id} data-testid={`interview-coach-compare-point-${p.id}`} className="text-slate-700">
                     {mark} {p.label}
+                    {/* 판정 변화: 점수 카드와 같은 기호(✓ 다룸, △ 부분, ✕ 안 다룸) */}
+                    {p.prev !== p.now && (
+                      <span className="ml-2 whitespace-nowrap text-xs text-slate-500">
+                        {STATUS[p.prev].mark} → {STATUS[p.now].mark}
+                      </span>
+                    )}
+                    {p.edge && (
+                      <span
+                        data-testid={`interview-coach-compare-edge-${p.id}`}
+                        className="ml-1 rounded bg-slate-100 px-1 text-xs text-slate-500"
+                      >
+                        경계
+                      </span>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -77,6 +95,11 @@ function CompareBox({ cmp, score, grade }) {
           ) : null,
         )}
       </div>
+      {hasEdge && (
+        <p data-testid="interview-coach-compare-edge-note" className="mt-2 text-xs text-slate-500">
+          {EDGE_NOTE}
+        </p>
+      )}
       <details className="mt-2">
         <summary className="cursor-pointer text-slate-500">지난번 내 답 보기</summary>
         <p data-testid="interview-coach-compare-prev-answer" className="mt-2 whitespace-pre-wrap text-slate-600">

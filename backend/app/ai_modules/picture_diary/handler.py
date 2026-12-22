@@ -34,25 +34,27 @@ def _diary_image_size(client, payload: dict[str, Any]) -> str:
     return fit_image_size_to_display(client.image_provider, width, height)
 
 
-async def _fetch_auto_date_and_weather(user_id: int) -> dict[str, Any]:
+async def _fetch_auto_date_and_weather(user_id: int, city: str | None = None) -> dict[str, Any]:
     """Fetch current KST date (YYYY-MM-DD) and current weather string gracefully."""
     now_kst = current_kst_now()
     today_date = now_kst.strftime("%Y-%m-%d")
     settings = get_settings()
+    explicit_city = (city or "").strip() or None
+    fallback_city = explicit_city or settings.WEATHER_DEFAULT_CITY
 
     if settings.OPENAI_MOCK_MODE:
         # Fast, deterministic weather during automated mock tests (avoids slow external HTTP)
         return {
             "today_date": today_date,
-            "weather_text": f"{settings.WEATHER_DEFAULT_CITY} · 맑음 18°C",
+            "weather_text": f"{fallback_city} · 맑음 18°C",
             "weather_condition": "맑음",
-            "weather_city": settings.WEATHER_DEFAULT_CITY,
+            "weather_city": fallback_city,
             "temperature_c": 18.0,
         }
 
     try:
-        w = await fetch_today_weather(user_id=user_id)
-        city_label = (w.resolved_location or w.city or settings.WEATHER_DEFAULT_CITY).strip()
+        w = await fetch_today_weather(city=explicit_city, user_id=user_id)
+        city_label = (w.resolved_location or w.city or fallback_city).strip()
         cond = (w.condition or "").strip()
         temp_part = f" {round(w.temperature_c)}°C" if w.temperature_c is not None else ""
         if cond and cond != "조회 실패":
@@ -69,11 +71,55 @@ async def _fetch_auto_date_and_weather(user_id: int) -> dict[str, Any]:
     except Exception:
         return {
             "today_date": today_date,
-            "weather_text": f"{settings.WEATHER_DEFAULT_CITY} · 맑음",
+            "weather_text": f"{fallback_city} · 맑음",
             "weather_condition": "맑음",
-            "weather_city": settings.WEATHER_DEFAULT_CITY,
+            "weather_city": fallback_city,
             "temperature_c": None,
         }
+
+
+async def _generate_diary_title_with_ai(
+    *,
+    client: Any,
+    entry_date: str,
+    weather: str,
+    content: str,
+    paragraphs: list[str],
+) -> str:
+    """Generate a concise Korean diary title from the content using the active text model."""
+    fallback = paragraphs[0][:34].strip() if paragraphs else f"{entry_date} 그림일기"
+    if get_settings().OPENAI_MOCK_MODE:
+        return fallback
+    try:
+        raw = await client.chat_completion(
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "당신은 한국어 그림일기 제목을 짓는 도우미입니다.\n"
+                        "일기 본문을 읽고 핵심 사건이나 감정이 잘 드러나는 자연스러운 제목 한 줄만 작성하세요.\n"
+                        "규칙: 5~18자 내외, 따옴표·괄호·마침표·'제목:' 같은 접두어·부가 설명 절대 금지."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": (
+                        f"날짜: {entry_date}\n"
+                        f"날씨/위치: {weather}\n"
+                        f"일기 내용:\n{content[:1500]}"
+                    ),
+                },
+            ],
+            temperature=0.5,
+        )
+        cleaned = (raw or "").strip().splitlines()[0].strip()
+        cleaned = cleaned.strip('"\'`“”‘’').strip()
+        if cleaned.startswith("제목:"):
+            cleaned = cleaned[3:].strip()
+        cleaned = cleaned.rstrip(".!?。").strip()
+        return cleaned[:34] if cleaned else fallback
+    except Exception:
+        return fallback
 
 
 async def _build_diary_image_prompt(
@@ -251,7 +297,9 @@ async def run_picture_diary(payload: dict[str, Any], user_id: int) -> dict[str, 
     client = get_openai_client()
 
     if action == "init":
-        auto_meta = await _fetch_auto_date_and_weather(user_id)
+        raw_city = payload.get("city")
+        city = str(raw_city).strip() if raw_city else None
+        auto_meta = await _fetch_auto_date_and_weather(user_id, city=city)
         return {"action": "init", **auto_meta, **_model_info_dict(client)}
 
     if action == "embed_query":
@@ -287,7 +335,13 @@ async def run_picture_diary(payload: dict[str, Any], user_id: int) -> dict[str, 
         weather = str(payload.get("weather") or "").strip() or "맑음"
         paragraphs = split_diary_paragraphs(content)
         raw_title = str(payload.get("title") or "").strip()
-        title = raw_title or (paragraphs[0][:34] if paragraphs else f"{entry_date} 그림일기")
+        title = raw_title or await _generate_diary_title_with_ai(
+            client=client,
+            entry_date=entry_date,
+            weather=weather,
+            content=content,
+            paragraphs=paragraphs,
+        )
         # The browser decides update vs new (it knows which diaries the password opens)
         entry_id = _clean_entry_id(payload.get("entry_id")) or f"{entry_date}_{uuid.uuid4().hex[:8]}"
 

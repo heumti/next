@@ -70,7 +70,6 @@ test.describe('Model API Failure Alert E2E Spec (11 Services)', () => {
 
       // Trigger the target Model API action for each service
       if (tc.slug === 'app-01') {
-        await page.getByTestId('story-new-project-btn').click();
         await page.getByRole('button', { name: /샘플/ }).click();
         await page.getByTestId('story-quick-auto-expand-btn').click();
       } else if (tc.slug === 'app-02') {

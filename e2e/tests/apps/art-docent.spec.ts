@@ -11,7 +11,7 @@ test.describe('Standalone AI Picture & Masterpiece Docent Spec (app-02)', () => 
     resetTestDb();
   });
 
-  test('displays 10 real famous paintings, explains with provider-specific vision models (OpenAI default / NVIDIA paligemma / Custom qwen3-vl-32b), and supports image upload', async ({
+  test('displays 10 real famous paintings, explains with provider-specific vision models (OpenAI default / NVIDIA nemotron-omni / Custom qwen3-vl-32b), and supports image upload', async ({
     page,
     request,
   }) => {
@@ -62,10 +62,10 @@ test.describe('Standalone AI Picture & Masterpiece Docent Spec (app-02)', () => 
     ]);
     expect(txtDl.suggestedFilename()).toMatch(/\.txt$/);
 
-    // 2) Switch AI provider to NVIDIA via top Header Model 설정 -> uses NVIDIA vision model (default: google/paligemma)
+    // 2) Switch AI provider to NVIDIA via top Header Model 설정 -> uses NVIDIA vision model (default: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning)
     const backendEnv = readBackendEnv();
     const expectedNvidiaVision =
-      backendEnv.NVIDIA_VISION_MODEL || 'google/paligemma';
+      backendEnv.NVIDIA_VISION_MODEL || 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning';
     await page.getByTestId('ai-model-settings-toggle').click();
     await page.getByTestId('ai-provider-nvidia').click();
     await page.getByTestId('ai-settings-save-btn').click();

@@ -110,7 +110,7 @@ def test_picture_diary_has_same_image_defaults_but_independent_override_from_sto
     )
     assert init_res.status_code == 200
     res = init_res.json()["result"]
-    assert res["image_provider"] == "nvidia"
+    assert res["image_provider"] == "custom"
     assert res["image_model"] == "Qwen-Image"
 
 

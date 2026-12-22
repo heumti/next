@@ -506,9 +506,7 @@ def resolve_default_slot_model(
     prov = (provider or "openai").lower()
 
     if slot_key == "image":
-        if prov == "nvidia":
-            return settings.NVIDIA_IMAGE_MODEL.strip() or "black-forest-labs/flux-3-image-klein"
-        if prov == "custom":
+        if prov in ("nvidia", "custom"):
             return settings.CUSTOM_AI_IMAGE_MODEL.strip() or "Qwen-Image"
         return resolve_openai_service_default(service_key, "image")
 
@@ -521,7 +519,7 @@ def resolve_default_slot_model(
 
     if slot_key == "vision":
         if prov == "nvidia":
-            return settings.NVIDIA_VISION_MODEL.strip() or "google/paligemma"
+            return settings.NVIDIA_VISION_MODEL.strip() or "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
         if prov == "custom":
             return settings.CUSTOM_AI_VISION_MODEL.strip() or "qwen3-vl-32b"
         if settings.OPENAI_VISION_MODEL.strip():

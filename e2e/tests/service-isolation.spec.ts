@@ -35,7 +35,6 @@ test.describe('Service Fault Isolation (TC-07)', () => {
     await page.getByTestId('service-icon-app-01').click();
     await expect(page).toHaveURL(/\/apps\/app-01/);
     await expect(page.getByTestId('service-error-fallback')).toBeVisible();
-    await expect(page.getByTestId('back-to-dashboard-btn')).toBeVisible();
     await expect(page.getByTestId('fallback-back-to-dashboard-btn')).toBeVisible();
 
     // Return to dashboard and open app-02 — must work cleanly
@@ -55,6 +54,5 @@ test.describe('Service Fault Isolation (TC-07)', () => {
     await expect(page).toHaveURL(/\/apps\/app-02/);
     await expect(page.getByTestId('service-error-fallback')).toHaveCount(0);
     await expect(page.getByTestId('app-workspace-app-02')).toBeVisible();
-    await expect(page.getByTestId('connection-timer')).toBeVisible();
   });
 });
