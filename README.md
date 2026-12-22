@@ -1,4 +1,4 @@
-와
+
 
 # 통합 App Service 플랫폼 (App Portal)
 
