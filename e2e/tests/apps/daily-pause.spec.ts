@@ -421,6 +421,29 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     expect(nbGarden.result.garden.my_showcase.hearts_total).toBe(1);
   });
 
+  test('크리스마스 장식: 교환소 맨 위에 4종이 모여 있고, 교환하면 화분에 그려진다', async ({ page }) => {
+    const G = `${ID}-garden`;
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await expect(page.getByTestId(`${G}-points`)).toHaveText('0');
+    seedFinishedTulip(user.username);
+    await page.reload();
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await expect(page.getByTestId(`${G}-points`)).toHaveText('80');
+
+    const group = page.getByTestId(`${G}-decor-group-christmas`);
+    await expect(group.locator(`[data-testid^="${G}-decor-buy-"]`)).toHaveCount(4);
+    // 모양 종류 칸에 한 번 더 나오지 않는다
+    await expect(page.getByTestId(`${G}-decor-gift`)).toHaveCount(1);
+    await expect(page.getByTestId(`${G}-decor-buy-xmas_tree`)).toBeDisabled(); // 100P
+
+    await page.getByTestId(`${G}-decor-buy-gift`).click();
+    await expect(page.getByTestId(`${G}-decor-note`)).toContainText('선물 상자를 교환해 화분에 놓았어요');
+    await page.getByTestId(`${G}-decor-buy-bell`).click();
+    await expect(page.getByTestId(`${G}-points`)).toHaveText('0');
+    await expect(page.locator('[data-decor="gift"]').first()).toBeVisible();
+    await expect(page.locator('[data-decor="bell"]').first()).toBeVisible();
+  });
+
   test('쉼 포인트와 장식: 교환하면 바로 놓이고, 같은 모양도 여러 개 놓으며, 「내 장식」에서 빼기·놓기', async ({ page }) => {
     const G = `${ID}-garden`;
     // 먼저 화분 탭을 한 번 열어 서비스 DB의 표가 만들어지게 한 뒤 기록을 넣는다.
