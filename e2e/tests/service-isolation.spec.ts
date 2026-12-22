@@ -43,6 +43,15 @@ test.describe('Service Fault Isolation (TC-07)', () => {
     await expect(page).toHaveURL('/');
 
     await page.getByTestId('service-icon-app-02').click();
+    const prereqProceed = page.getByTestId('prereq-proceed-btn');
+    if (
+      await prereqProceed
+        .waitFor({ state: 'visible', timeout: 2000 })
+        .then(() => true)
+        .catch(() => false)
+    ) {
+      await prereqProceed.click();
+    }
     await expect(page).toHaveURL(/\/apps\/app-02/);
     await expect(page.getByTestId('service-error-fallback')).toHaveCount(0);
     await expect(page.getByTestId('app-workspace-app-02')).toBeVisible();

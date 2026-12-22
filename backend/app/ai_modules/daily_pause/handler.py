@@ -27,10 +27,8 @@ from .schema import (
     AxisOut,
     BadgeOut,
     CollectionOut,
-    DecorLayoutOut,
     DecorOut,
-    DecorPosesOut,
-    DecorPositionsOut,
+    DecorPieceOut,
     GardenClaimRequest,
     GardenDecorBuyRequest,
     GardenDecorMoveRequest,
@@ -486,12 +484,11 @@ def _badge_out(b: garden.Badge, stats: dict[str, garden_db.BadgeStats]) -> Badge
     )
 
 
-def _decor_pos_out(positions: dict) -> DecorPositionsOut:
-    return DecorPositionsOut(**{slot: ({"x": p[0], "y": p[1]} if p else None) for slot, p in positions.items()})
-
-
-def _decor_pose_out(poses: dict) -> DecorPosesOut:
-    return DecorPosesOut(**{slot: {"flip": f, "angle": a} for slot, (f, a) in poses.items()})
+def _pieces_out(pieces) -> list[DecorPieceOut]:
+    return [
+        DecorPieceOut(id=p.id, decor_id=p.decor_id, placed=p.placed, x=p.x, y=p.y, flip=p.flip, angle=p.angle)
+        for p in pieces
+    ]
 
 
 def _garden_state(snap: garden_db.GardenSnapshot, mine: showcase_db.MyShowcase, deco: decor_db.DecorState) -> GardenState:
@@ -551,10 +548,13 @@ def _garden_state(snap: garden_db.GardenSnapshot, mine: showcase_db.MyShowcase, 
             hearts_today=mine.hearts_today,
         ),
         points=PointsOut(earned=deco.points.earned, spent=deco.points.spent, balance=deco.points.balance),
-        decor=[DecorOut(id=d.id, name=d.name, slot=d.slot, price=d.price, owned=d.id in deco.owned) for d in decor.DECORS],
-        decor_layout=DecorLayoutOut(**deco.layout),
-        decor_pos=_decor_pos_out(deco.positions),
-        decor_pose=_decor_pose_out(deco.poses),
+        decor=[
+            DecorOut(id=d.id, name=d.name, kind=d.kind, price=d.price, owned_count=deco.owned_count(d.id))
+            for d in decor.DECORS
+        ],
+        decor_pieces=_pieces_out(deco.pieces),
+        decor_max_placed=decor.MAX_PLACED,
+        decor_max_per_item=decor.MAX_PER_DECOR,
     )
 
 
@@ -565,7 +565,7 @@ def _garden(req, ctx: ServiceContext) -> GardenResult:
     # 물 주기·도감 담기는 포인트를 늘릴 수 있어(단계 오름·새 뱃지), 전후 차이로 「+10 포인트」를 알린다.
     # 받은 포인트는 기록에서 계산하므로 따로 '지급'하지 않는다 (§17-1).
     gains = isinstance(req, (GardenWaterRequest, GardenCollectRequest))
-    before = decor_db.get_decor(uid, url).points.earned if gains else 0
+    before = decor_db.get_decor(uid, url, now).points.earned if gains else 0
     if isinstance(req, GardenPlantRequest):
         out = garden_db.plant(uid, now, req.seed, req.flower, portal, url)
     elif isinstance(req, GardenWaterRequest):
@@ -584,17 +584,17 @@ def _garden(req, ctx: ServiceContext) -> GardenResult:
         res = decor_db.buy(uid, now, req.decor_id, url)
         out = garden_db.Outcome(res.ok, res.reason, garden_db.get_garden(uid, now, portal, url))
     elif isinstance(req, GardenDecorPlaceRequest):
-        res = decor_db.place(uid, now, req.slot, req.decor_id, url)
+        res = decor_db.place(uid, now, req.piece_id, req.placed, url)
         out = garden_db.Outcome(res.ok, res.reason, garden_db.get_garden(uid, now, portal, url))
     elif isinstance(req, GardenDecorMoveRequest):
-        res = decor_db.move(uid, now, req.slot, req.x, req.y, url)
+        res = decor_db.move(uid, now, req.piece_id, req.x, req.y, url)
         out = garden_db.Outcome(res.ok, res.reason, garden_db.get_garden(uid, now, portal, url))
     elif isinstance(req, GardenDecorPoseRequest):
-        res = decor_db.pose(uid, now, req.slot, req.flip, req.angle, url)
+        res = decor_db.pose(uid, now, req.piece_id, req.flip, req.angle, url)
         out = garden_db.Outcome(res.ok, res.reason, garden_db.get_garden(uid, now, portal, url))
     else:
         out = garden_db.Outcome(True, None, garden_db.get_garden(uid, now, portal, url))
-    deco = decor_db.get_decor(uid, url)
+    deco = decor_db.get_decor(uid, url, now)
     return GardenResult(
         mode=req.mode,
         ok=out.ok,
@@ -616,9 +616,7 @@ def _showcase_list(req: GardenShowcaseListRequest, ctx: ServiceContext) -> Showc
             nickname=c.nickname,
             pot=ShowcasePotOut(**vars(c.pot)) if c.pot else None,
             pot_style=c.pot_style,
-            decor_layout=DecorLayoutOut(**c.decor_layout),
-            decor_pos=_decor_pos_out(c.decor_pos),
-            decor_pose=_decor_pose_out(c.decor_pose),
+            decor_pieces=_pieces_out(c.decor_pieces),
             flowers=c.flowers,
             badge_count=c.badge_count,
             book_count=c.book_count,

@@ -55,8 +55,10 @@ def test_services_readiness_reports_missing_provider_and_external_keys(client, m
     assert any(i["code"] == "missing_stock_external_keys" for i in data.get("app-03", []))
     # app-05 warns about missing KAKAO_REST_API_KEY
     assert any(i["code"] == "missing_kakao_key" for i in data.get("app-05", []))
-    # next-greenways is non-AI (no missing_nvidia_key) and warns about optional GREENWAYS_DATA_KEY
+    # GreenWays and BuddyTrip are non-AI and share the optional public-data key.
     assert not any(i["code"] == "missing_nvidia_key" for i in data.get("next-greenways", []))
     assert any(i["code"] == "missing_greenways_key" for i in data.get("next-greenways", []))
+    assert not any(i["code"] == "missing_nvidia_key" for i in data.get("next-buddytrip", []))
+    assert any(i["code"] == "missing_buddytrip_key" for i in data.get("next-buddytrip", []))
     # next-pickit is non-AI and needs no external API key
     assert not data.get("next-pickit")

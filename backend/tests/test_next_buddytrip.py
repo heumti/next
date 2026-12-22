@@ -9,6 +9,8 @@
 """
 
 import asyncio
+import json
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import inspect
@@ -28,8 +30,7 @@ PLACE = {"id": "sample-4", "title": "예시) 경포 바닷가 산책로", "area"
 def isolated_buddytrip(tmp_path, monkeypatch):
     db_file = tmp_path / "test_next_buddytrip.db"
     monkeypatch.setenv("NEXT_BUDDYTRIP_DATABASE_URL", f"sqlite:///{db_file.as_posix()}")
-    monkeypatch.setenv("BUDDYTRIP_DATA_KEY", "")      # 진짜 키를 절대 쓰지 않아요
-    monkeypatch.setenv("GREENWAYS_DATA_KEY", "")
+    monkeypatch.setenv("PUBLIC_DATA_API_KEY", "")      # 진짜 키를 절대 쓰지 않아요
     reset_next_buddytrip_engine()
     yield
     reset_next_buddytrip_engine()
@@ -187,18 +188,92 @@ def test_uses_own_db_file_and_purge(client):
 
 
 def test_key_name_and_hiding(monkeypatch):
-    monkeypatch.setenv("BUDDYTRIP_DATA_KEY", "abc%2Bdef")
+    monkeypatch.setenv("PUBLIC_DATA_API_KEY", "abc%2Bdef")
     assert public_api.data_key() == "abc+def"
     assert public_api.hide_key("serviceKey=abc+def&x=abc%2Bdef") == "serviceKey=***&x=***"
-    monkeypatch.delenv("BUDDYTRIP_DATA_KEY")
-    monkeypatch.setenv("GREENWAYS_DATA_KEY", "samekey")
-    monkeypatch.setattr(public_api, "_read_env_file", lambda: {})
-    assert public_api.data_key() == "samekey"          # 같은 data.go.kr 키를 같이 써요
+    monkeypatch.setenv("PUBLIC_DATA_API_KEY", "samekey")
+    assert public_api.data_key() == "samekey"
     assert "하루 1,000번" in public_api.friendly(public_api.ApiError("22 LIMITED_NUMBER_OF_SERVICE_REQUESTS"))
 
 
+def test_invalid_key_returns_friendly_error_without_exposing_key(client, monkeypatch):
+    secret = "buddytrip-test-secret"
+    monkeypatch.setenv("PUBLIC_DATA_API_KEY", secret)
+    requests = []
+
+    class FakeAsyncClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def get(self, url, params):
+            requests.append((url, params))
+            return SimpleNamespace(
+                text=json.dumps({
+                    "response": {
+                        "header": {
+                            "resultCode": "30",
+                            "resultMsg": f"NOT_REGISTERED {secret}",
+                        }
+                    }
+                })
+            )
+
+    monkeypatch.setattr(public_api.httpx, "AsyncClient", FakeAsyncClient)
+    headers = _login(client, "btbadkey")
+    response = _run(client, headers, action="list")
+
+    assert response.status_code == 200
+    result = response.json()["result"]
+    assert result["ok"] is False
+    assert "키가 아직 등록 안 됐어요" in result["message"]
+    assert secret not in result["message"]
+    assert requests[0][0] == f"{public_api.PET}/areaBasedList2"
+    assert requests[0][1]["serviceKey"] == secret
+
+
+def test_call_api_parses_mock_success_response(monkeypatch):
+    secret = "buddytrip-fake-key"
+    monkeypatch.setenv("PUBLIC_DATA_API_KEY", secret)
+    requests = []
+
+    class FakeAsyncClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def get(self, url, params):
+            requests.append((url, params))
+            return SimpleNamespace(
+                text=json.dumps({
+                    "response": {
+                        "header": {"resultCode": "0000"},
+                        "body": {"items": {"item": [{"contentid": "123", "title": "모의 장소"}]}},
+                    }
+                })
+            )
+
+    monkeypatch.setattr(public_api.httpx, "AsyncClient", FakeAsyncClient)
+    body = asyncio.run(public_api.call_api(public_api.PET, "areaBasedList2", {"pageNo": 1}))
+
+    assert body["items"]["item"][0]["title"] == "모의 장소"
+    assert requests[0][0] == f"{public_api.PET}/areaBasedList2"
+    assert requests[0][1]["serviceKey"] == secret
+    assert requests[0][1]["MobileApp"] == "BuddyTrip"
+
+
 def test_cache_and_weather_with_fake_api(monkeypatch):
-    monkeypatch.setenv("BUDDYTRIP_DATA_KEY", "fakekey")
+    monkeypatch.setenv("PUBLIC_DATA_API_KEY", "fakekey")
     calls = []
 
     async def fake_call(base, operation, params, ok_code="0000"):

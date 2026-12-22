@@ -1,7 +1,7 @@
 """공공데이터포털(data.go.kr) API 부르기.
 
 - 두루누비(둘레길), 국문 관광정보(사진), 관광사진 정보(사진 보충), 기상청 단기예보(날씨)
-- 인증키는 backend/.env 의 GREENWAYS_DATA_KEY 하나만 써요. (data.go.kr 은 한 계정에 키가 하나예요)
+- 인증키는 backend/.env 의 PUBLIC_DATA_API_KEY 하나만 써요.
 - 키가 없으면 아무것도 부르지 않고 예시 데이터를 써요. → 테스트에서도 외부 API 를 부르지 않아요.
 - 모두 무료 API 예요. 하루 사용 횟수를 넘으면 그날만 멈추고 요금은 없어요.
 """
@@ -26,7 +26,25 @@ DURUNUBI = "https://apis.data.go.kr/B551011/Durunubi"
 TOUR = "https://apis.data.go.kr/B551011/KorService2"
 GALLERY = "https://apis.data.go.kr/B551011/PhotoGalleryService1"
 WEATHER = "https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0"
-KEY_NAME = "GREENWAYS_DATA_KEY"
+KEY_NAME = "PUBLIC_DATA_API_KEY"
+COMMON_KEY_NAME = "GREENWAYS_DATA_KEY"
+KEY_NAMES: dict[str, str] = {
+    "durunubi": "GREENWAYS_DURUNUBI_KEY",
+    "tour": "GREENWAYS_TOUR_KEY",
+    "photo": "GREENWAYS_PHOTO_KEY",
+    "weather": "GREENWAYS_WEATHER_KEY",
+}
+KEY_FALLBACK: dict[str, str] = {
+    "photo": "tour",
+    "weather": "tour",
+}
+ALL_KEY_NAMES: tuple[str, ...] = (*KEY_NAMES.values(), COMMON_KEY_NAME, KEY_NAME)
+BASE_KIND: dict[str, str] = {
+    DURUNUBI: "durunubi",
+    TOUR: "tour",
+    GALLERY: "photo",
+    WEATHER: "weather",
+}
 TIMEOUT = httpx.Timeout(12.0, connect=6.0)
 
 
@@ -51,29 +69,55 @@ def _read_env_file() -> dict[str, str]:
     return values
 
 
-def data_key() -> str:
-    """GREENWAYS_DATA_KEY. 환경변수에 이름이 있으면(빈 값이어도) 그것을 써요 → 테스트에서 키를 끌 수 있어요."""
-    raw = os.environ[KEY_NAME] if KEY_NAME in os.environ else _read_env_file().get(KEY_NAME, "")
-    raw = (raw or "").strip()
-    if "%" in raw:
+def _clean_key(raw: str) -> str:
+    val = (raw or "").strip()
+    if "%" in val:
         try:
-            raw = unquote(raw)
+            val = unquote(val)
         except Exception:
             pass
-    return raw
+    return val
 
 
-def has_key() -> bool:
-    return bool(data_key())
+def _env_value(name: str, file_values: dict[str, str]) -> str:
+    """환경변수에 이름이 있으면(빈 값이어도) 그것을, 없으면 backend/.env 값을 써요 → 테스트에서 키를 끌 수 있어요."""
+    raw = os.environ[name] if name in os.environ else file_values.get(name, "")
+    return _clean_key(raw)
+
+
+def data_key(kind: str = "durunubi") -> str:
+    """kind(durunubi / tour / photo / weather)에 맞는 키 → 대체 키 → GREENWAYS_DATA_KEY → PUBLIC_DATA_API_KEY 순서로 찾아요."""
+    file_values = _read_env_file()
+    names = [KEY_NAMES[kind]]
+    if kind in KEY_FALLBACK:
+        names.append(KEY_NAMES[KEY_FALLBACK[kind]])
+    names.extend((COMMON_KEY_NAME, KEY_NAME))
+    for name in names:
+        value = _env_value(name, file_values)
+        if value:
+            return value
+    return ""
+
+
+def has_key(kind: str = "durunubi") -> bool:
+    return bool(data_key(kind))
+
+
+def has_photo_key() -> bool:
+    """사진은 국문 관광정보 → 관광사진 순서로 찾아요. 둘 중 하나라도 있으면 돼요."""
+    return has_key("tour") or has_key("photo")
 
 
 def hide_key(text: str) -> str:
+    """오류 글에서 모든 키 글자를 *** 로 가려요."""
+    from urllib.parse import quote
+
     out = str(text)
-    key = data_key()
-    if key:
-        out = out.replace(key, "***")
-        from urllib.parse import quote
-        out = out.replace(quote(key, safe=""), "***")
+    file_values = _read_env_file()
+    for name in ALL_KEY_NAMES:
+        key = _env_value(name, file_values)
+        if key:
+            out = out.replace(key, "***").replace(quote(key, safe=""), "***")
     return out
 
 
@@ -81,9 +125,10 @@ def hide_key(text: str) -> str:
 # 공통 부르기
 # ---------------------------------------------------------
 async def call_api(base: str, operation: str, params: dict[str, Any], ok_code: str = "0000") -> dict[str, Any]:
-    key = data_key()
+    kind = BASE_KIND.get(base, "durunubi")
+    key = data_key(kind)
     if not key:
-        raise ApiError("공공데이터 키(GREENWAYS_DATA_KEY)가 없어요.")
+        raise ApiError("공공데이터 키(PUBLIC_DATA_API_KEY)가 없어요.")
     query = {"serviceKey": key, **{k: v for k, v in params.items() if v is not None}}
     if base == WEATHER:
         query["dataType"] = "JSON"
@@ -553,7 +598,7 @@ async def route_photo(course: dict[str, Any]) -> dict[str, Any]:
     cached = cache_get(key)
     if cached is not _MISSING:
         return {"photo": cached, "retry": False}
-    if not has_key():
+    if not has_photo_key():
         return {"photo": None, "retry": False}
     photo, temporary = await find_photo(course)
     if photo or not temporary:
@@ -568,7 +613,7 @@ async def place_photo(keyword: str, sido: str) -> dict[str, Any]:
     cached = cache_get(key)
     if cached is not _MISSING:
         return {"photo": cached, "retry": False}
-    if not has_key() or not keyword:
+    if not has_photo_key() or not keyword:
         return {"photo": None, "retry": False}
 
     photo, temporary = None, False
@@ -684,8 +729,8 @@ _weather_cache: dict[str, dict[str, Any]] = {}
 async def get_weather(lat: float, lng: float) -> dict[str, Any]:
     if not (32 < lat < 39.5 and 124 < lng < 132):
         return {"ok": False, "reason": "우리나라 안의 위치가 아니에요."}
-    if not has_key():
-        return {"ok": False, "reason": "공공데이터 키가 없어서 날씨를 볼 수 없어요."}
+    if not has_key("weather"):
+        return {"ok": False, "reason": "공공데이터 키(GREENWAYS_WEATHER_KEY)가 없어서 날씨를 볼 수 없어요."}
     nx, ny = to_grid(lat, lng)
     base_date, base_time = weather_base()
     key = f"{nx},{ny},{base_date}{base_time}"

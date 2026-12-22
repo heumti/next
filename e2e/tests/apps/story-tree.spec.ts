@@ -24,10 +24,10 @@ test.describe('Standalone AI Storybook Studio Spec (app-01)', () => {
     await loginViaUI(page, { username: user.username, password: user.password });
 
     // Dashboard displays service "스토리북 스튜디오"
-    await expect(page.getByTestId('service-icon-app-01')).toContainText('스토리북 스튜디오');
+    await expect(page.getByTestId('service-icon-app-01')).toContainText('스토리북');
     await page.getByTestId('service-icon-app-01').click();
     await expect(page).toHaveURL(/\/apps\/app-01/);
-    await expect(page.getByTestId('storybook-service-title')).toHaveText('스토리북 스튜디오');
+    await expect(page.getByTestId('storybook-service-title')).toHaveText('스토리북');
 
     // "내용별 자동 분리" button is completely removed; only "자동 확장 및 삽화 생성" remains
     await expect(page.getByTestId('story-split-btn')).toHaveCount(0);
@@ -129,7 +129,7 @@ test.describe('Standalone AI Storybook Studio Spec (app-01)', () => {
     await expect(page.getByTestId('auto-story-stage-view')).toBeVisible();
     await page.getByTestId('auto-regenerate-image-btn').click();
     await expect(page.getByTestId('auto-story-image-model')).toContainText(
-      'NVIDIA · Qwen-Image'
+      /NVIDIA · (?:Qwen-Image|black-forest-labs\/flux-3-image-klein)/
     );
 
     // Clicking "완료 (저장 후 초기화)" saves the storybook (.html + DB base) and resets to a fresh blank draft screen

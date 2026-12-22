@@ -164,9 +164,8 @@ def _japanese_to_phonemes(text: str) -> str:
             from misaki import ja
 
             _ja_g2p = ja.JAG2P()
-        result = _ja_g2p(text)
-    # misaki의 JAG2P는 (발음 문자열, 낱말 정보) 쌍을 돌려준다. 음성 합성에는 발음 문자열만 넘겨야 한다.
-    return result[0] if isinstance(result, tuple) else result
+        out = _ja_g2p(text)
+        return out[0] if isinstance(out, tuple) else out
 
 
 def _synthesize_sync(text: str, voice: str, lang: str, speed: float) -> bytes:

@@ -1,8 +1,7 @@
 """공공데이터포털(data.go.kr) API 부르기.
 
 - 한국관광공사 반려동물 동반여행 서비스(KorPetTourService2), 기상청 단기예보(날씨)
-- 인증키는 backend/.env 의 BUDDYTRIP_DATA_KEY 를 써요.
-  없으면 GREENWAYS_DATA_KEY 를 대신 써요. (data.go.kr 은 한 계정에 키가 하나라서 같은 키예요)
+- 인증키는 backend/.env 의 PUBLIC_DATA_API_KEY 하나를 GreenWays와 함께 써요.
 - 키가 없으면 아무것도 부르지 않고 예시 장소를 써요. → 테스트에서도 외부 API 를 부르지 않아요.
 - 모두 무료 API 예요. 하루 사용 횟수(1,000번)를 넘으면 그날만 멈추고 요금은 없어요.
 - 같은 질문은 서비스 전용 DB(buddytrip_cache)에 기억해 두고 다시 써요.
@@ -24,7 +23,7 @@ from app.ai_modules.next_buddytrip.db import BuddytripCache, get_next_buddytrip_
 
 PET = "https://apis.data.go.kr/B551011/KorPetTourService2"
 WEATHER = "https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0"
-KEY_NAMES = ("BUDDYTRIP_DATA_KEY", "GREENWAYS_DATA_KEY")
+KEY_NAME = "PUBLIC_DATA_API_KEY"
 TIMEOUT = httpx.Timeout(12.0, connect=6.0)
 KST = timezone(timedelta(hours=9))
 
@@ -51,27 +50,15 @@ def _read_env_file() -> dict[str, str]:
 
 
 def data_key() -> str:
-    """BUDDYTRIP_DATA_KEY → 없으면 GREENWAYS_DATA_KEY.
-    환경변수에 이름이 있으면(빈 값이어도) 그것을 써요 → 테스트에서 키를 끌 수 있어요."""
-    file_values: dict[str, str] | None = None
-    for name in KEY_NAMES:
-        if name in os.environ:
-            raw = os.environ[name]
-        else:
-            if file_values is None:
-                file_values = _read_env_file()
-            raw = file_values.get(name, "")
-        raw = (raw or "").strip()
-        if name in os.environ and not raw:
-            return ""  # 일부러 비워 둔 키 (테스트)
-        if raw:
-            if "%" in raw:
-                try:
-                    raw = unquote(raw)
-                except Exception:
-                    pass
-            return raw
-    return ""
+    """PUBLIC_DATA_API_KEY. 환경변수에 이름이 있으면(빈 값이어도) 그것을 써요 → 테스트에서 키를 끌 수 있어요."""
+    raw = os.environ[KEY_NAME] if KEY_NAME in os.environ else _read_env_file().get(KEY_NAME, "")
+    raw = (raw or "").strip()
+    if "%" in raw:
+        try:
+            raw = unquote(raw)
+        except Exception:
+            pass
+    return raw
 
 
 def has_key() -> bool:
@@ -112,7 +99,7 @@ def _xml_error(text: str) -> str:
 async def call_api(base: str, operation: str, params: dict[str, Any], ok_code: str = "0000") -> dict[str, Any]:
     key = data_key()
     if not key:
-        raise ApiError("공공데이터 키(BUDDYTRIP_DATA_KEY)가 없어요.")
+        raise ApiError("공공데이터 키(PUBLIC_DATA_API_KEY)가 없어요.")
     query = {"serviceKey": key, **{k: v for k, v in params.items() if v not in (None, "")}}
     if base == WEATHER:
         query["dataType"] = "JSON"

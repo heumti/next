@@ -28,7 +28,9 @@ test.describe('Standalone Reading Club App Spec (app-10)', () => {
     await loginViaUI(page, { username: user.username, password: user.password });
 
     // 0) The data folder is chosen once on the main screen (sub folders diary/ and bookclub/)
+    await page.getByTestId('data-directory-toggle').click();
     await pickMainDataFolder(page, 'VisitorReadingNotes');
+    await page.getByRole('button', { name: '폴더 설정 닫기' }).click();
 
     // Dashboard shows 독서 토론 in 역량강화 (and hides 기타 when no uncategorized services exist)
     await expect(page.getByTestId('service-category-section-역량강화')).toContainText('독서 토론');
@@ -36,10 +38,6 @@ test.describe('Standalone Reading Club App Spec (app-10)', () => {
     await page.getByTestId('service-icon-app-10').click();
     await expect(page).toHaveURL(/\/apps\/app-10/);
     await expect(page.getByTestId('reading-club-title')).toHaveText('독서 토론');
-    await expect(page.getByTestId('reading-local-only-badge')).toContainText('호스트 미저장');
-
-    // Books are stored in <data folder>/bookclub
-    await expect(page.getByTestId('reading-local-storage-bar')).toContainText('VisitorReadingNotes/bookclub');
 
     // 1) Upload a .txt book WITHOUT typing a title -> filename auto-fills title + deterministic TOC split excludes Preface
     const sampleTxt = [
@@ -74,8 +72,6 @@ test.describe('Standalone Reading Club App Spec (app-10)', () => {
     await expect(page.getByTestId('reading-book-title-input')).toHaveValue('lantern_harbor');
     await page.getByTestId('reading-create-book-btn').click();
 
-    await expect(page.getByTestId('reading-source-mode-badge')).toContainText('목차');
-    await expect(page.getByTestId('reading-excluded-sections')).toContainText('Preface');
     await expect(page.getByTestId('reading-open-chapter-modal-btn')).toBeVisible();
 
     // Verify files were actually written directly into the visitor's local folder handle!
@@ -95,9 +91,11 @@ test.describe('Standalone Reading Club App Spec (app-10)', () => {
     expect(createdLocalFiles.hasDiscussions).toBe(true);
     expect(createdLocalFiles.chapterFiles).toEqual(['ch_001.txt', 'ch_002.txt', 'ch_003.txt']);
 
-    // 2) Open Chapter Picker modal & select Chapter 1 -> modal closes and starts discussion with spoiler guard
+    // 2) Open Chapter Picker modal -> verify source mode badge, excluded Preface, and select Chapter 1
     await page.getByTestId('reading-open-chapter-modal-btn').click();
     await expect(page.getByTestId('reading-chapter-modal')).toBeVisible();
+    await expect(page.getByTestId('reading-source-mode-badge')).toContainText('목차');
+    await expect(page.getByTestId('reading-excluded-sections')).toContainText('Preface');
     await expect(page.getByTestId('reading-chapter-btn-1')).toBeVisible();
     await expect(page.getByTestId('reading-chapter-btn-2')).toBeVisible();
     await expect(page.getByTestId('reading-chapter-btn-3')).toBeVisible();

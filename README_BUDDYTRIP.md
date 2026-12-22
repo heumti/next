@@ -45,11 +45,15 @@
 `backend/.env` 에만 넣어요. 화면이나 오류 메시지에 키 글자가 나오지 않게 숨겨요.
 
 ```
-BUDDYTRIP_DATA_KEY=공공데이터포털_인증키
+PUBLIC_DATA_API_KEY=공공데이터포털_인증키
 ```
 
-- 없으면 `GREENWAYS_DATA_KEY` 를 같이 써요.
+- GreenWays와 같은 `PUBLIC_DATA_API_KEY` 를 사용해요.
 - 둘 다 없으면 **예시 장소 8곳**(서울 · 강원 · 경기 · 제주 · 부산)으로 작동하고, 화면에 안내가 나와요.
+BUDDYTRIP_PET_KEY=반려동물_동반여행_인증키
+BUDDYTRIP_WEATHER_KEY=기상청_단기예보_인증키
+```
+
 
 ## 파일 구조
 

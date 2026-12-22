@@ -38,6 +38,10 @@ test.describe('Standalone BuddyTrip Spec (next-buddytrip)', () => {
     const cardImg = page.getByTestId('service-card-image-next-buddytrip');
     await expect(cardImg).toHaveAttribute('src', '/service-icons/next-buddytrip.svg');
     await card.click();
+    const prereqProceed = page.getByTestId('prereq-proceed-btn');
+    if (await prereqProceed.isVisible({ timeout: 1000 }).catch(() => false)) {
+      await prereqProceed.click();
+    }
     await expect(page).toHaveURL(/\/apps\/next-buddytrip/);
     await expect(page.getByTestId('service-error-fallback')).toHaveCount(0);
 

@@ -780,17 +780,25 @@ def test_purge_user_data_removes_only_that_user(client):
     assert _post(client, b, action="report").json()["result"]["session_count"] == 1
 
 
-def test_db_location_rules(monkeypatch):
+def test_db_location_rules(monkeypatch, tmp_path):
     monkeypatch.delenv("INTERVIEW_COACH_DATABASE_URL", raising=False)
     monkeypatch.delenv("SERVICE_DB_DIR", raising=False)
-    assert coach_db.resolve_db_url("sqlite:///D:/x/app.db") == "sqlite:///D:/x/service_dbs/interview_coach.db"
-    assert coach_db.resolve_db_url("sqlite:///D:/x/test_app.db") == (
-        "sqlite:///D:/x/service_dbs/interview_coach.test_app.db"
+    app_db = (tmp_path / "app.db").as_posix()
+    test_app_db = (tmp_path / "test_app.db").as_posix()
+    svc_dir = tmp_path / "svc"
+    custom_db = (tmp_path / "coach.db").as_posix()
+    assert coach_db.resolve_db_url(f"sqlite:///{app_db}") == (
+        f"sqlite:///{(tmp_path / 'service_dbs' / 'interview_coach.db').as_posix()}"
     )
-    monkeypatch.setenv("SERVICE_DB_DIR", "D:/svc")
-    assert coach_db.resolve_db_url("sqlite:///D:/x/app.db") == "sqlite:///D:/svc/interview_coach.db"
-    monkeypatch.setenv("INTERVIEW_COACH_DATABASE_URL", "sqlite:///D:/y/coach.db")
-    assert coach_db.resolve_db_url(None) == "sqlite:///D:/y/coach.db"
+    assert coach_db.resolve_db_url(f"sqlite:///{test_app_db}") == (
+        f"sqlite:///{(tmp_path / 'service_dbs' / 'interview_coach.test_app.db').as_posix()}"
+    )
+    monkeypatch.setenv("SERVICE_DB_DIR", str(svc_dir))
+    assert coach_db.resolve_db_url(f"sqlite:///{app_db}") == (
+        f"sqlite:///{(svc_dir / 'interview_coach.db').as_posix()}"
+    )
+    monkeypatch.setenv("INTERVIEW_COACH_DATABASE_URL", f"sqlite:///{custom_db}")
+    assert coach_db.resolve_db_url(None) == f"sqlite:///{custom_db}"
 
 
 def test_team_entry_runs_and_validates(client):

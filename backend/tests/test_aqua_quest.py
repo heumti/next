@@ -223,3 +223,91 @@ def test_aqua_quest_init_preset_fetch_and_ai_adaptive_generation(client):
 
     # Run history was persisted in isolated aqua_quest.db
     assert len(gen_light.json()["result"]["recent_runs"]) >= 5
+
+
+def test_aqua_quest_clear_vs_fail_complexity_progression(client):
+    """Same starting stage & difficulty: easy_clear must be harder/more complex than gameover."""
+    from app.ai_modules.aqua_quest.stages import DIFFICULTY_ORDER
+
+    headers = _register_and_login(client, "aqua_cmp_player")
+
+    clear_res = client.post(
+        "/api/ai-apps/app-08/run",
+        json={
+            "action": "generate_next_stage",
+            "current_stage_number": 3,
+            "current_difficulty": "normal",
+            "outcome": "easy_clear",
+            "elapsed_seconds": 15.0,
+            "max_dry_steps": 4,
+            "retries": 0,
+            "treasures_collected": 7,
+            "treasures_total": 7,
+        },
+        headers=headers,
+    )
+    assert clear_res.status_code == 200
+    st_clear = clear_res.json()["result"]["stage"]
+
+    fail_collision_res = client.post(
+        "/api/ai-apps/app-08/run",
+        json={
+            "action": "generate_next_stage",
+            "current_stage_number": 3,
+            "current_difficulty": "normal",
+            "outcome": "gameover",
+            "death_reason": "enemy_collision",
+            "elapsed_seconds": 18.0,
+            "max_dry_steps": 6,
+            "retries": 2,
+            "treasures_collected": 2,
+            "treasures_total": 7,
+        },
+        headers=headers,
+    )
+    assert fail_collision_res.status_code == 200
+    st_fail_col = fail_collision_res.json()["result"]["stage"]
+
+    fail_dry_res = client.post(
+        "/api/ai-apps/app-08/run",
+        json={
+            "action": "generate_next_stage",
+            "current_stage_number": 3,
+            "current_difficulty": "normal",
+            "outcome": "gameover",
+            "death_reason": "dry_steps",
+            "elapsed_seconds": 25.0,
+            "max_dry_steps": 10,
+            "retries": 2,
+            "treasures_collected": 3,
+            "treasures_total": 7,
+        },
+        headers=headers,
+    )
+    assert fail_dry_res.status_code == 200
+    st_fail_dry = fail_dry_res.json()["result"]["stage"]
+
+    # Difficulty steps UP on easy_clear (normal -> hard) and DOWN on gameover (normal -> easy)
+    assert DIFFICULTY_ORDER.index(st_clear["difficulty"]) > DIFFICULTY_ORDER.index(st_fail_col["difficulty"])
+    assert DIFFICULTY_ORDER.index(st_clear["difficulty"]) > DIFFICULTY_ORDER.index(st_fail_dry["difficulty"])
+    assert st_clear["difficulty"] == "hard"
+    assert st_fail_col["difficulty"] == "easy"
+    assert st_fail_dry["difficulty"] == "easy"
+
+    # Enemy & prey counts are strictly higher on easy_clear than gameover
+    assert len(st_clear["enemies"]) > len(st_fail_col["enemies"])
+    assert len(st_clear["enemies"]) > len(st_fail_dry["enemies"])
+    assert len(st_clear["treasures"]) > len(st_fail_col["treasures"])
+    assert len(st_clear["treasures"]) > len(st_fail_dry["treasures"])
+
+    # Every generated stage remains solvable within 10 dry steps
+    assert is_stage_solvable(st_clear, max_dry=10)
+    assert is_stage_solvable(st_fail_col, max_dry=10)
+    assert is_stage_solvable(st_fail_dry, max_dry=10)
+
+    def _water_ratio(st_obj: dict) -> float:
+        water = sum(1 for row in st_obj["grid"] for ch in row if ch == "W")
+        return water / (st_obj["rows"] * st_obj["cols"])
+
+    # dry_steps gameover grants higher water/oasis density compared to clear (normalized for board size)
+    assert _water_ratio(st_fail_dry) > _water_ratio(st_clear)

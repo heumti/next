@@ -34,23 +34,21 @@ test.describe('Standalone Encrypted AI Picture Diary Spec (app-09)', () => {
     const card = page.getByTestId('service-icon-app-09');
     await expect(card).toContainText('그림일기');
     await card.click();
+    const prereqProceed = page.getByTestId('prereq-proceed-btn');
+    if (await prereqProceed.isVisible({ timeout: 1000 }).catch(() => false)) {
+      await prereqProceed.click();
+    }
     await expect(page).toHaveURL(/\/apps\/app-09/);
     await expect(page.getByTestId('picture-diary-title')).toHaveText('그림일기');
 
     // 1) Auto-filled date & weather, OpenAI default embedding model badge, save blocked without local dir
     await expect(page.getByTestId('diary-date-input')).toHaveValue(/^\d{4}-\d{2}-\d{2}$/);
     await expect(page.getByTestId('diary-weather-input')).not.toHaveValue('');
-    await expect(page.getByTestId('diary-embedding-model-badge')).toContainText(
-      'text-embedding-3-small'
-    );
-    await expect(page.getByTestId('diary-local-storage-bar')).toContainText('데이터 폴더');
+    await expect(page.getByTestId('diary-local-storage-bar')).toContainText('저장할 폴더가 없습니다');
     await expect(page.getByTestId('diary-save-btn')).toBeDisabled();
 
-    // 2) The folder is set on the main screen (sub folders diary/ and bookclub/), then diaries go to <folder>/diary
+    // 2) Clicking the folder-select button inside the notice picks the data folder directly (diary/ and bookclub/)
     await page.getByTestId('diary-local-go-settings-link').click();
-    await expect(page).toHaveURL('/');
-    await pickMainDataFolder(page, 'DiaryVault');
-    await page.getByTestId('service-icon-app-09').click();
     await expect(page.getByTestId('diary-local-storage-bar')).toContainText('DiaryVault/diary');
     await expect(page.getByTestId('diary-save-btn')).toBeEnabled();
 

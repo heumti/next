@@ -6,6 +6,7 @@ import {
   loginViaUI,
   registerUserViaApi,
   resetTestDb,
+  resolvePythonExe,
 } from '../../fixtures/auth.fixture';
 
 // 이 서비스는 포털 DB와 다른 전용 DB 파일을 씁니다(db.py). 공용 resetTestDb()는 포털 DB만 비우므로,
@@ -29,7 +30,7 @@ for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type='table' A
 conn.commit()
 conn.close()
 `;
-  execFileSync(path.join(backendDir, '.venv', 'Scripts', 'python.exe'), ['-c', script, dbPath], { cwd: backendDir });
+  execFileSync(resolvePythonExe(), ['-c', script, dbPath], { cwd: backendDir });
 }
 
 // interview-coach 단독 스펙: npx playwright test tests/apps/interview-coach.spec.ts

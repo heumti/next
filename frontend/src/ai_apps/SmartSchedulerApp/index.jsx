@@ -250,7 +250,7 @@ export default function SmartSchedulerApp({ service }) {
           : '';
         setNoticeMsg(
           hasMatch
-            ? `일정이 등록되었으나, 기존 일정과 동일하거나 유사한 일정이 발견되었습니다. 상단의 [확인 및 하나로 합치기]에서 병합할 수 있습니다.${placeNote}`
+            ? `${created.target_date} ${created.target_time} 일정이 등록되었으나, 기존 일정과 동일하거나 유사한 일정이 발견되었습니다. 상단의 [확인 및 하나로 합치기]에서 병합할 수 있습니다.${placeNote}`
             : `AI가 메모를 분석해 ${created.target_date} ${created.target_time} (${created.status}) 일정으로 자동 등록했습니다.${placeNote}`
         );
       }

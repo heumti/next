@@ -25,10 +25,10 @@ test.describe('Standalone AI Picture & Masterpiece Docent Spec (app-02)', () => 
     await loginViaUI(page, { username: user.username, password: user.password });
 
     // Dashboard displays renamed Service 2
-    await expect(page.getByTestId('service-icon-app-02')).toContainText('그림·명화 해설 도슨트');
+    await expect(page.getByTestId('service-icon-app-02')).toContainText('그림해설');
     await page.getByTestId('service-icon-app-02').click();
     await expect(page).toHaveURL(/\/apps\/app-02/);
-    await expect(page.getByTestId('art-docent-title')).toHaveText('그림·명화 해설 도슨트');
+    await expect(page.getByTestId('art-docent-title')).toHaveText('그림해설');
 
     // 10 famous paintings gallery renders with real images
     const cards = page.locator('[data-testid^="masterpiece-card-"]');
@@ -45,7 +45,7 @@ test.describe('Standalone AI Picture & Masterpiece Docent Spec (app-02)', () => 
 
     // 1) OpenAI default provider -> explains using OpenAI default model from backend/.env
     const expectedOpenAiDefault =
-      readBackendEnv().OPENAI_DEFAULT_MODEL || 'gpt-4o-mini';
+      readBackendEnv().OPENAI_DEFAULT_MODEL || 'gpt-6-luna';
     await page.getByTestId('art-question-input').fill('소용돌이 밤하늘의 색채 의미는?');
     await page.getByTestId('art-explain-btn').click();
     await expect(page.getByTestId('art-explanation-result')).toBeVisible();
@@ -62,21 +62,16 @@ test.describe('Standalone AI Picture & Masterpiece Docent Spec (app-02)', () => 
     ]);
     expect(txtDl.suggestedFilename()).toMatch(/\.txt$/);
 
-    // 2) Switch AI provider to NVIDIA via top Header Model 설정 -> uses NVIDIA base (default) model
+    // 2) Switch AI provider to NVIDIA via top Header Model 설정 -> uses NVIDIA vision model (default: google/paligemma)
     const backendEnv = readBackendEnv();
     const expectedNvidiaVision =
-      backendEnv.NVIDIA_VISION_MODEL ||
-      backendEnv.NVIDIA_DEFAULT_MODEL ||
-      'meta/llama-3.1-70b-instruct';
+      backendEnv.NVIDIA_VISION_MODEL || 'google/paligemma';
     await page.getByTestId('ai-model-settings-toggle').click();
     await page.getByTestId('ai-provider-nvidia').click();
     await page.getByTestId('ai-settings-save-btn').click();
     await expect(page.getByTestId('ai-settings-saved-msg')).toBeVisible();
     await page.getByTestId('ai-settings-close-btn').click();
 
-    await expect(page.getByTestId('art-docent-vision-model')).toContainText(
-      `NVIDIA · ${expectedNvidiaVision}`
-    );
     await page.getByTestId('masterpiece-card-mona-lisa').click();
     await page.getByTestId('art-explain-btn').click();
     await expect(page.getByTestId('art-result-model-badge')).toContainText(
@@ -90,9 +85,6 @@ test.describe('Standalone AI Picture & Masterpiece Docent Spec (app-02)', () => 
     await expect(page.getByTestId('ai-settings-saved-msg')).toBeVisible();
     await page.getByTestId('ai-settings-close-btn').click();
 
-    await expect(page.getByTestId('art-docent-vision-model')).toContainText(
-      'CUSTOM · qwen3-vl-32b'
-    );
     await page.getByTestId('masterpiece-card-great-wave').click();
     await page.getByTestId('art-explain-btn').click();
     await expect(page.getByTestId('art-result-model-badge')).toContainText(

@@ -35,7 +35,7 @@
 | `db.py` | 서비스 전용 DB: 타로 '오늘 고른 자리' 잠금 기록, 쉼 화분·물·미션 수령 기록, 오늘 한 일(운세·테스트) 표시 |
 | `garden.py` / `garden_db.py` | 쉼 화분 규칙(단계·꽃 20종과 꽃말·뱃지·응원 글귀, 기본 물·미션 표, DB 없음) / 물 주기·심기·도감 담기·미션 판정과 상태 계산 |
 | `showcase.py` / `showcase_db.py` | 쉼 화분 전시관 규칙(별명 검사·금칙어, DB 없음) / 전시 켜기·끄기, 전시관 목록, 응원 하트 |
-| `decor.py` / `decor_db.py` | 쉼 포인트·장식 12종 표와 포인트 계산(DB 없음) / 잔액 계산, 장식 교환·놓기 |
+| `decor.py` / `decor_db.py` | 쉼 포인트·장식 12종 표와 포인트 계산(DB 없음) / 잔액 계산, 장식 교환·놓기·옮기기·돌리기, 옛 기록 옮기기 |
 | `portal_usage.py` | 포털 이용 기록을 코어 `app.core.usage_summary.get_user_service_usage`로만 읽기 (코어 DB 직접 접근 없음, 못 읽으면 포털 미션만 '확인할 수 없음') |
 | `schema.py` | 요청·응답 형식 (`mode`로 구분) |
 
@@ -47,11 +47,12 @@
 - 쉼 화분: `app_daily_pause_garden_pots(user_id, pot_no, seed_kind, flower, planted_at, collected_at)` — (user_id, pot_no) 유일, `app_daily_pause_garden_waters(user_id, pot_id, day, seq, watered_at)` — (user_id, day, seq) 유일(같은 순간 두 번 눌러도 한 방울). 단계·도감·뱃지는 저장하지 않고 이 기록으로 계산합니다. 시각은 시간대 없는 UTC로 적습니다.
 - 화분 꾸미기: `app_daily_pause_garden_prefs(user_id PK, pot_style, updated_at)` — 고른 화분 디자인만 저장합니다(사람마다 한 줄). 어떤 화분이 열렸는지는 저장하지 않고 뱃지로 계산합니다.
 - 전시관: `app_daily_pause_garden_showcase(user_id PK, showcase_id 유일, nickname, nickname_key 유일, is_on, flowers, created_at, updated_at)` — 켠 사람만 목록에 나옵니다. `app_daily_pause_garden_hearts(viewer_id, owner_id, day, created_at)` — (viewer_id, owner_id, day) 유일(한 화분에 하루 한 번).
-- 장식: `app_daily_pause_garden_decor_owned(user_id, seq, decor_id, price, acquired_at)` — 교환 한 번 = 한 줄, (user_id, seq)·(user_id, decor_id) 유일. `app_daily_pause_garden_decor_layout(user_id PK, soil, ground, air, updated_at)` — 놓은 장식. `app_daily_pause_garden_decor_pos(user_id PK, soil_x, soil_y, ground_x, ground_y, air_x, air_y, updated_at)` — 옮겨 둔 장식 위치(비면 기본 위치). `app_daily_pause_garden_decor_pose(user_id PK, soil_flip, soil_angle, ground_flip, ground_angle, air_flip, air_angle, updated_at)` — 장식 좌우 반전·각도(비면 뒤집지 않음·0도).
+- 장식: `app_daily_pause_garden_decor_piece(id, user_id, seq, decor_id, price, origin_owned_id, placed, place_seq, x, y, flip, angle, acquired_at, updated_at)` — 가진 장식 하나 = 한 줄. 위치·모양·놓았는지가 장식마다 붙습니다. (user_id, seq)·origin_owned_id 유일.
+- 옛 장식 표(지금은 읽기만 함, 처음 읽을 때 위 표로 옮김): `app_daily_pause_garden_decor_owned(user_id, seq, decor_id, price, acquired_at)` — 교환 한 번 = 한 줄, (user_id, seq)·(user_id, decor_id) 유일. `app_daily_pause_garden_decor_layout(user_id PK, soil, ground, air, updated_at)` — 놓은 장식. `app_daily_pause_garden_decor_pos(user_id PK, soil_x, soil_y, ground_x, ground_y, air_x, air_y, updated_at)` — 옮겨 둔 장식 위치(비면 기본 위치). `app_daily_pause_garden_decor_pose(user_id PK, soil_flip, soil_angle, ground_flip, ground_angle, air_flip, air_angle, updated_at)` — 장식 좌우 반전·각도(비면 뒤집지 않음·0도).
 - 미션: `app_daily_pause_garden_missions(user_id, day, mission_id, slot, target, claimed_at)` — (user_id, day, mission_id, slot)·(user_id, day, mission_id, target) 유일(같은 미션 두 번 수령 불가). `app_daily_pause_activity(user_id, day, kind)` — 오늘 운세·테스트를 했는지 표시, 30일 지나면 지움.
   - 물 기록의 `pot_id`에는 외래키를 걸지 않았습니다. 팀 E2E 초기화(`resetTestDb`)가 외래키 검사를 켠 채 표를 만든 순서대로 비우기 때문입니다.
 - 새로 저장할 때 30일 지난 타로 기록을 함께 지웁니다(쉼 화분은 성장 기록이라 지우지 않음, 한 사람 하루 최대 10줄).
-- 회원 삭제 때 지울 수 있게 `db.purge_user_data(user_id)`를 둡니다(타로·화분·물·미션·활동·화분 꾸미기·전시·하트·장식·장식 위치·모양 기록 모두). 팀 포털에 서비스별 삭제 훅이 생기면 여기에 등록하면 됩니다(지금은 `users.id`를 재사용하지 않아 기록이 섞이지 않습니다).
+- 회원 삭제 때 지울 수 있게 `db.purge_user_data(user_id)`를 둡니다(타로·화분·물·미션·활동·화분 꾸미기·전시·하트·장식(새 표와 옛 표 모두) 기록 모두). 팀 포털에 서비스별 삭제 훅이 생기면 여기에 등록하면 됩니다(지금은 `users.id`를 재사용하지 않아 기록이 섞이지 않습니다).
 
 ## 운세 기간: 오늘 · 주간 · 월간
 - 요청에 `period`(`day`·`week`·`month`, 기본 `day`)와 `offset`(0 이번, 1 다음)을 더합니다. 두 칸이 없으면 예전과 같은 오늘 운세이고, `day`에 `offset` 1은 422입니다.
@@ -84,27 +85,30 @@
   - 같은 단계로 두 번 받는 일이 구조상 없습니다(새로고침·동시 요청 걱정 없음).
   - 이 기능 전에 키운 화분도 자동으로 들어갑니다.
 - 응원 하트·미션은 포인트와 연결하지 않습니다(서로 눌러 모으기 방지).
-- **장식 12종**을 포인트로 교환해 자리 3칸에 하나씩 놓습니다.
-  - 흙 위: 조약돌 30 · 빨간 버섯 50 · 무당벌레 60 · 꼬마 팻말 80
-  - 화분 옆: 달팽이 70 · 꼬마 물뿌리개 100 · 작은 랜턴 150 · 고양이 인형 200
-  - 위쪽 하늘: 꿀벌 60 · 나비 90 · 반짝 별 120 · 작은 무지개 250
-- 잔액 = 받은 포인트 − 교환 기록 값의 합. 교환 당시 값을 적어 두어 나중에 값을 바꿔도 쓴 포인트는 그대로입니다.
-- 교환 기록마다 그 사람의 몇 번째 교환인지(`seq`)를 유일 조건으로 두어, 동시에 두 개를 교환해 잔액이 음수가 되는 일을 막습니다.
-- 모자란 포인트·이미 가진 장식·안 가진 장식 놓기는 `ok=false`와 이유(`points_short`, `decor_owned`, `decor_not_owned`), 자리와 장식이 안 맞으면 422.
-- 교환한 장식은 그 자리가 비어 있으면 바로 놓입니다. 큰 화분과 전시관 카드에 장식이 그려집니다(코드로 그린 SVG, 식물이 흔들려도 장식은 가만히).
+- **장식 12종**을 포인트로 교환해 화분 그림 **어디에나** 놓습니다. 모양 종류(흙 위·화분 옆·하늘)는 그림 크기와 처음 놓일 곳만 정하고, 개수 제한은 없습니다.
+  - 흙 위 모양: 조약돌 30 · 빨간 버섯 50 · 무당벌레 60 · 꼬마 팻말 80
+  - 화분 옆 모양: 달팽이 70 · 꼬마 물뿌리개 100 · 작은 랜턴 150 · 고양이 인형 200
+  - 하늘 모양: 꿀벌 60 · 나비 90 · 반짝 별 120 · 작은 무지개 250
+- **한 화분에 6개까지** 함께 놓고(`decor_full`), **같은 장식은 6개까지** 교환할 수 있습니다(`decor_max`).
+- 잔액 = 받은 포인트 − 교환 기록 값의 합(옛 표 + 새 표). 교환 당시 값을 적어 두어 나중에 값을 바꿔도 쓴 포인트는 그대로입니다.
+- 교환 기록마다 그 사람의 몇 번째 교환인지(`seq`, 옛 표에 이어서 셈)를 유일 조건으로 두어, 동시에 두 개를 교환해 잔액이 음수가 되는 일을 막습니다.
+- 교환한 장식은 놓은 장식이 6개보다 적으면 바로 놓입니다. 같은 모양이 이미 놓여 있으면 옆으로 14칸씩 비켜 놓입니다. 6개가 차 있으면 「내 장식」 목록에 보관됩니다.
+- 「내 장식」 목록에서 장식 하나하나를 놓거나 뺍니다(`garden_decor_place`, `piece_id`·`placed`). 빼도 위치·모양은 남고, 다시 놓으면 맨 위에 그려집니다. 남의 장식 번호는 `decor_not_owned`.
+- 큰 화분과 전시관 카드에 장식이 그려집니다(코드로 그린 SVG, 식물이 흔들려도 장식은 가만히). 나중에 놓은 장식이 위에 그려집니다.
+- **옛 기록 옮기기**: 자리마다 하나씩 저장하던 옛 표의 장식은, 장식을 처음 읽을 때 새 표로 한 번만 옮깁니다(놓여 있던 장식은 위치·모양 그대로). 전시관은 읽기만 하므로 옮기기 전 기록도 그대로 그립니다.
 - 화면에서는 "구매" 대신 "교환"이라고 씁니다. 진짜 돈이 아니고 결제 기능은 없습니다.
 - **자유 배치**: 큰 화분 아래 「✋ 장식 옮기기」를 누르면 놓은 장식을 끌어 옮길 수 있습니다.
   - 키보드는 화살표로 2칸씩 옮깁니다. 손을 떼거나 키를 놓을 때 한 번 저장합니다(`garden_decor_move`).
   - 좌표는 화분 그림 칸(120 × 150)의 정수입니다. 큰 화분·전시 카드에 같은 곳에 그려집니다.
-  - 장식이 잘리지 않게 자리마다 범위(`decor.py`의 `POS_BOUNDS`)를 두고, 서버가 범위 안으로 맞춰 저장합니다. 그림 칸 밖 값은 422입니다.
-  - 위치는 자리에 붙어서, 같은 자리 장식을 바꿔도 옮겨 둔 곳에 그려집니다. 「제자리로」(x·y 모두 null)로 기본 위치로 돌아갑니다.
-  - 장식이 없는 자리를 옮기면 `ok=false`, 이유 `decor_slot_empty`.
+  - 장식이 잘리지 않게 모양마다 범위(`decor.py`의 `POS_BOUNDS`, 그림 전체에서 장식 크기만큼 안쪽)를 두고, 서버가 범위 안으로 맞춰 저장합니다. 그림 칸 밖 값은 422입니다.
+  - 요청은 장식 번호로 합니다(`piece_id`). 「제자리로」(x·y 모두 null)는 처음 놓일 곳으로 돌아갑니다.
+  - 놓지 않은 장식을 옮기거나 돌리면 `ok=false`, 이유 `decor_not_placed`.
 - **좌우 반전·자유 회전**: 옮기기 모드에서 장식을 누르면 골라집니다.
   - 고른 장식 위의 동그란 회전 손잡이를 끌면 아무 각도로 돌아갑니다. 0·90·180·270도 근처에서는 딱 맞춰집니다.
-  - 화분 아래 「⇆ 좌우 반전」·「↺ 15°」·「↻ 15°」 버튼으로도 바꿉니다(`garden_decor_pose`, `flip`·`angle` 0~359 필수).
+  - 화분 아래 「⇆ 좌우 반전」·「↺ 15°」·「↻ 15°」 버튼으로도 바꿉니다(`garden_decor_pose`, `piece_id`·`flip`·`angle` 0~359 필수). 같은 막대에 「제자리로」·「빼기」도 있습니다.
   - 뒤집기·돌리기 모두 장식 상자 가운데(`decor.py`의 `PIVOT`)를 축으로 합니다.
   - 각도가 있으면 "어느 각도로 돌려도 장식이 들어가는 원"(`TURN_RADIUS`)이 그림 안에 있도록 위치 범위를 바꿉니다. 돌린 뒤 지금 위치(기본 위치 포함)가 범위 밖이면 서버가 안으로 옮겨 저장합니다.
-  - 모양도 위치처럼 자리에 붙고, 「제자리로」는 위치와 모양을 함께 처음으로 돌립니다.
+  - 모양도 위치처럼 장식 하나하나에 붙고, 「제자리로」는 위치와 모양을 함께 처음으로 돌립니다.
 
 ## 휴대폰 화면
 서비스 바깥 상자에 `break-keep`을 걸어 한국어가 글자 단위가 아니라 낱말 단위로 줄바꿈됩니다. 휴대폰 폭(375px)에서는 탭 글자를 줄여 5개가 한 줄에 보이고, 미션 버튼은 한 줄로 고정합니다. 모든 탭에서 가로 넘침이 없습니다.

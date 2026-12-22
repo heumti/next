@@ -339,3 +339,207 @@ def test_ssh_terminal_api_profiles_logging_and_ai_auto_script():
             headers=headers,
         )
         assert del_res.status_code == 200
+
+
+def test_ssh_terminal_session_mgr_helpers_and_connect_lifecycle(monkeypatch):
+    import time
+    import pytest
+    from app.ai_modules.ssh_terminal import session_mgr
+
+    # Prompt & echo detection edge cases
+    assert session_mgr._is_login_shell_prompt("") is False
+    assert session_mgr._is_login_shell_prompt("ops@host:~$ ", "ops") is True
+    assert session_mgr._is_login_shell_prompt("[ops@custom-box] >", "ops") is True
+    assert session_mgr._is_login_shell_prompt("just a normal log line", "ops") is False
+
+    from collections import deque
+    recent = deque(["", "ls -la"])
+    assert session_mgr._is_user_command_echo("   ", recent, "ops") is False
+    assert session_mgr._is_user_command_echo("ops@host:~$ ls -la", recent, "ops") is True
+    assert session_mgr._is_user_command_echo("ls -la", recent, "ops") is False
+
+    assert session_mgr._compile_filter("") is None
+    with pytest.raises(ValueError):
+        session_mgr._compile_filter("[unclosed(")
+
+    # _connect_paramiko with fake paramiko module (no real network)
+    class _FakeTransport:
+        def __init__(self):
+            self.keepalive = None
+
+        def set_keepalive(self, val):
+            self.keepalive = val
+
+    class _FakeSSHClient:
+        def __init__(self, fail_msg=None):
+            self.closed = False
+            self.fail_msg = fail_msg
+            self.transport = _FakeTransport()
+            self.policy = None
+
+        def load_system_host_keys(self):
+            pass
+
+        def set_missing_host_key_policy(self, p):
+            self.policy = p
+
+        def connect(self, **kwargs):
+            if self.fail_msg:
+                raise RuntimeError(self.fail_msg)
+
+        def get_transport(self):
+            return self.transport
+
+        def close(self):
+            self.closed = True
+
+    class _FakeParamiko:
+        def __init__(self, fail_msg=None):
+            self.fail_msg = fail_msg
+
+        def SSHClient(self):
+            return _FakeSSHClient(self.fail_msg)
+
+        def AutoAddPolicy(self):
+            return "auto"
+
+        def RejectPolicy(self):
+            return "reject"
+
+    monkeypatch.setattr(session_mgr, "paramiko", _FakeParamiko())
+    cl = session_mgr._connect_paramiko("10.0.0.1", 22, "ops", "pw", trust_new_host_key=True)
+    assert cl.policy == "auto"
+    assert cl.transport.keepalive == 15
+
+    monkeypatch.setattr(session_mgr, "paramiko", _FakeParamiko("Server not found in known_hosts"))
+    with pytest.raises(RuntimeError, match="known_hosts"):
+        session_mgr._connect_paramiko("10.0.0.1", 22, "ops", "pw", trust_new_host_key=False)
+
+    monkeypatch.setattr(session_mgr, "paramiko", None)
+    with pytest.raises(RuntimeError, match="paramiko"):
+        session_mgr._connect_paramiko("10.0.0.1", 22, "ops", "pw")
+
+    # start_terminal + reader thread + send + clear + stop (fully fake channel)
+    class _FakeChannel:
+        def __init__(self, chunks):
+            self._chunks = list(chunks)
+            self.closed = False
+            self.sent = []
+
+        def settimeout(self, t):
+            pass
+
+        def recv(self, n):
+            if not self._chunks:
+                return b""
+            item = self._chunks.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+        def sendall(self, data):
+            self.sent.append(data)
+
+        def close(self):
+            self.closed = True
+
+    class _ConnectedClient:
+        def __init__(self):
+            self.ch = _FakeChannel([b"Welcome\nops@srv:~$ ", TimeoutError(), b""])
+
+        def invoke_shell(self, **kwargs):
+            return self.ch
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(session_mgr, "_connect_paramiko", lambda *a, **kw: _ConnectedClient())
+    uid = 99955
+    with pytest.raises(ValueError):
+        session_mgr.start_terminal(uid, host="10.0.0.1", port=22, username="ops", password="pw", logging_enabled=True, log_mode="filter", filter_pattern="")
+
+    snap = session_mgr.start_terminal(
+        uid,
+        host="10.0.0.1",
+        port=22,
+        username="ops",
+        password="pw",
+        logging_enabled=True,
+        log_mode="all",
+    )
+    assert "ops@10.0.0.1:22" in snap["status"] or snap["status"] == "터미널 연결 종료"
+    time.sleep(0.15)
+    # Also test clear & stop & disconnected send error & FileNotFoundError
+    cleared = session_mgr.clear_terminal_output(uid)
+    assert cleared["output"] == ""
+    session_mgr.stop_terminal(uid)
+    with pytest.raises(RuntimeError):
+        session_mgr.send_terminal_input(uid, "whoami")
+    with pytest.raises(FileNotFoundError):
+        session_mgr.read_user_log_file(uid, "missing_file.log")
+
+
+def test_ssh_terminal_handler_branches_and_non_mock_ai(monkeypatch):
+    from app.ai_modules.ssh_terminal import handler as ssh_handler
+    from app.ai_modules.ssh_terminal import session_mgr
+    from app.core.config import get_settings
+
+    # _strip_code_fences & _mock_generate_filter variants
+    assert ssh_handler._strip_code_fences("```json\n{\"a\":1}\n```") == '{"a":1}'
+    assert ssh_handler._strip_code_fences("plain") == "plain"
+    assert ssh_handler._mock_generate_filter("#으로 시작").get("regex") == "^#"
+    assert "ERROR|WARN" in ssh_handler._mock_generate_filter("ERROR 또는 WARN").get("regex")
+    assert "START.*END" in ssh_handler._mock_generate_filter("START 그리고 END").get("regex")
+    assert "TIMEOUT" in ssh_handler._mock_generate_filter("TIMEOUT만 출력").get("regex")
+    assert "ERROR|WARN|FAIL" in ssh_handler._mock_generate_filter("그냥 로그").get("regex")
+
+    with TestClient(app) as client:
+        headers = _admin_headers(client)
+
+        # save_profile validation & update existing
+        assert client.post("/api/ai-apps/app-19/run", json={"action": "save_profile", "name": "", "host": "", "username": ""}, headers=headers).status_code == 400
+        assert client.post("/api/ai-apps/app-19/run", json={"action": "save_profile", "name": "p1", "host": "h", "username": "u", "port": 70000}, headers=headers).status_code == 400
+        p1 = client.post("/api/ai-apps/app-19/run", json={"action": "save_profile", "name": "upd-srv", "host": "1.1.1.1", "username": "u1"}, headers=headers)
+        assert p1.status_code == 200
+        p2 = client.post("/api/ai-apps/app-19/run", json={"action": "save_profile", "name": "upd-srv", "host": "2.2.2.2", "username": "u2"}, headers=headers)
+        assert p2.status_code == 200 and p2.json()["result"]["saved"]["host"] == "2.2.2.2"
+        client.post("/api/ai-apps/app-19/run", json={"action": "delete_profile", "profile_id": p2.json()["result"]["saved"]["id"]}, headers=headers)
+
+        # term_connect validation + mocked success/error
+        assert client.post("/api/ai-apps/app-19/run", json={"action": "term_connect", "host": "", "username": "", "password": ""}, headers=headers).status_code == 400
+        monkeypatch.setattr(ssh_handler, "start_terminal", lambda *a, **kw: {"connected": True, "status": "ok"})
+        assert client.post("/api/ai-apps/app-19/run", json={"action": "term_connect", "host": "1.1.1.1", "username": "u", "password": "pw"}, headers=headers).status_code == 200
+        monkeypatch.setattr(ssh_handler, "start_terminal", lambda *a, **kw: (_ for _ in ()).throw(ValueError("bad filter")))
+        assert client.post("/api/ai-apps/app-19/run", json={"action": "term_connect", "host": "1.1.1.1", "username": "u", "password": "pw"}, headers=headers).status_code == 400
+        monkeypatch.setattr(ssh_handler, "start_terminal", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("conn refused")))
+        assert client.post("/api/ai-apps/app-19/run", json={"action": "term_connect", "host": "1.1.1.1", "username": "u", "password": "pw"}, headers=headers).status_code == 400
+
+        # term_send / poll / clear / disconnect / download_log 404 / unknown action
+        assert client.post("/api/ai-apps/app-19/run", json={"action": "term_send", "command": "ls"}, headers=headers).status_code == 400
+        assert client.post("/api/ai-apps/app-19/run", json={"action": "term_poll", "log_cursor": 0}, headers=headers).status_code == 200
+        assert client.post("/api/ai-apps/app-19/run", json={"action": "term_clear"}, headers=headers).status_code == 200
+        assert client.post("/api/ai-apps/app-19/run", json={"action": "term_disconnect", "log_cursor": 0}, headers=headers).status_code == 200
+        assert client.post("/api/ai-apps/app-19/run", json={"action": "download_log", "filename": "nope.log"}, headers=headers).status_code == 404
+        assert client.post("/api/ai-apps/app-19/run", json={"action": "generate_filter", "description": ""}, headers=headers).status_code == 400
+        assert client.post("/api/ai-apps/app-19/run", json={"action": "invalid_act"}, headers=headers).status_code == 400
+
+        # Non-mock AI generate_filter (fake client, zero real API calls)
+        class _FakeAi:
+            provider = "openai"
+            default_model = "fake"
+            _mock_mode = False
+
+            def __init__(self, reply):
+                self.reply = reply
+
+            async def chat_completion(self, **kwargs):
+                return self.reply
+
+        fake_settings = get_settings().model_copy(update={"OPENAI_MOCK_MODE": False})
+        monkeypatch.setattr(ssh_handler, "get_settings", lambda: fake_settings)
+        monkeypatch.setattr(ssh_handler, "get_openai_client", lambda: _FakeAi('```json\n{"regex":"^ERR","command":"grep -E \'^ERR\'","explanation":"ERR 줄"}\n```'))
+        r_ai = client.post("/api/ai-apps/app-19/run", json={"action": "generate_filter", "description": "ERR로 시작"}, headers=headers)
+        assert r_ai.status_code == 200 and r_ai.json()["result"]["regex"] == "^ERR"
+
+        monkeypatch.setattr(ssh_handler, "get_openai_client", lambda: _FakeAi('{"regex":"","command":"","explanation":""}'))
+        assert client.post("/api/ai-apps/app-19/run", json={"action": "generate_filter", "description": "bad"}, headers=headers).status_code == 502

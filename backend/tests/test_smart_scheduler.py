@@ -32,6 +32,14 @@ def _register_and_login(client, username: str) -> dict[str, str]:
 
 
 def test_smart_scheduler_analyzes_memos_and_groups_by_date(client):
+    from datetime import timedelta
+    from app.ai_modules.smart_scheduler.analyzer import current_kst_now
+
+    base = current_kst_now().date()
+    d1 = (base + timedelta(days=5)).isoformat()
+    d2 = (base + timedelta(days=6)).isoformat()
+    d3 = (base + timedelta(days=10)).isoformat()
+
     headers_a = _register_and_login(client, "sched_user_a")
     headers_b = _register_and_login(client, "sched_user_b")
 
@@ -40,13 +48,13 @@ def test_smart_scheduler_analyzes_memos_and_groups_by_date(client):
         "/api/ai-apps/app-05/run",
         json={
             "action": "create_from_memo",
-            "memo_text": "2026-12-15 오후 3시 마케팅 킥오프 회의 시작 예정. 발표 자료 공유.",
+            "memo_text": f"{d1} 오후 3시 마케팅 킥오프 회의 시작 예정. 발표 자료 공유.",
         },
         headers=headers_a,
     )
     assert r1.status_code == 200
     c1 = r1.json()["result"]["created"]
-    assert c1["target_date"] == "2026-12-15"
+    assert c1["target_date"] == d1
     assert c1["target_time"] == "15:00"
     assert c1["status"] == "시작예정"
     assert "마케팅" in c1["todo_title"]
@@ -56,13 +64,13 @@ def test_smart_scheduler_analyzes_memos_and_groups_by_date(client):
         "/api/ai-apps/app-05/run",
         json={
             "action": "create_from_memo",
-            "memo_text": "2026-12-15 오후 6시 30분 분기 실적 보고서 작성 중. 최종 검수 필요.",
+            "memo_text": f"{d1} 오후 6시 30분 분기 실적 보고서 작성 중. 최종 검수 필요.",
         },
         headers=headers_a,
     )
     assert r2.status_code == 200
     c2 = r2.json()["result"]["created"]
-    assert c2["target_date"] == "2026-12-15"
+    assert c2["target_date"] == d1
     assert c2["target_time"] == "18:30"
     assert c2["status"] == "진행중"
 
@@ -70,23 +78,23 @@ def test_smart_scheduler_analyzes_memos_and_groups_by_date(client):
         "/api/ai-apps/app-05/run",
         json={
             "action": "create_from_memo",
-            "memo_text": "2026-12-16 오전 10시 고객사 제안서 초안 정리.",
+            "memo_text": f"{d2} 오전 10시 고객사 제안서 초안 정리.",
         },
         headers=headers_a,
     )
     assert r3.status_code == 200
     c3 = r3.json()["result"]["created"]
-    assert c3["target_date"] == "2026-12-16"
+    assert c3["target_date"] == d2
     assert c3["target_time"] == "10:00"
     assert c3["status"] == "시작전"
 
     # Verify dates_summary groups correctly by date
     dates_summary = r3.json()["result"]["dates_summary"]
-    assert dates_summary["2026-12-15"]["total"] == 2
-    assert dates_summary["2026-12-15"]["statuses"]["시작예정"] == 1
-    assert dates_summary["2026-12-15"]["statuses"]["진행중"] == 1
-    assert dates_summary["2026-12-16"]["total"] == 1
-    assert dates_summary["2026-12-16"]["statuses"]["시작전"] == 1
+    assert dates_summary[d1]["total"] == 2
+    assert dates_summary[d1]["statuses"]["시작예정"] == 1
+    assert dates_summary[d1]["statuses"]["진행중"] == 1
+    assert dates_summary[d2]["total"] == 1
+    assert dates_summary[d2]["statuses"]["시작전"] == 1
 
     # 2) Update status to 완료 and edit target_time
     upd = client.post(
@@ -161,19 +169,19 @@ def test_smart_scheduler_analyzes_memos_and_groups_by_date(client):
         json={
             "action": "update_item",
             "item_id": c2["id"],
-            "memo_text": "2026-12-20 오후 4시 30분 최종 발표 리허설 시작 예정. 발표 순서 점검.",
+            "memo_text": f"{d3} 오후 4시 30분 최종 발표 리허설 시작 예정. 발표 순서 점검.",
             "reanalyze": True,
         },
         headers=headers_a,
     )
     assert edit_memo.status_code == 200
     edited = edit_memo.json()["result"]["updated"]
-    assert edited["target_date"] == "2026-12-20"
+    assert edited["target_date"] == d3
     assert edited["target_time"] == "16:30"
     assert edited["status"] == "시작예정"
     assert "최종 발표 리허설" in edited["todo_title"]
-    assert "2026-12-20" in edit_memo.json()["result"]["dates_summary"]
-    assert edit_memo.json()["result"]["dates_summary"]["2026-12-15"]["total"] == 1
+    assert d3 in edit_memo.json()["result"]["dates_summary"]
+    assert edit_memo.json()["result"]["dates_summary"][d1]["total"] == 1
 
     # 6) Delete item cleanly
     del_res = client.post(
@@ -400,5 +408,163 @@ def test_smart_scheduler_kakao_place_auto_lookup_and_search(client, monkeypatch)
     assert payload["error"] == ""
     assert len(payload["places"]) == 1
     assert payload["places"][0]["phone"] == "031-234-5678"
+
+
+def test_smart_scheduler_excludes_reservation_noise_from_place_prompt_and_query():
+    import asyncio
+    from unittest.mock import MagicMock
+
+    from app.ai_modules.smart_scheduler import analyzer as sched_analyzer
+    from app.ai_modules.smart_scheduler.kakao_place import extract_place_query
+
+    # Deterministic query cleaner strips '예약', '방문', '식사', '예정', etc.
+    q = extract_place_query("정초손만두 인계본점 예약 확인 24일 12시 식사 예정")
+    assert q == "정초손만두 인계본점"
+    assert "예약" not in q
+    assert "식사" not in q
+    assert "예정" not in q
+
+    # Verify LLM system_prompt explicitly instructs excluding non-place words like '예약'
+    captured = {}
+
+    class _FakeClient:
+        provider = "openai"
+        default_model = "gpt-test"
+
+        async def chat_completion(self, *, messages, **kwargs):
+            captured["system"] = messages[0]["content"]
+            return '{"target_date":"2026-12-24","target_time":"12:00","status":"시작예정","todo_title":"점심 식사","todo_summary":"점심","analysis_detail":"상세","place_query":"정초손만두 인계본점"}'
+
+    orig_get_client = sched_analyzer.get_openai_client
+    orig_get_settings = sched_analyzer.get_settings
+    fake_settings = MagicMock(OPENAI_MOCK_MODE=False, CUSTOM_AI_SCHEDULER_MODEL="")
+    sched_analyzer.get_openai_client = lambda: _FakeClient()
+    sched_analyzer.get_settings = lambda: fake_settings
+    try:
+        res = asyncio.run(sched_analyzer.analyze_memo_with_llm("정초손만두 인계본점 예약 24일 12시"))
+        assert "예약" in captured["system"]
+        assert "제외" in captured["system"]
+        assert res["place_query"] == "정초손만두 인계본점"
+    finally:
+        sched_analyzer.get_openai_client = orig_get_client
+        sched_analyzer.get_settings = orig_get_settings
+
+
+def test_smart_scheduler_analyzer_date_time_status_and_kakao_branches(monkeypatch):
+    import asyncio
+    from datetime import date
+    from app.ai_modules.smart_scheduler import analyzer, kakao_place
+    from app.core.config import get_settings
+
+    # normalize_status
+    assert analyzer.normalize_status("완료", allow_done=True) == "완료"
+    assert analyzer.normalize_status("미완료종료") == "미완료종료"
+    assert analyzer.normalize_status("지연") == "지연중"
+    assert analyzer.normalize_status("작업중") == "진행중"
+    assert analyzer.normalize_status("예정됨") == "시작예정"
+    assert analyzer.normalize_status("대기") == "시작전"
+    assert analyzer.normalize_status("unknown") == "시작전"
+
+    base = date(2026, 12, 21)
+    assert analyzer._parse_korean_date("2026년 12월 25일", base)[0] == date(2026, 12, 25)
+    assert analyzer._parse_korean_date("1월 5일", base)[0] == date(2027, 1, 5)
+    assert analyzer._parse_korean_date("글피 회의", base)[0] == date(2026, 12, 24)
+    assert analyzer._parse_korean_date("모레 미팅", base)[0] == date(2026, 12, 23)
+    assert analyzer._parse_korean_date("내일 점심", base)[0] == date(2026, 12, 22)
+    assert analyzer._parse_korean_date("오늘 정리", base)[0] == date(2026, 12, 21)
+    assert analyzer._parse_korean_date("3일 후 보고", base)[0] == date(2026, 12, 24)
+    assert analyzer._parse_korean_date("28일 회의", base)[0] == date(2026, 12, 28)
+    assert analyzer._parse_korean_date("10일 회의", base)[0] == date(2027, 1, 10)
+    assert analyzer._parse_korean_date("다음주 금요일", base)[0].weekday() == 4
+    assert analyzer._parse_korean_date("날짜 없음", base)[0] == base
+
+    assert analyzer._parse_korean_time("오전 12시 15분")[0] == "00:15"
+    assert analyzer._parse_korean_time("오후 14:30")[0] == "14:30"
+    assert analyzer._parse_korean_time("아침 산책")[0] == "09:00"
+    assert analyzer._parse_korean_time("점심 약속")[0] == "12:00"
+    assert analyzer._parse_korean_time("오후 일정")[0] == "14:00"
+    assert analyzer._parse_korean_time("저녁 식사")[0] == "18:30"
+    assert analyzer._parse_korean_time("밤 독서")[0] == "21:00"
+    assert analyzer._parse_korean_time("그냥 메모")[0] == "09:00"
+
+    assert analyzer._infer_status_from_text("미완료 종료됨")[0] == "미완료종료"
+    assert analyzer._infer_status_from_text("일정이 지연중")[0] == "지연중"
+    assert analyzer._infer_status_from_text("개발 중입니다")[0] == "진행중"
+    assert analyzer._infer_status_from_text("미팅 예정")[0] == "시작예정"
+    assert analyzer._infer_status_from_text("책 읽기")[0] == "시작전"
+
+    # kakao_place mocked HTTP paths (zero real network calls)
+    class _FakeResp:
+        def __init__(self, status_code, json_data=None, text=""):
+            self.status_code = status_code
+            self._json = json_data
+            self.text = text
+
+        def json(self):
+            if self._json is None:
+                raise ValueError("not json")
+            return self._json
+
+    class _FakeHttpClient:
+        def __init__(self, resp):
+            self._resp = resp
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, *args, **kwargs):
+            if isinstance(self._resp, Exception):
+                raise self._resp
+            return self._resp
+
+    fake_settings = get_settings().model_copy(update={"OPENAI_MOCK_MODE": False, "KAKAO_REST_API_KEY": "fake-kakao-key"})
+    monkeypatch.setattr(kakao_place, "get_settings", lambda: fake_settings)
+    assert kakao_place.is_kakao_local_configured() is True
+
+    assert asyncio.run(kakao_place.search_kakao_local_places_with_status("")) == ([], "")
+
+    monkeypatch.setattr(kakao_place.httpx, "AsyncClient", lambda **kw: _FakeHttpClient(_FakeResp(401, {"msg": "wrong key"})))
+    places, err = asyncio.run(kakao_place.search_kakao_local_places_with_status("스타벅스"))
+    assert places == [] and "인증/권한" in err
+
+    monkeypatch.setattr(kakao_place.httpx, "AsyncClient", lambda **kw: _FakeHttpClient(_FakeResp(500, None, "boom")))
+    places, err = asyncio.run(kakao_place.search_kakao_local_places_with_status("스타벅스"))
+    assert places == [] and "500" in err
+
+    monkeypatch.setattr(kakao_place.httpx, "AsyncClient", lambda **kw: _FakeHttpClient(RuntimeError("offline")))
+    places, err = asyncio.run(kakao_place.search_kakao_local_places_with_status("스타벅스"))
+    assert places == [] and "연결 실패" in err
+
+    ok_payload = {
+        "documents": [
+            "skip-non-dict",
+            {"place_name": ""},
+            {"place_name": "카페A", "phone": "", "address_name": "서울시"},
+            {"place_name": "카페B", "phone": "02-1234-5678", "road_address_name": "서울 강남구", "place_url": "https://place.map.kakao.com/1"},
+        ]
+    }
+    monkeypatch.setattr(kakao_place.httpx, "AsyncClient", lambda **kw: _FakeHttpClient(_FakeResp(200, ok_payload)))
+    best = asyncio.run(kakao_place.lookup_best_kakao_place("카페B 예약", explicit_place="카페B"))
+    assert best["name"] == "카페B" and best["phone"] == "02-1234-5678"
+
+    no_key_settings = get_settings().model_copy(update={"OPENAI_MOCK_MODE": False, "KAKAO_REST_API_KEY": ""})
+    monkeypatch.setattr(kakao_place, "get_settings", lambda: no_key_settings)
+    monkeypatch.setattr(kakao_place, "_resolve_kakao_rest_api_key", lambda: "")
+    places, err = asyncio.run(kakao_place.search_kakao_local_places_with_status("스타벅스"))
+    assert places == [] and "KAKAO_REST_API_KEY" in err
+
+
+def test_smart_scheduler_handler_validation_and_actions(client):
+    headers = _register_and_login(client, "sched_val_u")
+
+    assert client.post("/api/ai-apps/app-05/run", json={"action": "create_from_memo", "memo_text": ""}, headers=headers).status_code == 400
+    assert client.post("/api/ai-apps/app-05/run", json={"action": "update_item", "item_id": 99999, "status": "완료"}, headers=headers).status_code == 404
+    assert client.post("/api/ai-apps/app-05/run", json={"action": "delete_item", "item_id": 99999}, headers=headers).status_code == 404
+    assert client.post("/api/ai-apps/app-05/run", json={"action": "nope"}, headers=headers).status_code == 400
+    assert client.post("/api/ai-apps/app-05/run", json={"action": "list_items"}, headers=headers).status_code == 200
+    assert client.post("/api/ai-apps/app-05/run", json={"action": "search_places", "query": ""}, headers=headers).status_code == 400
 
 
