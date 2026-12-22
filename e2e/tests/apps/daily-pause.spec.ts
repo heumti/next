@@ -650,6 +650,30 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await expect(page.getByTestId(`${ID}-home-detail`)).toContainText('물 3번');
   });
 
+  test('메인 화분 카드 자리: 넓은 화면은 챗봇 오른쪽, 챗봇을 접거나 좁은 화면이면 챗봇 아래', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 760 });
+    await page.locator('header a[href="/"]').click();
+    const card = page.getByTestId(`${ID}-home-card`);
+    const chat = page.getByTestId('assistant-chatbot');
+    await expect(card).toBeVisible();
+    // 카드가 챗봇의 '오른쪽'인지 '아래'인지
+    const place = async () => {
+      const [c, b] = [(await card.boundingBox())!, (await chat.boundingBox())!];
+      if (c.x >= b.x + b.width) return 'right';
+      return c.y >= b.y + b.height ? 'below' : 'overlap';
+    };
+    await expect.poll(place).toBe('right');
+    await expect(page.getByTestId(`${ID}-home-title`)).toBeInViewport(); // 스크롤하지 않아도 보인다
+
+    await page.getByTestId('assistant-toggle-btn').click();
+    await expect.poll(place).toBe('below');
+    await page.getByTestId('assistant-toggle-btn').click();
+    await expect.poll(place).toBe('right');
+
+    await page.setViewportSize({ width: 1024, height: 760 });
+    await expect.poll(place).toBe('below');
+  });
+
   test('메인 화분 카드: 화분을 못 불러오면 카드만 숨고 서비스 목록은 그대로다', async ({ page }) => {
     await page.route(`**/api/ai-apps/${SLUG}/**`, (route) => route.fulfill({ status: 502, json: { detail: '오류' } }));
     const failed = page.waitForResponse((r) => r.url().includes(`/api/ai-apps/${SLUG}/run`) && r.status() === 502);
@@ -657,6 +681,9 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await failed;
     await expect(page.getByTestId(`service-icon-${SLUG}`).first()).toBeVisible();
     await expect(page.getByTestId(`${ID}-home-card`)).toHaveCount(0);
+    // 넓은 화면에서도 오른쪽에 빈 칸을 남기지 않고 챗봇이 전체 폭을 쓴다
+    const widthOf = async (id: string) => (await page.getByTestId(id).boundingBox())!.width;
+    await expect.poll(async () => (await widthOf('assistant-chatbot')) - (await widthOf('all-services-section'))).toBe(0);
   });
 
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {
