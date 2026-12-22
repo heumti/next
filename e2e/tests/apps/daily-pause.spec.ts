@@ -573,7 +573,7 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
   });
 
   test('메인 화분 카드: 누르면 「쉼 화분」 탭이 바로 열리고, 심고 돌아오면 카드가 바뀐다', async ({ page }) => {
-    await page.getByTestId('back-to-dashboard-btn').click();
+    await page.locator('header a[href="/"]').click();
     const card = page.getByTestId(`${ID}-home-card`);
     await expect(card).toContainText('아직 심은 씨앗이 없어요');
 
@@ -592,7 +592,7 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await page.getByTestId(`${ID}-garden-seed-tulip`).click();
     await page.getByTestId(`${ID}-garden-plant`).click();
     await expect(page.getByTestId(`${ID}-garden-seed-picker`)).toBeHidden();
-    await page.getByTestId('back-to-dashboard-btn').click();
+    await page.locator('header a[href="/"]').click();
     await expect(page.getByTestId(`${ID}-home-title`)).toContainText('튤립');
     await expect(page.getByTestId(`${ID}-home-detail`)).toContainText('물 3번');
 
@@ -619,7 +619,7 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await page.getByTestId(`${ID}-garden-seed-tulip`).click();
     await page.getByTestId(`${ID}-garden-plant`).click();
     await expect(page.getByTestId(`${ID}-garden-seed-picker`)).toBeHidden();
-    await page.getByTestId('back-to-dashboard-btn').click();
+    await page.locator('header a[href="/"]').click();
     await expect(page.getByTestId(`${ID}-home-detail`)).toContainText('물 3번');
     await page.route(`**/api/ai-apps/${SLUG}/**`, (route) => route.fulfill({ status: 502, json: { detail: '오류' } }));
     await page.getByTestId(`${ID}-home-water`).click();
