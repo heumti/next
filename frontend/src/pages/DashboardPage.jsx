@@ -457,23 +457,24 @@ export default function DashboardPage() {
                 data-testid="prereq-close-btn"
                 className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
               >
-                닫고 설정 먼저 업데이트
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  const { service: targetSvc, query } = prereqWarning;
-                  setPrereqWarning(null);
-                  await proceedOpenService(targetSvc, query);
-                }}
-                data-testid="prereq-proceed-btn"
-                className="rounded-xl bg-amber-600 hover:bg-amber-700 px-4 py-2 text-xs font-bold text-white shadow-xs"
-              >
-                그래도 열기
                 {isApiKeyBlockedWarning(prereqWarning)
                   ? 'Main 화면으로 돌아가기'
                   : '닫고 설정 먼저 업데이트'}
               </button>
+              {!isApiKeyBlockedWarning(prereqWarning) && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const { service: targetSvc, query } = prereqWarning;
+                    setPrereqWarning(null);
+                    await proceedOpenService(targetSvc, query);
+                  }}
+                  data-testid="prereq-proceed-btn"
+                  className="rounded-xl bg-amber-600 hover:bg-amber-700 px-4 py-2 text-xs font-bold text-white shadow-xs"
+                >
+                  그래도 열기
+                </button>
+              )}
             </div>
           </div>
         </div>
