@@ -6,6 +6,18 @@ import { GARDEN_CSS, POUR_MS, reducedMotion } from './gardenMotion';
 
 const T = 'daily-pause-home';
 
+// 넓은 화면(1280px 이상)에서 챗봇 오른쪽 칸에 놓일 때 덧붙이는 모양: 세로로 쌓고 화분을 크게 그린다.
+// 위에서부터 쌓아, 대화가 길어져 칸이 늘어나도 화분은 제자리에 있다.
+// 물조리개 자리는 「쉼 화분」 탭(화분 170px)의 값을 216px에 맞춰 1.27배 했다.
+const SIDE = {
+  card: 'xl:flex-1 xl:flex-col xl:justify-start xl:gap-5 xl:pt-20 xl:bg-gradient-to-b xl:from-violet-50 xl:to-white xl:px-5 xl:text-center',
+  pot: 'xl:w-[216px]',
+  can: 'xl:left-[91px] xl:top-[-56px] xl:scale-[1.27]',
+  text: 'xl:w-full xl:flex-none',
+  water: 'xl:flex-col xl:gap-y-2',
+  notice: 'xl:min-h-[21px]',
+};
+
 // 다른 창에서 먼저 물을 줬거나 날짜가 바뀌면 화면과 서버가 다를 수 있다. 그때 서버가 알려 준 이유를 풀어 쓴다.
 const REASON_TEXT = {
   no_water: '물조리개가 비었어요.',
@@ -27,8 +39,10 @@ function describe(garden) {
 }
 
 // 포털 메인에 보이는 내 화분 카드 (§18). 물 주기는 여기서도 되고, 심기·미션·꾸미기는 「쉼 화분」 탭에서 한다.
-export default function HomePotCard({ service, onOpen }) {
+export default function HomePotCard({ service, onOpen, side = false }) {
+  const s = (part) => (side ? SIDE[part] : '');
   const [garden, setGarden] = useState(null);
+  const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pouring, setPouring] = useState(false);
   const [notice, setNotice] = useState('');
@@ -41,10 +55,14 @@ export default function HomePotCard({ service, onOpen }) {
     apiClient
       .post(url, { mode: 'garden' })
       .then((res) => {
-        if (mounted.current) setGarden(res.data?.result?.garden ?? null);
+        if (!mounted.current) return;
+        const next = res.data?.result?.garden;
+        if (next) setGarden(next);
+        else setFailed(true);
       })
       .catch(() => {
-        // 메인의 곁들이 카드라서, 못 불러오면 오류를 띄우지 않고 카드를 숨긴 채 둔다.
+        // 메인의 곁들이 카드라서, 못 불러오면 오류를 띄우지 않고 카드를 숨긴다.
+        if (mounted.current) setFailed(true);
       });
     return () => {
       mounted.current = false;
@@ -74,14 +92,16 @@ export default function HomePotCard({ service, onOpen }) {
     }
   };
 
-  if (!garden) return null;
+  if (failed) return null;
+  // 불러오는 동안 카드 높이만큼 자리를 잡아 둔다. 나중에 뜨면서 아래 아이콘을 밀면 엉뚱한 것을 누르게 된다.
+  if (!garden) return <div aria-hidden="true" className={`min-h-[192px] sm:min-h-[204px] ${side ? 'xl:flex-1' : ''}`} />;
   const { pot } = garden;
   const { title, detail, growing, canWater } = describe(garden);
   return (
     // 버튼 안에 버튼을 넣을 수 없어서, 이동 버튼의 눌리는 자리(after)를 카드 전체로 넓히고 물 주기만 그 위에 올린다.
     <div
       data-testid={`${T}-card`}
-      className="group relative flex w-full items-center gap-4 break-keep rounded-2xl border border-violet-100 bg-white p-4 shadow-sm transition hover:border-violet-300 hover:bg-violet-50/40 sm:gap-8 sm:px-8"
+      className={`group relative flex min-h-[192px] w-full items-center gap-4 break-keep rounded-2xl border border-violet-100 bg-white p-4 shadow-sm transition hover:border-violet-300 hover:bg-violet-50/40 sm:min-h-[204px] sm:gap-8 sm:px-8 ${s('card')}`}
     >
       <style>{GARDEN_CSS}</style>
       <div data-testid={`${T}-pot`} data-stage={pot?.stage ?? 0} className="relative shrink-0">
@@ -89,7 +109,7 @@ export default function HomePotCard({ service, onOpen }) {
           stage={pot?.stage ?? 0}
           flower={pot?.flower ?? null}
           size={136}
-          className="h-auto w-24 sm:w-[136px]" // 휴대폰에서는 글자 자리를 남기려고 작게
+          className={`h-auto w-24 sm:w-[136px] ${s('pot')}`} // 휴대폰에서는 글자 자리를 남기려고 작게
           sway={pouring ? POUR_MS : 0}
           potStyle={garden.pot_style}
           decor={(garden.decor_pieces ?? []).filter((p) => p.placed)}
@@ -98,18 +118,18 @@ export default function HomePotCard({ service, onOpen }) {
           // 「쉼 화분」 탭(화분 170px, 왼쪽 72·위 -44)과 같은 자리를 화분 크기 비율로 줄였다: 96px은 0.565배, 136px은 0.8배
           <div
             data-testid={`${T}-pouring`}
-            className="pointer-events-none absolute left-[41px] top-[-25px] z-10 origin-top-left scale-[0.565] sm:left-[58px] sm:top-[-35px] sm:scale-[0.8]"
+            className={`pointer-events-none absolute left-[41px] top-[-25px] z-10 origin-top-left scale-[0.565] sm:left-[58px] sm:top-[-35px] sm:scale-[0.8] ${s('can')}`}
           >
             <PouringCan duration={POUR_MS} />
           </div>
         )}
       </div>
-      <div className="min-w-0 flex-1">
+      <div className={`min-w-0 flex-1 ${s('text')}`}>
         <p className="text-xs font-semibold text-violet-700">내 쉼 화분</p>
         <p data-testid={`${T}-title`} className="mt-1 text-base font-bold text-slate-900 sm:text-xl">{title}</p>
         <p data-testid={`${T}-detail`} className="mt-1 text-sm text-slate-600 sm:text-base">{detail}</p>
         {growing && (
-          <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 sm:gap-x-3">
+          <div className={`mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 sm:gap-x-3 ${s('water')}`}>
             <button
               type="button"
               data-testid={`${T}-water`}
@@ -119,7 +139,7 @@ export default function HomePotCard({ service, onOpen }) {
             >
               💧 물 주기
             </button>
-            <span role="status" data-testid={`${T}-notice`} className="min-h-[21px] w-full text-xs text-slate-600 sm:min-h-0 sm:w-auto sm:text-sm">{notice}</span>
+            <span role="status" data-testid={`${T}-notice`} className={`min-h-[21px] w-full text-xs text-slate-600 sm:min-h-0 sm:w-auto sm:text-sm ${s('notice')}`}>{notice}</span>
           </div>
         )}
       </div>

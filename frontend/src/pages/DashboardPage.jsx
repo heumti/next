@@ -83,6 +83,8 @@ export default function DashboardPage() {
   });
   const [readinessMap, setReadinessMap] = useState({});
   const [prereqWarning, setPrereqWarning] = useState(null);
+  // 비서 챗봇이 펼쳐져 있을 때만 그 오른쪽에 카드 칸을 둔다. 접으면 옆이 비므로 카드를 챗봇 아래로 내린다.
+  const [assistantOpen, setAssistantOpen] = useState(true);
   const [selectedCategory, setSelectedCategory] = useState('전체');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -251,9 +253,20 @@ export default function DashboardPage() {
           </div>
         ) : (
           <>
-            <AssistantChatbot returnedFromService={returnedFromService} />
-
-            <HomeWidgets services={dashboard.all_services} onOpen={handleSelectService} />
+            {/* 넓은 화면(1280px 이상)에서만 두 칸. 카드가 없거나 숨으면 챗봇이 전체 폭을 쓴다(flex-1). */}
+            <div className={assistantOpen ? 'xl:flex xl:gap-5' : ''}>
+              <div className="min-w-0 flex-1">
+                <AssistantChatbot
+                  returnedFromService={returnedFromService}
+                  onOpenChange={setAssistantOpen}
+                />
+              </div>
+              <HomeWidgets
+                services={dashboard.all_services}
+                onOpen={handleSelectService}
+                side={assistantOpen}
+              />
+            </div>
 
             <RecommendBanner
               personalTop3={dashboard.personal_top3}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -24,9 +24,13 @@ const DEFAULT_META = {
   model: '',
 };
 
-export default function AssistantChatbot() {
+// onOpenChange(isOpen): 접기·열기를 메인 화면에 알려, 옆에 놓인 카드의 배치를 바꿀 수 있게 한다.
+export default function AssistantChatbot({ onOpenChange }) {
   const { user, token } = useAuth();
   const [isOpen, setIsOpen] = useState(true);
+  useEffect(() => {
+    onOpenChange?.(isOpen);
+  }, [isOpen, onOpenChange]);
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [meta, setMeta] = useState(DEFAULT_META);
@@ -146,7 +150,8 @@ export default function AssistantChatbot() {
     }
   }, [user?.id, token, persistMessages]);
 
-  useEffect(() => {
+  // 화면을 그리기 전에 저장된 대화를 채운다. 그린 뒤에 채우면 챗봇 높이가 바뀌면서 아래 서비스 아이콘이 밀린다.
+  useLayoutEffect(() => {
     initializeChat();
   }, [initializeChat]);
 
