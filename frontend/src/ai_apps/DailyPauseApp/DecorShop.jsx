@@ -22,10 +22,12 @@ export function eulReul(word) {
 }
 
 // 교환소는 모양 종류별로 나눠 보여 준다. 자리 제한은 없어서(§17-11) 어디에 놓을지는 옮기기 모드에서 정한다.
-const KIND_GROUPS = [
-  ['soil', '흙 위 장식'],
-  ['ground', '화분 옆 장식'],
-  ['air', '하늘 장식'],
+// 주제가 있는 장식(§19)은 찾기 쉽게 맨 위에 따로 모으고, 모양 종류 칸에는 다시 넣지 않는다.
+const SHOP_GROUPS = [
+  ['christmas', '🎄 크리스마스 장식', (d) => d.theme === 'christmas'],
+  ['soil', '흙 위 장식', (d) => !d.theme && d.kind === 'soil'],
+  ['ground', '화분 옆 장식', (d) => !d.theme && d.kind === 'ground'],
+  ['air', '하늘 장식', (d) => !d.theme && d.kind === 'air'],
 ];
 
 // 서버 decor.py의 표와 같게 맞춘다 (받는 법 안내용).
@@ -133,12 +135,12 @@ export default function DecorShop({ garden, busy, onBuy, onPlace }) {
         </div>
       )}
 
-      {KIND_GROUPS.map(([kind, groupLabel]) => (
-        <div key={kind}>
+      {SHOP_GROUPS.map(([group, groupLabel, belongs]) => (
+        <div key={group} data-testid={`${T}-decor-group-${group}`}>
           <p className="mb-1.5 text-xs font-medium text-slate-600">{groupLabel}</p>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {decor
-              .filter((d) => d.kind === kind)
+              .filter(belongs)
               .map((d) => {
                 const short = points.balance < d.price;
                 const maxed = d.owned_count >= maxEach;
