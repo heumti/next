@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { useDataDirectory } from '../context/DataDirectoryContext';
 import AssistantChatbot from '../components/AssistantChatbot';
 import Header from '../components/Header';
+import HomeWidgets from '../components/HomeWidgets';
 import RecommendBanner from '../components/RecommendBanner';
 import ServiceIconCard from '../components/ServiceIconCard';
 import { markServiceVisitedForSession } from '../utils/assistantChatStorage';
@@ -122,23 +123,24 @@ export default function DashboardPage() {
     return () => window.removeEventListener('ai-settings-updated', onSettingsUpdated);
   }, [fetchReadiness]);
 
-  const proceedOpenService = async (service) => {
+  // query: 메인 카드가 서비스 안의 특정 화면을 바로 열고 싶을 때 주소에 붙일 값 (예: { tab: 'garden' })
+  const proceedOpenService = async (service, query = {}) => {
     markServiceVisitedForSession(token);
+    const params = new URLSearchParams(query);
     try {
       const res = await apiClient.post('/api/usage/start', {
         service_id: service.id,
       });
       const sessionId = res.data?.session_id;
-      const target = sessionId
-        ? `${service.route_path}?session=${sessionId}`
-        : service.route_path;
-      navigate(target);
+      if (sessionId) params.set('session', sessionId);
     } catch {
-      navigate(service.route_path);
+      // 이용 기록을 시작하지 못해도 서비스는 열어 준다
     }
+    const search = params.toString();
+    navigate(search ? `${service.route_path}?${search}` : service.route_path);
   };
 
-  const handleSelectService = async (service) => {
+  const handleSelectService = async (service, query = {}) => {
     const issues = [...(readinessMap[service.slug] || [])];
 
     if (LOCAL_FOLDER_REQUIRED_SLUGS.has(service.slug)) {
@@ -170,11 +172,11 @@ export default function DashboardPage() {
     }
 
     if (issues.length > 0) {
-      setPrereqWarning({ service, issues });
+      setPrereqWarning({ service, issues, query });
       return;
     }
 
-    await proceedOpenService(service);
+    await proceedOpenService(service, query);
   };
 
   const categoryOrder = useMemo(() => {
@@ -250,6 +252,8 @@ export default function DashboardPage() {
         ) : (
           <>
             <AssistantChatbot returnedFromService={returnedFromService} />
+
+            <HomeWidgets services={dashboard.all_services} onOpen={handleSelectService} />
 
             <RecommendBanner
               personalTop3={dashboard.personal_top3}
@@ -453,24 +457,23 @@ export default function DashboardPage() {
                 data-testid="prereq-close-btn"
                 className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
               >
+                닫고 설정 먼저 업데이트
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const { service: targetSvc, query } = prereqWarning;
+                  setPrereqWarning(null);
+                  await proceedOpenService(targetSvc, query);
+                }}
+                data-testid="prereq-proceed-btn"
+                className="rounded-xl bg-amber-600 hover:bg-amber-700 px-4 py-2 text-xs font-bold text-white shadow-xs"
+              >
+                그래도 열기
                 {isApiKeyBlockedWarning(prereqWarning)
                   ? 'Main 화면으로 돌아가기'
                   : '닫고 설정 먼저 업데이트'}
               </button>
-              {!isApiKeyBlockedWarning(prereqWarning) && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const targetSvc = prereqWarning.service;
-                    setPrereqWarning(null);
-                    await proceedOpenService(targetSvc);
-                  }}
-                  data-testid="prereq-proceed-btn"
-                  className="rounded-xl bg-amber-600 hover:bg-amber-700 px-4 py-2 text-xs font-bold text-white shadow-xs"
-                >
-                  그래도 열기
-                </button>
-              )}
             </div>
           </div>
         </div>

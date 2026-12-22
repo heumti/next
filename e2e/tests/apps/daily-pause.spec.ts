@@ -572,6 +572,70 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await expect(mushroom).toHaveAttribute('data-angle', '0');
   });
 
+  test('메인 화분 카드: 누르면 「쉼 화분」 탭이 바로 열리고, 심고 돌아오면 카드가 바뀐다', async ({ page }) => {
+    await page.getByTestId('back-to-dashboard-btn').click();
+    const card = page.getByTestId(`${ID}-home-card`);
+    await expect(card).toContainText('아직 심은 씨앗이 없어요');
+
+    // 서비스 아이콘과 같은 길로 열리므로 이용 기록은 딱 한 번만 시작되어야 한다(두 번이면 클릭 수가 부풀려진다).
+    let starts = 0;
+    page.on('request', (r) => {
+      if (r.url().endsWith('/api/usage/start')) starts += 1;
+    });
+    await card.click();
+    await expect(page).toHaveURL(new RegExp(`/apps/${SLUG}\\?.*tab=garden`));
+    await expect(page).toHaveURL(/session=\d+/);
+    await expect(page.getByTestId(`${ID}-tab-garden`)).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId(`${ID}-garden-seed-picker`)).toBeVisible();
+    expect(starts).toBe(1);
+
+    await page.getByTestId(`${ID}-garden-seed-tulip`).click();
+    await page.getByTestId(`${ID}-garden-plant`).click();
+    await expect(page.getByTestId(`${ID}-garden-seed-picker`)).toBeHidden();
+    await page.getByTestId('back-to-dashboard-btn').click();
+    await expect(page.getByTestId(`${ID}-home-title`)).toContainText('튤립');
+    await expect(page.getByTestId(`${ID}-home-detail`)).toContainText('물 3번');
+
+    // 메인에서 바로 물 주기: 화면을 옮기지 않고 남은 물이 줄고, 다 쓰면 버튼이 잠긴다
+    const waterBtn = page.getByTestId(`${ID}-home-water`);
+    for (const left of ['물 2번', '물 1번', '미션을 하면']) {
+      await waterBtn.click();
+      await expect(page.getByTestId(`${ID}-home-detail`)).toContainText(left);
+    }
+    await expect(waterBtn).toBeDisabled();
+    await expect(page).toHaveURL('/');
+    expect(starts).toBe(1); // 물 주기는 서비스를 연 것이 아니다
+
+    // 휴대폰 폭에서도 화면이 가로로 넘치지 않는다
+    await page.setViewportSize({ width: 375, height: 812 });
+    await expect(card).toBeVisible();
+    const box = (await card.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(375);
+  });
+
+  test('메인 화분 카드: 물 주기가 실패하면 안내만 하고, 카드와 남은 물은 그대로다', async ({ page }) => {
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await page.getByTestId(`${ID}-garden-seed-tulip`).click();
+    await page.getByTestId(`${ID}-garden-plant`).click();
+    await expect(page.getByTestId(`${ID}-garden-seed-picker`)).toBeHidden();
+    await page.getByTestId('back-to-dashboard-btn').click();
+    await expect(page.getByTestId(`${ID}-home-detail`)).toContainText('물 3번');
+    await page.route(`**/api/ai-apps/${SLUG}/**`, (route) => route.fulfill({ status: 502, json: { detail: '오류' } }));
+    await page.getByTestId(`${ID}-home-water`).click();
+    await expect(page.getByTestId(`${ID}-home-notice`)).toContainText('물을 주지 못했어요');
+    await expect(page.getByTestId(`${ID}-home-detail`)).toContainText('물 3번');
+  });
+
+  test('메인 화분 카드: 화분을 못 불러오면 카드만 숨고 서비스 목록은 그대로다', async ({ page }) => {
+    await page.route(`**/api/ai-apps/${SLUG}/**`, (route) => route.fulfill({ status: 502, json: { detail: '오류' } }));
+    const failed = page.waitForResponse((r) => r.url().includes(`/api/ai-apps/${SLUG}/run`) && r.status() === 502);
+    await page.goto('/');
+    await failed;
+    await expect(page.getByTestId(`service-icon-${SLUG}`).first()).toBeVisible();
+    await expect(page.getByTestId(`${ID}-home-card`)).toHaveCount(0);
+  });
+
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {
     await page.route(`**/api/ai-apps/${SLUG}/**`, (route) =>
       route.fulfill({
