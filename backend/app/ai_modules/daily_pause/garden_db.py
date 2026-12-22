@@ -18,6 +18,7 @@ from . import garden as g
 from .clock import KST
 from .db import Activity, GardenMission, GardenPot, GardenPref, GardenWater, TarotDraw, service_session
 from .portal_usage import PortalService
+from .tarot_cards import TOPICS
 
 Portal = Optional[list[PortalService]]
 
@@ -223,9 +224,15 @@ def _claimed(session: Session, user_id: int, today: date) -> list[GardenMission]
 
 def _own_done(session: Session, user_id: int, today: date) -> dict[str, bool]:
     kinds = {k for (k,) in session.query(Activity.kind).filter_by(user_id=user_id, day=today).all()}
-    # 타로는 원래 '오늘 고른 자리'를 저장하므로 그 기록을 그대로 쓴다 (따로 남기지 않음).
-    tarot = session.query(TarotDraw.id).filter_by(user_id=user_id, day=today).first() is not None
-    return {"fortune": "fortune" in kinds, "tarot": tarot, "test": "test" in kinds}
+    # 오늘 타로는 원래 '오늘 고른 자리'를 저장하므로 그 기록을 그대로 쓴다 (따로 남기지 않음).
+    # 주간·월간 기록의 day는 '뽑은 날'이 아니라 기간의 첫날이라 여기서 빼고, 뽑은 날 남긴 활동 표시로 판정한다.
+    tarot = (
+        session.query(TarotDraw.id)
+        .filter(TarotDraw.user_id == user_id, TarotDraw.day == today, TarotDraw.topic.in_(tuple(TOPICS)))
+        .first()
+        is not None
+    )
+    return {"fortune": "fortune" in kinds, "tarot": tarot or "tarot" in kinds, "test": "test" in kinds}
 
 
 def _explore_done(portal: Portal) -> list[PortalService]:

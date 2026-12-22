@@ -225,6 +225,42 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await expect(page.getByTestId(`${ID}-tarot-message`)).toHaveText(first ?? '');
   });
 
+  test('타로 주간·월간: 이번 주 세 장(초반·중반·후반) → 새로고침 뒤 잠김, 다음 달·오늘은 따로 뽑는다', async ({ page }) => {
+    const T = `${ID}-tarot`;
+    await page.getByTestId(`${ID}-tab-tarot`).click();
+    await page.getByTestId(`${T}-period-week`).click();
+    await expect(page.getByTestId(`${T}-topic-today`)).toHaveText('한 주 전체');
+    await expect(page.getByTestId(`${T}-limit`)).toContainText('한 주에 한 번');
+    await page.getByTestId(`${T}-spread-three`).click();
+    await page.getByTestId(`${T}-shuffle`).click();
+    for (const i of [2, 9, 15]) await page.getByTestId(`${T}-slot-${i}`).press('Enter');
+    await page.getByTestId(`${T}-open`).click();
+    for (const [i, label] of ['초반', '중반', '후반'].entries()) {
+      await expect(page.getByTestId(`${T}-card-${i}`)).toContainText(label);
+    }
+    await expect(page.getByTestId(`${T}-result`)).toContainText('이번 주 (');
+    await expect(page.getByTestId(`${T}-message`)).toContainText('이번 주에 당신에게 온 카드는');
+
+    await page.reload();
+    await page.getByTestId(`${ID}-tab-tarot`).click();
+    await page.getByTestId(`${T}-spread-three`).click();
+    await expect(page.getByTestId(`${T}-shuffle`)).toBeEnabled(); // 오늘 타로는 아직 뽑지 않았다
+    await page.getByTestId(`${T}-period-week`).click();
+    await expect(page.getByTestId(`${T}-locked`)).toContainText('이번 주 카드는 이미 뽑았어요');
+
+    // 휴대폰 폭에서 다음 달 한 장
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.getByTestId(`${T}-period-month`).click();
+    await page.getByTestId(`${T}-offset-1`).click();
+    await page.getByTestId(`${T}-spread-one`).click();
+    await page.getByTestId(`${T}-shuffle`).click();
+    await page.getByTestId(`${T}-slot-4`).press('Enter');
+    await page.getByTestId(`${T}-open`).click();
+    await expect(page.getByTestId(`${T}-card-0`)).toContainText('다음 달의 카드');
+    const box = (await page.getByTestId(`${T}-result`).boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(375);
+  });
+
   test('쉼 화분: 씨앗 심기 → 기본 물 3번 → 미션(운세)으로 물 받기, 머리말 화분과 새로고침 뒤에도 유지', async ({ page }) => {
     const G = `${ID}-garden`;
     // 처음에는 씨앗이 없어 머리말 화분이 '씨앗 심기'를 안내한다
