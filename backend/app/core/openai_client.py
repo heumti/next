@@ -14,7 +14,7 @@ from html import escape as html_escape
 from typing import Any, Optional
 
 import httpx
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, BadRequestError
 
 from app.core.config import get_settings
 
@@ -492,10 +492,13 @@ class OpenAIClientWrapper:
                 global_model=base_candidate,
             )
 
-        # 2) Image slot (generate_image)
+        # 2) Image slot (generate_image): when NVIDIA is selected, route image generation to Custom Qwen-Image
         img_ov = slot_overrides.get("image") or {}
         img_prov_raw = (img_ov.get("provider") or global_provider).lower()
         img_custom_url = img_ov.get("custom_base_url") or global_custom_url
+        if img_prov_raw == "nvidia":
+            img_prov_raw = "custom"
+            img_custom_url = img_ov.get("custom_base_url") or settings.CUSTOM_AI_BASE_URL.strip() or None
         if img_prov_raw == self._provider and img_custom_url == text_custom_url:
             self._image_provider = self._provider
             self._image_client = self._client
@@ -512,7 +515,7 @@ class OpenAIClientWrapper:
         if explicit_img_model:
             self._image_model = explicit_img_model
         elif self._image_provider == "nvidia":
-            self._image_model = settings.NVIDIA_IMAGE_MODEL.strip() or "black-forest-labs/flux-3-image-klein"
+            self._image_model = settings.NVIDIA_IMAGE_MODEL.strip() or "black-forest-labs/flux.1-dev"
         elif self._image_provider == "custom":
             self._image_model = settings.CUSTOM_AI_IMAGE_MODEL.strip() or "Qwen-Image"
         else:
@@ -800,7 +803,7 @@ class OpenAIClientWrapper:
         """Analyze and describe an image using the provider's configured Vision model.
 
         - openai -> OpenAI default model (e.g. gpt-6-luna)
-        - nvidia -> google/paligemma via NVIDIA VLM endpoint ({NVIDIA_VLM_BASE_URL}/{model})
+        - nvidia -> nvidia/nemotron-3-nano-omni-30b-a3b-reasoning via NVIDIA chat/completions
         - custom -> qwen3-vl-32b
         """
         target_model = (model or self._vision_model).strip()
@@ -820,7 +823,16 @@ class OpenAIClientWrapper:
             )
 
         if self._vision_provider == "nvidia":
-            return await self._vision_completion_nvidia_vlm(
+            if "paligemma" in target_model.lower():
+                return await self._vision_completion_nvidia_vlm(
+                    prompt=prompt,
+                    image_data_url=image_data_url,
+                    system_prompt=system_prompt,
+                    target_model=target_model,
+                    temperature=target_temp,
+                    max_tokens=max_tokens,
+                )
+            return await self._vision_completion_nvidia_chat(
                 prompt=prompt,
                 image_data_url=image_data_url,
                 system_prompt=system_prompt,
@@ -859,13 +871,54 @@ class OpenAIClientWrapper:
             )
 
         try:
-            response = await self._vision_client.chat.completions.create(
-                model=target_model,
-                messages=messages,
-                temperature=target_temp,
-                max_tokens=max_tokens,
-            )
-            text = (response.choices[0].message.content or "").strip()
+            create_kwargs: dict[str, Any] = {
+                "model": target_model,
+                "messages": messages,
+                "temperature": target_temp,
+                "max_tokens": max_tokens,
+            }
+            response = None
+            for _ in range(3):
+                try:
+                    response = await self._vision_client.chat.completions.create(**create_kwargs)
+                    break
+                except BadRequestError as exc:
+                    err_lower = str(exc).lower()
+                    retried = False
+                    if "temperature" in err_lower and "temperature" in create_kwargs:
+                        create_kwargs.pop("temperature", None)
+                        retried = True
+                    if (
+                        "max_tokens" in err_lower
+                        and "max_completion_tokens" in err_lower
+                        and "max_tokens" in create_kwargs
+                    ):
+                        old_max = int(create_kwargs.pop("max_tokens"))
+                        create_kwargs["max_completion_tokens"] = max(4096, old_max)
+                        retried = True
+                    if not retried:
+                        raise
+            if response is None:
+                raise RuntimeError("비전 모델 응답을 받지 못했습니다.")
+            choice0 = response.choices[0] if getattr(response, "choices", None) else None
+            msg_content = getattr(getattr(choice0, "message", None), "content", None)
+            if isinstance(msg_content, list):
+                parts = []
+                for block in msg_content:
+                    if isinstance(block, dict):
+                        txt = block.get("text")
+                    else:
+                        txt = getattr(block, "text", None)
+                    if txt:
+                        parts.append(str(txt))
+                text = "\n".join(parts).strip()
+            else:
+                text = str(msg_content or "").strip()
+            if not text:
+                finish_reason = getattr(choice0, "finish_reason", "unknown")
+                raise RuntimeError(
+                    f"비전 모델({target_model})이 빈 응답을 반환했습니다 (finish_reason={finish_reason})."
+                )
         except Exception:
             if not is_paligemma:
                 raise
@@ -884,6 +937,66 @@ class OpenAIClientWrapper:
         return {
             "text": text,
             "provider": self._vision_provider,
+            "vision_model": target_model,
+            "is_mock": False,
+        }
+
+    async def _vision_completion_nvidia_chat(
+        self,
+        *,
+        prompt: str,
+        image_data_url: str,
+        system_prompt: Optional[str],
+        target_model: str,
+        temperature: float,
+        max_tokens: int,
+    ) -> dict[str, Any]:
+        """Image understanding via NVIDIA chat/completions (e.g. nvidia/nemotron-3-nano-omni-30b-a3b-reasoning)."""
+        settings = get_settings()
+        combined_prompt = f"{system_prompt}\n\n{prompt}".strip() if system_prompt else prompt
+        base_url = settings.NVIDIA_BASE_URL.strip().rstrip("/") or "https://integrate.api.nvidia.com/v1"
+        url = f"{base_url}/chat/completions"
+        is_reasoning_omni = "reasoning" in target_model.lower()
+        payload: dict[str, Any] = {
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": combined_prompt},
+                        {"type": "image_url", "image_url": {"url": image_data_url}},
+                    ],
+                }
+            ],
+            "model": target_model,
+            "max_tokens": 65536 if is_reasoning_omni else max(1024, int(max_tokens)),
+            "stream": False,
+            "temperature": 0.6 if is_reasoning_omni else float(temperature),
+            "top_p": 0.95,
+        }
+        if is_reasoning_omni:
+            payload["reasoning_budget"] = 16384
+        headers = {
+            "Authorization": f"Bearer {settings.NVIDIA_API_KEY.strip()}",
+            "Accept": "application/json",
+        }
+        async with httpx.AsyncClient(timeout=180) as http:
+            for attempt in range(len(NVIDIA_TRANSIENT_RETRY_DELAYS) + 1):
+                resp = await http.post(url, headers=headers, json=payload)
+                if resp.status_code not in NVIDIA_TRANSIENT_STATUS_CODES:
+                    break
+                if attempt < len(NVIDIA_TRANSIENT_RETRY_DELAYS):
+                    await asyncio.sleep(NVIDIA_TRANSIENT_RETRY_DELAYS[attempt])
+        if resp.status_code != 200:
+            raise NvidiaServiceError(
+                _describe_nvidia_error(resp.status_code, resp.text, f"NVIDIA 비전 모델({target_model})"),
+                status_code=resp.status_code,
+            )
+        text = _extract_nvidia_vlm_text(resp)
+        if not text:
+            raise RuntimeError(f"NVIDIA 비전 모델({target_model}) 응답에 설명 텍스트가 없습니다.")
+        return {
+            "text": text,
+            "provider": "nvidia",
             "vision_model": target_model,
             "is_mock": False,
         }
@@ -958,7 +1071,7 @@ class OpenAIClientWrapper:
         """Generate an illustration using the provider's configured image model.
 
         - openai -> gpt-image-2.5-flare (never text LLM)
-        - nvidia -> black-forest-labs/flux-3-image-klein (NVIDIA GenAI endpoint, not OpenAI-compatible)
+        - nvidia -> black-forest-labs/flux.1-dev (NVIDIA GenAI endpoint, not OpenAI-compatible)
         - custom -> Qwen-Image
         """
         target_model = (model or self._image_model).strip()
@@ -1056,8 +1169,11 @@ class OpenAIClientWrapper:
         url = f"{settings.NVIDIA_GENAI_BASE_URL.strip().rstrip('/')}/{target_model.strip('/')}"
         payload: dict[str, Any] = {
             "prompt": prompt,
+            "mode": "base",
+            "cfg_scale": 5,
             "width": width,
             "height": height,
+            "seed": 0,
             "steps": int(settings.NVIDIA_IMAGE_STEPS or 50),
         }
         try:
@@ -1067,6 +1183,7 @@ class OpenAIClientWrapper:
                     headers={
                         "Authorization": f"Bearer {settings.NVIDIA_API_KEY.strip()}",
                         "Accept": "application/json",
+                        "Content-Type": "application/json",
                     },
                     json=payload,
                 )
@@ -1120,12 +1237,21 @@ class OpenAIClientWrapper:
                 f"선택한 공급자({self._provider.upper()})의 API Key가 backend/.env에 설정되어 있지 않습니다."
             )
 
-        response = await self._client.chat.completions.create(
-            model=target_model,
-            messages=messages,
-            temperature=target_temp,
-            **kwargs,
-        )
+        try:
+            response = await self._client.chat.completions.create(
+                model=target_model,
+                messages=messages,
+                temperature=target_temp,
+                **kwargs,
+            )
+        except BadRequestError as exc:
+            if "temperature" not in str(exc).lower():
+                raise
+            response = await self._client.chat.completions.create(
+                model=target_model,
+                messages=messages,
+                **kwargs,
+            )
         return response.choices[0].message.content or ""
 
 

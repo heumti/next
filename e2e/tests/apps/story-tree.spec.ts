@@ -82,10 +82,10 @@ test.describe('Standalone AI Storybook Studio Spec (app-01)', () => {
     expect(enPromptText.toLowerCase()).toContain('toy box');
     expect(/[가-힣]/.test(enPromptText)).toBe(false);
 
-    // Verify all 4 stages (0, 1, 2, 3) exist below the image with 4 distinct text colors
+    // Verify all 4 stages (0, 1, 2, 3) exist above the image with 4 distinct text colors
     const imgBox = await page.getByTestId('auto-story-image').boundingBox();
     const textBox = await page.getByTestId('auto-story-colored-text').boundingBox();
-    expect(imgBox!.y).toBeLessThan(textBox!.y);
+    expect(textBox!.y).toBeLessThan(imgBox!.y);
 
     const stageColors: string[] = [];
     for (const stageNum of [0, 1, 2, 3]) {
@@ -210,11 +210,14 @@ test.describe('Standalone AI Storybook Studio Spec (app-01)', () => {
     await page.getByTestId('action-modify-submit-btn').click();
     await expect(page.getByTestId('selected-node-story-text')).toContainText('몽환적이고 서정적인 분위기');
 
-    // Compile modal still works cleanly
-    await page.getByTestId('story-compile-btn').click();
-    await expect(page.getByTestId('story-export-modal')).toBeVisible();
-    await expect(page.getByTestId('story-download-txt-btn')).toBeEnabled();
-    await page.getByTestId('story-export-close-btn').click();
+    // "저장 (html)" downloads the HTML storybook and resets to a fresh draft screen
+    const [htmlSaveDl] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByTestId('story-compile-btn').click(),
+    ]);
+    expect(htmlSaveDl.suggestedFilename()).toMatch(/\.html$/);
+    await expect(page.getByTestId('story-completed-banner')).toBeVisible();
+    await expect(page.getByTestId('story-draft-step')).toBeVisible();
   });
 
   test('left-right 1:1 editor blocks duplicates, supports per-sentence notes & reference info, and commits choices', async ({

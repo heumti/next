@@ -69,7 +69,7 @@ export default function Header() {
                 <Link
                   to="/admin"
                   data-testid="admin-nav-btn"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-sm font-medium text-indigo-700 hover:bg-indigo-100 transition-colors"
+                  className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-3 text-sm font-medium text-indigo-700 hover:bg-indigo-100 transition-colors"
                 >
                   <Settings className="w-4 h-4" aria-hidden="true" />
                   <span>관리자 설정</span>
@@ -81,7 +81,7 @@ export default function Header() {
                 onClick={() => setProfileOpen(true)}
                 data-testid="header-profile-btn"
                 title="내 정보 (영어 이름 · 성별)"
-                className="hidden sm:inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-200 transition-colors"
+                className="hidden sm:inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-slate-100 px-3 text-sm font-medium text-slate-700 hover:bg-slate-200 transition-colors"
               >
                 <UserIcon className="w-4 h-4 text-slate-500" aria-hidden="true" />
                 <span data-testid="header-user-name">{user.name}님</span>
@@ -104,7 +104,7 @@ export default function Header() {
                   type="button"
                   onClick={() => setModelModalOpen(true)}
                   data-testid="ai-model-settings-toggle"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-sm font-semibold text-indigo-800 hover:bg-indigo-100 transition-colors"
+                  className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-3 text-sm font-medium text-indigo-800 hover:bg-indigo-100 transition-colors"
                 >
                   <Sliders className="w-4 h-4 text-indigo-600" aria-hidden="true" />
                   <span>Model 설정</span>
@@ -129,7 +129,7 @@ export default function Header() {
                     ? `현재 위치: ${activeLocation.city}`
                     : '날씨 기준 위치 설정'
                 }
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-semibold transition-colors ${
+                className={`inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-sm font-medium transition-colors ${
                   activeLocation?.manualCity
                     ? 'border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100'
                     : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
@@ -158,7 +158,7 @@ export default function Header() {
                     ? `데이터 폴더: ${dataDir.folderName}`
                     : '그림일기·독서토론 데이터 저장 폴더가 설정되지 않았습니다'
                 }
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-semibold transition-colors ${
+                className={`inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-sm font-medium transition-colors ${
                   folderWarning
                     ? 'border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100'
                     : folderReady
@@ -192,7 +192,7 @@ export default function Header() {
                 type="button"
                 onClick={handleLogout}
                 data-testid="logout-btn"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
               >
                 <LogOut className="w-4 h-4" aria-hidden="true" />
                 <span>로그아웃</span>

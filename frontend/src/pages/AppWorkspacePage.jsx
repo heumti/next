@@ -1,11 +1,10 @@
 import { Suspense, useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Clock } from 'lucide-react';
 import apiClient from '../api/client';
 import Header from '../components/Header';
 import ServiceErrorBoundary from '../components/ServiceErrorBoundary';
 import { resolveAppComponent } from '../ai_apps/registry';
-import { formatTimer, useUsageTracker } from '../hooks/useUsageTracker';
+import { useUsageTracker } from '../hooks/useUsageTracker';
 
 function ServiceMount({ slug }) {
   const [service, setService] = useState(null);
@@ -68,7 +67,7 @@ export default function AppWorkspacePage() {
   const navigate = useNavigate();
 
   const initialSessionId = searchParams.get('session');
-  const { elapsedSeconds, endSession } = useUsageTracker({
+  const { endSession } = useUsageTracker({
     slug,
     initialSessionId,
   });
@@ -120,26 +119,6 @@ export default function AppWorkspacePage() {
             : 'max-w-5xl px-4 sm:px-6 lg:px-8'
         } mx-auto py-4 sm:py-6`}
       >
-        <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
-          <button
-            type="button"
-            onClick={handleReturnDashboard}
-            data-testid="back-to-dashboard-btn"
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
-          >
-            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-            <span>전체 서비스로 돌아가기</span>
-          </button>
-
-          <div
-            data-testid="connection-timer"
-            className="inline-flex items-center gap-2 rounded-full bg-indigo-50 border border-indigo-200 px-3.5 py-1.5 text-sm font-medium text-indigo-700"
-          >
-            <Clock className="w-4 h-4" aria-hidden="true" />
-            <span>연결 시간: {formatTimer(elapsedSeconds)}</span>
-          </div>
-        </div>
-
         <ServiceErrorBoundary
           key={slug}
           slug={slug}

@@ -20,6 +20,7 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
+import { getSavedWeatherCity } from '../../components/LocationSettingsModal';
 import { callPictureDiary } from './api';
 import {
   listDiaryRecords,
@@ -198,11 +199,17 @@ export default function PictureDiaryApp({ service }) {
     return () => window.removeEventListener('keydown', onEsc);
   }, [viewedPastDiary]);
 
-  const fetchInit = useCallback(async () => {
+  const fetchInit = useCallback(async (explicitCity = undefined) => {
     setLoadingInit(true);
     setErrorMsg('');
     try {
-      const res = await callPictureDiary(slug, 'init');
+      const savedCity =
+        explicitCity !== undefined ? explicitCity : getSavedWeatherCity();
+      const res = await callPictureDiary(
+        slug,
+        'init',
+        savedCity ? { city: savedCity } : {}
+      );
       if (res) {
         const td = res.today_date || new Date().toISOString().slice(0, 10);
         setTodayDate(td);
@@ -219,6 +226,16 @@ export default function PictureDiaryApp({ service }) {
 
   useEffect(() => {
     fetchInit();
+  }, [fetchInit]);
+
+  useEffect(() => {
+    const onLocationChanged = (event) => {
+      const nextCity =
+        event?.detail?.manualCity ?? event?.detail?.city ?? getSavedWeatherCity();
+      fetchInit(nextCity || null);
+    };
+    window.addEventListener('weather-location-changed', onLocationChanged);
+    return () => window.removeEventListener('weather-location-changed', onLocationChanged);
   }, [fetchInit]);
 
   // 메인 화면 데이터 폴더(diary 하위 폴더)가 준비되면 저장된 일기를 읽어옵니다.
@@ -469,6 +486,7 @@ export default function PictureDiaryApp({ service }) {
       const savedPair = unlocked.find(([rec]) => rec.entry_id === diaryPayload.entry_id);
       const detail = savedPair ? toDiaryDetail(savedPair[0], savedPair[1]) : { ...diaryPayload, relative_dir: relativeDir };
       setEntryId(detail.entry_id);
+      setTitle(detail.title || '');
       setSavedDiary(detail);
       setViewedPastDiary(null);
       setNoticeMsg(
@@ -1054,7 +1072,7 @@ export default function PictureDiaryApp({ service }) {
                   data-testid="diary-title-input"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="오늘 그림일기의 제목을 입력해 주세요 (비워두면 첫 문장으로 자동 설정)"
+                  placeholder="오늘 그림일기의 제목을 입력해 주세요"
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-amber-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-200"
                 />
               </div>
