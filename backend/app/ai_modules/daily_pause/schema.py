@@ -79,15 +79,15 @@ TarotSpread = Literal["one", "three"]  # 한 장 / 세 장(지금·조언·흐�
 TarotTopic = Literal["today", "work", "relation"]
 
 
-class TarotTodayRequest(BaseModel):
-    """오늘 이미 뽑았는지 묻기. 뽑았으면 섞기·펼치기를 건너뛰고 결과를 바로 보여 준다."""
+class TarotTodayRequest(PeriodFields):
+    """오늘(또는 그 주·그 달) 이미 뽑았는지 묻기. 뽑았으면 섞기·펼치기를 건너뛰고 결과를 바로 보여 준다."""
 
     mode: Literal["tarot_today"]
     spread: TarotSpread
     topic: TarotTopic
 
 
-class TarotRequest(BaseModel):
+class TarotRequest(PeriodFields):
     mode: Literal["tarot"]
     spread: TarotSpread
     topic: TarotTopic
@@ -439,7 +439,7 @@ class TestSubmitResult(BaseModel):
 
 # ---------- 타로 응답 ----------
 class TarotCardOut(BaseModel):
-    position: str  # today(한 장) 또는 now / advice / flow
+    position: str  # 한 장: today / period, 세 장: now·advice·flow / early·middle·late(주간·월간)
     position_label: str
     number: int
     roman: str
@@ -464,7 +464,12 @@ class TarotResult(BaseModel):
     message: str
     message_source: Literal["ai", "fallback"]
     notice: str
-    locked: bool  # True면 오늘 이미 고른 카드를 돌려준 것 (새로 보낸 picks는 쓰지 않음)
+    period: PeriodKind = "day"
+    offset: int = 0
+    period_label: str = "오늘"  # 오늘 / 이번 주 / 다음 달 …
+    range_start: str = ""  # 주간·월간에서만 채운다
+    range_end: str = ""
+    locked: bool  # True면 오늘(그 기간에) 이미 고른 카드를 돌려준 것 (새로 보낸 picks는 쓰지 않음)
     attribution: str  # 카드 그림 출처 표기
 
 

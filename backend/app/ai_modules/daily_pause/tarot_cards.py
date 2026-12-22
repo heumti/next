@@ -160,10 +160,14 @@ REV_ADVICE = {
 CARDS: tuple[Card, ...] = tuple(replace(c, rev_advice=REV_ADVICE[c.key]) for c in _CARDS)
 
 TOPICS = {"today": "오늘 하루", "work": "일", "relation": "관계"}
+# 주간·월간에서는 '오늘 하루' 주제의 이름만 바꾼다 (key는 그대로라 요청 형식이 같다).
+WHOLE_TOPIC = {"week": "한 주 전체", "month": "한 달 전체"}
 
 # 세 장 흐름의 자리. 한 장 뽑기는 첫 자리(now)만 쓴다.
 POSITIONS = (("now", "지금"), ("advice", "조언"), ("flow", "흐름"))
 ONE_POSITION = ("today", "오늘의 카드")
+# 주간·월간의 세 장은 시간 순서로 읽는다: '다음 달의 지금'은 말이 되지 않아서다 (설계서 §20).
+PERIOD_POSITIONS = (("early", "초반"), ("middle", "중반"), ("late", "후반"))
 
 # 카드 그림: 1909년 라이더-웨이트 원판 스캔(위키미디어 공용, public domain). 설계서 §12-1.
 ATTRIBUTION = "카드 그림: Rider–Waite tarot (1909), Pamela Colman Smith, public domain (Wikimedia Commons)"

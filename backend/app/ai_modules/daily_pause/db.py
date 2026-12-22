@@ -124,7 +124,7 @@ class Activity(DailyPauseBase):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
     day: Mapped[date] = mapped_column(Date, nullable=False)
-    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # "fortune" / "test"
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # "fortune" / "test" / "tarot"(주간·월간 카드)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
@@ -338,11 +338,19 @@ def get_picks(user_id: int, day: date, topic: str, spread: str, core_database_ur
 
 
 def lock_picks(
-    user_id: int, day: date, topic: str, spread: str, picks: list[int], core_database_url: Optional[str] = None
+    user_id: int,
+    day: date,
+    topic: str,
+    spread: str,
+    picks: list[int],
+    core_database_url: Optional[str] = None,
+    today: Optional[date] = None,
 ) -> tuple[list[int], bool]:
     """처음 고른 자리를 저장하고 (실제로 쓸 자리, 이미 잠겨 있었는지)를 돌려준다.
 
     이미 오늘 고른 기록이 있으면 새 picks는 무시하고 저장된 것을 돌려준다 → '원하는 카드가 나올 때까지 다시 고르기'를 막는다.
+    주간·월간은 day가 기간의 첫날이라 오늘과 다르다. 오래된 기록 정리는 반드시 진짜 오늘(today)을 기준으로 한다:
+    다음 달 1일을 기준으로 지우면 아직 쓰는 이번 달 기록까지 지워진다.
     """
     try:
         with service_session(core_database_url) as session:
@@ -350,7 +358,7 @@ def lock_picks(
             if row:
                 return list(row.picks), True
             # 요청마다 오래된 기록을 같이 정리한다. 하루 몇 줄뿐이라 따로 예약 작업을 둘 필요가 없다.
-            session.query(TarotDraw).filter(TarotDraw.day < day - timedelta(days=KEEP_DAYS)).delete()
+            session.query(TarotDraw).filter(TarotDraw.day < (today or day) - timedelta(days=KEEP_DAYS)).delete()
             session.add(TarotDraw(user_id=user_id, day=day, topic=topic, spread=spread, picks=list(picks)))
     except IntegrityError:
         # 두 요청이 거의 동시에 들어와 다른 쪽이 먼저 저장한 경우: 먼저 저장된 자리를 따른다.

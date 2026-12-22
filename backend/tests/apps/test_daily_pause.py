@@ -704,6 +704,103 @@ def test_tarot_rejects_invalid_payload(client, payload):
     assert client.post(RUN_URL, headers=_headers(client), json=payload).status_code == 422
 
 
+# ---------- 타로 주간·월간 (설계서 §20) ----------
+def _tarot_p(client, h, period, offset=0, spread="one", topic="today", picks=(3,)):
+    body = {"mode": "tarot", "spread": spread, "topic": topic, "picks": list(picks), "period": period, "offset": offset}
+    r = client.post(RUN_URL, headers=h, json=body)
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+def test_tarot_day_deck_is_unchanged_by_periods():
+    from app.ai_modules.daily_pause.period import period_of
+
+    # 기간을 더해도 이미 오늘 카드를 뽑아 둔 사람의 카드가 바뀌면 안 된다
+    assert tarot.shuffled_deck(period_of("day", _DAY), 7, "work") == tarot.shuffled_deck(_DAY, 7, "work")
+    decks = [tarot.shuffled_deck(period_of(k, _DAY, o), 7, "work") for k, o in (("day", 0), ("week", 0), ("week", 1), ("month", 0), ("month", 1))]
+    assert all(decks[i] != decks[j] for i in range(5) for j in range(i))
+
+
+def test_tarot_period_result_fields(client, fixed_today):
+    h = _headers(client)
+    week = _tarot_p(client, h, "week", spread="three", picks=(5, 0, 17))
+    assert (week["period"], week["period_label"], week["range_start"], week["range_end"]) == ("week", "이번 주", "2026-12-07", "2026-12-13")
+    assert week["topic_label"] == "한 주 전체"
+    assert [x["position_label"] for x in week["cards"]] == ["초반", "중반", "후반"]
+    assert week["message"].startswith("(예시 문장) 이번 주에 당신에게 온 카드는") and "오늘" not in week["message"]
+    month = _tarot_p(client, h, "month", offset=1)
+    assert (month["period_label"], month["range_start"], month["range_end"]) == ("다음 달", "2027-01-01", "2027-01-31")
+    assert month["topic_label"] == "한 달 전체" and month["cards"][0]["position_label"] == "다음 달의 카드"
+
+
+def test_tarot_period_lock_lasts_whole_period_and_next_becomes_this(client, monkeypatch):
+    h = _headers(client)
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: date(2026, 12, 7))  # 월요일 = 주간의 첫날
+    day = _tarot(client, h, spread="one", topic="work", picks=(1,))
+    week = _tarot_p(client, h, "week", topic="work", picks=(2,))
+    assert day["locked"] is False and week["locked"] is False  # 같은 날짜로 저장돼도 서로 잠그지 않는다
+    coming = _tarot_p(client, h, "week", offset=1, topic="work", picks=(4,))
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: date(2026, 12, 13))  # 일요일: 아직 같은 주
+    again = _tarot_p(client, h, "week", topic="work", picks=(9,))
+    assert again["locked"] is True and _keys(again) == _keys(week)
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: date(2026, 12, 14))  # 다음 주가 되면 미리 뽑은 카드가 '이번 주'가 된다
+    now = _tarot_p(client, h, "week", topic="work", picks=(9,))
+    assert now["locked"] is True and _keys(now) == _keys(coming)
+    assert now["message"].startswith("(예시 문장) 이번 주에")
+    body = {"mode": "tarot_today", "spread": "one", "topic": "work", "period": "week", "offset": 1}
+    assert client.post(RUN_URL, headers=h, json=body).json()["result"]["drawn"] is False
+
+
+def test_tarot_next_month_draw_keeps_this_month(client, monkeypatch):
+    """다음 달 1일 기준으로 오래된 기록을 지우면 이번 달 기록까지 사라진다 → 진짜 오늘을 기준으로 지워야 한다."""
+    h = _headers(client)
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: date(2026, 12, 31))
+    first = _tarot_p(client, h, "month", picks=(2,))
+    _tarot_p(client, h, "month", offset=1, picks=(5,))
+    again = _tarot_p(client, h, "month", picks=(8,))
+    assert again["locked"] is True and _keys(again) == _keys(first)
+
+
+def test_tarot_period_counts_for_mission_only_on_the_day_drawn(client, monkeypatch):
+    h = _headers(client)
+    at = {"now": datetime(2026, 12, 8, 10, 0, tzinfo=KST)}
+    monkeypatch.setattr(daily_handler, "now_kst", lambda: at["now"])
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: at["now"].date())
+
+    def done():
+        g = client.post(RUN_URL, headers=h, json={"mode": "garden"}).json()["result"]["garden"]
+        return next(m["done"] for m in g["missions"] if m["id"] == "tarot")
+
+    assert done() is False
+    _tarot_p(client, h, "week", offset=1)
+    assert done() is True
+    at["now"] = datetime(2026, 12, 14, 10, 0, tzinfo=KST)  # 미리 뽑아 둔 주의 첫날: 이날 뽑은 것은 아니다
+    assert done() is False
+    _tarot_p(client, h, "week")  # 잠긴 카드를 다시 보는 것도 새로 뽑은 것이 아니다
+    assert done() is False
+
+
+def test_tarot_period_prompt_and_fallback_text():
+    from app.ai_modules.daily_pause import prompt as pr
+    from app.ai_modules.daily_pause.period import period_of
+    from app.ai_modules.daily_pause.tarot import Drawn
+
+    p = period_of("week", _DAY)
+    msgs = pr.build_tarot_period_messages("일", p, tarot.draw(p, 987654, "work", "three", [0, 1, 2]))
+    assert "987654" not in msgs[1]["content"] and "오늘" not in msgs[1]["content"]
+    assert "정확히 5문장" in msgs[1]["content"] and "(2) 초반" in msgs[1]["content"]
+    assert "특정 날짜나 요일" in msgs[0]["content"] and "오늘 당신에게" not in msgs[0]["content"]
+    for card in tc.CARDS:
+        for rev in (False, True):
+            assert "오늘" not in pr.tarot_period_fallback_message(p, [Drawn(card, rev, "period", "이번 주의 카드")])
+
+
+@pytest.mark.parametrize("extra", [{"period": "year"}, {"period": "week", "offset": 2}, {"period": "week", "offset": -1}, {"period": "day", "offset": 1}])
+def test_tarot_rejects_invalid_period(client, extra):
+    for body in ({"mode": "tarot", "spread": "one", "topic": "today", "picks": [1]}, {"mode": "tarot_today", "spread": "one", "topic": "today"}):
+        assert client.post(RUN_URL, headers=_headers(client), json={**body, **extra}).status_code == 422
+
+
 # ---------- 팀 포털 입구(team_entry) ----------
 def test_team_entry_hides_internal_error(monkeypatch):
     """팀 라우터는 일반 예외 내용을 응답에 싣기 때문에, 입구가 내용 없는 502로 바꿔야 한다."""
