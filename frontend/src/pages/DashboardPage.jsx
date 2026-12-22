@@ -238,14 +238,14 @@ export default function DashboardPage() {
           <>
             <AssistantChatbot returnedFromService={returnedFromService} />
 
+            <HomeWidgets services={dashboard.all_services} onOpen={handleSelectService} />
+
             <RecommendBanner
               personalTop3={dashboard.personal_top3}
               globalTop3={dashboard.global_top3}
               allServices={dashboard.all_services}
               onSelectService={handleSelectService}
             />
-
-            <HomeWidgets services={dashboard.all_services} onOpen={handleSelectService} />
 
             <hr className="border-slate-200 my-8" />
 

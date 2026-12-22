@@ -22,7 +22,7 @@ class SilentBoundary extends Component {
 // services: 지금 이용할 수 있는 서비스 목록. 관리자가 끈 서비스는 목록에 없으므로 카드도 나오지 않는다.
 // onOpen(service, query): 서비스 아이콘과 같은 길로 이동한다 (클릭 수·이용 시간이 똑같이 기록된다).
 export default function HomeWidgets({ services = [], onOpen }) {
-  return services.map((service) => {
+  const cards = services.map((service) => {
     const Widget = resolveHomeWidget(service.slug);
     if (!Widget) return null;
     return (
@@ -34,4 +34,6 @@ export default function HomeWidgets({ services = [], onOpen }) {
       </SilentBoundary>
     );
   });
+  // empty:hidden: 보여 줄 카드가 없거나 모두 숨었으면 빈 여백도 남기지 않는다.
+  return <div className="mb-8 space-y-4 empty:hidden">{cards}</div>;
 }
