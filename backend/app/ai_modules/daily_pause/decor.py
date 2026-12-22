@@ -15,15 +15,24 @@ STAGE_POINTS: dict[int, int] = {1: 5, 2: 10, 5: 15, 6: 30}
 FLOWER_BADGE_POINTS = 20  # 새 꽃을 처음 도감에 담을 때 (같은 꽃 두 번째는 뱃지가 없으니 포인트도 없다)
 GRAND_BADGE_POINTS = 100  # 무작위 씨앗 10종을 모두 모았을 때
 
-SLOTS: tuple[str, ...] = ("soil", "ground", "air")
-SLOT_NAMES = {"soil": "흙 위", "ground": "화분 옆", "air": "위쪽 하늘"}
+# 장식 모양 종류. 처음(§17-2)에는 "자리마다 하나"라는 개수 규칙이었지만, §17-11부터는 그림 크기·회전 중심·
+# 처음 놓일 곳을 정하는 데만 쓴다 (하늘 장식도 땅에 놓을 수 있다).
+KINDS: tuple[str, ...] = ("soil", "ground", "air")
+KIND_NAMES = {"soil": "흙 위", "ground": "화분 옆", "air": "위쪽 하늘"}
+
+# §17-11: 한 화분에 함께 놓는 장식 수, 같은 장식을 가질 수 있는 수.
+# 같은 장식을 6개보다 많이 가져도 한 번에 6개까지만 놓을 수 있어 포인트만 버리게 되므로 같은 수로 막는다.
+MAX_PLACED = 6
+MAX_PER_DECOR = 6
+# 같은 모양이 이미 놓여 있으면 새로 놓는 장식을 이만큼씩 옆으로 비켜 놓는다 (겹쳐 하나처럼 보이지 않게).
+STAGGER_STEP = 14
 
 
 @dataclass(frozen=True)
 class Decor:
     id: str
     name: str
-    slot: str  # 놓을 수 있는 자리 (자리마다 장식 하나)
+    kind: str  # 모양 종류 (KINDS 중 하나)
     price: int
 
 
@@ -68,20 +77,28 @@ PIVOT: dict[str, tuple[float, float]] = {"soil": (0.0, -8.5), "ground": (0.5, -1
 TURN_RADIUS: dict[str, int] = {"soil": 15, "ground": 20, "air": 18}
 
 
-def bounds_for(slot: str, angle: int = 0) -> tuple[int, int, int, int]:
+def bounds_for(kind: str, angle: int = 0) -> tuple[int, int, int, int]:
     """기준점이 갈 수 있는 범위. 돌리면 장식이 차지하는 칸이 바뀌므로, 각도가 있으면
     '회전 원'이 그림 안에 들어가는 범위를 쓴다 (각도마다 다르게 계산하지 않아 규칙이 단순하다)."""
     if angle % 360 == 0:
-        return POS_BOUNDS[slot]
-    cx, cy = PIVOT[slot]
-    r = TURN_RADIUS[slot]
+        return POS_BOUNDS[kind]
+    cx, cy = PIVOT[kind]
+    r = TURN_RADIUS[kind]
     return (math.ceil(r - cx), math.floor(CANVAS_W - r - cx), math.ceil(r - cy), math.floor(CANVAS_H - r - cy))
 
 
-def clamp_pos(slot: str, x: int, y: int, angle: int = 0) -> tuple[int, int]:
+def clamp_pos(kind: str, x: int, y: int, angle: int = 0) -> tuple[int, int]:
     """범위 밖으로 끌어 놓은 값을 가장 가까운 범위 안 좌표로 맞춘다 (거절하지 않고 맞춰 주는 편이 쓰기 편하다)."""
-    x_min, x_max, y_min, y_max = bounds_for(slot, angle)
+    x_min, x_max, y_min, y_max = bounds_for(kind, angle)
     return min(max(x, x_min), x_max), min(max(y, y_min), y_max)
+
+
+def start_pos(kind: str, same_kind_placed: int, angle: int = 0) -> tuple[int, int]:
+    """처음 놓일 곳 (§17-11). 같은 모양이 이미 n개 놓여 있으면 기본 위치에서 그림 가운데 쪽으로 14칸 × n 비켜 놓는다.
+    기본 위치가 그림 오른쪽에 있으면(화분 옆) 왼쪽으로, 왼쪽에 있으면 오른쪽으로 비킨다."""
+    x, y = DEFAULT_POS[kind]
+    step = STAGGER_STEP if x < CANVAS_W / 2 else -STAGGER_STEP
+    return clamp_pos(kind, x + step * same_kind_placed, y, angle)
 
 
 def stage_points(stage_index: int) -> int:

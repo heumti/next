@@ -227,6 +227,41 @@ class GardenDecorPose(DailyPauseBase):
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
+class GardenDecorPiece(DailyPauseBase):
+    """가진 장식 하나 = 한 줄 (§17-11). 위치·모양·놓았는지가 장식 하나하나에 붙는다.
+
+    왜 새 표인가: 옛 교환 표(GardenDecorOwned)에 '같은 장식은 한 번만' 규칙이 있는데, create_all은 이미 만든 표의
+    규칙을 바꾸지 못한다. 그래서 여러 개 교환은 이 표에만 적고, 옛 표의 장식은 읽을 때 이 표로 옮긴다
+    (origin_owned_id). 옛 표 4개는 지우지 않고 읽기만 한다.
+    """
+
+    __tablename__ = "app_daily_pause_garden_decor_piece"
+    __table_args__ = (
+        # 새 교환마다 그 사람의 다음 교환 번호(옛 표와 이어지는 번호)를 쓴다. 두 요청이 동시에 교환하면
+        # 같은 번호를 쓰려다 DB가 하나를 막는다 → 잔액이 두 번 빠지는 일이 없다 (§17-3과 같은 방식).
+        # 옛 표에서 옮긴 줄은 seq가 비어(NULL) 있고, SQLite는 NULL끼리는 겹쳐도 막지 않는다.
+        UniqueConstraint("user_id", "seq"),
+        # 옛 교환 한 줄은 한 번만 옮긴다 (두 요청이 동시에 옮기려 해도 하나만 남는다).
+        UniqueConstraint("origin_owned_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)  # 화면이 쓰는 장식 번호
+    user_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    seq: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    decor_id: Mapped[str] = mapped_column(String(24), nullable=False)
+    # 교환할 때 쓴 포인트. 옛 표에서 옮긴 줄은 0 (쓴 포인트는 옛 표에 이미 적혀 있다).
+    price: Mapped[int] = mapped_column(Integer, nullable=False)
+    origin_owned_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    placed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    place_seq: Mapped[int] = mapped_column(Integer, nullable=False, default=0)  # 그리는 순서 (클수록 위)
+    x: Mapped[int] = mapped_column(Integer, nullable=False)
+    y: Mapped[int] = mapped_column(Integer, nullable=False)
+    flip: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    angle: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    acquired_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)  # 시간대 없는 UTC
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
 def resolve_db_url(core_database_url: Optional[str]) -> str:
     url = os.getenv("DAILY_PAUSE_DATABASE_URL")
     if url:
@@ -351,6 +386,7 @@ def purge_user_data(user_id: int, core_database_url: Optional[str] = None) -> in
         removed += session.query(GardenDecorLayout).filter(GardenDecorLayout.user_id == user_id).delete()
         removed += session.query(GardenDecorPos).filter(GardenDecorPos.user_id == user_id).delete()
         removed += session.query(GardenDecorPose).filter(GardenDecorPose.user_id == user_id).delete()
+        removed += session.query(GardenDecorPiece).filter(GardenDecorPiece.user_id == user_id).delete()
         return removed
 
 

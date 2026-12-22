@@ -1,11 +1,14 @@
-"""쉼 포인트 계산과 장식 교환·놓기 (설계서 §17). 규칙은 decor.py, 기록은 db.py.
+"""쉼 포인트 계산과 장식 교환·놓기·옮기기·돌리기 (설계서 §17). 규칙은 decor.py, 기록은 db.py.
 
-잔액·가진 장식·자리 판정은 모두 여기서 저장된 기록으로 한다 → 화면을 조작해도 모자란 포인트로 교환하거나
-안 가진 장식을 놓을 수 없다.
+잔액·가진 장식·놓은 개수 판정은 모두 여기서 저장된 기록으로 한다 → 화면을 조작해도 모자란 포인트로 교환하거나
+남의 장식을 옮기거나 6개보다 많이 놓을 수 없다.
+
+§17-11부터 장식은 '자리'가 아니라 '가진 장식 하나하나'(GardenDecorPiece) 단위로 저장한다.
+옛 표(교환·자리·위치·모양)에 남은 기록은 읽을 때 새 표로 옮긴다 (_migrate).
 """
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy import func
@@ -14,7 +17,16 @@ from sqlalchemy.orm import Session
 
 from . import decor as dc
 from . import garden as g
-from .db import GardenDecorLayout, GardenDecorOwned, GardenDecorPos, GardenDecorPose, GardenPot, GardenWater, service_session
+from .db import (
+    GardenDecorLayout,
+    GardenDecorOwned,
+    GardenDecorPiece,
+    GardenDecorPos,
+    GardenDecorPose,
+    GardenPot,
+    GardenWater,
+    service_session,
+)
 from .garden_db import _first_bloomed, _utc_naive
 
 
@@ -29,19 +41,42 @@ class Points:
         return max(0, self.earned - self.spent)
 
 
+@dataclass(frozen=True)
+class Piece:
+    """가진 장식 하나. id가 0이면 아직 새 표로 옮기지 않은 옛 기록이다 (전시 카드 그리기에만 쓰임)."""
+
+    id: int
+    decor_id: str
+    placed: bool
+    place_seq: int
+    x: int
+    y: int
+    flip: bool
+    angle: int
+
+    @property
+    def kind(self) -> str:
+        return dc.DECOR_BY_ID[self.decor_id].kind
+
+
 @dataclass
 class DecorState:
     points: Points
-    owned: set[str]
-    layout: dict[str, Optional[str]] = field(default_factory=dict)  # 자리 → 장식 id (비면 None)
-    positions: dict[str, Optional[tuple[int, int]]] = field(default_factory=dict)  # 자리 → 옮겨 둔 (x, y) (기본 위치면 None)
-    poses: dict[str, tuple[bool, int]] = field(default_factory=dict)  # 자리 → (좌우 반전, 각도)
+    pieces: list[Piece] = field(default_factory=list)  # 놓은 것(그리는 순서) 먼저, 그다음 안 놓은 것(번호 순)
+
+    @property
+    def placed(self) -> list[Piece]:
+        return [p for p in self.pieces if p.placed]
+
+    def owned_count(self, decor_id: str) -> int:
+        return sum(1 for p in self.pieces if p.decor_id == decor_id)
 
 
 @dataclass(frozen=True)
 class DecorOutcome:
     ok: bool
-    reason: Optional[str]  # points_short / decor_owned / decor_not_owned / decor_slot_empty / duplicate
+    # points_short / decor_max / decor_full / decor_not_owned / decor_not_placed / duplicate
+    reason: Optional[str]
 
 
 def _pot_drops(session: Session, user_id: int) -> list[int]:
@@ -62,158 +97,201 @@ def earned(session: Session, user_id: int) -> int:
 
 
 def _spent(session: Session, user_id: int) -> int:
-    return session.query(func.coalesce(func.sum(GardenDecorOwned.price), 0)).filter(GardenDecorOwned.user_id == user_id).scalar()
+    """교환에 쓴 포인트 = 옛 교환 표의 합 + 새 표의 합 (옛 표에서 옮긴 줄은 새 표에 0으로 적혀 두 번 세지 않는다)."""
+    old = session.query(func.coalesce(func.sum(GardenDecorOwned.price), 0)).filter(GardenDecorOwned.user_id == user_id)
+    new = session.query(func.coalesce(func.sum(GardenDecorPiece.price), 0)).filter(GardenDecorPiece.user_id == user_id)
+    return old.scalar() + new.scalar()
 
 
-def _owned(session: Session, user_id: int) -> set[str]:
-    rows = session.query(GardenDecorOwned.decor_id).filter(GardenDecorOwned.user_id == user_id).all()
-    return {d for (d,) in rows}
-
-
-def layout_of(session: Session, user_id: int, owned: Optional[set[str]] = None) -> dict[str, Optional[str]]:
-    """놓은 장식. 표에서 빠진 장식이나 (있을 수 없지만) 안 가진 장식은 비운 것으로 본다."""
-    row = session.get(GardenDecorLayout, user_id)
-    owned = _owned(session, user_id) if owned is None else owned
-    out: dict[str, Optional[str]] = {}
-    for slot in dc.SLOTS:
-        did = getattr(row, slot) if row else None
-        ok = did in dc.DECOR_BY_ID and did in owned and dc.DECOR_BY_ID[did].slot == slot
-        out[slot] = did if ok else None
+# ---------- 옛 기록 옮기기 (§17-11) ----------
+def _legacy_pieces(session: Session, user_id: int) -> list[dict]:
+    """옛 표에 있는데 아직 새 표로 옮기지 않은 장식. 자리에 놓여 있던 장식은 그 자리의 위치·모양을 그대로 가져온다."""
+    moved = {
+        oid
+        for (oid,) in session.query(GardenDecorPiece.origin_owned_id)
+        .filter(GardenDecorPiece.user_id == user_id, GardenDecorPiece.origin_owned_id.isnot(None))
+        .all()
+    }
+    owned_rows = (
+        session.query(GardenDecorOwned)
+        .filter(GardenDecorOwned.user_id == user_id)
+        .order_by(GardenDecorOwned.seq)
+        .all()
+    )
+    pending = [r for r in owned_rows if r.id not in moved and r.decor_id in dc.DECOR_BY_ID]
+    if not pending:
+        return []
+    layout = session.get(GardenDecorLayout, user_id)
+    pos = session.get(GardenDecorPos, user_id)
+    pose = session.get(GardenDecorPose, user_id)
+    out = []
+    for r in pending:
+        kind = dc.DECOR_BY_ID[r.decor_id].kind
+        placed = layout is not None and getattr(layout, kind) == r.decor_id
+        flip = bool(getattr(pose, f"{kind}_flip")) if pose and placed else False
+        angle = (getattr(pose, f"{kind}_angle") or 0) % 360 if pose and placed else 0
+        x, y = (getattr(pos, f"{kind}_x"), getattr(pos, f"{kind}_y")) if pos and placed else (None, None)
+        if x is None or y is None:
+            x, y = dc.DEFAULT_POS[kind]
+        x, y = dc.clamp_pos(kind, x, y, angle)
+        out.append(
+            dict(
+                origin_owned_id=r.id, decor_id=r.decor_id, placed=placed,
+                # 예전 그림은 흙 위 → 화분 옆 → 하늘 순서로 그렸다. 같은 순서를 지킨다.
+                place_seq=dc.KINDS.index(kind) + 1 if placed else 0,
+                x=x, y=y, flip=flip, angle=angle, acquired_at=r.acquired_at,
+            )
+        )
     return out
 
 
-def poses_of(session: Session, user_id: int) -> dict[str, tuple[bool, int]]:
-    """자리마다 (좌우 반전, 각도 0~359). 기록이 없으면 뒤집지 않음·0도."""
-    row = session.get(GardenDecorPose, user_id)
-    out: dict[str, tuple[bool, int]] = {}
-    for slot in dc.SLOTS:
-        flip = bool(getattr(row, f"{slot}_flip")) if row else False
-        angle = (getattr(row, f"{slot}_angle") or 0) % 360 if row else 0
-        out[slot] = (flip, angle)
-    return out
+def _migrate(session: Session, user_id: int, now: datetime) -> None:
+    rows = _legacy_pieces(session, user_id)
+    for d in rows:
+        session.add(GardenDecorPiece(user_id=user_id, seq=None, price=0, updated_at=_utc_naive(now), **d))
+    if rows:
+        session.flush()  # 같은 옛 줄을 두 번 옮기려 하면 여기서 유일 조건이 막는다
 
 
-def positions_of(
-    session: Session, user_id: int, poses: Optional[dict[str, tuple[bool, int]]] = None
-) -> dict[str, Optional[tuple[int, int]]]:
-    """옮겨 둔 위치. 범위 규칙이 나중에 좁아져도 그림 밖으로 나가지 않게 읽을 때도 (각도에 맞는) 범위 안으로 맞춘다."""
-    poses = poses_of(session, user_id) if poses is None else poses
-    row = session.get(GardenDecorPos, user_id)
-    out: dict[str, Optional[tuple[int, int]]] = {}
-    for slot in dc.SLOTS:
-        x, y = (getattr(row, f"{slot}_x"), getattr(row, f"{slot}_y")) if row else (None, None)
-        out[slot] = dc.clamp_pos(slot, x, y, poses[slot][1]) if x is not None and y is not None else None
-    return out
+def _to_piece(r: GardenDecorPiece) -> Piece:
+    kind = dc.DECOR_BY_ID[r.decor_id].kind
+    angle = (r.angle or 0) % 360
+    # 범위 규칙이 나중에 좁아져도 그림 밖으로 나가지 않게, 읽을 때도 (각도에 맞는) 범위 안으로 맞춘다.
+    x, y = dc.clamp_pos(kind, r.x, r.y, angle)
+    return Piece(r.id, r.decor_id, bool(r.placed), r.place_seq or 0, x, y, bool(r.flip), angle)
 
 
-def _save_pos(session: Session, user_id: int, slot: str, xy: Optional[tuple[int, int]], now: datetime) -> None:
-    row = session.get(GardenDecorPos, user_id)
-    if row is None:
-        row = GardenDecorPos(user_id=user_id, updated_at=_utc_naive(now))
-        session.add(row)
-    setattr(row, f"{slot}_x", xy[0] if xy else None)
-    setattr(row, f"{slot}_y", xy[1] if xy else None)
-    row.updated_at = _utc_naive(now)
-
-
-def _save_pose(session: Session, user_id: int, slot: str, flip: bool, angle: int, now: datetime) -> None:
-    row = session.get(GardenDecorPose, user_id)
-    if row is None:
-        row = GardenDecorPose(user_id=user_id, updated_at=_utc_naive(now))
-        session.add(row)
-    setattr(row, f"{slot}_flip", flip)
-    setattr(row, f"{slot}_angle", angle % 360)
-    row.updated_at = _utc_naive(now)
+def pieces_of(session: Session, user_id: int) -> list[Piece]:
+    """가진 장식 전부. 아직 옮기지 않은 옛 기록도 (번호 0으로) 함께 보여 준다 → 전시 카드는 쓰지 않고 읽기만 한다."""
+    rows = session.query(GardenDecorPiece).filter(GardenDecorPiece.user_id == user_id).all()
+    pieces = [_to_piece(r) for r in rows if r.decor_id in dc.DECOR_BY_ID]
+    pieces += [
+        Piece(0, d["decor_id"], d["placed"], d["place_seq"], d["x"], d["y"], d["flip"], d["angle"])
+        for d in _legacy_pieces(session, user_id)
+    ]
+    placed = sorted((p for p in pieces if p.placed), key=lambda p: (p.place_seq, p.id))
+    stored = sorted((p for p in pieces if not p.placed), key=lambda p: p.id)
+    return placed + stored
 
 
 def _state(session: Session, user_id: int) -> DecorState:
-    owned = _owned(session, user_id)
-    poses = poses_of(session, user_id)
-    return DecorState(
-        Points(earned(session, user_id), _spent(session, user_id)),
-        owned,
-        layout_of(session, user_id, owned),
-        positions_of(session, user_id, poses),
-        poses,
-    )
+    return DecorState(Points(earned(session, user_id), _spent(session, user_id)), pieces_of(session, user_id))
 
 
-def get_decor(user_id: int, core_database_url: Optional[str] = None) -> DecorState:
+def get_decor(user_id: int, core_database_url: Optional[str] = None, now: Optional[datetime] = None) -> DecorState:
+    """장식 상태. 먼저 옛 기록을 옮겨 두어, 화면이 받는 장식 번호로 바로 옮기기·돌리기를 할 수 있게 한다."""
+    try:
+        with service_session(core_database_url) as session:
+            _migrate(session, user_id, now or datetime.now(timezone.utc))
+    except IntegrityError:
+        pass  # 다른 요청이 같은 순간에 먼저 옮겼다. 아래에서 옮겨진 기록을 읽으면 된다.
     with service_session(core_database_url) as session:
         return _state(session, user_id)
 
 
-def _set_slot(session: Session, user_id: int, slot: str, decor_id: Optional[str], now: datetime) -> None:
-    row = session.get(GardenDecorLayout, user_id)
-    if row is None:
-        row = GardenDecorLayout(user_id=user_id, updated_at=_utc_naive(now))
-        session.add(row)
-    setattr(row, slot, decor_id)
-    row.updated_at = _utc_naive(now)
+def _next_place_seq(session: Session, user_id: int) -> int:
+    top = session.query(func.max(GardenDecorPiece.place_seq)).filter(GardenDecorPiece.user_id == user_id).scalar()
+    return (top or 0) + 1
+
+
+def _mine(session: Session, user_id: int, piece_id: int) -> Optional[GardenDecorPiece]:
+    row = session.get(GardenDecorPiece, piece_id)
+    return row if row is not None and row.user_id == user_id and row.decor_id in dc.DECOR_BY_ID else None
+
+
+def _start_pos(session: Session, user_id: int, kind: str, exclude_id: Optional[int] = None) -> tuple[int, int]:
+    """처음 놓일 곳: 같은 모양이 이미 몇 개 놓였는지 세어 그만큼 비켜 놓는다."""
+    same = sum(1 for p in pieces_of(session, user_id) if p.placed and p.kind == kind and p.id != exclude_id)
+    return dc.start_pos(kind, same)
 
 
 def buy(user_id: int, now: datetime, decor_id: str, core_database_url: Optional[str] = None) -> DecorOutcome:
-    """장식 교환. 그 자리가 비어 있으면 바로 놓는다 (교환하고 또 놓기를 누르는 번거로움을 줄인다)."""
+    """장식 교환. 같은 장식은 6개까지. 놓은 장식이 6개보다 적으면 바로 놓는다 (교환하고 또 놓기를 누르는 번거로움을 줄인다)."""
     item = dc.DECOR_BY_ID[decor_id]
     try:
         with service_session(core_database_url) as session:
+            _migrate(session, user_id, now)
             st = _state(session, user_id)
-            if decor_id in st.owned:
-                return DecorOutcome(False, "decor_owned")
+            if st.owned_count(decor_id) >= dc.MAX_PER_DECOR:
+                return DecorOutcome(False, "decor_max")
             if st.points.balance < item.price:
                 return DecorOutcome(False, "points_short")
-            seq = (session.query(func.max(GardenDecorOwned.seq)).filter(GardenDecorOwned.user_id == user_id).scalar() or 0) + 1
+            # 교환 번호는 옛 표와 이어서 센다 → 옛 표만 쓰던 사람도 번호가 겹치지 않는다.
+            old_seq = session.query(func.max(GardenDecorOwned.seq)).filter(GardenDecorOwned.user_id == user_id).scalar()
+            new_seq = session.query(func.max(GardenDecorPiece.seq)).filter(GardenDecorPiece.user_id == user_id).scalar()
+            seq = max(old_seq or 0, new_seq or 0) + 1
+            place_now = len(st.placed) < dc.MAX_PLACED
+            x, y = _start_pos(session, user_id, item.kind)
             session.add(
-                GardenDecorOwned(user_id=user_id, seq=seq, decor_id=decor_id, price=item.price, acquired_at=_utc_naive(now))
+                GardenDecorPiece(
+                    user_id=user_id, seq=seq, decor_id=decor_id, price=item.price, origin_owned_id=None,
+                    placed=place_now, place_seq=_next_place_seq(session, user_id) if place_now else 0,
+                    x=x, y=y, flip=False, angle=0, acquired_at=_utc_naive(now), updated_at=_utc_naive(now),
+                )
             )
-            session.flush()  # 유일 조건(같은 seq·같은 장식)을 여기서 먼저 확인한다
-            if st.layout[item.slot] is None:
-                _set_slot(session, user_id, item.slot, decor_id, now)
+            session.flush()  # 유일 조건(같은 교환 번호)을 여기서 먼저 확인한다
             return DecorOutcome(True, None)
     except IntegrityError:
         # 거의 동시에 두 번 교환하려다 막힌 쪽: 다른 쪽 교환만 인정한다 (잔액이 두 번 빠지지 않는다).
         return DecorOutcome(False, "duplicate")
 
 
-def place(user_id: int, now: datetime, slot: str, decor_id: Optional[str], core_database_url: Optional[str] = None) -> DecorOutcome:
-    """자리에 장식 놓기(decor_id) 또는 빼기(None). 자리와 장식 종류가 맞는지는 요청 스키마가 이미 확인했다."""
+def place(
+    user_id: int, now: datetime, piece_id: int, placed: bool, core_database_url: Optional[str] = None
+) -> DecorOutcome:
+    """장식 놓기(placed=True) 또는 빼기. 빼도 위치·모양은 남고, 다시 놓으면 맨 위에 그려진다."""
     with service_session(core_database_url) as session:
-        if decor_id is not None and decor_id not in _owned(session, user_id):
+        row = _mine(session, user_id, piece_id)
+        if row is None:
             return DecorOutcome(False, "decor_not_owned")
-        _set_slot(session, user_id, slot, decor_id, now)
+        if placed and not row.placed:
+            count = (
+                session.query(func.count(GardenDecorPiece.id))
+                .filter(GardenDecorPiece.user_id == user_id, GardenDecorPiece.placed.is_(True))
+                .scalar()
+            )
+            if count >= dc.MAX_PLACED:
+                return DecorOutcome(False, "decor_full")
+            row.place_seq = _next_place_seq(session, user_id)
+        row.placed = placed
+        row.updated_at = _utc_naive(now)
         return DecorOutcome(True, None)
 
 
 def move(
-    user_id: int, now: datetime, slot: str, x: Optional[int], y: Optional[int], core_database_url: Optional[str] = None
+    user_id: int, now: datetime, piece_id: int, x: Optional[int], y: Optional[int], core_database_url: Optional[str] = None
 ) -> DecorOutcome:
     """놓은 장식 옮기기(x, y) 또는 제자리로(둘 다 None). 둘 중 하나만 None인 요청은 스키마가 이미 막았다.
     제자리로는 위치와 모양(뒤집기·각도)을 함께 처음으로 돌린다 (§17-10)."""
     with service_session(core_database_url) as session:
-        if layout_of(session, user_id)[slot] is None:
-            return DecorOutcome(False, "decor_slot_empty")
+        row = _mine(session, user_id, piece_id)
+        if row is None:
+            return DecorOutcome(False, "decor_not_owned")
+        if not row.placed:
+            return DecorOutcome(False, "decor_not_placed")
+        kind = dc.DECOR_BY_ID[row.decor_id].kind
         if x is None or y is None:
-            _save_pos(session, user_id, slot, None, now)
-            _save_pose(session, user_id, slot, False, 0, now)
-            return DecorOutcome(True, None)
-        angle = poses_of(session, user_id)[slot][1]
-        # 화면이 보낸 값은 믿지 않고, 지금 각도에서 잘리지 않는 범위 안으로 맞춘다.
-        _save_pos(session, user_id, slot, dc.clamp_pos(slot, x, y, angle), now)
+            row.x, row.y = _start_pos(session, user_id, kind, exclude_id=row.id)
+            row.flip, row.angle = False, 0
+        else:
+            # 화면이 보낸 값은 믿지 않고, 지금 각도에서 잘리지 않는 범위 안으로 맞춘다.
+            row.x, row.y = dc.clamp_pos(kind, x, y, row.angle or 0)
+        row.updated_at = _utc_naive(now)
         return DecorOutcome(True, None)
 
 
 def pose(
-    user_id: int, now: datetime, slot: str, flip: bool, angle: int, core_database_url: Optional[str] = None
+    user_id: int, now: datetime, piece_id: int, flip: bool, angle: int, core_database_url: Optional[str] = None
 ) -> DecorOutcome:
-    """놓은 장식 좌우 반전·회전 (§17-10). 돌린 뒤 지금 위치(기본 위치 포함)가 잘리면 범위 안으로 옮겨 저장한다."""
+    """놓은 장식 좌우 반전·회전 (§17-10). 돌린 뒤 지금 위치가 잘리면 범위 안으로 옮겨 저장한다."""
     with service_session(core_database_url) as session:
-        if layout_of(session, user_id)[slot] is None:
-            return DecorOutcome(False, "decor_slot_empty")
-        _save_pose(session, user_id, slot, flip, angle, now)
-        row = session.get(GardenDecorPos, user_id)
-        stored = (getattr(row, f"{slot}_x"), getattr(row, f"{slot}_y")) if row else (None, None)
-        current = stored if None not in stored else dc.DEFAULT_POS[slot]
-        fitted = dc.clamp_pos(slot, current[0], current[1], angle)
-        if fitted != tuple(current) or None not in stored:
-            _save_pos(session, user_id, slot, fitted, now)
+        row = _mine(session, user_id, piece_id)
+        if row is None:
+            return DecorOutcome(False, "decor_not_owned")
+        if not row.placed:
+            return DecorOutcome(False, "decor_not_placed")
+        kind = dc.DECOR_BY_ID[row.decor_id].kind
+        row.flip, row.angle = flip, angle % 360
+        row.x, row.y = dc.clamp_pos(kind, row.x, row.y, row.angle)
+        row.updated_at = _utc_naive(now)
         return DecorOutcome(True, None)
