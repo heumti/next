@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import CardBack from './CardBack';
+import { PeriodPicker, periodLabel } from './PeriodViews';
 import TarotCard from './TarotCard';
 
 const TOPICS = [
@@ -12,6 +13,29 @@ const SPREADS = [
   { key: 'three', label: '세 장 흐름 (지금·조언·흐름)', size: 3 },
 ];
 const PICK_LABELS = { one: ['오늘'], three: ['지금', '조언', '흐름'] };
+
+// 주간·월간(설계서 §20)에서는 이름만 바꿉니다. 고르는 방법은 오늘 타로와 같습니다.
+const PERIOD_TEXT = {
+  week: { whole: '한 주 전체', limit: '한 주에 한 번 고를 수 있어요. 주가 바뀌면 새로 섞여요.', renew: '주가 바뀌면 새로 섞여요.' },
+  month: { whole: '한 달 전체', limit: '한 달에 한 번 고를 수 있어요. 달이 바뀌면 새로 섞여요.', renew: '달이 바뀌면 새로 섞여요.' },
+};
+const md = (iso) => `${Number(iso.slice(5, 7))}월 ${Number(iso.slice(8, 10))}일`;
+
+function textsFor(period, offset) {
+  if (period === 'day') {
+    return { topics: TOPICS, spreads: SPREADS, picks: PICK_LABELS, limit: '하루에 한 번 고를 수 있어요. 내일 새로 섞여요.' };
+  }
+  const name = periodLabel(period, offset);
+  return {
+    topics: TOPICS.map((t) => (t.key === 'today' ? { ...t, label: PERIOD_TEXT[period].whole } : t)),
+    spreads: [
+      { ...SPREADS[0], label: `${name}의 한 장` },
+      { ...SPREADS[1], label: '세 장 흐름 (초반·중반·후반)' },
+    ],
+    picks: { one: [name], three: ['초반', '중반', '후반'] },
+    limit: PERIOD_TEXT[period].limit,
+  };
+}
 const DECK_SIZE = 22;
 const SHUFFLE_MS = 1300;
 
@@ -132,6 +156,9 @@ function CardFan({ picks, size, labels, onToggle, disabled }) {
 export default function TarotTab({ run, active }) {
   const [topic, setTopic] = useState('today');
   const [spread, setSpread] = useState('one');
+  const [when, setWhen] = useState({ period: 'day', offset: 0 });
+  const { period, offset } = when;
+  const texts = textsFor(period, offset);
   // 단계: checking(오늘 뽑았는지 확인) → ready → shuffling → picking → result
   const [phase, setPhase] = useState('checking');
   const [picks, setPicks] = useState([]);
@@ -142,11 +169,11 @@ export default function TarotTab({ run, active }) {
   const size = SPREADS.find((s) => s.key === spread).size;
   const request = useRef(0);
 
-  // 주제·방식이 바뀔 때마다 "오늘 이미 뽑았는지" 먼저 묻습니다. 뽑았으면 섞기·고르기를 건너뛰고 결과로 갑니다.
+  // 기간·주제·방식이 바뀔 때마다 "오늘(그 주·그 달) 이미 뽑았는지" 먼저 묻습니다. 뽑았으면 섞기·고르기를 건너뛰고 결과로 갑니다.
   // 탭을 실제로 열었을 때만 묻습니다. 숨겨진 채로 미리 부르면 다른 탭을 쓰는 사람에게 필요 없는 요청이 갑니다.
   const checked = useRef('');
   useEffect(() => {
-    const key = `${spread}-${topic}`;
+    const key = `${period}-${offset}-${spread}-${topic}`;
     if (!active || checked.current === key) return;
     checked.current = key;
     const id = ++request.current; // 빠르게 여러 번 바꿨을 때 늦게 온 옛 응답이 화면을 덮지 않게 합니다.
@@ -154,7 +181,7 @@ export default function TarotTab({ run, active }) {
     setResult(null);
     setPicks([]);
     setError('');
-    run({ mode: 'tarot_today', spread, topic }).then((res) => {
+    run({ mode: 'tarot_today', spread, topic, period, offset }).then((res) => {
       if (id !== request.current) return;
       if (res.result?.drawn) {
         setResult(res.result.result);
@@ -164,7 +191,7 @@ export default function TarotTab({ run, active }) {
         setPhase('ready');
       }
     });
-  }, [active, run, spread, topic]);
+  }, [active, run, spread, topic, period, offset]);
 
   // 결과가 오면 뒷면으로 먼저 그린 뒤 다음 틈에 뒤집습니다. 처음부터 앞면이면 애니메이션이 보이지 않기 때문입니다.
   useEffect(() => {
@@ -193,7 +220,7 @@ export default function TarotTab({ run, active }) {
   const open = async () => {
     setOpening(true);
     setError('');
-    const res = await run({ mode: 'tarot', spread, topic, picks });
+    const res = await run({ mode: 'tarot', spread, topic, period, offset, picks });
     setOpening(false);
     if (res.error) {
       setError(res.error);
@@ -203,19 +230,26 @@ export default function TarotTab({ run, active }) {
     setPhase('result');
   };
 
-  const labels = PICK_LABELS[spread];
+  const labels = texts.picks[spread];
   const busy = phase === 'checking' || phase === 'shuffling' || opening;
 
   return (
     <div>
       <div className="space-y-3">
+        <PeriodPicker
+          prefix="tarot"
+          period={period}
+          offset={offset}
+          onChange={(p, o) => setWhen({ period: p, offset: o })}
+          disabled={opening}
+        />
         <div>
           <p className="mb-1.5 text-sm text-slate-600">무엇이 궁금한가요?</p>
-          <Choice items={TOPICS} value={topic} onChange={setTopic} testPrefix="daily-pause-tarot-topic" disabled={opening} />
+          <Choice items={texts.topics} value={topic} onChange={setTopic} testPrefix="daily-pause-tarot-topic" disabled={opening} />
         </div>
         <div>
           <p className="mb-1.5 text-sm text-slate-600">몇 장을 볼까요?</p>
-          <Choice items={SPREADS} value={spread} onChange={setSpread} testPrefix="daily-pause-tarot-spread" disabled={opening} />
+          <Choice items={texts.spreads} value={spread} onChange={setSpread} testPrefix="daily-pause-tarot-spread" disabled={opening} />
         </div>
         {(phase === 'ready' || phase === 'checking') && (
           <button
@@ -228,7 +262,7 @@ export default function TarotTab({ run, active }) {
             카드 섞기
           </button>
         )}
-        <p className="text-xs text-slate-400">주제·방식마다 하루에 한 번 고를 수 있어요. 내일 새로 섞여요.</p>
+        <p data-testid="daily-pause-tarot-limit" className="text-xs text-slate-400">주제·방식마다 {texts.limit}</p>
       </div>
 
       {error && (
@@ -243,7 +277,7 @@ export default function TarotTab({ run, active }) {
         <div className="mt-6">
           <p data-testid="daily-pause-tarot-pick-guide" className="mb-6 text-center text-sm text-slate-600">
             마음이 가는 카드를 {size === 1 ? '한 장' : '세 장'} 골라 주세요
-            {size === 3 && ' (고른 순서대로 지금 · 조언 · 흐름)'}
+            {size === 3 && ` (고른 순서대로 ${labels.join(' · ')})`}
             <span className="ml-2 font-medium text-violet-700">
               {picks.length} / {size}
             </span>
@@ -266,11 +300,16 @@ export default function TarotTab({ run, active }) {
       {phase === 'result' && result && (
         <div data-testid="daily-pause-tarot-result" className="mt-6 rounded-xl border border-violet-100 bg-violet-50/40 p-5">
           <p className="text-xs text-slate-400 mb-1">
-            {result.date} 기준 · 주제: {result.topic_label}
+            {result.period === 'day'
+              ? `${result.date} 기준`
+              : `${result.period_label} (${md(result.range_start)} ~ ${md(result.range_end)})`}{' '}
+            · 주제: {result.topic_label}
           </p>
           {result.locked && (
             <p data-testid="daily-pause-tarot-locked" className="mb-4 text-sm text-violet-700">
-              오늘 이미 뽑은 카드예요. 내일 새로 섞여요.
+              {result.period === 'day'
+                ? '오늘 이미 뽑은 카드예요. 내일 새로 섞여요.'
+                : `${result.period_label} 카드는 이미 뽑았어요. ${PERIOD_TEXT[result.period].renew}`}
             </p>
           )}
 

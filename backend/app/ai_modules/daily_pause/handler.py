@@ -19,10 +19,12 @@ from .prompt import (
     period_fallback_message,
     saju_period_fallback_message,
     build_tarot_messages,
+    build_tarot_period_messages,
     build_zodiac_messages,
     fallback_message,
     saju_fallback_message,
     tarot_fallback_message,
+    tarot_period_fallback_message,
 )
 from .schema import (
     AxisOut,
@@ -432,17 +434,30 @@ def _core_db_url(ctx: ServiceContext):
     return getattr(ctx.settings, "DATABASE_URL", None)
 
 
-async def _tarot_result(ctx: ServiceContext, today, topic: str, spread: str, picks: list[int], locked: bool) -> TarotResult:
+async def _tarot_result(
+    ctx: ServiceContext, today, p: Period, topic: str, spread: str, picks: list[int], locked: bool
+) -> TarotResult:
     # 사용자 번호를 씨앗에 넣어 '나만의 덱'이 되게 한다. 이 번호는 AI에게 보내지 않는다.
-    drawn = tarot.draw(today, ctx.user.id, topic, spread, picks)
-    topic_label = tc.TOPICS[topic]
+    drawn = tarot.draw(p, ctx.user.id, topic, spread, picks)
+    topic_label = tarot.topic_label(topic, p.kind)
+    cards_key = tarot.cache_key(topic, spread, drawn)
 
-    message, source = await _write_message(
-        ctx,
-        build_tarot_messages(topic_label, drawn),
-        tarot_fallback_message(drawn),
-        (today.isoformat(), "tarot", tarot.cache_key(topic, spread, drawn)),
-    )
+    if p.kind == "day":
+        message, source = await _write_message(
+            ctx, build_tarot_messages(topic_label, drawn), tarot_fallback_message(drawn), (p.start.isoformat(), "tarot", cards_key)
+        )
+        extra = {}
+    else:
+        message, source = await _write_message(
+            ctx,
+            build_tarot_period_messages(topic_label, p, drawn),
+            tarot_period_fallback_message(p, drawn),
+            # offset도 넣는다: '다음 주'로 쓴 글이 그 주가 되었을 때 '이번 주' 화면에 그대로 나오면 어색하다.
+            (p.start.isoformat(), f"tarot:{p.kind}:{p.offset}", cards_key),
+            period=p,
+            today=today,
+        )
+        extra = {"range_start": p.start.isoformat(), "range_end": p.end.isoformat()}
     return TarotResult(
         date=today.isoformat(),
         spread=spread,
@@ -452,26 +467,37 @@ async def _tarot_result(ctx: ServiceContext, today, topic: str, spread: str, pic
         message=message,
         message_source=source,
         notice=tc.NOTICE,
+        period=p.kind,
+        offset=p.offset,
+        period_label=p.label,
         locked=locked,
         attribution=tc.ATTRIBUTION,
+        **extra,
     )
 
 
 async def _tarot_today(req: TarotTodayRequest, ctx: ServiceContext) -> TarotTodayResult:
     today = today_kst()
-    picks = db.get_picks(ctx.user.id, today, req.topic, req.spread, _core_db_url(ctx))
+    p = period_of(req.period, today, req.offset)
+    picks = db.get_picks(ctx.user.id, p.start, tarot.lock_topic(req.topic, p.kind), req.spread, _core_db_url(ctx))
     if picks is None:
         return TarotTodayResult(drawn=False, result=None)
     return TarotTodayResult(
-        drawn=True, result=await _tarot_result(ctx, today, req.topic, req.spread, picks, locked=True)
+        drawn=True, result=await _tarot_result(ctx, today, p, req.topic, req.spread, picks, locked=True)
     )
 
 
 async def _tarot(req: TarotRequest, ctx: ServiceContext) -> TarotResult:
     today = today_kst()
-    # 오늘 처음 고른 자리만 인정한다. 이미 골랐으면 새 picks는 버리고 저장된 자리로 결과를 만든다.
-    picks, locked = db.lock_picks(ctx.user.id, today, req.topic, req.spread, req.picks, _core_db_url(ctx))
-    return await _tarot_result(ctx, today, req.topic, req.spread, picks, locked)
+    p = period_of(req.period, today, req.offset)
+    # 그 기간에 처음 고른 자리만 인정한다. 이미 골랐으면 새 picks는 버리고 저장된 자리로 결과를 만든다.
+    picks, locked = db.lock_picks(
+        ctx.user.id, p.start, tarot.lock_topic(req.topic, p.kind), req.spread, req.picks, _core_db_url(ctx), today=today
+    )
+    result = await _tarot_result(ctx, today, p, req.topic, req.spread, picks, locked)
+    if p.kind != "day" and not locked:
+        _mark(ctx, "tarot")  # 주간·월간 카드도 '뽑은 날'의 쉼 화분 미션으로 쳐 준다 (운세 미션과 같은 원칙, §20)
+    return result
 
 
 # ---------- 쉼 화분 (§13) ----------
