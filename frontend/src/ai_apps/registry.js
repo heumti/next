@@ -11,6 +11,17 @@ export const APP_REGISTRY = {
   // --- END SERVICE APPS ---
 };
 
+// 메인 화면(대시보드)에 카드를 보여 줄 서비스만 등록합니다 (선택 사항, 서비스당 1줄).
+// 카드는 { service, onOpen }을 받고, onOpen({ tab: '...' })처럼 부르면 그 값이 서비스 주소에 붙습니다.
+export const HOME_WIDGETS = {
+  // --- HOME WIDGETS ---
+  // --- END HOME WIDGETS ---
+};
+
 export function resolveAppComponent(slug) {
   return APP_REGISTRY[slug] || PlaceholderApp;
+}
+
+export function resolveHomeWidget(slug) {
+  return HOME_WIDGETS[slug] || null;
 }
