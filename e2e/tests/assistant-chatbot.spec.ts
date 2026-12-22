@@ -150,7 +150,7 @@ test.describe('AI Secretary Chatbot on Login', () => {
     // Navigate to AI Service 01 (another service) and then return to dashboard
     await page.getByTestId('service-icon-app-01').click();
     await expect(page).toHaveURL(/\/apps\/app-01/);
-    await page.getByTestId('back-to-dashboard-btn').click();
+    await page.locator('header a[href="/"]').click();
     await expect(page).toHaveURL(/\/$/);
 
     // Returning from another service MUST NOT call /api/assistant/greeting again
@@ -177,7 +177,7 @@ test.describe('AI Secretary Chatbot on Login', () => {
     // Navigate away and back once more -> pruned history remains intact without re-greeting
     await page.getByTestId('service-icon-app-01').click();
     await expect(page).toHaveURL(/\/apps\/app-01/);
-    await page.getByTestId('back-to-dashboard-btn').click();
+    await page.locator('header a[href="/"]').click();
     await expect(page).toHaveURL(/\/$/);
 
     await expect(page.getByTestId('assistant-chat-messages')).toContainText('세번째 질문입니다');

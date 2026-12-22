@@ -29,11 +29,11 @@ test.describe('Standalone AI Storybook Studio Spec (app-01)', () => {
     await expect(page).toHaveURL(/\/apps\/app-01/);
     await expect(page.getByTestId('storybook-service-title')).toHaveText('스토리북');
 
-    // "내용별 자동 분리" button is completely removed; only "자동 확장 및 삽화 생성" remains
+    // "내용별 자동 분리" button is completely removed; only "글 확장 / 삽화 삽입" remains
     await expect(page.getByTestId('story-split-btn')).toHaveCount(0);
     await expect(page.getByTestId('story-quick-auto-expand-btn')).toBeVisible();
     await expect(page.getByTestId('story-quick-auto-expand-btn')).toContainText(
-      '자동 확장 및 삽화 생성'
+      '글 확장 / 삽화 삽입'
     );
 
     // Upload .txt draft + fill location/time/related info
@@ -82,20 +82,20 @@ test.describe('Standalone AI Storybook Studio Spec (app-01)', () => {
     expect(enPromptText.toLowerCase()).toContain('toy box');
     expect(/[가-힣]/.test(enPromptText)).toBe(false);
 
-    // Verify all 4 stages (0, 1, 2, 3) exist above the image with 4 distinct text colors
+    // Verify original (0) and expanded (1) stages exist above the image with 2 distinct text colors
     const imgBox = await page.getByTestId('auto-story-image').boundingBox();
     const textBox = await page.getByTestId('auto-story-colored-text').boundingBox();
     expect(textBox!.y).toBeLessThan(imgBox!.y);
 
     const stageColors: string[] = [];
-    for (const stageNum of [0, 1, 2, 3]) {
+    for (const stageNum of [0, 1]) {
       const sent = page
         .locator(`[data-testid="staged-story-flow"] [data-stage="${stageNum}"]`)
         .first();
       await expect(sent).toBeVisible();
       stageColors.push(await sent.evaluate((el) => getComputedStyle(el).color));
     }
-    expect(new Set(stageColors).size).toBe(4);
+    expect(new Set(stageColors).size).toBe(2);
 
     // Verify saving combined HTML storybook (그림+글), image file (그림), and text file (글)
     await expect(page.getByTestId('auto-story-save-bar')).toBeVisible();
@@ -119,7 +119,7 @@ test.describe('Standalone AI Storybook Studio Spec (app-01)', () => {
     ]);
     expect(txtDl.suggestedFilename()).toMatch(/\.txt$/);
 
-    // Switch AI provider to NVIDIA API via top Header Model 설정 -> regenerating image switches to Qwen-Image
+    // Switch AI provider to NVIDIA API via top Header Model 설정 -> regenerating image routes to Custom Qwen-Image
     await page.getByTestId('ai-model-settings-toggle').click();
     await page.getByTestId('ai-provider-nvidia').click();
     await page.getByTestId('ai-settings-save-btn').click();
@@ -129,7 +129,7 @@ test.describe('Standalone AI Storybook Studio Spec (app-01)', () => {
     await expect(page.getByTestId('auto-story-stage-view')).toBeVisible();
     await page.getByTestId('auto-regenerate-image-btn').click();
     await expect(page.getByTestId('auto-story-image-model')).toContainText(
-      /NVIDIA · (?:Qwen-Image|black-forest-labs\/flux-3-image-klein)/
+      'CUSTOM · Qwen-Image'
     );
 
     // Clicking "완료 (저장 후 초기화)" saves the storybook (.html + DB base) and resets to a fresh blank draft screen
@@ -155,7 +155,7 @@ test.describe('Standalone AI Storybook Studio Spec (app-01)', () => {
     await expect(projectSelect).toContainText('toy-box-story');
   });
 
-  test('tree view workflow: expand, keep, modify, branch, compile, delete & recursive sentence loop', async ({
+  test('simplified single-flow UI: random 3 samples, removed extra expansion tabs/buttons, and top 저장 (html) downloads & resets', async ({
     page,
     request,
   }) => {
@@ -171,46 +171,30 @@ test.describe('Standalone AI Storybook Studio Spec (app-01)', () => {
     await page.getByTestId('service-icon-app-01').click();
     await expect(page).toHaveURL(/\/apps\/app-01/);
 
-    const txtContent = [
-      '안개 낀 새벽, 서연은 오래된 기차역 플랫폼에서 발신자 없는 편지를 주웠다.',
-      '편지 안에는 오늘 밤 자정에 출발하는 마지막 열차를 타라는 짧은 문장이 적혀 있었다.',
-    ].join('\n\n');
+    // Removed stage dropdown
+    await expect(page.getByTestId('draft-target-stages-select')).toHaveCount(0);
 
-    await page.getByTestId('story-title-input').fill('자정의 기차');
-    await page.getByTestId('story-source-textarea').fill(txtContent);
+    // Random sample button switches between samples on consecutive clicks
+    await page.getByTestId('story-sample-btn').click();
+    const firstTitle = await page.getByTestId('story-title-input').inputValue();
+    expect(firstTitle.length).toBeGreaterThan(0);
+    await page.getByTestId('story-sample-btn').click();
+    const secondTitle = await page.getByTestId('story-title-input').inputValue();
+    expect(secondTitle).not.toBe(firstTitle);
+
     await page.getByTestId('story-quick-auto-expand-btn').click();
     await expect(page.getByTestId('auto-story-stage-view')).toBeVisible();
 
-    // Switch to Tree View tab
-    await page.getByTestId('view-mode-tree').click();
-    const treeView = page.getByTestId('story-tree-view');
-    await expect(treeView).toBeVisible();
-    const treeNodes = treeView.locator('[data-testid^="story-node-"]');
-    await expect(treeNodes).toHaveCount(2);
-
-    // Expand 1st root with auto-split into sentences enabled
-    await page.getByTestId('expand-auto-split-checkbox').check();
-    await page.getByTestId('expand-prompt-input').fill('기차 기적 소리와 차가운 안개 묘사');
-    await page.getByTestId('action-expand-btn').click();
-
-    const sentenceNodes = treeView.locator(
-      '[data-testid^="story-node-"][data-action-type="문장 분리"]'
-    );
-    await expect(sentenceNodes.first()).toBeVisible();
-    const sentCount1 = await sentenceNodes.count();
-    expect(sentCount1).toBeGreaterThanOrEqual(2);
-
-    // Keep, modify, and branch on active node
-    await page.getByTestId('action-keep-btn').click();
-    await expect(page.getByTestId('selected-node-status')).toHaveText('유지 확정');
-
-    await page.getByTestId('tab-modify').click();
-    await page.getByTestId('modify-mode-ai').click();
-    await page.getByTestId('modify-ai-prompt').fill('몽환적이고 서정적인 분위기');
-    await page.getByTestId('action-modify-submit-btn').click();
-    await expect(page.getByTestId('selected-node-story-text')).toContainText('몽환적이고 서정적인 분위기');
+    // Removed tabs & duplicate action buttons
+    await expect(page.getByTestId('view-mode-tree')).toHaveCount(0);
+    await expect(page.getByTestId('view-mode-side-by-side')).toHaveCount(0);
+    await expect(page.getByTestId('story-new-project-btn')).toHaveCount(0);
+    await expect(page.getByTestId('stage-display-flow-btn')).toHaveCount(0);
+    await expect(page.getByTestId('stage-display-grouped-btn')).toHaveCount(0);
+    await expect(page.getByTestId('auto-apply-to-base-btn')).toHaveCount(0);
 
     // "저장 (html)" downloads the HTML storybook and resets to a fresh draft screen
+    await expect(page.getByTestId('story-compile-btn')).toContainText('저장 (html)');
     const [htmlSaveDl] = await Promise.all([
       page.waitForEvent('download'),
       page.getByTestId('story-compile-btn').click(),
@@ -218,63 +202,5 @@ test.describe('Standalone AI Storybook Studio Spec (app-01)', () => {
     expect(htmlSaveDl.suggestedFilename()).toMatch(/\.html$/);
     await expect(page.getByTestId('story-completed-banner')).toBeVisible();
     await expect(page.getByTestId('story-draft-step')).toBeVisible();
-  });
-
-  test('left-right 1:1 editor blocks duplicates, supports per-sentence notes & reference info, and commits choices', async ({
-    page,
-    request,
-  }) => {
-    const user = {
-      username: 'sbs_e2e_user',
-      name: '좌우편집유저',
-      email: 'sbs_e2e@example.com',
-      password: 'Password!123',
-    };
-    await registerUserViaApi(request, user);
-    await loginViaUI(page, { username: user.username, password: user.password });
-
-    await page.getByTestId('service-icon-app-01').click();
-    await expect(page).toHaveURL(/\/apps\/app-01/);
-
-    const draft = [
-      '작은 상자가 있다.',
-      '작은 상자가 있다!',
-      '어?',
-      '시계탑 내부에서는 거대한 톱니바퀴가 거꾸로 돌고 있었다.',
-    ].join('\n');
-
-    await page.getByTestId('story-title-input').fill('거꾸로 도는 시계탑');
-    await page.getByTestId('story-source-textarea').fill(draft);
-    await page.getByTestId('story-quick-auto-expand-btn').click();
-    await expect(page.getByTestId('auto-story-stage-view')).toBeVisible();
-
-    // Switch to Left-Right 1:1 editor tab
-    await page.getByTestId('view-mode-side-by-side').click();
-    await expect(page.getByTestId('story-side-by-side-editor')).toBeVisible();
-
-    // Attach per-sentence note on sentence #0 before requesting round expand
-    await page
-      .getByTestId('sentence-note-0')
-      .fill('해당 상자는 장난감 상자이고 크기가 크다');
-    await page.getByTestId('request-round-expand-btn').click();
-    await expect(page.getByTestId('round-expand-summary')).toBeVisible();
-
-    // Sentence #0 reflects note; #1 duplicate skipped; #2 too short skipped; #3 expanded without note pollution
-    await expect(page.getByTestId('expanded-text-0')).toContainText('장난감 상자');
-    await expect(page.getByTestId('expanded-text-0')).toContainText('크기가 크다');
-    await expect(page.getByTestId('right-item-1')).toHaveAttribute('data-expansion-status', 'skipped');
-    await expect(page.getByTestId('right-item-2')).toHaveAttribute('data-expansion-status', 'skipped');
-    await expect(page.getByTestId('expanded-text-3')).not.toContainText('장난감 상자');
-
-    // Modify #3 and commit Round 1 -> replaces LEFT base document content
-    await page.getByTestId('choice-delete-1').click();
-    await page.getByTestId('choice-modify-3').click();
-    await page
-      .getByTestId('inline-modify-textarea-3')
-      .fill('시계탑 천장 아래 황금 톱니바퀴가 천천히 역회전하고 있었다.');
-    await page.getByTestId('inline-modify-save-3').click();
-    await page.getByTestId('commit-round-btn').click();
-    await expect(page.getByTestId('round-commit-banner')).toBeVisible();
-    await expect(page.getByTestId('side-by-side-rows')).toContainText('황금 톱니바퀴');
   });
 });

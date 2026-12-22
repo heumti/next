@@ -73,7 +73,7 @@ test.describe('All AI Apps Routing (TC-06)', () => {
       await expect(page).toHaveURL(new RegExp(`/apps/${slug}`));
       await expect(page.getByTestId(`app-workspace-${slug}`)).toBeVisible();
       await expect(page.getByTestId('service-error-fallback')).toHaveCount(0);
-      await page.getByTestId('back-to-dashboard-btn').click();
+      await page.locator('header a[href="/"]').click();
       await expect(page).toHaveURL('/');
     }
   });

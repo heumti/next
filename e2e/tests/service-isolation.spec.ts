@@ -55,6 +55,5 @@ test.describe('Service Fault Isolation (TC-07)', () => {
     await expect(page).toHaveURL(/\/apps\/app-02/);
     await expect(page.getByTestId('service-error-fallback')).toHaveCount(0);
     await expect(page.getByTestId('app-workspace-app-02')).toBeVisible();
-    await expect(page.getByTestId('connection-timer')).toBeVisible();
   });
 });
