@@ -37,6 +37,7 @@ def test_services_readiness_reports_missing_provider_and_external_keys(client, m
         OPENAI_MOCK_MODE=False,
         OPENAI_API_KEY="sk-live-fake",
         NVIDIA_API_KEY="",
+        CUSTOM_AI_API_KEY="",
         CUSTOM_AI_BASE_URL="http://localhost:11434/v1",
         KAKAO_REST_API_KEY="",
         is_key_configured=lambda v: bool((v or "").strip()),
@@ -48,8 +49,11 @@ def test_services_readiness_reports_missing_provider_and_external_keys(client, m
     assert res.status_code == 200
     data = res.json()["services"]
 
-    # app-01 & app-19 warn about missing NVIDIA_API_KEY
+    # app-01 & app-19 warn about missing NVIDIA_API_KEY; app-01/02/09 also warn about missing CUSTOM_AI_API_KEY under NVIDIA
     assert any(i["code"] == "missing_nvidia_key" for i in data.get("app-01", []))
+    assert any(i["code"] == "missing_custom_api_key" for i in data.get("app-01", []))
+    assert any(i["code"] == "missing_custom_api_key" for i in data.get("app-02", []))
+    assert any(i["code"] == "missing_custom_api_key" for i in data.get("app-09", []))
     assert any(i["code"] == "missing_nvidia_key" for i in data.get("app-19", []))
     # app-03 warns about missing DART_API_KEY & DATA_GO_KR_API_KEY
     assert any(i["code"] == "missing_stock_external_keys" for i in data.get("app-03", []))

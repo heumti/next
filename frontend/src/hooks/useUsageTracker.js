@@ -118,6 +118,7 @@ export function useUsageTracker({ slug, initialSessionId }) {
       window.removeEventListener('pagehide', onUnloadOrHide);
       window.removeEventListener('beforeunload', onUnloadOrHide);
       window.removeEventListener('popstate', onUnloadOrHide);
+      sendKeepaliveEnd();
     };
   }, [sendKeepaliveEnd]);
 

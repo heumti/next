@@ -644,6 +644,6 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     );
     await page.getByTestId(`service-icon-${SLUG}`).first().click();
     await expect(page.getByTestId('service-error-fallback')).toBeVisible();
-    await expect(page.getByTestId('back-to-dashboard-btn')).toBeVisible();
+    await expect(page.getByTestId('fallback-back-to-dashboard-btn')).toBeVisible();
   });
 });

@@ -35,7 +35,7 @@ test.describe('Missing API Key Warning & Main Screen Block (app-01, app-02, app-
           status: 200,
           contentType: 'application/json',
           body: JSON.stringify({
-            readiness: {
+            services: {
               [app.slug]: [
                 {
                   code: 'missing_openai_key',
@@ -50,7 +50,9 @@ test.describe('Missing API Key Warning & Main Screen Block (app-01, app-02, app-
         });
       });
 
+      const readinessDone = page.waitForResponse('**/api/services/readiness');
       await loginViaUI(page, { username: user.username, password: user.password });
+      await readinessDone;
       await expect(page).toHaveURL(/\/$/);
 
       // Click the service icon on Main dashboard
@@ -129,7 +131,7 @@ test.describe('Missing API Key Warning & Main Screen Block (app-01, app-02, app-
           status: 200,
           contentType: 'application/json',
           body: JSON.stringify({
-            readiness: {
+            services: {
               [app.slug]: [
                 {
                   code: 'missing_custom_api_key',
@@ -144,7 +146,9 @@ test.describe('Missing API Key Warning & Main Screen Block (app-01, app-02, app-
         });
       });
 
+      const readinessDone = page.waitForResponse('**/api/services/readiness');
       await loginViaUI(page, { username: user.username, password: user.password });
+      await readinessDone;
       await expect(page).toHaveURL(/\/$/);
 
       await page.getByTestId(`service-icon-${app.slug}`).click();
