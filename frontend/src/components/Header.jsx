@@ -42,6 +42,16 @@ export default function Header() {
             ? dataDir.folderName
             : '';
 
+  const activeProviderMeta = activeSettings?.providers?.find(
+    (p) => p.id === activeSettings.provider
+  );
+  const apiKeyMissing = Boolean(
+    activeSettings &&
+      !activeSettings.mock_mode &&
+      activeProviderMeta &&
+      !activeProviderMeta.api_key_configured
+  );
+
   const handleSettingsLoaded = useCallback((data) => {
     setActiveSettings(data);
   }, []);
@@ -98,25 +108,53 @@ export default function Header() {
               {/* Model 설정 버튼 */}
               <div
                 data-testid="ai-model-settings-bar"
-                className="inline-flex items-center"
+                className="inline-flex items-center gap-1.5"
               >
                 <button
                   type="button"
                   onClick={() => setModelModalOpen(true)}
                   data-testid="ai-model-settings-toggle"
-                  className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-3 text-sm font-medium text-indigo-800 hover:bg-indigo-100 transition-colors"
+                  title={
+                    apiKeyMissing
+                      ? `${activeProviderMeta?.env_key_name || 'API Key'}가 설정되지 않았습니다`
+                      : 'AI 모델 설정'
+                  }
+                  className={`inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-sm font-medium transition-colors ${
+                    apiKeyMissing
+                      ? 'border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100'
+                      : 'border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
+                  }`}
                 >
-                  <Sliders className="w-4 h-4 text-indigo-600" aria-hidden="true" />
+                  {apiKeyMissing ? (
+                    <AlertTriangle className="w-4 h-4 text-rose-600" aria-hidden="true" />
+                  ) : (
+                    <Sliders className="w-4 h-4 text-indigo-600" aria-hidden="true" />
+                  )}
                   <span>Model 설정</span>
                   {activeSettings && (
                     <span
                       data-testid="active-ai-provider-badge"
-                      className="hidden md:inline-flex items-center rounded-full bg-white border border-indigo-200 px-2 py-0.5 text-[11px] font-bold text-indigo-700"
+                      className={`hidden md:inline-flex items-center rounded-full bg-white border px-2 py-0.5 text-[11px] font-bold ${
+                        apiKeyMissing
+                          ? 'border-rose-200 text-rose-700'
+                          : 'border-indigo-200 text-indigo-700'
+                      }`}
                     >
                       {PROVIDER_LABELS[activeSettings.provider] || activeSettings.provider}
                     </span>
                   )}
                 </button>
+                {apiKeyMissing && (
+                  <button
+                    type="button"
+                    onClick={() => setModelModalOpen(true)}
+                    data-testid="header-api-key-error"
+                    className="inline-flex h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-rose-300 bg-rose-100 px-2.5 text-xs font-bold text-rose-700 hover:bg-rose-200 transition-colors"
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>API Key 오류</span>
+                  </button>
+                )}
               </div>
 
               {/* Model 설정 바로 옆: 위치 설정 버튼 */}
