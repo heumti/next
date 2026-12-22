@@ -17,8 +17,14 @@ const TABS = [
   { key: 'garden', label: '쉼 화분' },
 ];
 
+// 메인 화면의 화분 카드는 주소에 ?tab=garden을 붙여 연다 (§18). 모르는 값이면 평소처럼 첫 탭을 연다.
+function initialTab() {
+  const wanted = new URLSearchParams(window.location.search).get('tab');
+  return TABS.some((t) => t.key === wanted) ? wanted : 'zodiac';
+}
+
 export default function DailyPauseApp({ service }) {
-  const [tab, setTab] = useState('zodiac');
+  const [tab, setTab] = useState(initialTab);
   const [fatalError, setFatalError] = useState(null);
 
   if (fatalError) {
