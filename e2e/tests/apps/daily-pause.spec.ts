@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { execFileSync } from 'child_process';
 import path from 'path';
 import {
@@ -21,6 +21,12 @@ const user = {
   email: 'daily_pause_e2e@example.com',
   password: 'Password!123',
 };
+
+// 「내 장식」 목록에서 그 장식의 번호(piece id)를 읽는다. 같은 장식이 여러 개면 nth번째(교환 순서).
+async function pieceIdOf(page: Page, decor: string, nth = 0) {
+  const el = page.locator(`[data-testid^="${ID}-garden-decor-piece-"][data-decor="${decor}"]`).nth(nth);
+  return (await el.getAttribute('data-testid'))!.split('-').pop()!;
+}
 
 // 쉼 포인트가 필요한 E2E(§17)용: 만개해 도감에 담은 튤립 화분(물 30방울) + 지금 키우는 씨앗 화분을 서비스 DB에 직접 적는다.
 // 포인트는 서버가 이 기록에서 계산하므로(튤립 60 + 새 꽃 뱃지 20 = 80P), 교환·놓기는 실제 서버 판정을 그대로 거친다.
@@ -415,7 +421,7 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     expect(nbGarden.result.garden.my_showcase.hearts_total).toBe(1);
   });
 
-  test('쉼 포인트와 장식: 모은 포인트로 교환 → 화분에 바로 놓임 → 빼기·놓기, 모자라면 교환 버튼이 잠긴다', async ({ page }) => {
+  test('쉼 포인트와 장식: 교환하면 바로 놓이고, 같은 모양도 여러 개 놓으며, 「내 장식」에서 빼기·놓기', async ({ page }) => {
     const G = `${ID}-garden`;
     // 먼저 화분 탭을 한 번 열어 서비스 DB의 표가 만들어지게 한 뒤 기록을 넣는다.
     await page.getByTestId(`${ID}-tab-garden`).click();
@@ -429,21 +435,31 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await expect(page.getByTestId(`${G}-decor-buy-butterfly`)).toBeDisabled();
     await expect(page.getByTestId(`${G}-decor-butterfly`)).toContainText('10P 더 필요');
 
-    // 빨간 버섯(50P) 교환 → 빈 자리라 바로 화분에 놓인다
+    // 빨간 버섯(50P) 교환 → 바로 화분에 놓인다
     await page.getByTestId(`${G}-decor-buy-mushroom`).click();
     await expect(page.getByTestId(`${G}-decor-note`)).toContainText('빨간 버섯을 교환해 화분에 놓았어요');
     await expect(page.getByTestId(`${G}-points`)).toHaveText('30');
-    const placeBtn = page.getByTestId(`${G}-decor-place-mushroom`);
-    await expect(placeBtn).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.locator('[data-decor="mushroom"]').first()).toBeAttached();
+    await expect(page.getByTestId(`${G}-decor-mushroom`)).toContainText('가진 1개');
+    const pot = page.getByTestId(`${G}-pot`);
+    await expect(pot.locator('[data-decor="mushroom"]')).toHaveCount(1);
 
-    // 빼면 그림에서 사라지고, 다시 놓으면 돌아온다 (가진 장식은 그대로)
-    await placeBtn.click();
-    await expect(placeBtn).toHaveText('놓기');
-    await expect(page.locator('[data-decor="mushroom"]')).toHaveCount(0);
-    await placeBtn.click();
-    await expect(placeBtn).toHaveText('빼기');
-    await expect(page.locator('[data-decor="mushroom"]').first()).toBeAttached();
+    // 조약돌(30P)도 같은 흙 위 모양이지만 자리 제한이 없어(§17-11) 둘 다 놓인다
+    await page.getByTestId(`${G}-decor-buy-pebbles`).click();
+    await expect(page.getByTestId(`${G}-points`)).toHaveText('0');
+    await expect(pot.locator('[data-decor="pebbles"]')).toHaveCount(1);
+    await expect(pot.locator('[data-decor="mushroom"]')).toHaveCount(1);
+    await expect(page.getByTestId(`${G}-decor-placed-count`)).toHaveText('2/6');
+
+    // 「내 장식」에서 빼면 그림에서 사라지고, 다시 놓으면 돌아온다 (가진 장식은 그대로)
+    const id = await pieceIdOf(page, 'mushroom');
+    const toggle = page.getByTestId(`${G}-decor-toggle-${id}`);
+    await toggle.click();
+    await expect(toggle).toHaveText('놓기');
+    await expect(pot.locator('[data-decor="mushroom"]')).toHaveCount(0);
+    await expect(page.getByTestId(`${G}-decor-placed-count`)).toHaveText('1/6');
+    await toggle.click();
+    await expect(toggle).toHaveText('빼기');
+    await expect(pot.locator('[data-decor="mushroom"]')).toHaveCount(1);
   });
 
   test('장식 자유 배치: 옮기기 모드에서 끌어 놓으면 저장되어 새로고침 뒤에도 그 자리, 제자리로 돌아가기', async ({ page }) => {
@@ -454,7 +470,8 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await page.reload();
     await page.getByTestId(`${ID}-tab-garden`).click();
     await page.getByTestId(`${G}-decor-buy-mushroom`).click();
-    await expect(page.getByTestId(`${G}-decor-place-mushroom`)).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId(`${G}-decor-placed-count`)).toHaveText('1/6');
+    const id = await pieceIdOf(page, 'mushroom');
 
     const pot = page.getByTestId(`${G}-pot`);
     const mushroom = pot.locator('[data-decor="mushroom"]');
@@ -462,7 +479,7 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
 
     // 옮기기 모드에 들어가 점선 손잡이를 오른쪽 아래로 끈다
     await page.getByTestId(`${G}-decor-move`).click();
-    const handle = page.getByTestId(`${G}-decor-handle-soil`);
+    const handle = page.getByTestId(`${G}-decor-handle-${id}`);
     await handle.scrollIntoViewIfNeeded();
     const box = (await handle.boundingBox())!;
     const saved = page.waitForResponse((r) => r.url().includes(`/api/ai-apps/${SLUG}/`) && r.request().postDataJSON()?.mode === 'garden_decor_move');
@@ -472,7 +489,7 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await page.mouse.up();
     const body = (await (await saved).json()).result;
     expect(body.ok).toBe(true);
-    const moved = body.garden.decor_pos.soil;
+    const moved = body.garden.decor_pieces.find((p: { id: number }) => String(p.id) === id);
     expect(moved.x).toBeGreaterThan(44);
     expect(moved.y).toBeGreaterThan(104);
     await page.getByTestId(`${G}-decor-move-done`).click();
@@ -483,11 +500,12 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await page.getByTestId(`${ID}-tab-garden`).click();
     await expect(mushroom).toHaveAttribute('transform', `translate(${moved.x} ${moved.y})`);
 
-    // 제자리로
+    // 제자리로: 장식을 눌러 고르면 아래 막대에 버튼이 생긴다
     await page.getByTestId(`${G}-decor-move`).click();
-    await page.getByTestId(`${G}-decor-reset-soil`).click();
+    await handle.scrollIntoViewIfNeeded();
+    await handle.click();
+    await page.getByTestId(`${G}-decor-reset`).click();
     await expect(mushroom).toHaveAttribute('transform', 'translate(44 104)');
-    await expect(page.getByTestId(`${G}-decor-reset-soil`)).toHaveCount(0);
   });
 
   test('장식 뒤집기·돌리기: 버튼으로 반전·15°, 새로고침 뒤 유지, 회전 손잡이를 끌면 90°에 딱 맞춰진다', async ({ page }) => {
@@ -498,12 +516,13 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await page.reload();
     await page.getByTestId(`${ID}-tab-garden`).click();
     await page.getByTestId(`${G}-decor-buy-mushroom`).click();
-    await expect(page.getByTestId(`${G}-decor-place-mushroom`)).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId(`${G}-decor-placed-count`)).toHaveText('1/6');
+    const id = await pieceIdOf(page, 'mushroom');
 
     const pot = page.getByTestId(`${G}-pot`);
     const mushroom = pot.locator('[data-decor="mushroom"]');
     await page.getByTestId(`${G}-decor-move`).click();
-    const handle = page.getByTestId(`${G}-decor-handle-soil`);
+    const handle = page.getByTestId(`${G}-decor-handle-${id}`);
     await handle.scrollIntoViewIfNeeded();
     await handle.click(); // 누르면 골라지고 뒤집기·돌리기 버튼이 나온다
     await expect(handle).toHaveAttribute('data-selected', 'on');
@@ -525,7 +544,7 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await page.getByTestId(`${G}-decor-move`).click();
     await handle.scrollIntoViewIfNeeded();
     await handle.click();
-    const turn = page.getByTestId(`${G}-decor-turn-soil`);
+    const turn = page.getByTestId(`${G}-decor-turn-${id}`);
     await expect(turn).toBeVisible();
     const center = await handle.evaluate((el) => {
       const m = (el as SVGGraphicsElement).getScreenCTM()!; // 장식 기준점까지 옮긴 좌표계 → 화면
@@ -543,11 +562,12 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     }
     await page.mouse.up();
     const body = (await (await saved).json()).result;
-    expect(body.garden.decor_pose.soil).toEqual({ flip: true, angle: 90 });
+    const posed = body.garden.decor_pieces.find((p: { id: number }) => String(p.id) === id);
+    expect([posed.flip, posed.angle]).toEqual([true, 90]);
     await expect(mushroom).toHaveAttribute('data-angle', '90');
 
     // 제자리로: 위치와 모양이 함께 처음으로
-    await page.getByTestId(`${G}-decor-reset-soil`).click();
+    await page.getByTestId(`${G}-decor-reset`).click();
     await expect(mushroom).toHaveAttribute('data-flip', 'off');
     await expect(mushroom).toHaveAttribute('data-angle', '0');
   });
