@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field, RootModel, computed_field, model_validato
 
 from .clock import today_kst
 from .grades import overall_grade
-from .decor import DECOR_BY_ID, DECOR_IDS, SLOTS
+from .decor import DECOR_IDS
 from .garden import CHOSEN_IDS, FLOWERS, MISSION_IDS, POT_STYLE_IDS
 from .tarot import DECK_SIZE, SPREAD_SIZE
 from .work_style_questions import QUESTIONS, TEST_ID
@@ -183,32 +183,29 @@ class GardenHeartRequest(BaseModel):
 
 # ---------- 쉼 포인트와 화분 장식 (§17) ----------
 class GardenDecorBuyRequest(BaseModel):
-    """장식 교환. 없는 장식은 422, 포인트가 모자라거나 이미 가진 장식은 서버가 판정해 ok=false."""
+    """장식 교환. 없는 장식은 422, 포인트가 모자라거나 같은 장식을 6개 가졌으면 서버가 판정해 ok=false."""
 
     mode: Literal["garden_decor_buy"]
     decor_id: Literal[DECOR_IDS]  # type: ignore[valid-type]
 
 
+# piece_id: 가진 장식 하나하나의 번호 (§17-11). 남의 번호인지·6개를 넘는지는 서버가 기록으로 판정한다.
+PieceId = Annotated[int, Field(ge=1)]
+
+
 class GardenDecorPlaceRequest(BaseModel):
-    """자리에 장식 놓기. decor_id가 null이면 그 자리를 비운다."""
+    """가진 장식 놓기(placed=true) 또는 빼기(false)."""
 
     mode: Literal["garden_decor_place"]
-    slot: Literal[SLOTS]  # type: ignore[valid-type]
-    decor_id: Optional[Literal[DECOR_IDS]] = None  # type: ignore[valid-type]
-
-    @model_validator(mode="after")
-    def _decor_fits_slot(self):
-        # 자리와 장식 종류는 고정된 표의 규칙이라 입력 형식 오류(422)로 막는다 (버섯을 하늘에 놓기 등).
-        if self.decor_id is not None and DECOR_BY_ID[self.decor_id].slot != self.slot:
-            raise ValueError("이 장식은 그 자리에 놓을 수 없습니다.")
-        return self
+    piece_id: PieceId
+    placed: bool
 
 
 class GardenDecorMoveRequest(BaseModel):
     """놓은 장식 옮기기 (§17-9). x·y는 화분 그림 칸(120 × 150) 안의 정수, 둘 다 null이면 제자리로."""
 
     mode: Literal["garden_decor_move"]
-    slot: Literal[SLOTS]  # type: ignore[valid-type]
+    piece_id: PieceId
     x: Optional[int] = Field(default=None, ge=0, le=120)
     y: Optional[int] = Field(default=None, ge=0, le=150)
 
@@ -223,7 +220,7 @@ class GardenDecorPoseRequest(BaseModel):
     """놓은 장식 좌우 반전·회전 (§17-10). flip·angle 모두 필수, 각도는 0~359 정수(시계 방향)."""
 
     mode: Literal["garden_decor_pose"]
-    slot: Literal[SLOTS]  # type: ignore[valid-type]
+    piece_id: PieceId
     flip: bool
     angle: int = Field(ge=0, le=359)
 
@@ -562,41 +559,21 @@ class PointsOut(BaseModel):
 class DecorOut(BaseModel):
     id: str
     name: str
-    slot: Literal["soil", "ground", "air"]
+    kind: Literal["soil", "ground", "air"]  # 모양 종류 (그림 크기·처음 놓일 곳)
     price: int
-    owned: bool
+    owned_count: int  # 가진 개수 (같은 장식은 6개까지)
 
 
-class DecorLayoutOut(BaseModel):
-    soil: Optional[str]
-    ground: Optional[str]
-    air: Optional[str]
+class DecorPieceOut(BaseModel):
+    """가진 장식 하나 (§17-11). 위치(x, y)는 화분 그림 칸(120 × 150) 좌표, 각도는 0~359(시계 방향)."""
 
-
-class DecorPosOut(BaseModel):
+    id: int  # 장식 번호. 0이면 아직 옮기지 않은 옛 기록(전시 카드에만 나옴)
+    decor_id: str
+    placed: bool
     x: int
     y: int
-
-
-class DecorPositionsOut(BaseModel):
-    """자리마다 옮겨 둔 위치. null이면 처음 정해 둔 기본 위치에 그린다 (기본 위치는 화면 그림 코드가 안다)."""
-
-    soil: Optional[DecorPosOut]
-    ground: Optional[DecorPosOut]
-    air: Optional[DecorPosOut]
-
-
-class DecorPoseOut(BaseModel):
     flip: bool
     angle: int
-
-
-class DecorPosesOut(BaseModel):
-    """자리마다 장식 모양 (좌우 반전·각도). 기록이 없어도 늘 값이 있다(뒤집지 않음·0도)."""
-
-    soil: DecorPoseOut
-    ground: DecorPoseOut
-    air: DecorPoseOut
 
 
 class GardenState(BaseModel):
@@ -615,16 +592,16 @@ class GardenState(BaseModel):
     pot_styles: list[PotStyleOut]  # 화분 25종과 열림 여부
     my_showcase: MyShowcaseOut  # 전시관 설정 (§15)
     points: PointsOut  # 쉼 포인트 (§17)
-    decor: list[DecorOut]  # 장식 12종과 가졌는지
-    decor_layout: DecorLayoutOut  # 놓은 장식
-    decor_pos: DecorPositionsOut  # 옮겨 둔 장식 위치 (§17-9)
-    decor_pose: DecorPosesOut  # 장식 좌우 반전·각도 (§17-10)
+    decor: list[DecorOut]  # 장식 12종과 가진 개수
+    decor_pieces: list[DecorPieceOut]  # 가진 장식 전부: 놓은 것(그리는 순서) 먼저, 그다음 안 놓은 것 (§17-11)
+    decor_max_placed: int  # 한 화분에 함께 놓을 수 있는 수 (6)
+    decor_max_per_item: int  # 같은 장식을 가질 수 있는 수 (6)
 
 
 GardenReason = Literal[
     "pot_exists", "no_pot", "bloomed", "daily_limit", "no_water", "duplicate", "not_bloomed", "not_done", "claimed",
     "pot_locked", "nickname_invalid", "nickname_banned", "nickname_taken", "flower_not_collected",
-    "points_short", "decor_owned", "decor_not_owned", "decor_slot_empty",
+    "points_short", "decor_max", "decor_full", "decor_not_owned", "decor_not_placed",
 ]
 
 
@@ -658,9 +635,7 @@ class ShowcaseCardOut(BaseModel):
     nickname: str
     pot: Optional[ShowcasePotOut]  # null이면 「잠시 쉬는 중」
     pot_style: str
-    decor_layout: DecorLayoutOut  # 놓은 장식 (§17)
-    decor_pos: DecorPositionsOut  # 옮겨 둔 장식 위치 (§17-9)
-    decor_pose: DecorPosesOut  # 장식 좌우 반전·각도 (§17-10)
+    decor_pieces: list[DecorPieceOut]  # 놓은 장식만, 그리는 순서대로 (§17-11)
     flowers: list[str]
     badge_count: int
     book_count: int

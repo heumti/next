@@ -7,7 +7,6 @@ import { PotBody } from './PotStyles';
 import { SHOWCASE_REASON_TEXT, ShowcaseGallery, ShowcaseSettings } from './ShowcaseViews';
 
 const T = 'daily-pause-garden';
-const SLOT_ORDER = ['soil', 'ground', 'air']; // 장식 자리: 흙 위 · 화분 옆 · 위쪽 하늘 (§17)
 const POUR_MS = 1800;
 
 const reducedMotion = () =>
@@ -459,18 +458,22 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
   const buyDecor = (id) =>
     decorAct({ mode: 'garden_decor_buy', decor_id: id }, (g) => {
       const d = g.decor.find((x) => x.id === id);
-      const placed = Object.values(g.decor_layout).includes(id);
-      return `✨ ${eulReul(d.name)} ${placed ? '교환해 화분에 놓았어요.' : '교환했어요. 「놓기」를 누르면 바꿔 놓을 수 있어요.'}`;
+      // 방금 교환한 장식 = 그 장식 중 번호가 가장 큰 것. 6개가 이미 놓여 있으면 「내 장식」에 보관된다 (§17-11).
+      const mine = g.decor_pieces.filter((p) => p.decor_id === id);
+      const newest = mine.reduce((a, b) => (b.id > a.id ? b : a), mine[0]);
+      return `✨ ${eulReul(d.name)} ${newest?.placed ? '교환해 화분에 놓았어요.' : '교환했어요. 화분이 가득 차서 「내 장식」에 넣어 두었어요.'}`;
     });
-  const placeDecor = (slot, id) =>
-    decorAct({ mode: 'garden_decor_place', slot, decor_id: id }, () => (id ? '화분에 놓았어요.' : '장식을 뺐어요.'));
+  // 장식 하나하나(번호)를 놓거나 뺀다 (§17-11).
+  const placeDecor = (pieceId, placed) =>
+    decorAct({ mode: 'garden_decor_place', piece_id: pieceId, placed }, () => (placed ? '화분에 놓았어요.' : '장식을 뺐어요.'));
 
   // 장식 자유 배치 (§17-9): 옮기기 모드에서 끌어 놓을 때마다 한 번 저장한다. x·y가 null이면 제자리로.
   const [moving, setMoving] = useState(false);
-  const moveDecor = (slot, x, y) => act({ mode: 'garden_decor_move', slot, x, y });
+  const moveDecor = (pieceId, x, y) => act({ mode: 'garden_decor_move', piece_id: pieceId, x, y });
   // 좌우 반전·회전 (§17-10): 옮기기 모드에서 누른(고른) 장식에 적용한다.
-  const [selectedSlot, setSelectedSlot] = useState(null);
-  const poseDecor = (slot, flip, angle) => act({ mode: 'garden_decor_pose', slot, flip, angle: normAngle(angle) });
+  const [selectedPiece, setSelectedPiece] = useState(null);
+  const poseDecor = (pieceId, flip, angle) =>
+    act({ mode: 'garden_decor_pose', piece_id: pieceId, flip, angle: normAngle(angle) });
 
   const saveShowcase = async (settings) => {
     setShowcaseNote(null);
@@ -490,13 +493,12 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
 
   const { pot } = garden;
   const bloomed = pot && pot.stage === 6;
-  const hasDecor = SLOT_ORDER.some((slot) => garden.decor_layout?.[slot]);
+  const placedPieces = (garden.decor_pieces ?? []).filter((p) => p.placed);
+  const hasDecor = placedPieces.length > 0;
   const decorNames = Object.fromEntries((garden.decor ?? []).map((d) => [d.id, d.name]));
-  // 고른 자리의 장식이 빠졌으면(다른 화면에서 빼기 등) 고르기를 푼다.
-  const selected = selectedSlot && garden.decor_layout?.[selectedSlot] ? selectedSlot : null;
-  const poseAt = (slot) => garden.decor_pose?.[slot] ?? { flip: false, angle: 0 };
-  const posed = (slot) => poseAt(slot).flip || poseAt(slot).angle !== 0;
-  const selPose = selected ? poseAt(selected) : null;
+  // 고른 장식이 빠졌으면(빼기 등) 고르기를 푼다.
+  const selPiece = placedPieces.find((p) => p.id === selectedPiece) ?? null;
+  const selected = selPiece ? selPiece.id : null;
   // 테스트 모드(미리보기 서버 전용)에서는 서버가 하루 최대·남은 물 제한을 건너뛴다 → 화면도 막지 않는다.
   const testMode = garden.test_mode;
   const limitReached = !testMode && garden.today_waters >= garden.daily_limit;
@@ -580,12 +582,10 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
               size={170}
               sway={pouring ? POUR_MS : 0}
               potStyle={garden.pot_style}
-              decor={garden.decor_layout}
-              decorPos={garden.decor_pos}
-              decorPose={garden.decor_pose}
+              decor={placedPieces}
               decorEdit={moving && hasDecor}
               decorSelected={selected}
-              onDecorSelect={setSelectedSlot}
+              onDecorSelect={setSelectedPiece}
               onDecorMove={moveDecor}
               onDecorPose={poseDecor}
               decorLabels={decorNames}
@@ -607,12 +607,12 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
                   </p>
                   {selected ? (
                     <div className="flex flex-wrap items-center justify-center gap-1.5" data-testid={`${T}-decor-pose-bar`}>
-                      <span className="text-xs font-semibold text-violet-800">{decorNames[garden.decor_layout[selected]]}</span>
+                      <span className="text-xs font-semibold text-violet-800">{decorNames[selPiece.decor_id]}</span>
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() => poseDecor(selected, !selPose.flip, selPose.angle)}
-                        aria-pressed={selPose.flip}
+                        onClick={() => poseDecor(selected, !selPiece.flip, selPiece.angle)}
+                        aria-pressed={selPiece.flip}
                         data-testid={`${T}-decor-flip`}
                         className="rounded-full border border-violet-200 bg-white px-2.5 py-1 text-xs text-violet-700 hover:bg-violet-50 disabled:opacity-50"
                       >
@@ -621,7 +621,7 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() => poseDecor(selected, selPose.flip, selPose.angle - 15)}
+                        onClick={() => poseDecor(selected, selPiece.flip, selPiece.angle - 15)}
                         aria-label="왼쪽으로 15도 돌리기"
                         data-testid={`${T}-decor-turn-left`}
                         className="rounded-full border border-violet-200 bg-white px-2.5 py-1 text-xs text-violet-700 hover:bg-violet-50 disabled:opacity-50"
@@ -631,7 +631,7 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() => poseDecor(selected, selPose.flip, selPose.angle + 15)}
+                        onClick={() => poseDecor(selected, selPiece.flip, selPiece.angle + 15)}
                         aria-label="오른쪽으로 15도 돌리기"
                         data-testid={`${T}-decor-turn-right`}
                         className="rounded-full border border-violet-200 bg-white px-2.5 py-1 text-xs text-violet-700 hover:bg-violet-50 disabled:opacity-50"
@@ -639,30 +639,37 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
                         ↻ 15°
                       </button>
                       <span className="min-w-[2.5rem] text-center text-xs tabular-nums text-slate-500" data-testid={`${T}-decor-angle`}>
-                        {selPose.angle}°
+                        {selPiece.angle}°
                       </span>
+                      {/* 장식이 6개까지 늘 수 있어, 제자리로·빼기는 고른 장식 하나에만 둔다 (§17-11) */}
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => moveDecor(selected, null, null)}
+                        data-testid={`${T}-decor-reset`}
+                        className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        제자리로
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => placeDecor(selected, false)}
+                        data-testid={`${T}-decor-remove`}
+                        className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        빼기
+                      </button>
                     </div>
                   ) : (
                     <p className="text-center text-xs text-slate-400">장식을 누르면 뒤집기·돌리기 버튼이 나와요.</p>
                   )}
                   <div className="flex flex-wrap justify-center gap-1.5">
-                    {SLOT_ORDER.filter((slot) => garden.decor_layout[slot] && (garden.decor_pos?.[slot] || posed(slot))).map((slot) => (
-                      <button
-                        key={slot}
-                        type="button"
-                        disabled={busy}
-                        onClick={() => moveDecor(slot, null, null)}
-                        data-testid={`${T}-decor-reset-${slot}`}
-                        className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                      >
-                        {decorNames[garden.decor_layout[slot]]} 제자리로
-                      </button>
-                    ))}
                     <button
                       type="button"
                       onClick={() => {
                         setMoving(false);
-                        setSelectedSlot(null);
+                        setSelectedPiece(null);
                       }}
                       data-testid={`${T}-decor-move-done`}
                       className="rounded-full bg-violet-600 px-4 py-1 text-xs font-semibold text-white hover:bg-violet-700"
