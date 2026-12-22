@@ -421,6 +421,29 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     expect(nbGarden.result.garden.my_showcase.hearts_total).toBe(1);
   });
 
+  test('크리스마스 장식: 교환소 맨 위에 4종이 모여 있고, 교환하면 화분에 그려진다', async ({ page }) => {
+    const G = `${ID}-garden`;
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await expect(page.getByTestId(`${G}-points`)).toHaveText('0');
+    seedFinishedTulip(user.username);
+    await page.reload();
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await expect(page.getByTestId(`${G}-points`)).toHaveText('80');
+
+    const group = page.getByTestId(`${G}-decor-group-christmas`);
+    await expect(group.locator(`[data-testid^="${G}-decor-buy-"]`)).toHaveCount(4);
+    // 모양 종류 칸에 한 번 더 나오지 않는다
+    await expect(page.getByTestId(`${G}-decor-gift`)).toHaveCount(1);
+    await expect(page.getByTestId(`${G}-decor-buy-xmas_tree`)).toBeDisabled(); // 100P
+
+    await page.getByTestId(`${G}-decor-buy-gift`).click();
+    await expect(page.getByTestId(`${G}-decor-note`)).toContainText('선물 상자를 교환해 화분에 놓았어요');
+    await page.getByTestId(`${G}-decor-buy-bell`).click();
+    await expect(page.getByTestId(`${G}-points`)).toHaveText('0');
+    await expect(page.locator('[data-decor="gift"]').first()).toBeVisible();
+    await expect(page.locator('[data-decor="bell"]').first()).toBeVisible();
+  });
+
   test('쉼 포인트와 장식: 교환하면 바로 놓이고, 같은 모양도 여러 개 놓으며, 「내 장식」에서 빼기·놓기', async ({ page }) => {
     const G = `${ID}-garden`;
     // 먼저 화분 탭을 한 번 열어 서비스 DB의 표가 만들어지게 한 뒤 기록을 넣는다.
@@ -627,6 +650,30 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await expect(page.getByTestId(`${ID}-home-detail`)).toContainText('물 3번');
   });
 
+  test('메인 화분 카드 자리: 넓은 화면은 챗봇 오른쪽, 챗봇을 접거나 좁은 화면이면 챗봇 아래', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 760 });
+    await page.locator('header a[href="/"]').click();
+    const card = page.getByTestId(`${ID}-home-card`);
+    const chat = page.getByTestId('assistant-chatbot');
+    await expect(card).toBeVisible();
+    // 카드가 챗봇의 '오른쪽'인지 '아래'인지
+    const place = async () => {
+      const [c, b] = [(await card.boundingBox())!, (await chat.boundingBox())!];
+      if (c.x >= b.x + b.width) return 'right';
+      return c.y >= b.y + b.height ? 'below' : 'overlap';
+    };
+    await expect.poll(place).toBe('right');
+    await expect(page.getByTestId(`${ID}-home-title`)).toBeInViewport(); // 스크롤하지 않아도 보인다
+
+    await page.getByTestId('assistant-toggle-btn').click();
+    await expect.poll(place).toBe('below');
+    await page.getByTestId('assistant-toggle-btn').click();
+    await expect.poll(place).toBe('right');
+
+    await page.setViewportSize({ width: 1024, height: 760 });
+    await expect.poll(place).toBe('below');
+  });
+
   test('메인 화분 카드: 화분을 못 불러오면 카드만 숨고 서비스 목록은 그대로다', async ({ page }) => {
     await page.route(`**/api/ai-apps/${SLUG}/**`, (route) => route.fulfill({ status: 502, json: { detail: '오류' } }));
     const failed = page.waitForResponse((r) => r.url().includes(`/api/ai-apps/${SLUG}/run`) && r.status() === 502);
@@ -634,6 +681,9 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await failed;
     await expect(page.getByTestId(`service-icon-${SLUG}`).first()).toBeVisible();
     await expect(page.getByTestId(`${ID}-home-card`)).toHaveCount(0);
+    // 넓은 화면에서도 오른쪽에 빈 칸을 남기지 않고 챗봇이 전체 폭을 쓴다
+    const widthOf = async (id: string) => (await page.getByTestId(id).boundingBox())!.width;
+    await expect.poll(async () => (await widthOf('assistant-chatbot')) - (await widthOf('all-services-section'))).toBe(0);
   });
 
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {

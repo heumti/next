@@ -561,6 +561,7 @@ class DecorOut(BaseModel):
     name: str
     kind: Literal["soil", "ground", "air"]  # 모양 종류 (그림 크기·처음 놓일 곳)
     price: int
+    theme: Literal["", "christmas"]  # 교환소에서 따로 묶는 주제 (없으면 빈 글자)
     owned_count: int  # 가진 개수 (같은 장식은 6개까지)
 
 
@@ -592,7 +593,7 @@ class GardenState(BaseModel):
     pot_styles: list[PotStyleOut]  # 화분 25종과 열림 여부
     my_showcase: MyShowcaseOut  # 전시관 설정 (§15)
     points: PointsOut  # 쉼 포인트 (§17)
-    decor: list[DecorOut]  # 장식 12종과 가진 개수
+    decor: list[DecorOut]  # 장식 16종과 가진 개수
     decor_pieces: list[DecorPieceOut]  # 가진 장식 전부: 놓은 것(그리는 순서) 먼저, 그다음 안 놓은 것 (§17-11)
     decor_max_placed: int  # 한 화분에 함께 놓을 수 있는 수 (6)
     decor_max_per_item: int  # 같은 장식을 가질 수 있는 수 (6)

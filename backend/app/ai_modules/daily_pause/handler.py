@@ -549,7 +549,9 @@ def _garden_state(snap: garden_db.GardenSnapshot, mine: showcase_db.MyShowcase, 
         ),
         points=PointsOut(earned=deco.points.earned, spent=deco.points.spent, balance=deco.points.balance),
         decor=[
-            DecorOut(id=d.id, name=d.name, kind=d.kind, price=d.price, owned_count=deco.owned_count(d.id))
+            DecorOut(
+                id=d.id, name=d.name, kind=d.kind, price=d.price, theme=d.theme, owned_count=deco.owned_count(d.id)
+            )
             for d in decor.DECORS
         ],
         decor_pieces=_pieces_out(deco.pieces),

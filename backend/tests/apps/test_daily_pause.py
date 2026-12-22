@@ -1796,11 +1796,31 @@ def test_earned_points_from_pots_and_badges():
     assert dc.earned_points([45], []) == 60
 
 
-def test_decor_catalog_is_12_items_4_per_kind():
-    assert len(dc.DECORS) == 12
-    assert {k: sum(1 for d in dc.DECORS if d.kind == k) for k in dc.KINDS} == {"soil": 4, "ground": 4, "air": 4}
-    assert sum(d.price for d in dc.DECORS) == 1260
+def test_decor_catalog_is_12_basic_and_4_christmas():
+    basic = [d for d in dc.DECORS if not d.theme]
+    assert len(basic) == 12
+    assert {k: sum(1 for d in basic if d.kind == k) for k in dc.KINDS} == {"soil": 4, "ground": 4, "air": 4}
+    assert sum(d.price for d in basic) == 1260
+    # 크리스마스 4종 (§19): 값과 모양 종류
+    xmas = {d.id: (d.kind, d.price) for d in dc.DECORS if d.theme == "christmas"}
+    assert xmas == {"gift": ("soil", 30), "bell": ("air", 50), "snowman": ("ground", 60), "xmas_tree": ("ground", 100)}
+    assert len(dc.DECORS) == len(dc.DECOR_BY_ID) == 16  # 겹치는 id 없음
     assert (dc.MAX_PLACED, dc.MAX_PER_DECOR) == (6, 6)
+
+
+def test_christmas_decors_can_be_bought_and_placed(client, clock):
+    h = _headers(client)
+    _rich(_user_id(), ["tulip", "iris", "daisy"])  # 240 = 4종 값의 합
+    for decor_id in ("gift", "bell", "snowman", "xmas_tree"):
+        r = _buy(client, h, decor_id)
+        assert r["ok"] is True, decor_id
+    garden = r["garden"]
+    assert garden["points"]["balance"] == 0
+    assert [p["decor_id"] for p in garden["decor_pieces"] if p["placed"]] == ["gift", "bell", "snowman", "xmas_tree"]
+    assert {d["id"] for d in garden["decor"] if d["theme"] == "christmas"} == {"gift", "bell", "snowman", "xmas_tree"}
+    # 눈사람과 트리는 모양 종류가 같아 처음부터 겹치지 않게 비켜 놓인다
+    pos = {p["decor_id"]: (p["x"], p["y"]) for p in garden["decor_pieces"]}
+    assert pos["snowman"] != pos["xmas_tree"]
 
 
 def test_points_count_pots_grown_before_this_feature(client, clock):
