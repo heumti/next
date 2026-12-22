@@ -1576,7 +1576,24 @@ def test_compare_points_treats_partial_as_not_covered():
     assert [r["id"] for r in out["gained"]] == [b]  # 부분 → 다룸
     assert [r["id"] for r in out["lost"]] == [a]  # 다룸 → 부분도 놓친 것
     assert c in [r["id"] for r in out["still"]]
-    assert all(set(r) == {"id", "label"} for group in out.values() for r in group)
+    assert all(set(r) == {"id", "label", "prev", "now", "edge"} for group in out.values() for r in group)
+
+
+def test_compare_points_marks_edge_changes_and_puts_sure_changes_first():
+    # 설계서 §26: '부분'이 낀 변화는 경계 변화(edge), 안 다룸 ↔ 다룸은 확실한 변화. 묶음 안에서는 확실한 변화가 먼저.
+    q = _question_with_points(4)
+    a, b, c, d = (p.id for p in q.points[:4])
+    prev = _results(q.id, {a: "partial", c: "covered", d: "covered"})  # b는 missing
+    now = _results(q.id, {a: "covered", b: "covered", c: "partial"})  # d는 missing
+    out = scoring.compare_points(prev, now)
+    assert [(r["id"], r["prev"], r["now"], r["edge"]) for r in out["gained"]] == [
+        (b, "missing", "covered", False),  # 확실한 변화가 채점표 순서보다 앞
+        (a, "partial", "covered", True),
+    ]
+    assert [(r["id"], r["edge"]) for r in out["lost"]] == [(d, False), (c, True)]
+    # 두 번 다 같은 판정이면 경계 변화가 아님
+    same = scoring.compare_points(prev, prev)
+    assert not any(r["edge"] for group in same.values() for r in group)
 
 
 def test_weak_points_mark_fixed_by_latest_answer_and_keep_counts():

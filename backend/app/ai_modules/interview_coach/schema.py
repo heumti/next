@@ -303,6 +303,10 @@ class FollowupView(BaseModel):
 class PointRef(BaseModel):
     id: str
     label: str
+    prev: Status  # 지난번 판정
+    now: Status  # 이번 판정
+    # 두 판정 중 하나가 '부분'인 변화(부분 ↔ 다룸). §25 측정에서 AI 판정이 흔들린 곳이 모두 이 경계였습니다(§26).
+    edge: bool
 
 
 class CompareView(BaseModel):
