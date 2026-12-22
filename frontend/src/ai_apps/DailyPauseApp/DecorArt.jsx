@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-// 화분 장식 12종 그림 (설계서 §17). 화분·식물과 같은 좌표(viewBox 0 0 120 150)에 얹는다.
+// 화분 장식 16종 그림 (설계서 §17, 크리스마스 4종은 §19). 화분·식물과 같은 좌표(viewBox 0 0 120 150)에 얹는다.
 // 그림 파일 대신 코드로 그리는 이유: 크기·색을 화분 디자인에 맞추기 쉽고, 전시 카드처럼 작게 그려도 선명하다.
 // 장식 하나하나는 '자기 기준점(0, 0)'에 그린다: 흙 위·화분 옆 장식은 바닥이 y=0, 하늘 장식은 가운데가 (0, 0).
 
@@ -10,6 +10,7 @@ export const DECOR_KIND = {
   pebbles: 'soil', mushroom: 'soil', ladybug: 'soil', sign: 'soil',
   snail: 'ground', can: 'ground', lantern: 'ground', cat: 'ground',
   bee: 'air', butterfly: 'air', star: 'air', rainbow: 'air',
+  gift: 'soil', snowman: 'ground', xmas_tree: 'ground', bell: 'air',
 };
 
 const DECOR_ART = {
@@ -129,6 +130,63 @@ const DECOR_ART = {
         <path d="M-15 5 a2.6 2.6 0 0 1 2 -4 a3 3 0 0 1 5 .6 a2.4 2.4 0 0 1 .4 3.4Z" />
         <path d="M7.6 5 a2.4 2.4 0 0 1 .4 -3.4 a3 3 0 0 1 5 -.6 a2.6 2.6 0 0 1 2 4Z" />
       </g>
+    </g>
+  ),
+  // ---- 크리스마스 (§19) ----
+  gift: () => (
+    <g>
+      <rect x="-7" y="-10" width="14" height="10" rx="1" fill="#dc2626" stroke="#991b1b" strokeWidth=".6" />
+      <rect x="-8" y="-12.6" width="16" height="3.6" rx="1" fill="#ef4444" stroke="#991b1b" strokeWidth=".6" />
+      <rect x="-1.4" y="-12.6" width="2.8" height="12.6" fill="#fde047" />
+      <path d="M0 -12.6 c-2 -5 -7.4 -5 -6 -1.8 c.7 1.5 3.6 1.8 6 1.8Z M0 -12.6 c2 -5 7.4 -5 6 -1.8 c-.7 1.5 -3.6 1.8 -6 1.8Z" fill="#fde047" stroke="#ca8a04" strokeWidth=".6" strokeLinejoin="round" />
+      <circle cx="0" cy="-12.8" r="1.3" fill="#facc15" stroke="#ca8a04" strokeWidth=".5" />
+    </g>
+  ),
+  snowman: () => (
+    <g>
+      <path d="M-5.6 -8 l-5 -3.6 M-8.8 -10.4 l-.6 -2.4 M5.6 -8 l5 -3.6 M8.8 -10.4 l.6 -2.4" stroke="#92400e" strokeWidth=".9" fill="none" strokeLinecap="round" />
+      {/* 눈은 흰색이라 밝은 배경에 묻히지 않게 푸른 테두리와 그늘을 넣는다 */}
+      <circle cx="0" cy="-6.4" r="6.4" fill="#f8fafc" stroke="#7dabd0" strokeWidth=".8" />
+      <path d="M5.2 -8.6 a5.6 5.6 0 0 1 -6 7.6 a7 7 0 0 0 6 -7.6Z" fill="#dbeafe" />
+      <circle cx="0" cy="-15.6" r="4.7" fill="#f8fafc" stroke="#7dabd0" strokeWidth=".8" />
+      <path d="M-4 -12.6 q4 2.4 8 0 l.3 1.8 q-4.3 2.5 -8.6 0Z" fill="#dc2626" />
+      <path d="M1.8 -11 l2.6 -.4 .8 4.6 -2.5 .4Z" fill="#b91c1c" />
+      <rect x="-5" y="-20.4" width="10" height="1.6" rx=".8" fill="#1f2937" />
+      <rect x="-3.3" y="-25.2" width="6.6" height="5.2" rx=".7" fill="#1f2937" />
+      <rect x="-3.3" y="-21.9" width="6.6" height="1.4" fill="#16a34a" />
+      <circle cx="-1.7" cy="-16.5" r=".7" fill="#1f2937" />
+      <circle cx="1.9" cy="-16.5" r=".7" fill="#1f2937" />
+      <path d="M0 -15.6 l4 .9 -4 .7Z" fill="#f97316" />
+      <circle cx="-.4" cy="-7.6" r=".7" fill="#1f2937" />
+      <circle cx="-.4" cy="-4.6" r=".7" fill="#1f2937" />
+    </g>
+  ),
+  xmas_tree: () => (
+    <g>
+      <rect x="-1.6" y="-4" width="3.2" height="4" fill="#92400e" />
+      <g fill="#16a34a" stroke="#166534" strokeWidth=".6" strokeLinejoin="round">
+        <path d="M0 -14 L9.5 -3.4 Q0 -1.4 -9.5 -3.4Z" />
+        <path d="M0 -18.6 L7.6 -9 Q0 -7 -7.6 -9Z" />
+        <path d="M0 -22.6 L5.4 -14.6 Q0 -13 -5.4 -14.6Z" />
+      </g>
+      <path d="M-4 -15.2 q4.4 2.4 7.6 -1 M-6 -9.6 q6.6 3 11.6 -1.4 M-7.6 -4.6 q9 2.6 14.6 -1.6" stroke="#fde68a" strokeWidth=".8" fill="none" strokeLinecap="round" />
+      <circle cx="-1.4" cy="-16.8" r="1" fill="#ef4444" />
+      <circle cx="3" cy="-12" r="1.1" fill="#60a5fa" />
+      <circle cx="-3.4" cy="-11.2" r="1.1" fill="#f472b6" />
+      <circle cx="5" cy="-6.4" r="1.2" fill="#ef4444" />
+      <circle cx="-.4" cy="-6.6" r="1.2" fill="#facc15" />
+      <circle cx="-5.4" cy="-5.8" r="1.1" fill="#60a5fa" />
+      <path d="M0 -26 l.95 2 2.15 .25 -1.6 1.45 .45 2.1 -1.95 -1.05 -1.95 1.05 .45 -2.1 -1.6 -1.45 2.15 -.25Z" fill="#fde047" stroke="#ca8a04" strokeWidth=".5" strokeLinejoin="round" />
+    </g>
+  ),
+  bell: () => (
+    <g>
+      <circle cx="0" cy="7.4" r="1.7" fill="#64748b" />
+      <path d="M-7.6 5.8 q2.4 -2 2.6 -6.2 q.4 -5.6 5 -5.6 q4.6 0 5 5.6 q.2 4.2 2.6 6.2 q-7.6 2 -15.2 0Z" fill="#cbd5e1" stroke="#475569" strokeWidth=".7" strokeLinejoin="round" />
+      <path d="M-2.6 -2.8 q-1.2 2 -1.2 4.8" stroke="#fff" strokeWidth="1.1" fill="none" strokeLinecap="round" />
+      <path d="M-5.4 3.8 q5.4 1.3 10.8 0" stroke="#64748b" strokeWidth=".7" fill="none" />
+      <path d="M0 -6 c-2.4 -4.6 -8.4 -4.8 -7.4 -1.4 c.6 2 4.4 1.8 7.4 1.4Z M0 -6 c2.4 -4.6 8.4 -4.8 7.4 -1.4 c-.6 2 -4.4 1.8 -7.4 1.4Z" fill="#dc2626" stroke="#991b1b" strokeWidth=".5" strokeLinejoin="round" />
+      <circle cx="0" cy="-6.4" r="1.4" fill="#ef4444" stroke="#991b1b" strokeWidth=".5" />
     </g>
   ),
 };

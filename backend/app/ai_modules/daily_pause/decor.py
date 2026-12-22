@@ -34,6 +34,7 @@ class Decor:
     name: str
     kind: str  # 모양 종류 (KINDS 중 하나)
     price: int
+    theme: str = ""  # 교환소에서 따로 묶어 보여 줄 주제. 비어 있으면 모양 종류별 칸에 나온다 (§19)
 
 
 DECORS: tuple[Decor, ...] = (
@@ -49,6 +50,11 @@ DECORS: tuple[Decor, ...] = (
     Decor("butterfly", "나비", "air", 90),
     Decor("star", "반짝 별", "air", 120),
     Decor("rainbow", "작은 무지개", "air", 250),
+    # 크리스마스 (§19): 화분 하나를 다 키우면(60P) 대부분 바로 바꿀 수 있게 값을 낮게 잡았다. 철이 지나도 없어지지 않는다.
+    Decor("gift", "선물 상자", "soil", 30, "christmas"),
+    Decor("bell", "은종", "air", 50, "christmas"),
+    Decor("snowman", "눈사람", "ground", 60, "christmas"),
+    Decor("xmas_tree", "크리스마스 트리", "ground", 100, "christmas"),
 )
 DECOR_BY_ID: dict[str, Decor] = {d.id: d for d in DECORS}
 DECOR_IDS: tuple[str, ...] = tuple(DECOR_BY_ID)
