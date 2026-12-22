@@ -101,6 +101,27 @@ def get_services_readiness(
                     }
                 )
 
+            # Image generation/docent apps (app-01, app-02, app-09) automatically use Custom model API when provider is NVIDIA
+            if slug in ("app-01", "app-02", "app-09") and provider == "nvidia":
+                if not settings.is_key_configured(settings.CUSTOM_AI_API_KEY):
+                    issues.append(
+                        {
+                            "code": "missing_custom_api_key",
+                            "title": "CUSTOM_AI_API_KEY가 설정되지 않았습니다",
+                            "detail": "현재 공급자가 NVIDIA로 설정되어 있어 그림 생성·해설 시 Custom 모델 API를 사용합니다. backend/.env에 CUSTOM_AI_API_KEY를 등록하거나 상단 [Model 설정]에서 공급자를 변경해 주세요.",
+                            "action_hint": "model_settings",
+                        }
+                    )
+                if not (settings.CUSTOM_AI_BASE_URL or "").strip():
+                    issues.append(
+                        {
+                            "code": "missing_custom_base_url",
+                            "title": "사용자 설정 API 서버 주소(CUSTOM_AI_BASE_URL)가 비어 있습니다",
+                            "detail": "현재 공급자가 NVIDIA로 설정되어 있어 그림 생성·해설 시 Custom 모델 API를 사용합니다. backend/.env에 CUSTOM_AI_BASE_URL을 입력해 주세요.",
+                            "action_hint": "model_settings",
+                        }
+                    )
+
         # 2) Service-specific external API keys
         if slug == "app-03" and not ext_mock:
             missing_stock_keys: list[str] = []

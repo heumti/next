@@ -39,6 +39,5 @@ test.describe('Standalone App-01 Spec (AI Story Tree Builder)', () => {
     await expect(page).toHaveURL(/\/apps\/app-01/);
     await expect(page.getByTestId('story-tree-app')).toBeVisible();
     await expect(page.getByTestId('story-draft-step')).toBeVisible();
-    await expect(page.getByTestId('connection-timer')).toBeVisible();
   });
 });

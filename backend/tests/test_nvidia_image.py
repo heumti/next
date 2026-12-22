@@ -53,12 +53,12 @@ def _nvidia_client():
     client._mock_mode = False
     client._image_provider = "nvidia"
     client._image_client = object()
-    client._image_model = "black-forest-labs/flux-3-image-klein"
+    client._image_model = "black-forest-labs/flux.1-dev"
     return client
 
 
-def test_nvidia_image_default_model_is_flux_klein():
-    assert get_settings().NVIDIA_IMAGE_MODEL == "black-forest-labs/flux-3-image-klein"
+def test_nvidia_image_default_model_is_flux_dev():
+    assert get_settings().NVIDIA_IMAGE_MODEL == "black-forest-labs/flux.1-dev"
 
 
 @pytest.mark.parametrize(
@@ -75,13 +75,17 @@ def test_nvidia_image_calls_genai_endpoint_with_json_payload(monkeypatch, body, 
 
     res = asyncio.run(client.generate_image(prompt="A cozy airport check-in counter", size="1024x768"))
 
-    assert captured["url"] == "https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux-3-image-klein"
+    assert captured["url"] == "https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-dev"
     assert captured["headers"]["Accept"] == "application/json"
+    assert captured["headers"]["Content-Type"] == "application/json"
     assert captured["headers"]["Authorization"].startswith("Bearer ")
     assert captured["json"] == {
         "prompt": "A cozy airport check-in counter",
+        "mode": "base",
+        "cfg_scale": 5,
         "width": 1024,
         "height": 768,
+        "seed": 0,
         "steps": 50,
     }
     assert res["is_fallback"] is False
@@ -105,4 +109,4 @@ def test_nvidia_image_errors_fall_back_to_storyboard(monkeypatch, body, status_c
 
     assert res["is_fallback"] is True
     assert res["image_url"].startswith("data:image/svg+xml")
-    assert "black-forest-labs/flux-3-image-klein" in res["fallback_notice"]
+    assert "black-forest-labs/flux.1-dev" in res["fallback_notice"]

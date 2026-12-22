@@ -484,7 +484,7 @@ test.describe('기술 면접 모의 코치 (interview-coach)', () => {
     await page.getByTestId(`${ID}-submit`).click();
     await expect(page.getByTestId('service-error-fallback')).toBeVisible();
     await page.unroute('**/api/ai-apps/app-04/**');
-    await page.getByTestId('back-to-dashboard-btn').click();
+    await page.getByTestId('fallback-back-to-dashboard-btn').click();
     await openApp(page);
     await page.getByTestId(`${ID}-resume`).click();
     await expect(page.getByTestId(`${ID}-answer`)).toHaveValue(WEAK_ANSWER);
@@ -549,7 +549,7 @@ test.describe('기술 면접 모의 코치 (interview-coach)', () => {
     await openApp(page);
     await page.getByTestId(`${ID}-start`).click();
     await expect(page.getByTestId('service-error-fallback')).toBeVisible();
-    await expect(page.getByTestId('back-to-dashboard-btn')).toBeVisible();
+    await expect(page.getByTestId('fallback-back-to-dashboard-btn')).toBeVisible();
   });
 
   // ---------- 같은 질문 다시 풀기 (설계서 §24) ----------

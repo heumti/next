@@ -242,7 +242,7 @@ async def explain_artwork_with_vision(
         image_data_url=image_data_url,
         system_prompt=system_prompt,
         temperature=0.5,
-        max_tokens=1200,
+        max_tokens=4096,
     )
 
     if vision_res.get("is_mock"):

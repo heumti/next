@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import logging
 from typing import Optional
 
 from app.core.config import get_settings
@@ -11,6 +12,8 @@ from app.schemas.assistant import (
 )
 from app.schemas.news import TodayNewsResponse
 from app.schemas.weather import TodayWeatherResponse
+
+logger = logging.getLogger(__name__)
 
 LONG_ABSENCE_DAYS = 3
 
@@ -250,9 +253,18 @@ async def generate_secretary_chat_reply(
         raw = await client.chat_completion(messages=messages, temperature=0.7)
         reply_text = (raw or "").strip() or f"{user_name}님, 요청하신 내용을 처리하는 데 잠시 지연이 있었습니다. 다시 한 번 말씀해 주시겠어요?"
     except Exception as exc:
+        logger.warning(
+            "Assistant chat completion failed (provider=%s, model=%s): %s: %s",
+            client.provider,
+            client.default_model,
+            type(exc).__name__,
+            exc,
+        )
+        detail = str(exc).strip().replace("\n", " ")[:160]
+        err_label = f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__
         reply_text = (
             f"{user_name}님, 현재 AI 모델({client.default_model}) 응답 중 일시적인 오류가 발생했습니다. "
-            f"잠시 후 다시 시도하거나 메인 화면의 AI 모델 설정을 확인해 주세요. ({type(exc).__name__})"
+            f"잠시 후 다시 시도하거나 메인 화면의 AI 모델 설정을 확인해 주세요. ({err_label})"
         )
 
     return AssistantChatResponse(
