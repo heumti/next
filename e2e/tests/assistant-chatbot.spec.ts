@@ -150,11 +150,13 @@ test.describe('AI Secretary Chatbot on Login', () => {
     // Navigate to AI Service 01 (another service) and then return to dashboard
     await page.getByTestId('service-icon-app-01').click();
     await expect(page).toHaveURL(/\/apps\/app-01/);
-    await page.getByTestId('back-to-dashboard-btn').click();
+    await expect(page.getByTestId('app-workspace-app-01')).toBeVisible();
+    await page.locator('header a[href="/"]').click();
     await expect(page).toHaveURL(/\/$/);
 
     // Returning from another service MUST NOT call /api/assistant/greeting again
     // and MUST display ONLY the existing conversation!
+    await expect(page.getByTestId('assistant-chat-messages')).toBeVisible({ timeout: 10000 });
     await expect(page.getByTestId('assistant-chat-messages')).toContainText('인사 #1');
     await expect(page.getByTestId('assistant-chat-messages')).toContainText('첫번째 질문입니다');
     await expect(page.getByTestId('assistant-chat-messages')).not.toContainText('인사 #2');
@@ -177,9 +179,11 @@ test.describe('AI Secretary Chatbot on Login', () => {
     // Navigate away and back once more -> pruned history remains intact without re-greeting
     await page.getByTestId('service-icon-app-01').click();
     await expect(page).toHaveURL(/\/apps\/app-01/);
-    await page.getByTestId('back-to-dashboard-btn').click();
+    await expect(page.getByTestId('app-workspace-app-01')).toBeVisible();
+    await page.locator('header a[href="/"]').click();
     await expect(page).toHaveURL(/\/$/);
 
+    await expect(page.getByTestId('assistant-chat-messages')).toBeVisible({ timeout: 10000 });
     await expect(page.getByTestId('assistant-chat-messages')).toContainText('세번째 질문입니다');
     await expect(page.getByTestId('assistant-chat-messages')).not.toContainText('인사 #1');
     expect(greetingCalls).toBe(1);

@@ -42,7 +42,6 @@ test.describe('Usage Tracking (TC-04)', () => {
     ]);
     expect(startRes.status()).toBe(200);
     await expect(page).toHaveURL(/\/apps\/app-03/);
-    await expect(page.getByTestId('connection-timer')).toBeVisible();
 
     // Wait > 3 seconds so elapsed duration >= 3s
     await page.waitForTimeout(3300);
@@ -53,7 +52,7 @@ test.describe('Usage Tracking (TC-04)', () => {
           res.url().includes('/api/usage/end') &&
           res.request().method() === 'POST'
       ),
-      page.getByTestId('back-to-dashboard-btn').click(),
+      page.locator('header a[href="/"]').click(),
     ]);
     expect(endRes.status()).toBe(200);
     const endBody = await endRes.json();

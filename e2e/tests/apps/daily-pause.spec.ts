@@ -648,6 +648,6 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await page.getByTestId(`${ID}-zodiac-day-1`).click();
     await page.getByTestId(`${ID}-zodiac-submit`).click();
     await expect(page.getByTestId('service-error-fallback')).toBeVisible();
-    await expect(page.getByTestId('back-to-dashboard-btn')).toBeVisible();
+    await expect(page.getByTestId('fallback-back-to-dashboard-btn')).toBeVisible();
   });
 });

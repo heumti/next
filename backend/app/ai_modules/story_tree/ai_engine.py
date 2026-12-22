@@ -607,8 +607,8 @@ def is_near_duplicate(
         if len(cand_tokens) >= 3:
             ex_tokens = _content_tokens(existing)
             if len(ex_tokens) >= 3:
-                denom = min(len(cand_tokens), len(ex_tokens))
-                overlap = len(cand_tokens & ex_tokens) / denom if denom else 0.0
+                union_len = len(cand_tokens | ex_tokens)
+                overlap = len(cand_tokens & ex_tokens) / union_len if union_len else 0.0
                 if overlap >= token_threshold:
                     return True
     return False
@@ -711,6 +711,92 @@ async def auto_expand_story_stages(
         )
 
     settings = get_settings()
+    if stages_limit == 1:
+        if settings.OPENAI_MOCK_MODE:
+            candidates: list[str] = []
+            for s_idx in (1, 2, 3):
+                candidates.extend(
+                    _generate_mock_stage_sentences(
+                        stage=s_idx,
+                        base_sentences=accepted_texts + candidates,
+                        location_info=loc,
+                        time_info=t_info,
+                        related_info=rel,
+                        project_references_context=proj_ref,
+                    )
+                )
+        else:
+            client = get_openai_client()
+            so_far = "\n".join(f"- {s}" for s in accepted_texts[-18:])
+            context_block = "\n".join(
+                line
+                for line in [
+                    f"- 지역 정보: {loc}" if loc else "",
+                    f"- 시간 정보: {t_info}" if t_info else "",
+                    f"- 관련 정보: {rel}" if rel else "",
+                    f"- 프로젝트 참고 자료: {proj_ref[:1500]}" if proj_ref else "",
+                ]
+                if line
+            ) or "- 없음"
+            raw = await client.chat_completion(
+                model=resolve_story_text_model(client),
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "당신은 한국어 스토리 작가입니다.\n"
+                            "주어진 원문 뒤를 자연스럽게 이어 시공간·배경 묘사, 인물의 감정·행동과 대사, 사건의 전개와 여운까지 "
+                            "단 한 번에 풍부하게 완성하는 **8~12개의 새로운 문장(2~3문단 분량)**을 작성하세요.\n"
+                            "절대 규칙:\n"
+                            "1) 원문에 이미 있는 문장이나 말만 바꾼 비슷한 내용, 같은 배경 묘사를 반복하지 마세요.\n"
+                            "2) 지역 정보, 시간 정보, 관련 정보가 주어졌다면 이야기에 자연스럽게 녹여 넣으세요.\n"
+                            "3) 인물·장소·소품이 자연스럽게 이어지도록 매끄러운 서사를 작성하세요.\n"
+                            '4) 반드시 JSON으로만 응답하세요: {"sentences": ["새 문장 1.", "새 문장 2.", ...]}'
+                        ),
+                    },
+                    {
+                        "role": "user",
+                        "content": (
+                            f"제공된 배경 및 관련 정보:\n{context_block}\n\n"
+                            f"원문 문장 (중복·유사 반복 절대 금지):\n{so_far}"
+                        ),
+                    },
+                ],
+            )
+            parsed = _extract_json_block(raw)
+            candidates = []
+            if parsed and isinstance(parsed.get("sentences"), list):
+                for item in parsed["sentences"]:
+                    for piece in split_into_sentences(str(item)):
+                        if piece.strip():
+                            candidates.append(piece.strip())
+            else:
+                candidates = split_into_sentences(raw)
+
+        for cand in candidates:
+            cleaned = cand.strip()
+            if not cleaned:
+                continue
+            if is_near_duplicate(cleaned, accepted_texts):
+                removed_duplicates.append(cleaned)
+                continue
+            accepted_texts.append(cleaned)
+            staged_sentences.append(
+                {
+                    "stage": 1,
+                    "stage_label": "글 확장",
+                    "order": len(staged_sentences),
+                    "text": cleaned,
+                }
+            )
+
+        return {
+            "staged_sentences": staged_sentences,
+            "removed_duplicates_count": len(removed_duplicates),
+            "removed_duplicates": removed_duplicates[:10],
+            "full_text": " ".join(item["text"] for item in staged_sentences),
+        }
+
     stage_goals = {
         1: (
             "1단계(시공간·배경 묘사): 주어진 지역 정보와 시간 정보를 생생하게 반영하여 "

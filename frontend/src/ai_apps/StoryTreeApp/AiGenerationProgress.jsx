@@ -2,10 +2,8 @@ import { useEffect, useState } from 'react';
 import { Loader2, Sparkles } from 'lucide-react';
 
 const DEFAULT_STEPS = [
-  '1단계 · 시공간·배경 확장',
-  '2단계 · 인물·감정·대사 심화',
-  '3단계 · 전개·여운 완성',
-  '영문 번역 및 삽화 생성',
+  '글 확장',
+  '삽화 삽입',
 ];
 
 export default function AiGenerationProgress({
@@ -56,9 +54,9 @@ export default function AiGenerationProgress({
       {/* 애니메이션 진행 바 */}
       <div className="h-2 w-full rounded-full bg-indigo-100 overflow-hidden">
         <div
-          className="h-full rounded-full bg-gradient-to-r from-indigo-500 via-violet-500 to-sky-500 transition-all duration-700 animate-pulse"
+          className="h-full rounded-full bg-gradient-to-r from-indigo-500 via-violet-500 to-sky-500 transition-all duration-700"
           style={{
-            width: `${Math.min(92, 22 + activeIdx * 23 + (elapsedSec % 3) * 5)}%`,
+            width: `${Math.min(92, 18 + Math.round(74 * (1 - Math.exp(-elapsedSec / 12))))}%`,
           }}
         />
       </div>

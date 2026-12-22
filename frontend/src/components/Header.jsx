@@ -42,6 +42,16 @@ export default function Header() {
             ? dataDir.folderName
             : '';
 
+  const activeProviderMeta = activeSettings?.providers?.find(
+    (p) => p.id === activeSettings.provider
+  );
+  const apiKeyMissing = Boolean(
+    activeSettings &&
+      !activeSettings.mock_mode &&
+      activeProviderMeta &&
+      !activeProviderMeta.api_key_configured
+  );
+
   const handleSettingsLoaded = useCallback((data) => {
     setActiveSettings(data);
   }, []);
@@ -69,7 +79,7 @@ export default function Header() {
                 <Link
                   to="/admin"
                   data-testid="admin-nav-btn"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-sm font-medium text-indigo-700 hover:bg-indigo-100 transition-colors"
+                  className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-3 text-sm font-medium text-indigo-700 hover:bg-indigo-100 transition-colors"
                 >
                   <Settings className="w-4 h-4" aria-hidden="true" />
                   <span>관리자 설정</span>
@@ -81,7 +91,7 @@ export default function Header() {
                 onClick={() => setProfileOpen(true)}
                 data-testid="header-profile-btn"
                 title="내 정보 (영어 이름 · 성별)"
-                className="hidden sm:inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-200 transition-colors"
+                className="hidden sm:inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-slate-100 px-3 text-sm font-medium text-slate-700 hover:bg-slate-200 transition-colors"
               >
                 <UserIcon className="w-4 h-4 text-slate-500" aria-hidden="true" />
                 <span data-testid="header-user-name">{user.name}님</span>
@@ -98,25 +108,53 @@ export default function Header() {
               {/* Model 설정 버튼 */}
               <div
                 data-testid="ai-model-settings-bar"
-                className="inline-flex items-center"
+                className="inline-flex items-center gap-1.5"
               >
                 <button
                   type="button"
                   onClick={() => setModelModalOpen(true)}
                   data-testid="ai-model-settings-toggle"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-sm font-semibold text-indigo-800 hover:bg-indigo-100 transition-colors"
+                  title={
+                    apiKeyMissing
+                      ? `${activeProviderMeta?.env_key_name || 'API Key'}가 설정되지 않았습니다`
+                      : 'AI 모델 설정'
+                  }
+                  className={`inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-sm font-medium transition-colors ${
+                    apiKeyMissing
+                      ? 'border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100'
+                      : 'border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
+                  }`}
                 >
-                  <Sliders className="w-4 h-4 text-indigo-600" aria-hidden="true" />
+                  {apiKeyMissing ? (
+                    <AlertTriangle className="w-4 h-4 text-rose-600" aria-hidden="true" />
+                  ) : (
+                    <Sliders className="w-4 h-4 text-indigo-600" aria-hidden="true" />
+                  )}
                   <span>Model 설정</span>
                   {activeSettings && (
                     <span
                       data-testid="active-ai-provider-badge"
-                      className="hidden md:inline-flex items-center rounded-full bg-white border border-indigo-200 px-2 py-0.5 text-[11px] font-bold text-indigo-700"
+                      className={`hidden md:inline-flex items-center rounded-full bg-white border px-2 py-0.5 text-[11px] font-bold ${
+                        apiKeyMissing
+                          ? 'border-rose-200 text-rose-700'
+                          : 'border-indigo-200 text-indigo-700'
+                      }`}
                     >
                       {PROVIDER_LABELS[activeSettings.provider] || activeSettings.provider}
                     </span>
                   )}
                 </button>
+                {apiKeyMissing && (
+                  <button
+                    type="button"
+                    onClick={() => setModelModalOpen(true)}
+                    data-testid="header-api-key-error"
+                    className="inline-flex h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-rose-300 bg-rose-100 px-2.5 text-xs font-bold text-rose-700 hover:bg-rose-200 transition-colors"
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>API Key 오류</span>
+                  </button>
+                )}
               </div>
 
               {/* Model 설정 바로 옆: 위치 설정 버튼 */}
@@ -129,7 +167,7 @@ export default function Header() {
                     ? `현재 위치: ${activeLocation.city}`
                     : '날씨 기준 위치 설정'
                 }
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-semibold transition-colors ${
+                className={`inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-sm font-medium transition-colors ${
                   activeLocation?.manualCity
                     ? 'border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100'
                     : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
@@ -158,7 +196,7 @@ export default function Header() {
                     ? `데이터 폴더: ${dataDir.folderName}`
                     : '그림일기·독서토론 데이터 저장 폴더가 설정되지 않았습니다'
                 }
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-semibold transition-colors ${
+                className={`inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-sm font-medium transition-colors ${
                   folderWarning
                     ? 'border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100'
                     : folderReady
@@ -192,7 +230,7 @@ export default function Header() {
                 type="button"
                 onClick={handleLogout}
                 data-testid="logout-btn"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
               >
                 <LogOut className="w-4 h-4" aria-hidden="true" />
                 <span>로그아웃</span>

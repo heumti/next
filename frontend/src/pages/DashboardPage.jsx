@@ -53,6 +53,21 @@ const CATEGORY_STYLE = {
   },
 };
 
+const API_KEY_BLOCKED_SLUGS = new Set(['app-01', 'app-02', 'app-09']);
+const MISSING_KEY_ISSUE_CODES = new Set([
+  'missing_openai_key',
+  'missing_nvidia_key',
+  'missing_custom_api_key',
+  'missing_custom_base_url',
+]);
+
+function isApiKeyBlockedWarning(warning) {
+  if (!warning?.service?.slug || !API_KEY_BLOCKED_SLUGS.has(warning.service.slug)) {
+    return false;
+  }
+  return (warning.issues || []).some((issue) => MISSING_KEY_ISSUE_CODES.has(issue.code));
+}
+
 export default function DashboardPage() {
   const { token } = useAuth();
   const dataDir = useDataDirectory();
@@ -455,6 +470,9 @@ export default function DashboardPage() {
                 className="rounded-xl bg-amber-600 hover:bg-amber-700 px-4 py-2 text-xs font-bold text-white shadow-xs"
               >
                 그래도 열기
+                {isApiKeyBlockedWarning(prereqWarning)
+                  ? 'Main 화면으로 돌아가기'
+                  : '닫고 설정 먼저 업데이트'}
               </button>
             </div>
           </div>

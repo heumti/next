@@ -113,7 +113,7 @@ test.describe('주식 정보 30초 체크 (stock-check)', () => {
     await page.getByTestId(`${ID}-input`).fill('오류 주입');
     await page.getByTestId(`${ID}-submit`).click();
     await expect(page.getByTestId('service-error-fallback')).toBeVisible();
-    await expect(page.getByTestId('back-to-dashboard-btn')).toBeVisible();
+    await expect(page.getByTestId('fallback-back-to-dashboard-btn')).toBeVisible();
   });
 
   // === 캡처 업로드 (§17) ===
