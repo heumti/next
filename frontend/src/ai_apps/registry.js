@@ -15,6 +15,7 @@ export const APP_REGISTRY = {
 // 카드는 { service, onOpen }을 받고, onOpen({ tab: '...' })처럼 부르면 그 값이 서비스 주소에 붙습니다.
 export const HOME_WIDGETS = {
   // --- HOME WIDGETS ---
+  'daily-pause': lazy(() => import('./DailyPauseApp/HomePotCard')),
   // --- END HOME WIDGETS ---
 };
 
