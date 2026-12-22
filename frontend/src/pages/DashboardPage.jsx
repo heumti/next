@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import apiClient from '../api/client';
 import Header from '../components/Header';
+import HomeWidgets from '../components/HomeWidgets';
 import RecommendBanner from '../components/RecommendBanner';
 import ServiceIconCard from '../components/ServiceIconCard';
 
@@ -33,19 +34,20 @@ export default function DashboardPage() {
     fetchDashboard();
   }, [fetchDashboard]);
 
-  const handleSelectService = async (service) => {
+  // query: 메인 카드가 서비스 안의 특정 화면을 바로 열고 싶을 때 주소에 붙일 값 (예: { tab: 'garden' })
+  const handleSelectService = async (service, query = {}) => {
+    const params = new URLSearchParams(query);
     try {
       const res = await apiClient.post('/api/usage/start', {
         service_id: service.id,
       });
       const sessionId = res.data?.session_id;
-      const target = sessionId
-        ? `${service.route_path}?session=${sessionId}`
-        : service.route_path;
-      navigate(target);
+      if (sessionId) params.set('session', sessionId);
     } catch {
-      navigate(service.route_path);
+      // 이용 기록을 시작하지 못해도 서비스는 열어 준다
     }
+    const search = params.toString();
+    navigate(search ? `${service.route_path}?${search}` : service.route_path);
   };
 
   return (
@@ -73,6 +75,8 @@ export default function DashboardPage() {
               globalTop3={dashboard.global_top3}
               onSelectService={handleSelectService}
             />
+
+            <HomeWidgets services={dashboard.all_services} onOpen={handleSelectService} />
 
             <hr className="border-slate-200 my-8" />
 
