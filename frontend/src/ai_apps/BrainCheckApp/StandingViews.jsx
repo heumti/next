@@ -39,6 +39,8 @@ export function StandingLine({ run, target, label }) {
   let message;
   if (data.reason === 'excluded') {
     message = '너무 빨리 누른 답이 많아 이번 판은 참여자 비교에서 빠졌어요.';
+  } else if (data.reason === 'too_short') {
+    message = '도형·숫자가 정해진 속도보다 빨리 지나간 판이라 참여자 비교에서 빠졌어요.';
   } else if (data.reason === 'few_participants') {
     message = `참여자가 20명 이상 모이면 내 위치를 보여 드려요 (지금 ${data.participants}명).`;
   } else {

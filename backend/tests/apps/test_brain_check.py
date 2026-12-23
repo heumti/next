@@ -1358,3 +1358,141 @@ def test_adaptive_explain_mock_describes_flow(client):
     _, _, res = _adaptive_game(client, h, 2, ["perfect", "none", "perfect"])
     out = _post(client, h, {"mode": "explain", "session_id": res["session_id"]}).json()["result"]
     assert "2단계 → 3단계 → 2단계" in out["summary"] and "100점, 50점, 100점" in out["summary"]
+
+
+# ---------- 10차: 공정한 비교 · 다시 보내기 · 틀린 문제 다시 보기 (설계서 §18) ----------
+def _rewind(session_id, seconds):
+    """시작 시각을 앞당겨 「그만큼 시간을 들여 한 판」을 만듭니다(테스트가 실제로 기다리지 않게)."""
+    with bc_db.service_session(None) as s:
+        row = s.get(bc_db.GameSession, session_id)
+        row.created_at = row.created_at - timedelta(seconds=seconds)
+
+
+def _play_for(client, h, game, seconds):
+    body = _post(client, h, {"mode": "start", "game": game}).json()["result"]
+    sid = body["session_id"]
+    _rewind(sid, seconds)
+    answers = _perfect_answers(game, _stored_items(sid))
+    assert _post(client, h, {"mode": "submit", "session_id": sid, "answers": answers}).status_code == 200
+    return sid
+
+
+def test_min_show_time_counts_only_shown_items():
+    config, items = games.make_nback(1, 2)
+    assert games.min_show_ms("nback", config, items, set()) == 22 * 1800
+    config, items = digits.make(1)
+    assert games.min_show_ms("digits", config, items, {0, 1, 2}) == (3 + 3 + 4) * 1000  # 보여 준 시도만
+    for game in ("rule", "stroop", "rotation", "hanoi"):  # 스스로 빨리 답할 수 있는 게임
+        config, items = games.make_game(game, 1)
+        assert games.min_show_ms(game, config, items, {0, 1}) == 0
+    assert games.is_too_short(949, 1000) and not games.is_too_short(950, 1000)
+
+
+@pytest.mark.parametrize("game,level,normal", [("nback", 2, 45), ("digits", None, 170)])
+def test_too_short_play_is_left_out_of_comparisons(client, game, level, normal):
+    h = _headers(client, f"bc_short_{game}")
+    _post(client, h, {"mode": "set_profile", "nickname": "빠른이", "leaderboard_on": True})
+    board = {"mode": "leaderboard", "game": game, "period": "all", **({"level": level} if level else {})}
+    sid = _play_for(client, h, game, 5)
+    assert _post(client, h, board).json()["result"]["entries"] == []
+    assert _post(client, h, {"mode": "standing", "session_id": sid}).json()["result"]["reason"] == "too_short"
+    # 연습한 것은 맞으므로 기록과 성장 그래프에는 남습니다.
+    assert len(_post(client, h, {"mode": "history"}).json()["result"]["items"]) == 1
+    assert len(_post(client, h, {"mode": "growth", "game": game}).json()["result"]["points"]) == 1
+    # 정해진 속도로 한 판은 들어갑니다.
+    sid = _play_for(client, h, game, normal)
+    assert _post(client, h, board).json()["result"]["entries"][0]["score"] == 100
+    assert _post(client, h, {"mode": "standing", "session_id": sid}).json()["result"]["reason"] == "few_participants"
+
+
+def test_submit_twice_keeps_one_result(client):
+    h = _headers(client, "bc_resend")
+    body, first = _play(client, h, "rule")
+    again = _post(client, h, {"mode": "submit", "session_id": body["session_id"], "answers": []})
+    assert again.status_code == 200 and again.json()["result"] == first  # 다시 채점하지 않음
+    assert len(_post(client, h, {"mode": "history"}).json()["result"]["items"]) == 1
+
+
+def test_adaptive_block_resend_is_not_scored_again(client):
+    h = _headers(client, "bc_block_resend")
+    sid = _post(client, h, {"mode": "start", "game": "nback", "level": 2, "adaptive": True}).json()["result"]["session_id"]
+    req = {"mode": "nback_block", "session_id": sid, "block": 0, "answers": _block_answers(sid, 0, "perfect")}
+    first = _post(client, h, req).json()["result"]
+    assert first["block_score"] == 100 and first["config"]["block"] == 1
+    assert _post(client, h, req).json()["result"] == first  # 응답이 끊겨 다시 보낸 경우
+    assert _post(client, h, {**req, "block": 2}).status_code == 409  # 아직 오지 않은 구간
+    second = {**req, "block": 1, "answers": _block_answers(sid, 1, "none")}
+    out = _post(client, h, second).json()["result"]
+    assert out["config"]["block"] == 2 and _post(client, h, second).json()["result"] == out  # 마지막 구간 직전도
+    assert _post(client, h, req).status_code == 409  # 두 구간 전 답은 받지 않음
+    res = _post(client, h, {"mode": "submit", "session_id": sid, "answers": _block_answers(sid, 2, "perfect")})
+    assert res.json()["result"]["adaptive"] == {"levels": [2, 3, 2], "scores": [100, 50, 100]}
+
+
+def test_late_submit_does_not_revive_expired_set(client):
+    h = _headers(client, "bc_late")
+    set_id = _post(client, h, {"mode": "set_start", "nback_level": 2}).json()["result"]["set_id"]
+    for game in sets.SET_ORDER[:-1]:
+        _play(client, h, game, set_id)
+    sid = _post(client, h, {"mode": "start", "game": "digits", "set_id": set_id}).json()["result"]["session_id"]
+    with bc_db.service_session(None) as s:
+        row = s.get(bc_db.GameSet, set_id)
+        row.created_at = row.created_at - timedelta(hours=25)
+    answers = _perfect_answers("digits", _stored_items(sid))
+    assert _post(client, h, {"mode": "submit", "session_id": sid, "answers": answers}).status_code == 200
+    status = _post(client, h, {"mode": "set_status"}).json()["result"]
+    assert status["finished"] == [] and status["last_expired"]["set_id"] == set_id
+    assert len(_post(client, h, {"mode": "history"}).json()["result"]["items"]) == 6  # 개별 기록으로는 남음
+
+
+def _review_after(client, h, game, change):
+    """모두 맞힌 답에서 change가 바꾼 문항만 틀리게 제출한 뒤 review를 부릅니다."""
+    sid = _post(client, h, {"mode": "start", "game": game}).json()["result"]["session_id"]
+    assert _post(client, h, {"mode": "review", "session_id": sid}).status_code == 409  # 제출 전에는 정답을 주지 않음
+    items = _stored_items(sid)
+    answers = _perfect_answers(game, items)
+    change(items, answers)
+    _post(client, h, {"mode": "submit", "session_id": sid, "answers": answers})
+    out = _post(client, h, {"mode": "review", "session_id": sid})
+    assert out.status_code == 200, out.text
+    return sid, items, out.json()["result"]
+
+
+def test_review_rule_returns_only_wrong_items_with_reasons(client):
+    h = _headers(client, "bc_review")
+
+    def change(items, answers):
+        answers[1]["choice"] = (items[1]["answer"] + 1) % 4
+        answers[4]["choice"] = -1
+        answers[7]["rt_ms"] = 100  # 답은 맞지만 사람이 낼 수 없는 속도
+
+    sid, items, out = _review_after(client, h, "rule", change)
+    assert out["game"] == "rule" and out["total"] == 10
+    assert [(it["index"], it["reason"]) for it in out["items"]] == [(1, "wrong"), (4, "timeout"), (7, "too_fast")]
+    first = out["items"][0]
+    assert first["answer"] == items[1]["answer"] and first["rules"] == items[1]["rules"]
+    assert first["sequence"] == items[1]["sequence"] and first["options"] == items[1]["options"]
+    other = _headers(client, "bc_review_other")
+    assert _post(client, other, {"mode": "review", "session_id": sid}).status_code == 404
+
+
+def test_review_rotation_restores_compare_shape(client):
+    h = _headers(client, "bc_review_rot")
+
+    def change(_items, answers):
+        for a in answers:
+            a["choice"] = 1 - a["choice"]  # 전부 틀리게
+
+    _, _, out = _review_after(client, h, "rotation", change)
+    assert len(out["items"]) == 20
+    for it in out["items"]:
+        # 되돌린 모습은 「같음」이면 기준 도형과 똑같고, 「뒤집힘」이면 거울 모양이라 다릅니다.
+        assert (it["restored"] == it["base"]) == (not it["mirrored"])
+
+
+def test_review_is_empty_when_all_correct_and_rejects_other_games(client):
+    h = _headers(client, "bc_review_none")
+    body, _ = _play(client, h, "rule")
+    assert _post(client, h, {"mode": "review", "session_id": body["session_id"]}).json()["result"]["items"] == []
+    body, _ = _play(client, h, "stroop")
+    assert _post(client, h, {"mode": "review", "session_id": body["session_id"]}).status_code == 422

@@ -130,6 +130,16 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     // 정답이 판마다 달라 점수 값은 보지 않고 0~100의 10점 단위인지만 확인합니다.
     await expect(page.getByTestId('brain-check-score')).toHaveText(/^(100|[1-9]?0)$/);
 
+    // 틀린 문제 다시 보기: 틀린 문항 수만큼 펼쳐지고 내 답과 정답이 글자로 적힙니다.
+    // (10문항 모두 1번만 골라 전부 맞을 확률은 백만분의 1쯤이라 틀린 문항이 있다고 봅니다.)
+    const wrong = await page.locator('[data-correct="false"]').count();
+    await expect(page.getByTestId('brain-check-review-toggle')).toHaveText(`틀린 문제 보기 (${wrong})`);
+    await page.getByTestId('brain-check-review-toggle').click();
+    const reviewed = page.getByTestId('brain-check-review-item');
+    await expect(reviewed).toHaveCount(wrong);
+    await expect(reviewed.first()).toContainText('정답');
+    await expect(reviewed.first()).toContainText('바뀌는 규칙이에요');
+
     await page.getByTestId('brain-check-explain').click();
     await expect(page.getByTestId('brain-check-explanation')).toContainText('규칙 찾기');
 
@@ -162,6 +172,8 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     await expect(page.getByTestId('brain-check-result')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId('brain-check-score')).toHaveText(/^\d{1,3}$/);
     await expect(page.getByTestId('brain-check-result')).toContainText('4단계');
+    // 0.3초 간격으로 넘긴 판은 정해진 속도가 아니라서 참여자 비교에서 빠지고, 그 이유를 알려 줍니다.
+    await expect(page.getByTestId('brain-check-standing-text')).toContainText('정해진 속도보다 빨리');
     // 점수가 판마다 달라 추천 단계 숫자는 보지 않고, 추천 문구와 「N단계로 한 판 더」가 나오는지만 봅니다.
     await expect(page.getByTestId('brain-check-next-level')).toBeVisible();
     await expect(page.getByTestId('brain-check-retry')).toHaveText(/[3-5]단계로 한 판 더/);
@@ -197,6 +209,8 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     await expect(page.getByTestId('brain-check-result')).toBeVisible();
     await expect(page.getByTestId('brain-check-result')).toContainText('도형 회전 판단');
     await expect(page.getByTestId('brain-check-angle-times')).toBeVisible();
+    await page.getByTestId('brain-check-review-toggle').click();
+    await expect(page.getByTestId('brain-check-review-item').first()).toContainText('비교를 되돌린 모습');
   });
 
   test('원판 옮기기: 연습을 풀고 본 게임 6문제를 최소 이동으로 푼다', async ({ page }) => {
@@ -632,6 +646,81 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     await page.getByTestId('brain-check-tab-growth').click();
     await expect(page.getByTestId('brain-check-growth-adaptive-note')).toContainText('자동 단계로 한 1판');
     await expect(page.getByTestId('brain-check-growth-empty')).toHaveText('아직 단계 고정으로 한 기록이 없어요.');
+  });
+
+  // 규칙 찾기를 마지막 문항까지 풉니다(제출은 마지막 답을 고르는 순간 일어남).
+  async function playRule(page: Page) {
+    await page.getByTestId('brain-check-game-rule').click();
+    await page.getByTestId('brain-check-start').click();
+    await page.getByTestId('brain-check-practice-skip').click();
+    for (let i = 1; i <= 10; i += 1) {
+      await expect(page.getByTestId('brain-check-progress')).toHaveText(`${i} / 10`);
+      await page.getByTestId('brain-check-rule-option-0').click();
+    }
+  }
+
+  test('제출할 때 연결이 끊기면 답을 보관하고, 다시 보내면 결과가 나온다', async ({ page }) => {
+    let failures = 1;
+    await page.route('**/api/ai-apps/app-12/**', (route) => {
+      if (route.request().postDataJSON()?.mode === 'submit' && failures > 0) {
+        failures -= 1;
+        return route.abort('internetdisconnected');
+      }
+      return route.continue();
+    });
+    await page.goto(`/apps/${SLUG}`);
+    await playRule(page);
+    await expect(page.getByTestId('brain-check-submit-failed')).toContainText('보관했어요');
+    await page.getByTestId('brain-check-resend').click();
+    await expect(page.getByTestId('brain-check-result')).toBeVisible();
+    // 보냈으므로 홈에 안내가 남지 않고, 기록은 한 건입니다.
+    await page.getByTestId('brain-check-home').click();
+    await page.getByTestId('brain-check-tab-history').click();
+    await expect(page.getByTestId('brain-check-history-item')).toHaveCount(1);
+    await expect(page.getByTestId('brain-check-pending')).toHaveCount(0);
+  });
+
+  test('제출할 때 서버 오류가 나도 답이 남아, 다시 들어와 홈에서 보낼 수 있다', async ({ page }) => {
+    let failures = 1;
+    await page.route('**/api/ai-apps/app-12/**', (route) => {
+      if (route.request().postDataJSON()?.mode === 'submit' && failures > 0) {
+        failures -= 1;
+        return route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ detail: 'injected' }) });
+      }
+      return route.continue();
+    });
+    await page.goto(`/apps/${SLUG}`);
+    await playRule(page);
+    await expect(page.getByTestId('service-error-fallback')).toBeVisible();
+
+    await page.goto(`/apps/${SLUG}`);
+    await expect(page.getByTestId('brain-check-pending')).toContainText('규칙 찾기');
+    await page.getByTestId('brain-check-pending-send').click();
+    await expect(page.getByTestId('brain-check-result')).toBeVisible();
+    await page.getByTestId('brain-check-home').click();
+    await expect(page.getByTestId('brain-check-home-view')).toBeVisible();
+    await expect(page.getByTestId('brain-check-pending')).toHaveCount(0);
+  });
+
+  test('자동 단계 중간 구간에서 응답이 끊겨도 다시 보내면 한 번만 채점된다', async ({ page }) => {
+    let failures = 1;
+    await page.route('**/api/ai-apps/app-12/**', async (route) => {
+      if (route.request().postDataJSON()?.mode === 'nback_block' && failures > 0) {
+        failures -= 1;
+        await route.fetch(); // 서버는 처리했지만
+        return route.abort('connectionreset'); // 화면은 응답을 못 받은 상황
+      }
+      return route.continue();
+    });
+    await page.goto(`/apps/${SLUG}?speed=fast`);
+    await page.getByTestId('brain-check-game-nback').click();
+    await page.getByTestId('brain-check-mode-adaptive').click();
+    await page.getByTestId('brain-check-start').click();
+    await page.getByTestId('brain-check-practice-skip').click();
+    await expect(page.getByTestId('brain-check-submit-failed')).toBeVisible({ timeout: 15_000 });
+    await page.getByTestId('brain-check-resend').click();
+    // 두 번 채점됐다면 구간 3으로 건너뜁니다.
+    await expect(page.getByTestId('brain-check-block')).toHaveText('구간 2/3', { timeout: 10_000 });
   });
 
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {

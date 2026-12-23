@@ -355,6 +355,27 @@ def score_game(game: str, items: list[dict[str, Any]], answers: dict[int, dict[s
     return score_rule(items, answers)
 
 
+# 시계 오차를 생각해 최소 시간의 95%까지는 정상으로 봅니다.
+MIN_SHOW_RATIO = 0.95
+
+
+def min_show_ms(game: str, config: dict[str, Any], items: list[dict[str, Any]], answered: set[int]) -> int:
+    """도형·숫자를 정해진 속도로 다 보여 주는 데 꼭 필요한 시간(설계서 §18-1).
+
+    이보다 빨리 제출됐다면 제시 속도를 바꾼 판입니다. 나머지 게임은 스스로 빨리 답할 수 있어 0입니다.
+    """
+    if game == "nback":
+        return config["length"] * config["show_ms"]
+    if game == "digits":
+        # 멈춤 규칙 때문에 보여 주지 않은 시도가 있으므로 답한 시도만 셉니다.
+        return sum(it["length"] * config["show_ms"] for it in items if it["index"] in answered)
+    return 0
+
+
+def is_too_short(elapsed_ms: float, need_ms: int) -> bool:
+    return elapsed_ms < need_ms * MIN_SHOW_RATIO
+
+
 def max_index(game: str, config: dict[str, Any]) -> int:
     if game == "nback":
         return config["length"] - 1
