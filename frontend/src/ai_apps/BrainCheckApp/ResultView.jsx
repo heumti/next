@@ -115,9 +115,23 @@ function ExtraStats({ result }) {
   return null;
 }
 
+// 지난번·내 최고 점수와 견준 한 줄 (설계서 §20-5). 두 점수는 서버가 계산하고, 화면은 문구만 고릅니다.
+// 낮아졌을 때 「-8점」이라고 쓰지 않는 이유: 한두 문항 차이로도 오르내리는 점수라 실력이 줄었다는 뜻으로 읽히지 않게.
+function compareText(score, { previous, best_before: best }) {
+  if (previous == null) return '첫 기록이에요. 다음 판부터 변화를 보여 드려요.';
+  if (score > best) return `내 최고 기록이에요! 이전 최고 ${best}점`;
+  if (score > previous) return `지난번보다 +${score - previous}점 · 내 최고 ${best}점`;
+  if (score === previous) return `지난번과 같은 점수예요 · 내 최고 ${best}점`;
+  return `지난번 ${previous}점 · 내 최고 ${best}점`;
+}
+
+const fmtPlayedAt = (iso) =>
+  new Date(iso).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
 // footer: 종합 세트 안의 게임이면 「다음 게임 / 잠깐 쉬기」 버튼으로 바꿔 끼웁니다(SetViews.jsx).
-export default function ResultView({ result, run, onRetry, onHome, footer }) {
-  const [explanation, setExplanation] = useState(null);
+export default function ResultView({ result, run, busy, onRetry, onGuide, onHome, footer }) {
+  const past = Boolean(result.created_at); // 최근 기록에서 다시 연 판
+  const [explanation, setExplanation] = useState(result.explanation ?? null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const info = GAME_INFO[result.game];
@@ -133,6 +147,11 @@ export default function ResultView({ result, run, onRetry, onHome, footer }) {
 
   return (
     <div data-testid="brain-check-result" className="space-y-6">
+      {past && (
+        <p data-testid="brain-check-past-note" className="text-center text-sm text-slate-500">
+          {fmtPlayedAt(result.created_at)}에 한 판
+        </p>
+      )}
       <div className="rounded-2xl bg-gradient-to-br from-indigo-50 to-white border border-indigo-100 p-6 text-center">
         <p className="text-sm font-medium text-indigo-500">
           {info.title}
@@ -142,6 +161,11 @@ export default function ResultView({ result, run, onRetry, onHome, footer }) {
           <span data-testid="brain-check-score">{result.score}</span>
           <span className="text-xl font-semibold text-slate-400">점</span>
         </p>
+        {result.compare && (
+          <p data-testid="brain-check-compare" className="mt-2 text-sm font-semibold text-indigo-700">
+            {compareText(result.score, result.compare)}
+          </p>
+        )}
         <div className="mt-3 flex justify-center gap-6 text-sm text-slate-600">
           <span>정확도 {Math.round(result.accuracy * 100)}%</span>
           <span>평균 반응 {result.avg_rt_ms != null ? `${(result.avg_rt_ms / 1000).toFixed(2)}초` : '—'}</span>
@@ -160,7 +184,7 @@ export default function ResultView({ result, run, onRetry, onHome, footer }) {
           </p>
         </div>
       ) : (
-        <StandingLine run={run} target={{ session_id: result.session_id }} label="이번 점수는" />
+        <StandingLine run={run} target={{ session_id: result.session_id }} label={past ? '이 점수는' : '이번 점수는'} />
       )}
 
       {result.next_level && (
@@ -273,12 +297,14 @@ export default function ResultView({ result, run, onRetry, onHome, footer }) {
       </p>
 
       {footer ?? (
+      <div className="space-y-3">
       <div className="flex gap-3">
         <button
           type="button"
           data-testid="brain-check-retry"
           onClick={onRetry}
-          className="flex-1 rounded-xl bg-indigo-600 py-3 text-sm font-semibold text-white"
+          disabled={busy}
+          className="flex-1 rounded-xl bg-indigo-600 py-3 text-sm font-semibold text-white disabled:opacity-50"
         >
           {result.next_level ? `${result.next_level}단계로 한 판 더` : '한 판 더'}
         </button>
@@ -288,8 +314,17 @@ export default function ResultView({ result, run, onRetry, onHome, footer }) {
           onClick={onHome}
           className="flex-1 rounded-xl border border-slate-300 py-3 text-sm font-semibold text-slate-700"
         >
-          처음으로
+          {past ? '목록으로' : '처음으로'}
         </button>
+      </div>
+      <button
+        type="button"
+        data-testid="brain-check-guide"
+        onClick={onGuide}
+        className="w-full py-1 text-sm font-semibold text-slate-500 hover:text-slate-700"
+      >
+        설명·연습 보기
+      </button>
       </div>
       )}
     </div>
