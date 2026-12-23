@@ -117,11 +117,13 @@ export async function loginViaUI(
   await expect(page).toHaveURL(/\/(admin)?$/);
   if (opts?.dismissNotice !== false && !page.url().endsWith('/admin')) {
     const closeBtn = page.getByTestId('login-notice-close-btn');
-    // Wait long enough for dashboard/readiness/announcements + dataDir loading to open LoginNoticeModal
-    await page.getByTestId('header-settings-btn').waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
-    if (await closeBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
+    // Note: locator.isVisible({ timeout }) returns immediately in Playwright; use waitFor() to actually wait.
+    try {
+      await closeBtn.waitFor({ state: 'visible', timeout: 5000 });
       await closeBtn.click();
       await expect(page.getByTestId('login-notice-modal')).toHaveCount(0);
+    } catch {
+      // No login notice modal appeared (no active announcements and no restricted apps)
     }
   }
 }
