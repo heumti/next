@@ -57,7 +57,7 @@
 
 ## 데이터 저장 (서비스 전용 DB)
 `restriction.md`의 Database-per-Service 규칙대로 포털 `app.db`에 테이블을 만들지 않습니다.
-- 위치 우선순위: `INTERVIEW_COACH_DATABASE_URL` → `SERVICE_DB_DIR/interview_coach.db` → 포털 DB 옆 `service_dbs/interview_coach.db`
+- 위치 우선순위: `INTERVIEW_COACH_DATABASE_URL` → 포털이 PostgreSQL이면 같은 서버(배포 환경, 표 이름 앞머리로 구분) → `SERVICE_DB_DIR/interview_coach.db` → 포털 DB 옆 `service_dbs/interview_coach.db`
 - 테이블: `app_interview_coach_sessions`, `app_interview_coach_answers`, `app_interview_coach_term_opens`(열어 본 용어. 기존 테이블에 컬럼을 더하지 않으려고 따로 둠), `app_interview_coach_reviews`·`app_interview_coach_review_findings`(코드 점검. 원문 없이 규칙 id·곳 수·시각만). 포털 `users`와 다른 파일이라 외래키 없이 `user_id`만 저장합니다.
 - 회원 삭제 시 기록 정리용 `db.purge_user_data(user_id)`가 있습니다(포털 회원 삭제 흐름에는 아직 연결하지 않음).
 

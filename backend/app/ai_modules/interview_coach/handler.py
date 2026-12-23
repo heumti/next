@@ -24,6 +24,7 @@ from .db import (
     CoachReviewFinding,
     CoachSession,
     CoachTermOpen,
+    kst_date,
     service_session,
     utcnow,
 )
@@ -337,7 +338,7 @@ def _prev_answer(db: Session, user_id: int, question_id: str, before_id: Optiona
 
 
 def _retry_info(a: CoachAnswer) -> RetryInfo:
-    return RetryInfo(prev_score=a.final_score, prev_grade=a.final_grade, prev_date=a.created_at.strftime("%Y-%m-%d"))
+    return RetryInfo(prev_score=a.final_score, prev_grade=a.final_grade, prev_date=kst_date(a.created_at))
 
 
 def _compare(db: Session, s: CoachSession, a: CoachAnswer) -> Optional[CompareView]:
@@ -632,7 +633,7 @@ def _report(db: Session, user_id: int, body: ReportRequest) -> ReportResult:
     recent_sessions = sorted(sessions.values(), key=lambda sv: sv[0].created_at, reverse=True)[:5]
     recent = [
         RecentSession(
-            date=s.created_at.strftime("%Y-%m-%d"), track=s.track, track_label=bank.TRACK_LABELS[s.track],
+            date=kst_date(s.created_at), track=s.track, track_label=bank.TRACK_LABELS[s.track],
             average=round(sum(v) / len(v)), answered=len(v), retry=_is_retry(s),
         )
         for s, v in recent_sessions

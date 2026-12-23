@@ -120,7 +120,7 @@ Question(
 팀 규칙(`restriction.md` §2, Database-per-Service)을 처음부터 따릅니다. 포털 `app.db`가 아니라 **전용 파일 DB**에 저장합니다.
 
 - 자체 `DeclarativeBase`, 엔진은 처음 쓸 때 만듭니다(서버 시작·테스트 import 시 파일을 만들지 않게).
-- DB 위치 우선순위: `INTERVIEW_COACH_DATABASE_URL` → `SERVICE_DB_DIR/interview_coach.db` → 코어 `DATABASE_URL`이 sqlite 파일이면 그 옆 `service_dbs/interview_coach.db`. 테스트는 코어 DB가 임시 파일이라 서비스 DB도 자동으로 임시 위치에 생깁니다.
+- DB 위치 우선순위: `INTERVIEW_COACH_DATABASE_URL` → 코어 `DATABASE_URL`이 PostgreSQL이면 같은 서버(§29) → `SERVICE_DB_DIR/interview_coach.db` → 코어 `DATABASE_URL`이 sqlite 파일이면 그 옆 `service_dbs/interview_coach.db`. 테스트는 코어 DB가 임시 파일이라 서비스 DB도 자동으로 임시 위치에 생깁니다.
 - `users` 테이블과 다른 파일이라 외래키 없이 `user_id` 인덱스 컬럼만 둡니다.
 - 회원 삭제 시 개인 기록 정리용 `purge_user_data(user_id)`를 둡니다(팀 restriction.md §2.2-3). 포털 회원 삭제 흐름에 연결하는 일은 코어 변경이라 아직 하지 않았습니다.
 - 컬럼을 추가할 때는 `create_all`이 기존 테이블을 바꾸지 않으므로, 로컬 개발용 서비스 DB 파일을 지우고 다시 만듭니다(배포 전이라 이전 기록 보존 대상 없음).
@@ -1103,3 +1103,8 @@ GLOSSARY: dict[str, Term]      # 사전 전체 (질문마다 따로 두지 않�
     - `be-error-logging:weak`의 오류 삼키지 않기 — "try except로 감싸 두는 게 중요"에 '부분'을 줌(오히려 삼키는 쪽 설명)
   - 해석: 채점표 문구는 실제 AI에게도 분명하게 읽힘(good이 전부 만점). 약한 답에서 '주제 단어만 말한 답'을 후하게 보는 경향은 §21·§25에서 본 '부분' 경계 문제와 같은 자리라, 질문별 문구 문제는 아님.
 
+## 29. 배포 DB(PostgreSQL) 저장 (2026-12-23 사용자 요청·구현)
+- **문제**: 팀 배포는 Render + Neon PostgreSQL인데 면접 기록은 배포 서버의 파일에 저장돼, 영구 디스크가 없으면 다시 배포할 때 사라집니다.
+- 포털이 PostgreSQL이면 같은 서버에 저장합니다(역량 게임 §19와 같은 방식). 표 이름이 모두 `app_interview_coach_`로 시작해 다른 표와 섞이지 않습니다. 로컬·테스트는 지금처럼 파일을 씁니다.
+- 지난 기록에 보이는 날짜를 한국 날짜로 통일했습니다(`db.kst_date`). 전에는 UTC 날짜라 한국 오전 9시 전 기록이 전날로 보였고, PostgreSQL은 DB 서버 시간대를 따라 달라질 수 있었습니다.
+- 배포 서버 파일에 있던 기존 기록은 옮기지 않습니다.

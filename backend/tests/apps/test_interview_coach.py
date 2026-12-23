@@ -1851,3 +1851,28 @@ def test_review_link_follows_next_and_resume(client):
     assert nxt["question"]["id"] in {"fe-xss", "fe-effect"} and nxt["question"]["review_link"]
     resumed = _post(client, h, action="resume", session_id=st["session_id"]).json()["result"]
     assert resumed["state"] == "question" and resumed["question"]["review_link"] == nxt["question"]["review_link"]
+
+
+# ---------- 배포 DB(PostgreSQL) ----------
+
+
+@pytest.mark.parametrize("scheme", ["postgres", "postgresql", "postgresql+psycopg"])
+def test_db_url_uses_portal_postgres(monkeypatch, scheme):
+    monkeypatch.delenv("INTERVIEW_COACH_DATABASE_URL", raising=False)
+    # 배포 서버에 SERVICE_DB_DIR이 있어도 사라질 수 있는 파일보다 외부 DB를 먼저 씁니다.
+    monkeypatch.setenv("SERVICE_DB_DIR", "D:/x/service_dbs")
+    url = coach_db.resolve_db_url(f"{scheme}://u:p@db.test/portal?sslmode=require")
+    assert url == "postgresql+psycopg://u:p@db.test/portal?sslmode=require"
+
+
+def test_db_url_explicit_wins_and_is_normalized(monkeypatch):
+    monkeypatch.setenv("INTERVIEW_COACH_DATABASE_URL", "postgres://u:p@db.test/own")
+    assert coach_db.resolve_db_url("postgresql://u:p@db.test/portal") == "postgresql+psycopg://u:p@db.test/own"
+
+
+def test_shown_date_is_korean_day_for_any_db_timezone():
+    # 같은 순간을 DB가 어떤 시간대로 돌려줘도 같은 한국 날짜여야 합니다. (UTC 23일 16시 = 한국 24일 01시)
+    moment = datetime(2026, 12, 23, 16, 0, tzinfo=timezone.utc)
+    shown = {coach_db.kst_date(dt) for dt in
+             (moment, moment.astimezone(timezone(timedelta(hours=-5))), moment.replace(tzinfo=None))}
+    assert shown == {"2026-12-24"}
