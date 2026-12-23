@@ -14,6 +14,7 @@ from app.ai_modules.smart_scheduler.analyzer import (
 )
 from app.ai_modules.smart_scheduler.db import ScheduleMemo, get_smart_scheduler_session
 from app.ai_modules.smart_scheduler.kakao_place import (
+    _has_explicit_region,
     is_kakao_local_configured,
     lookup_best_kakao_place,
     lookup_best_kakao_place_with_status,
@@ -340,11 +341,13 @@ async def run_smart_scheduler(payload: dict[str, Any], user_id: int) -> dict[str
                     detail="메모는 2,000자 이하로 입력해 주세요.",
                 )
 
+            default_region = str(payload.get("default_region") or "").strip()
             analyzed = await analyze_memo_with_llm(memo_text)
             place, place_error = await lookup_best_kakao_place_with_status(
                 memo_text,
                 todo_title=analyzed["todo_title"],
                 explicit_place=analyzed.get("place_query", ""),
+                default_region=default_region,
             )
             analysis_detail = analyzed["analysis_detail"]
             if place.get("name"):
@@ -476,10 +479,12 @@ async def run_smart_scheduler(payload: dict[str, Any], user_id: int) -> dict[str
                     record.model = analyzed["model"]
                     place_error = ""
                     if not has_explicit_place:
+                        default_region = str(payload.get("default_region") or "").strip()
                         place, place_error = await lookup_best_kakao_place_with_status(
                             new_memo,
                             todo_title=record.todo_title,
                             explicit_place=analyzed.get("place_query", ""),
+                            default_region=default_region,
                         )
                         if place.get("name"):
                             record.place_name = place.get("name", "")
@@ -655,7 +660,15 @@ async def run_smart_scheduler(payload: dict[str, Any], user_id: int) -> dict[str
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="검색할 상점 또는 장소명을 입력해 주세요.",
                 )
-            places, kakao_error = await search_kakao_local_places_with_status(query, size=5)
+            default_region = str(payload.get("default_region") or "").strip()
+            if default_region and not _has_explicit_region(query):
+                places, kakao_error = await search_kakao_local_places_with_status(
+                    f"{default_region} {query}".strip(), size=5
+                )
+                if not kakao_error and not places:
+                    places, kakao_error = await search_kakao_local_places_with_status(query, size=5)
+            else:
+                places, kakao_error = await search_kakao_local_places_with_status(query, size=5)
             return {
                 "query": query,
                 "places": places,

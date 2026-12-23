@@ -161,21 +161,59 @@ async def search_kakao_local_places_with_status(
     return results, ""
 
 
+_REGION_TOKEN_RE = re.compile(
+    r"(?:서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주"
+    r"|수원|성남|용인|고양|창원|천안|청주|전주|포항|안산|화성|남양주|평택|부천|안양|파주|김포"
+    r"|강남|홍대|명동|판교|분당|인계|광교|영통|잠실|여의도|신촌|이태원|서면|해운대"
+    r"|[가-힣]{2,}(?:특별시|광역시|시|군|구|동|읍|면|역|로|길|본점))$"
+)
+
+
+def _has_explicit_region(query: str) -> bool:
+    for token in (query or "").split():
+        if _REGION_TOKEN_RE.search(token):
+            return True
+    return False
+
+
+async def search_kakao_local_places_with_region(
+    query: str,
+    size: int = 5,
+    default_region: str = "",
+) -> tuple[list[dict[str, str]], str]:
+    """Search Kakao Local with Main-screen region prioritized when query omits a region."""
+    q = str(query or "").strip()
+    region = str(default_region or "").strip()
+    if q and region and not _has_explicit_region(q):
+        regional_query = f"{region} {q}".strip()
+        candidates, err = await search_kakao_local_places_with_status(regional_query, size=size)
+        if err:
+            return [], err
+        if candidates:
+            return candidates, ""
+    return await search_kakao_local_places_with_status(q, size=size)
+
+
 async def lookup_best_kakao_place_with_status(
     memo_text: str,
     todo_title: str = "",
     explicit_place: str = "",
+    default_region: str = "",
 ) -> tuple[dict[str, str], str]:
     """Return (best_place_dict, error_message)."""
     query = extract_place_query(memo_text, todo_title=todo_title, explicit_place=explicit_place)
     if not query:
         return {}, ""
-    candidates, err = await search_kakao_local_places_with_status(query, size=3)
+    candidates, err = await search_kakao_local_places_with_region(
+        query, size=3, default_region=default_region
+    )
     if err:
         return {}, err
     if not candidates and len(query.split()) >= 3:
         shorter = " ".join(query.split()[:2])
-        candidates, err = await search_kakao_local_places_with_status(shorter, size=3)
+        candidates, err = await search_kakao_local_places_with_region(
+            shorter, size=3, default_region=default_region
+        )
         if err:
             return {}, err
     if not candidates:
@@ -190,11 +228,13 @@ async def lookup_best_kakao_place(
     memo_text: str,
     todo_title: str = "",
     explicit_place: str = "",
+    default_region: str = "",
 ) -> dict[str, str]:
     """Return the best matching Kakao Local place dict (or empty dict if none found)."""
     place, _ = await lookup_best_kakao_place_with_status(
         memo_text,
         todo_title=todo_title,
         explicit_place=explicit_place,
+        default_region=default_region,
     )
     return place

@@ -1,12 +1,62 @@
-import { useEffect } from 'react';
-import { AlertTriangle, FolderCog, FolderOpen, KeyRound, Loader2, Unlink, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Download,
+  FolderCog,
+  FolderOpen,
+  KeyRound,
+  Loader2,
+  Unlink,
+  Upload,
+  X,
+} from 'lucide-react';
 import { useDataDirectory } from '../context/DataDirectoryContext';
 import { BOOKCLUB_SUBDIR, DIARY_SUBDIR, SSHLOG_SUBDIR } from '../storage/dataDirectory';
 
 /** Header modal: choose the local data folder shared by 그림일기(diary) and 독서토론(bookclub). */
 export default function DataDirectorySettings({ isOpen, onClose }) {
   const dataDir = useDataDirectory();
-  const { status, folderName } = dataDir;
+  const { status, folderName, isVirtual } = dataDir;
+  const importInputRef = useRef(null);
+  const [backupNotice, setBackupNotice] = useState({ type: '', text: '' });
+
+  const handleExport = async () => {
+    setBackupNotice({ type: '', text: '' });
+    try {
+      const backup = await dataDir.exportBackup();
+      if (!backup) return;
+      const blob = new Blob([JSON.stringify(backup)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `next-backup-${backup.userKey}-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setBackupNotice({
+        type: 'ok',
+        text: `이 기기 전용 백업을 내보냈습니다 (${Object.keys(backup.files || {}).length}개 파일).`,
+      });
+    } catch (err) {
+      setBackupNotice({ type: 'error', text: err?.message || '백업 내보내기에 실패했습니다.' });
+    }
+  };
+
+  const handleImportFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBackupNotice({ type: '', text: '' });
+    try {
+      const parsed = JSON.parse(await file.text());
+      const count = await dataDir.importBackup(parsed);
+      setBackupNotice({
+        type: 'ok',
+        text: `백업에서 ${count}개 파일을 현재 사용자 저장소로 복원했습니다.`,
+      });
+    } catch (err) {
+      setBackupNotice({ type: 'error', text: err?.message || '백업 가져오기에 실패했습니다.' });
+    }
+  };
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -116,11 +166,59 @@ export default function DataDirectorySettings({ isOpen, onClose }) {
           </p>
         )}
 
+        {isVirtual && status === 'ready' && (
+          <div className="mt-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-900 space-y-2">
+            <p className="font-semibold">
+              모바일/브라우저 환경: 사용자별 기기 내부 저장소로 자동 설정되었습니다.
+            </p>
+            <p className="text-sky-800">
+              내보내기/가져오기는 <strong>동일한 기기·동일한 사용자</strong>에서만 동작합니다.
+            </p>
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                onClick={handleExport}
+                data-testid="virtual-fs-export-btn"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-white px-3 py-1.5 text-xs font-bold text-sky-800 hover:bg-sky-100"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>내보내기 (백업)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => importInputRef.current?.click()}
+                data-testid="virtual-fs-import-btn"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-white px-3 py-1.5 text-xs font-bold text-sky-800 hover:bg-sky-100"
+              >
+                <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>가져오기 (복원)</span>
+              </button>
+              <input
+                ref={importInputRef}
+                type="file"
+                accept="application/json,.json"
+                onChange={handleImportFile}
+                className="hidden"
+              />
+            </div>
+            {backupNotice.text && (
+              <p
+                role={backupNotice.type === 'error' ? 'alert' : 'status'}
+                className={
+                  backupNotice.type === 'error' ? 'text-rose-700 font-medium' : 'text-emerald-700 font-medium'
+                }
+              >
+                {backupNotice.text}
+              </p>
+            )}
+          </div>
+        )}
+
         <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
           {status === 'loading' && (
             <Loader2 className="w-5 h-5 animate-spin text-slate-400 mr-auto" aria-hidden="true" />
           )}
-          {(status === 'ready' || status === 'needs-permission') && (
+          {!isVirtual && (status === 'ready' || status === 'needs-permission') && (
             <button
               type="button"
               onClick={dataDir.clear}
@@ -142,7 +240,7 @@ export default function DataDirectorySettings({ isOpen, onClose }) {
               <span>접근 권한 허용</span>
             </button>
           )}
-          {status !== 'loading' && status !== 'unsupported' && (
+          {!isVirtual && status !== 'loading' && status !== 'unsupported' && (
             <button
               type="button"
               onClick={dataDir.pick}
