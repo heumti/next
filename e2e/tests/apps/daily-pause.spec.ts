@@ -12,6 +12,7 @@ import {
 // daily-pause 단독 스펙: npx playwright test tests/apps/daily-pause.spec.ts
 // 모킹은 반드시 '**/api/ai-apps/daily-pause/**' 로만 한정합니다.
 const SLUG = 'daily-pause';
+const ID = SLUG; // 화면 testid 접두사. 팀 버전은 주소(app-06)와 달라 이름을 따로 둔다.
 const user = {
   username: 'daily_pause_e2e',
   name: '오늘의 쉼표 E2E',
@@ -35,7 +36,7 @@ for table in ("app_daily_pause_tarot_draws", "app_daily_pause_garden_waters", "a
               "app_daily_pause_garden_showcase", "app_daily_pause_garden_hearts",
               "app_daily_pause_garden_decor_owned", "app_daily_pause_garden_decor_layout",
               "app_daily_pause_garden_decor_pos", "app_daily_pause_garden_decor_pose",
-              "app_daily_pause_garden_decor_piece"):
+              "app_daily_pause_garden_decor_piece", "app_daily_pause_history", "app_daily_pause_history_pref"):
     if conn.execute("SELECT 1 FROM sqlite_master WHERE name=?", (table,)).fetchone():
         conn.execute(f"DELETE FROM {table}")
 conn.commit()
@@ -282,6 +283,75 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await expect(page.getByTestId(`${T}-card-0`)).toContainText('다음 달의 카드');
     const box = (await page.getByTestId(`${T}-result`).boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(375);
+  });
+
+  test('지난 운세: 켜야 남고, 달력에서 다시 보고, 지운 타로는 되살아나지 않는다 (휴대폰 폭 포함)', async ({ page }) => {
+    const id = (s: string) => page.getByTestId(`${ID}-${s}`);
+    const fortune = async () => {
+      await id('tab-zodiac').click();
+      await id('zodiac-month-7').click();
+      await id('zodiac-day-1').click();
+      // 앞서 본 결과가 화면에 남아 있어, 보이는지로는 새 결과인지 알 수 없다. 응답이 온 것을 기다린다.
+      const done = page.waitForResponse((r) => r.url().endsWith('/run') && !!r.request().postData()?.includes('"zodiac"'));
+      await id('zodiac-submit').click();
+      await done;
+      await expect(id('fortune-result')).toBeVisible();
+    };
+    await fortune(); // 켜기 전에 본 것은 남지 않는다
+
+    await id('history-open').click();
+    await expect(id('history-intro')).toContainText('생년월일과 별자리·일주 이름은 저장하지 않아요');
+    await expect(id('history-calendar')).toHaveCount(0);
+    await id('history-on').click();
+    await expect(id('history-hint')).toContainText('남긴 기록이 없어요');
+    await id('history-back').click();
+
+    await fortune();
+    const score = (await id('fortune-overall').innerText()).match(/\d+/)![0];
+    await id('tab-tarot').click();
+    await id('tarot-shuffle').click();
+    await id('tarot-slot-4').press('Enter'); // 펼친 카드가 서로 겹쳐 마우스로는 옆 카드에 가릴 수 있다
+    await id('tarot-open').click();
+    await expect(id('tarot-result')).toBeVisible();
+    const card = await id('tarot-result').getByRole('img').first().getAttribute('alt');
+
+    await id('history-open').click();
+    await expect(id('tab-zodiac')).toBeHidden();
+    const cells = id('history-calendar').locator('button:not([disabled])');
+    await expect(cells).toHaveCount(1);
+    await expect(cells).toHaveAttribute('aria-label', new RegExp(`총운 ${score}점, 타로 1번`));
+    await cells.click();
+    await expect(id('history-zodiac')).toContainText(score);
+    await expect(id('history-tarot-today-one').getByRole('img')).toHaveAttribute('alt', card!);
+    await expect(id('history-next')).toBeDisabled();
+    await id('history-kind-saju').click();
+    await expect(cells).toHaveAttribute('aria-label', /타로 1번/); // 사주는 보지 않아 점수 없이 타로 표시만
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    // 페이지 전체가 아니라 이 화면만 잰다: 포털 공통 머리말의 폭은 이 서비스가 정하지 않는다.
+    const over = await id('history').evaluate((el) =>
+      [el, ...el.querySelectorAll('*')].filter((e) => e.getBoundingClientRect().right > window.innerWidth).length
+    );
+    expect(over).toBe(0);
+
+    // 하루치 지우기 → 타로 탭이 오늘 카드를 다시 불러와도 기록은 되살아나지 않는다
+    await id('history-delete-day').click();
+    await id('history-delete-day-yes').click();
+    await expect(cells).toHaveCount(0);
+    await page.reload();
+    await id('tab-tarot').click();
+    await expect(id('tarot-locked')).toBeVisible();
+    await id('history-open').click();
+    await expect(id('history-hint')).toContainText('남긴 기록이 없어요');
+
+    // 이전 달로 넘겼다 돌아오기, 그만 남기기
+    const month = await id('history-month').innerText();
+    await id('history-prev').click();
+    await expect(id('history-month')).not.toHaveText(month);
+    await id('history-next').click();
+    await expect(id('history-month')).toHaveText(month);
+    await id('history-off').click();
+    await expect(id('history-intro')).toBeVisible();
   });
 
   test('쉼 화분: 씨앗 심기 → 기본 물 3번 → 미션(운세)으로 물 받기, 머리말 화분과 새로고침 뒤에도 유지', async ({ page }) => {
