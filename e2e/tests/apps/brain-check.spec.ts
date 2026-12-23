@@ -276,6 +276,7 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     await page.getByTestId('brain-check-set-level-1').click();
     await page.getByTestId('brain-check-set-start').click();
 
+    // 첫 게임은 새 이용자라 연습부터 하고, 이 시나리오에서는 건너뜁니다.
     const startGame = async () => {
       // 시작 응답에서 문제를 읽습니다(원판 옮기기는 화면이 받은 모양으로 풀이를 계산).
       const res = page.waitForResponse(
@@ -283,7 +284,8 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
       );
       await page.getByTestId('brain-check-start').click();
       const game = (await (await res).json()).result;
-      expect(game.practice).toEqual([]); // 세트 안에서는 연습이 없습니다
+      expect(game.practice.length).toBeGreaterThan(0); // 처음 하는 게임이라 세트 안에서도 연습이 있습니다
+      await page.getByTestId('brain-check-practice-skip').click();
       return game;
     };
     const nextGame = async () => {
@@ -426,8 +428,13 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     await page.getByTestId('brain-check-rule-option-0').click();
     await expect(page.getByTestId('brain-check-progress')).toHaveText('2 / 10');
 
-    page.once('dialog', (d) => d.accept()); // 「그만둘까요?」 확인 창
+    // 「계속하기」를 누르면 그대로 이어지고, 「그만두기」를 눌러야 홈으로 갑니다.
     await page.getByTestId('brain-check-quit').click();
+    await page.getByTestId('brain-check-leave-stay').click();
+    await expect(page.getByTestId('brain-check-leave')).toHaveCount(0);
+    await expect(page.getByTestId('brain-check-progress')).toHaveText('2 / 10');
+    await page.getByTestId('brain-check-quit').click();
+    await page.getByTestId('brain-check-leave-confirm').click();
     await expect(page.getByTestId('brain-check-home-view')).toBeVisible();
     await page.getByTestId('brain-check-tab-history').click();
     await expect(page.getByTestId('brain-check-history')).toBeVisible();
@@ -721,6 +728,94 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     await page.getByTestId('brain-check-resend').click();
     // 두 번 채점됐다면 구간 3으로 건너뜁니다.
     await expect(page.getByTestId('brain-check-block')).toHaveText('구간 2/3', { timeout: 10_000 });
+  });
+
+  test('뒤로 가기: 게임 중에는 물어보고, 결과에서는 이 앱의 홈으로, 홈에서는 포털로 간다', async ({ page }) => {
+    await page.getByTestId(`service-icon-${SLUG}`).first().click(); // 대시보드에서 들어와야 앞 페이지가 있습니다
+    await page.getByTestId('brain-check-game-rule').click();
+    await page.getByTestId('brain-check-start').click();
+    await page.getByTestId('brain-check-practice-skip').click();
+    await expect(page.getByTestId('brain-check-ready')).toContainText('다음 칸에 올 그림');
+    await expect(page.getByTestId('brain-check-progress')).toHaveText('1 / 10');
+
+    await page.evaluate(() => window.history.back());
+    await expect(page.getByTestId('brain-check-leave')).toContainText('시간은 계속 가요');
+    // 확인 줄이 떠 있어도 게임은 이어지고, 판이 끝나면 그대로 제출됩니다.
+    for (let i = 1; i <= 10; i += 1) {
+      await expect(page.getByTestId('brain-check-progress')).toHaveText(`${i} / 10`);
+      await page.getByTestId('brain-check-rule-option-0').click();
+    }
+    await expect(page.getByTestId('brain-check-result')).toBeVisible();
+    await expect(page.getByTestId('brain-check-leave')).toHaveCount(0);
+
+    await page.evaluate(() => window.history.back());
+    await expect(page.getByTestId('brain-check-home-view')).toBeVisible();
+
+    // 두 번째 판은 뒤로 가기 → 그만두기. 기록은 첫 판 하나뿐입니다.
+    await page.getByTestId('brain-check-game-rule').click();
+    await page.getByTestId('brain-check-start').click();
+    await expect(page.getByTestId('brain-check-progress')).toHaveText('1 / 10');
+    await page.evaluate(() => window.history.back());
+    await page.getByTestId('brain-check-leave-confirm').click();
+    await expect(page.getByTestId('brain-check-home-view')).toBeVisible();
+    await page.getByTestId('brain-check-tab-history').click();
+    await expect(page.getByTestId('brain-check-history-item')).toHaveCount(1);
+
+    // 버튼으로 홈에 왔을 때 쌓아 둔 칸도 치웠으므로, 한 번만 눌러도 포털로 나갑니다.
+    await page.evaluate(() => window.history.back());
+    await expect(page.getByTestId(`service-icon-${SLUG}`).first()).toBeVisible();
+  });
+
+  test('한 판 더는 연습 없이 시작하고, 변화를 보여 주며, 지난 기록을 다시 열 수 있다', async ({ page }) => {
+    await page.goto(`/apps/${SLUG}`);
+    // 사람처럼 0.2초 넘게 걸려 답합니다. 너무 빠른 답이 많은 판은 지난번과 견주지 않기 때문입니다.
+    const answerAll = async () => {
+      for (let i = 1; i <= 10; i += 1) {
+        await expect(page.getByTestId('brain-check-progress')).toHaveText(`${i} / 10`);
+        await page.waitForTimeout(200);
+        await page.getByTestId('brain-check-rule-option-0').click();
+      }
+      await expect(page.getByTestId('brain-check-result')).toBeVisible();
+    };
+    await page.getByTestId('brain-check-game-rule').click();
+    await expect(page.getByTestId('brain-check-start')).toHaveText('연습하고 시작');
+    await page.getByTestId('brain-check-start').click();
+    await page.getByTestId('brain-check-practice-skip').click();
+    await answerAll();
+    await expect(page.getByTestId('brain-check-compare')).toContainText('첫 기록이에요');
+    const firstScore = await page.getByTestId('brain-check-score').innerText();
+    await page.getByTestId('brain-check-explain').click();
+    await expect(page.getByTestId('brain-check-explanation')).toBeVisible();
+
+    // 안내도 연습도 없이 준비 화면으로 바로 갑니다.
+    await page.getByTestId('brain-check-retry').click();
+    await expect(page.getByTestId('brain-check-ready')).toBeVisible();
+    await answerAll();
+    // 점수는 판마다 달라, 첫 판 점수가 문구에 이전 기록으로 쓰였는지만 봅니다.
+    await expect(page.getByTestId('brain-check-compare')).toHaveText(new RegExp(`(이전 최고|내 최고) ${firstScore}점`));
+
+    // 해 본 게임은 「바로 시작」이 큰 버튼입니다.
+    await page.getByTestId('brain-check-guide').click();
+    await expect(page.getByTestId('brain-check-start')).toHaveText('바로 시작');
+    await page.getByTestId('brain-check-start-practice').click();
+    await expect(page.getByTestId('brain-check-practice')).toBeVisible();
+    await page.getByTestId('brain-check-quit').click();
+    await page.getByTestId('brain-check-leave-confirm').click();
+
+    // 첫 판(목록에서는 두 번째 줄)을 열면 그때의 점수·비교·해설이 그대로 나옵니다.
+    await page.getByTestId('brain-check-tab-history').click();
+    await expect(page.getByTestId('brain-check-history-item')).toHaveCount(2);
+    await page.getByTestId('brain-check-history-item').nth(1).click();
+    await expect(page.getByTestId('brain-check-past-note')).toContainText('에 한 판');
+    await expect(page.getByTestId('brain-check-past-note')).toBeInViewport(); // 맨 위에서 시작
+    await expect(page.getByTestId('brain-check-score')).toHaveText(firstScore);
+    await expect(page.getByTestId('brain-check-compare')).toContainText('첫 기록이에요');
+    await expect(page.getByTestId('brain-check-explanation')).toBeVisible();
+    await expect(page.getByTestId('brain-check-today-note')).toHaveCount(0);
+    await page.getByTestId('brain-check-home').click();
+    await expect(page.getByTestId('brain-check-tab-history')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('brain-check-history-item')).toHaveCount(2);
+    await expect(page.getByTestId('brain-check-history-item').first()).toBeInViewport(); // 목록 자리로 돌아옴
   });
 
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {
