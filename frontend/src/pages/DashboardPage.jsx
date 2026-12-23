@@ -172,6 +172,8 @@ export default function DashboardPage() {
       return;
     }
     loginNoticeShownRef.current = true;
+    // Clear justLoggedIn from history state so browser reload does not re-open the login popup
+    navigate(location.pathname, { replace: true, state: null });
     if (announcements.length > 0 || restrictedApps.length > 0) {
       setLoginNoticeOpen(true);
     }
@@ -183,6 +185,8 @@ export default function DashboardPage() {
     dataDir.status,
     announcements.length,
     restrictedApps.length,
+    navigate,
+    location.pathname,
   ]);
 
   useEffect(() => {
