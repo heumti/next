@@ -26,6 +26,7 @@ test.describe('Reading Club 3+ Participants E2E Spec (app-10)', () => {
     await registerUserViaApi(request, user);
     await loginViaUI(page, { username: user.username, password: user.password });
 
+    await page.getByTestId('header-settings-btn').click();
     await page.getByTestId('data-directory-toggle').click();
     await pickMainDataFolder(page, 'MultiReadingFolder');
     await page.getByRole('button', { name: '폴더 설정 닫기' }).click();

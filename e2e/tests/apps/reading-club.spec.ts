@@ -28,6 +28,7 @@ test.describe('Standalone Reading Club App Spec (app-10)', () => {
     await loginViaUI(page, { username: user.username, password: user.password });
 
     // 0) The data folder is chosen once on the main screen (sub folders diary/ and bookclub/)
+    await page.getByTestId('header-settings-btn').click();
     await page.getByTestId('data-directory-toggle').click();
     await pickMainDataFolder(page, 'VisitorReadingNotes');
     await page.getByRole('button', { name: '폴더 설정 닫기' }).click();

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { ArrowLeft, Ban, Edit3, Plus, Shield, Trash2, Users } from 'lucide-react';
+import { Ban, Edit3, Megaphone, Plus, Shield, Trash2, Users } from 'lucide-react';
 import apiClient from '../api/client';
 import Header from '../components/Header';
 import EnglishProfileFields from '../components/EnglishProfileFields';
@@ -11,8 +10,25 @@ export default function AdminPage() {
 
   const [users, setUsers] = useState([]);
   const [blockedEmails, setBlockedEmails] = useState([]);
+  const [announcements, setAnnouncements] = useState([]);
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState({ type: '', message: '' });
+
+  // Announcement form (create / edit)
+  const [editingAnnId, setEditingAnnId] = useState(null);
+  const [annTitle, setAnnTitle] = useState('');
+  const [annContent, setAnnContent] = useState('');
+  const [annActive, setAnnActive] = useState(true);
+
+  // Add user modal
+  const addDialogRef = useRef(null);
+  const [addUsername, setAddUsername] = useState('');
+  const [addName, setAddName] = useState('');
+  const [addEmail, setAddEmail] = useState('');
+  const [addPassword, setAddPassword] = useState('');
+  const [addPasswordConfirm, setAddPasswordConfirm] = useState('');
+  const [addRole, setAddRole] = useState('USER');
+  const [addError, setAddError] = useState('');
 
   // Block email form
   const [blockPattern, setBlockPattern] = useState('');
@@ -28,6 +44,7 @@ export default function AdminPage() {
   const [editEmail, setEditEmail] = useState('');
   const [editRole, setEditRole] = useState('USER');
   const [editPassword, setEditPassword] = useState('');
+  const [editPasswordConfirm, setEditPasswordConfirm] = useState('');
   const [editError, setEditError] = useState('');
 
   // Delete user confirmation modal
@@ -36,12 +53,14 @@ export default function AdminPage() {
 
   const loadData = useCallback(async () => {
     try {
-      const [usersRes, blocksRes] = await Promise.all([
+      const [usersRes, blocksRes, annsRes] = await Promise.all([
         apiClient.get('/api/admin/users'),
         apiClient.get('/api/admin/blocked-emails'),
+        apiClient.get('/api/admin/announcements'),
       ]);
       setUsers(usersRes.data);
       setBlockedEmails(blocksRes.data);
+      setAnnouncements(annsRes.data);
     } catch (err) {
       setFeedback({
         type: 'error',
@@ -56,6 +75,109 @@ export default function AdminPage() {
     loadData();
   }, [loadData]);
 
+  const openAddDialog = () => {
+    setAddUsername('');
+    setAddName('');
+    setAddEmail('');
+    setAddPassword('');
+    setAddPasswordConfirm('');
+    setAddRole('USER');
+    setAddError('');
+    addDialogRef.current?.showModal();
+  };
+
+  const closeAddDialog = () => {
+    addDialogRef.current?.close();
+  };
+
+  const addPasswordsMismatch =
+    addPasswordConfirm.length > 0 && addPassword !== addPasswordConfirm;
+
+  const handleCreateUser = async (e) => {
+    e.preventDefault();
+    setAddError('');
+    if (addPassword !== addPasswordConfirm) {
+      setAddError('비밀번호와 비밀번호 확인이 일치하지 않습니다.');
+      return;
+    }
+    try {
+      const res = await apiClient.post('/api/admin/users', {
+        username: addUsername,
+        name: addName,
+        email: addEmail,
+        password: addPassword,
+        role: addRole,
+      });
+      setUsers((prev) => [...prev, res.data]);
+      setFeedback({
+        type: 'success',
+        message: `${res.data.username} 사용자가 추가되었습니다.`,
+      });
+      closeAddDialog();
+    } catch (err) {
+      setAddError(err.response?.data?.detail || '사용자 추가에 실패했습니다.');
+    }
+  };
+
+  const resetAnnouncementForm = () => {
+    setEditingAnnId(null);
+    setAnnTitle('');
+    setAnnContent('');
+    setAnnActive(true);
+  };
+
+  const handleSaveAnnouncement = async (e) => {
+    e.preventDefault();
+    setFeedback({ type: '', message: '' });
+    try {
+      if (editingAnnId) {
+        const res = await apiClient.patch(`/api/admin/announcements/${editingAnnId}`, {
+          title: annTitle,
+          content: annContent,
+          is_active: annActive,
+        });
+        setAnnouncements((prev) => prev.map((a) => (a.id === editingAnnId ? res.data : a)));
+        setFeedback({ type: 'success', message: '공지사항이 수정되었습니다.' });
+      } else {
+        const res = await apiClient.post('/api/admin/announcements', {
+          title: annTitle,
+          content: annContent,
+          is_active: annActive,
+        });
+        setAnnouncements((prev) => [res.data, ...prev]);
+        setFeedback({ type: 'success', message: '공지사항이 등록되었습니다.' });
+      }
+      resetAnnouncementForm();
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message: err.response?.data?.detail || '공지사항 저장에 실패했습니다.',
+      });
+    }
+  };
+
+  const handleEditAnnouncement = (item) => {
+    setEditingAnnId(item.id);
+    setAnnTitle(item.title);
+    setAnnContent(item.content);
+    setAnnActive(item.is_active);
+  };
+
+  const handleDeleteAnnouncement = async (id) => {
+    setFeedback({ type: '', message: '' });
+    try {
+      await apiClient.delete(`/api/admin/announcements/${id}`);
+      setAnnouncements((prev) => prev.filter((a) => a.id !== id));
+      if (editingAnnId === id) resetAnnouncementForm();
+      setFeedback({ type: 'success', message: '공지사항이 삭제되었습니다.' });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message: err.response?.data?.detail || '공지사항 삭제에 실패했습니다.',
+      });
+    }
+  };
+
   const openEditDialog = (targetUser) => {
     setEditingUser(targetUser);
     setEditName(targetUser.name);
@@ -64,6 +186,7 @@ export default function AdminPage() {
     setEditEmail(targetUser.email);
     setEditRole(targetUser.role);
     setEditPassword('');
+    setEditPasswordConfirm('');
     setEditError('');
     editDialogRef.current?.showModal();
   };
@@ -73,10 +196,21 @@ export default function AdminPage() {
     setEditingUser(null);
   };
 
+  const editPasswordsMismatch =
+    (editPassword.length > 0 || editPasswordConfirm.length > 0) &&
+    editPassword !== editPasswordConfirm;
+
   const handleSaveUser = async (e) => {
     e.preventDefault();
     if (!editingUser) return;
     setEditError('');
+
+    if (editPassword.trim() || editPasswordConfirm.trim()) {
+      if (editPassword !== editPasswordConfirm) {
+        setEditError('새 비밀번호와 비밀번호 확인이 일치하지 않습니다.');
+        return;
+      }
+    }
 
     const payload = {
       name: editName,
@@ -178,13 +312,6 @@ export default function AdminPage() {
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <Link
-              to="/"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            >
-              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-              <span>대시보드로</span>
-            </Link>
             <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
               <Shield className="w-5 h-5 text-indigo-600" aria-hidden="true" />
               <span>시스템 관리자 콘솔</span>
@@ -210,18 +337,155 @@ export default function AdminPage() {
           <div className="py-12 text-center text-sm text-slate-500">불러오는 중...</div>
         ) : (
           <>
+            {/* 0. Announcements Management */}
+            <section
+              aria-labelledby="admin-announcements-heading"
+              className="rounded-2xl bg-white border border-slate-200 shadow-sm p-6"
+            >
+              <h2
+                id="admin-announcements-heading"
+                className="text-base font-bold text-slate-900 flex items-center gap-2 mb-4"
+              >
+                <Megaphone className="w-5 h-5 text-indigo-600" aria-hidden="true" />
+                <span>전체 공지사항 관리 (추가 / 변경 / 삭제)</span>
+              </h2>
+
+              <form onSubmit={handleSaveAnnouncement} className="space-y-3 mb-5">
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <input
+                    type="text"
+                    required
+                    data-testid="announcement-title-input"
+                    value={annTitle}
+                    onChange={(e) => setAnnTitle(e.target.value)}
+                    placeholder="공지 제목을 입력하세요"
+                    className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                  <label className="inline-flex items-center gap-2 text-sm text-slate-700 whitespace-nowrap">
+                    <input
+                      type="checkbox"
+                      data-testid="announcement-active-checkbox"
+                      checked={annActive}
+                      onChange={(e) => setAnnActive(e.target.checked)}
+                      className="rounded border-slate-300 text-indigo-600"
+                    />
+                    로그인 시 표시
+                  </label>
+                </div>
+                <textarea
+                  required
+                  rows={2}
+                  data-testid="announcement-content-input"
+                  value={annContent}
+                  onChange={(e) => setAnnContent(e.target.value)}
+                  placeholder="공지 내용을 입력하세요"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+                <div className="flex items-center gap-2">
+                  <button
+                    type="submit"
+                    data-testid="announcement-save-btn"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+                  >
+                    <Plus className="w-4 h-4" aria-hidden="true" />
+                    <span>{editingAnnId ? '공지 수정 저장' : '공지 등록'}</span>
+                  </button>
+                  {editingAnnId && (
+                    <button
+                      type="button"
+                      onClick={resetAnnouncementForm}
+                      className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      취소
+                    </button>
+                  )}
+                </div>
+              </form>
+
+              <div className="table-wrapper rounded-xl border border-slate-200">
+                <table className="w-full text-left text-sm border-collapse">
+                  <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                    <tr>
+                      <th scope="col" className="px-4 py-3 font-semibold">제목</th>
+                      <th scope="col" className="px-4 py-3 font-semibold">내용</th>
+                      <th scope="col" className="px-4 py-3 font-semibold">상태</th>
+                      <th scope="col" className="px-4 py-3 font-semibold text-right">관리 작업</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {announcements.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="px-4 py-6 text-center text-slate-500">
+                          등록된 공지사항이 없습니다.
+                        </td>
+                      </tr>
+                    ) : (
+                      announcements.map((a) => (
+                        <tr key={a.id} className="hover:bg-slate-50/70">
+                          <td className="px-4 py-3 font-medium text-slate-900">{a.title}</td>
+                          <td className="px-4 py-3 text-slate-600 whitespace-pre-line max-w-md">{a.content}</td>
+                          <td className="px-4 py-3">
+                            <span
+                              className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                                a.is_active
+                                  ? 'bg-emerald-100 text-emerald-700'
+                                  : 'bg-slate-100 text-slate-600'
+                              }`}
+                            >
+                              {a.is_active ? '노출 중' : '숨김'}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => handleEditAnnouncement(a)}
+                              data-testid={`announcement-edit-${a.id}`}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>수정</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteAnnouncement(a.id)}
+                              data-testid={`announcement-delete-${a.id}`}
+                              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-100"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>삭제</span>
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
             {/* 1. User Management */}
             <section
               aria-labelledby="admin-users-heading"
               className="rounded-2xl bg-white border border-slate-200 shadow-sm p-6"
             >
-              <h2
-                id="admin-users-heading"
-                className="text-base font-bold text-slate-900 flex items-center gap-2 mb-4"
-              >
-                <Users className="w-5 h-5 text-indigo-600" aria-hidden="true" />
-                <span>가입 사용자 관리 (정보 변경 / 삭제)</span>
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <h2
+                  id="admin-users-heading"
+                  className="text-base font-bold text-slate-900 flex items-center gap-2"
+                >
+                  <Users className="w-5 h-5 text-indigo-600" aria-hidden="true" />
+                  <span>가입 사용자 관리 (추가 / 정보 변경 / 삭제)</span>
+                </h2>
+                <button
+                  type="button"
+                  onClick={openAddDialog}
+                  data-testid="admin-user-add-btn"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-indigo-700"
+                >
+                  <Plus className="w-4 h-4" aria-hidden="true" />
+                  <span>사용자 추가</span>
+                </button>
+              </div>
 
               <div
                 tabIndex={0}
@@ -449,6 +713,144 @@ export default function AdminPage() {
         )}
       </main>
 
+      {/* Native Add User Modal Dialog */}
+      <dialog
+        ref={addDialogRef}
+        aria-labelledby="add-user-dialog-title"
+        closedby="closerequest"
+        className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl"
+      >
+        <h1 id="add-user-dialog-title" className="text-lg font-bold text-slate-900 mb-4">
+          사용자 추가
+        </h1>
+        {addError && (
+          <div
+            role="alert"
+            data-testid="admin-add-error"
+            className="mb-4 rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700"
+          >
+            {addError}
+          </div>
+        )}
+        <form onSubmit={handleCreateUser} className="space-y-3">
+          <div>
+            <label htmlFor="add-user-username" className="block text-sm font-medium text-slate-700 mb-1">
+              사용자 ID
+            </label>
+            <input
+              id="add-user-username"
+              type="text"
+              required
+              data-testid="admin-add-username"
+              value={addUsername}
+              onChange={(e) => setAddUsername(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label htmlFor="add-user-name" className="block text-sm font-medium text-slate-700 mb-1">
+              이름
+            </label>
+            <input
+              id="add-user-name"
+              type="text"
+              required
+              data-testid="admin-add-name"
+              value={addName}
+              onChange={(e) => setAddName(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label htmlFor="add-user-email" className="block text-sm font-medium text-slate-700 mb-1">
+              E-mail
+            </label>
+            <input
+              id="add-user-email"
+              type="email"
+              required
+              data-testid="admin-add-email"
+              value={addEmail}
+              onChange={(e) => setAddEmail(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label htmlFor="add-user-password" className="block text-sm font-medium text-slate-700 mb-1">
+              비밀번호
+            </label>
+            <input
+              id="add-user-password"
+              type="password"
+              required
+              minLength={4}
+              data-testid="admin-add-password"
+              value={addPassword}
+              onChange={(e) => setAddPassword(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label htmlFor="add-user-password-confirm" className="block text-sm font-medium text-slate-700 mb-1">
+              비밀번호 확인
+            </label>
+            <input
+              id="add-user-password-confirm"
+              type="password"
+              required
+              minLength={4}
+              data-testid="admin-add-password-confirm"
+              value={addPasswordConfirm}
+              onChange={(e) => setAddPasswordConfirm(e.target.value)}
+              className={`w-full rounded-lg border px-3 py-2 text-sm ${
+                addPasswordsMismatch ? 'border-red-400' : 'border-slate-300'
+              }`}
+              placeholder="비밀번호를 한 번 더 입력"
+            />
+            {addPasswordsMismatch && (
+              <p
+                data-testid="admin-add-password-mismatch"
+                className="mt-1 text-xs text-red-600"
+              >
+                비밀번호가 일치하지 않습니다.
+              </p>
+            )}
+          </div>
+          <div>
+            <label htmlFor="add-user-role" className="block text-sm font-medium text-slate-700 mb-1">
+              권한
+            </label>
+            <select
+              id="add-user-role"
+              data-testid="admin-add-role"
+              value={addRole}
+              onChange={(e) => setAddRole(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+            >
+              <option value="USER">USER</option>
+              <option value="ADMIN">ADMIN</option>
+            </select>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={closeAddDialog}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              취소
+            </button>
+            <button
+              type="submit"
+              disabled={addPasswordsMismatch}
+              data-testid="admin-add-save-btn"
+              className="rounded-lg bg-indigo-600 text-white px-4 py-2 text-sm font-semibold hover:bg-indigo-700 disabled:opacity-60"
+            >
+              추가
+            </button>
+          </div>
+        </form>
+      </dialog>
+
       {/* Native Edit User Modal Dialog */}
       <dialog
         ref={editDialogRef}
@@ -554,6 +956,35 @@ export default function AdminPage() {
             />
           </div>
 
+          <div>
+            <label
+              htmlFor="edit-user-password-confirm"
+              className="block text-sm font-medium text-slate-700 mb-1"
+            >
+              새 비밀번호 확인 (변경 시에만 입력)
+            </label>
+            <input
+              id="edit-user-password-confirm"
+              type="password"
+              minLength={4}
+              data-testid="admin-edit-password-confirm"
+              value={editPasswordConfirm}
+              onChange={(e) => setEditPasswordConfirm(e.target.value)}
+              placeholder="새 비밀번호를 한 번 더 입력"
+              className={`w-full rounded-lg border px-3 py-2 text-sm ${
+                editPasswordsMismatch ? 'border-red-400' : 'border-slate-300'
+              }`}
+            />
+            {editPasswordsMismatch && (
+              <p
+                data-testid="admin-edit-password-mismatch"
+                className="mt-1 text-xs text-red-600"
+              >
+                새 비밀번호가 일치하지 않습니다.
+              </p>
+            )}
+          </div>
+
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
@@ -564,8 +995,9 @@ export default function AdminPage() {
             </button>
             <button
               type="submit"
+              disabled={editPasswordsMismatch}
               data-testid="admin-edit-save-btn"
-              className="rounded-lg bg-indigo-600 text-white px-4 py-2 text-sm font-semibold hover:bg-indigo-700"
+              className="rounded-lg bg-indigo-600 text-white px-4 py-2 text-sm font-semibold hover:bg-indigo-700 disabled:opacity-60"
             >
               저장
             </button>

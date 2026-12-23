@@ -120,6 +120,7 @@ test.describe('Standalone AI Storybook Studio Spec (app-01)', () => {
     expect(txtDl.suggestedFilename()).toMatch(/\.txt$/);
 
     // Switch AI provider to NVIDIA API via top Header Model 설정 -> regenerating image routes to Custom Qwen-Image
+    await page.getByTestId('header-settings-btn').click();
     await page.getByTestId('ai-model-settings-toggle').click();
     await page.getByTestId('ai-provider-nvidia').click();
     await page.getByTestId('ai-settings-save-btn').click();

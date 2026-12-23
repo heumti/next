@@ -16,11 +16,12 @@ export default function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
 
   if (user) {
+    const dest = user.role === 'ADMIN' ? '/admin' : '/';
     return (
       <Navigate
-        to="/"
+        to={dest}
         replace
-        state={loggedInRef.current ? { justLoggedIn: true } : undefined}
+        state={loggedInRef.current && user.role !== 'ADMIN' ? { justLoggedIn: true } : undefined}
       />
     );
   }
@@ -31,8 +32,12 @@ export default function LoginPage() {
     setSubmitting(true);
     try {
       loggedInRef.current = true;
-      await login(username, password);
-      navigate('/', { replace: true, state: { justLoggedIn: true } });
+      const loggedInUser = await login(username, password);
+      if (loggedInUser?.role === 'ADMIN') {
+        navigate('/admin', { replace: true });
+      } else {
+        navigate('/', { replace: true, state: { justLoggedIn: true } });
+      }
     } catch (err) {
       loggedInRef.current = false;
       setError(

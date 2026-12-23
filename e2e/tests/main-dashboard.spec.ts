@@ -48,7 +48,8 @@ test.describe('Main Dashboard Missing Items E2E Spec', () => {
     const brandIcon = page.getByRole('img', { name: 'NEXT 로고' });
     await expect(brandIcon).toBeVisible();
 
-    // 2) DataDirectorySettings button & modal
+    // 2) Settings button -> DataDirectorySettings button & modal
+    await page.getByTestId('header-settings-btn').click();
     const folderBtn = page.getByTestId('data-directory-toggle');
     await expect(folderBtn).toBeVisible();
     await folderBtn.click();

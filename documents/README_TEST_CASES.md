@@ -2,18 +2,18 @@
 
 ## 11. 테스트 케이스 현황 및 코드 커버리지 (App별 / Main 공통)
 
-전체 자동화 테스트 케이스는 **총 966개**입니다 (`pytest --collect-only` 및 Playwright 스펙 집계 기준, 코드 커버리지 수치는 `2026-12-21` 전체 실행 리포트 기준).
+전체 자동화 테스트 케이스는 **총 995개**입니다 (`pytest --collect-only` 및 Playwright 스펙 집계 기준, 코드 커버리지 수치는 `2026-12-21` 전체 실행 리포트 기준).
 
-- **Backend UT (`pytest`) 수집 수**: **835개 (40개 파일)**
-- **Frontend E2E (`Playwright`) 실행 케이스 수**: **131개 (43개 파일, `for` 루프 확장 포함)**
+- **Backend UT (`pytest`) 수집 수**: **857개 (41개 파일)**
+- **Frontend E2E (`Playwright`) 실행 케이스 수**: **138개 (44개 파일, `for` 루프 확장 포함)**
 - **전체 코드 커버리지 (`app/`, 직전 측정 기준)**: **73.1%** (`27,409` stmts / `7,373` miss)
 - 상세 HTML 리포트: `backend/htmlcov/index.html`
 
 | 구분                              |     Backend UT (`pytest`) | Frontend E2E (`Playwright`) |            합계 |
 | :-------------------------------- | --------------------------: | ----------------------------: | --------------: |
-| **개별 Application (24개)** |           731개 (23개 파일) |              92개 (27개 파일) | **823개** |
-| **Main / 공통 기능**        |           104개 (17개 파일) |              39개 (16개 파일) | **143개** |
-| **전체 합계**               | **835개 (40개 파일)** |   **131개 (43개 파일)** | **966개** |
+| **개별 Application (24개)** |           751개 (23개 파일) |              98개 (27개 파일) | **849개** |
+| **Main / 공통 기능**        |           106개 (18개 파일) |              40개 (17개 파일) | **146개** |
+| **전체 합계**               | **857개 (41개 파일)** |   **138개 (44개 파일)** | **995개** |
 
 ### 11.1 Application별 테스트 케이스 수 및 커버리지
 
@@ -24,13 +24,13 @@
 |     `app-03`     | 주식 정보 30초 체크 |              79 |                                             8 |  **91.1%** |                                            |
 |     `app-04`     | 기술 면접 모의 코치 |             114 |                                            25 |  **97.2%** |                                            |
 |     `app-05`     | 스케줄러            |               8 |                                             1 |  **84.9%** |                                            |
-|     `app-06`     | 오늘의 쉼표         |             288 |                                            16 |  **97.5%** | 홈 화분 카드 E2E 3개 추가                  |
+|     `app-06`     | 오늘의 쉼표         |             299 |                                            16 |  **97.5%** | 홈 화분 카드 E2E 3개 추가                  |
 |     `app-07`     | 몬스터 디펜스       |               2 |        3 (`squad-defense` 1 + `result` 2) |  **88.4%** |                                            |
 |     `app-08`     | 초원의 개구리       |               3 |           3 (`aqua-quest` 1 + `result` 2) |  **81.7%** |                                            |
 |     `app-09`     | 그림일기            |              18 |                                             1 |  **84.1%** | `test_diary_image_size.py`(11) 공통 별도 |
 |     `app-10`     | 독서 토론           |              17 |          2 (`reading-club` 1 + `multi` 1) |  **74.5%** |                                            |
 |     `app-11`     | 영어 공부           |              12 |      1 (+ `language-custom-scene` 1 공용) |  **76.6%** |                                            |
-|     `app-12`     | 역량 게임 연습장    |             115 |                                            17 |  **97.7%** |                                            |
+|     `app-12`     | 역량 게임 연습장    |             124 |                                            17 |  **97.7%** |                                            |
 |     `app-13`     | 프랑스어 공부       |            15\* |      1 (+ `language-custom-scene` 1 공용) | **100.0%** | 래퍼 모듈 (공용 엔진 검증)                 |
 |     `app-14`     | 일본어 공부         |            15\* |      1 (+ `language-custom-scene` 1 공용) | **100.0%** | 래퍼 모듈 (공용 엔진 검증)                 |
 |     `app-15`     | 스페인어 공부       |            15\* |      1 (+ `language-custom-scene` 1 공용) | **100.0%** | 래퍼 모듈 (공용 엔진 검증)                 |
@@ -48,7 +48,7 @@
 
 ### 11.2 Main / 공통 기능 테스트 케이스 수 및 커버리지
 
-#### Backend UT (`pytest`, 104개)
+#### Backend UT (`pytest`, 106개)
 
 | 파일                                | 케이스 수 | 대상 모듈 / 직전 측정 Coverage                                       |
 | :---------------------------------- | --------: | :------------------------------------------------------------------- |
@@ -63,6 +63,7 @@
 | `test_portal_core.py`             |         6 | `app/routers` (**87.4%**), `app/main.py` (**80.5%**) |
 | `test_usage_summary.py`           |         6 | `app/services/tracker.py` (**92.2%**)                        |
 | `test_news_rss.py`                |         5 | `app/services/news_rss.py` (**88.0%**)                       |
+| `test_announcements.py`           |         2 | **신규** 공지사항 CRUD · 관리자 사용자 추가                          |
 | `test_ai_settings.py`             |         2 | AI 모델 전역 설정                                                    |
 | `test_ai_settings_per_service.py` |         2 | 서비스별 다중 모델 설정                                              |
 | `test_db_seed_and_cache.py`       |         2 | `app/db` (**98.5%**)                                         |
@@ -70,16 +71,17 @@
 | `test_services_readiness.py`      |         1 | 사전 설정 누락 검사 (NVIDIA `CUSTOM_AI_API_KEY` 점검 포함)         |
 | `apps/test_isolation.py`          |         1 | 서비스 간 격리 검증                                                  |
 
-#### Frontend E2E (`Playwright`, 39개)
+#### Frontend E2E (`Playwright`, 40개)
 
 | 파일                                                                                                                                                                                                                                       | 케이스 수 | 비고                                                    |
 | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------: | :------------------------------------------------------ |
 | `model-api-fail-alerts.spec.ts`                                                                                                                                                                                                          |        11 | 11개 AI 서비스 실패 Alert 검증                          |
-| `api-key-warning.spec.ts`                                                                                                                                                                                                                |         7 | **신규** (`app-01`/`02`/`09` API Key 누락 차단 · 헤더 배지) |
+| `api-key-warning.spec.ts`                                                                                                                                                                                                                |         7 | `app-01`/`02`/`09` API Key 누락 차단 · 헤더 경고 배지   |
 | `assistant-chatbot.spec.ts`                                                                                                                                                                                                              |         3 |                                                         |
 | `auth-guard.spec.ts`                                                                                                                                                                                                                     |         2 |                                                         |
 | `auto-logout.spec.ts`                                                                                                                                                                                                                    |         2 |                                                         |
-| `profile-english-name.spec.ts`                                                                                                                                                                                                           |         2 |                                                         |
+| `profile-english-name.spec.ts`                                                                                                                                                                                                           |         2 | 통합 `설정` 모달 기준 갱신                              |
 | `recommendation.spec.ts`                                                                                                                                                                                                                 |         2 |                                                         |
 | `weather.spec.ts`                                                                                                                                                                                                                        |         2 |                                                         |
+| `announcements-and-admin.spec.ts`                                                                                                                                                                                                        |         1 | **신규** 관리자 전용 화면·공지·로그인 안내 팝업         |
 | `admin-management.spec.ts`, `ai-apps-routing.spec.ts`, `ai-error-alert.spec.ts`, `ai-model-settings.spec.ts`, `main-dashboard.spec.ts`, `news-rss.spec.ts`, `service-isolation.spec.ts`, `usage-tracking.spec.ts` (각 1개) |         8 |                                                         |

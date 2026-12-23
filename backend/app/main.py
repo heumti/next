@@ -12,7 +12,7 @@ from app.db.seed import seed_initial_data
 import app.models  # noqa: F401 - ensure all ORM models are registered
 from app.ai_modules.life_doc.router import router as life_doc_router
 from app.ai_modules.plana.router import router as plana_router
-from app.routers import admin, ai_apps, ai_settings, assistant, auth, news, services, usage, weather
+from app.routers import admin, ai_apps, ai_settings, announcements, assistant, auth, news, services, usage, weather
 
 
 @asynccontextmanager
@@ -86,6 +86,7 @@ app.add_middleware(
 
 app.include_router(auth.router)
 app.include_router(admin.router)
+app.include_router(announcements.router)
 app.include_router(ai_settings.router)
 app.include_router(news.router)
 app.include_router(weather.router)

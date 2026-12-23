@@ -264,10 +264,16 @@ Copy-Item backend\.env-example backend\.env
 |                      | `KAKAO_REST_API_KEY`                                                | 스케줄러 매장 전화번호·주소 조회    | 선택 (카카오맵 활성화 필요)                          |
 |                      | `PUBLIC_DATA_API_KEY`                                               | GreenWays·BuddyTrip 공공데이터 조회 | 선택 (미설정 시 예시 데이터)                         |
 
-> **배포 DB 안내 (SQLite ↔ Neon PostgreSQL 하이브리드)**:
-> - **로컬 개발 · 테스트(`pytest` / E2E)**는 `backend/.env`의 `sqlite:///./app.db`로 **SQLite**를 사용합니다.
-> - **Render 배포**에서는 Render 대시보드 `Environment`의 `DATABASE_URL`에 **Neon PostgreSQL** 접속 URL을 등록해 **회원가입·로그인·차단 이메일·AI 모델 설정·이용/추천 기록·챗봇 이력**이 재배포 후에도 영구 유지됩니다. (`postgres://` / `postgresql://` → `postgresql+psycopg://` 자동 변환 및 `pool_pre_ping=True` 적용)
-> - 개별 서비스 DB(`service_dbs/*.db`)는 별도 `*_DATABASE_URL`을 지정하지 않는 한 기존 SQLite를 유지하며, 그림일기(`app-09`)·독서토론(`app-10`)은 계속 접속자 PC 로컬 폴더에 저장됩니다.
+> **Local vs Render 배포 DB 사용 비교 (`DATABASE_URL` 기준 자동 분기)**:
+> - **로컬 개발 · 테스트(`pytest` / E2E)**는 `backend/.env`의 `sqlite:///./app.db`로 **SQLite (`NullPool`)**를 사용합니다.
+> - **Render 배포**에서는 Render 대시보드 `Environment`에 **Neon PostgreSQL** `DATABASE_URL`을 등록하면, 아래 **메인 DB + 개별 앱 8종**이 별도 환경변수 추가 없이 자동으로 Neon을 사용합니다. (`postgres://` / `postgresql://` → `postgresql+psycopg://` 정규화, `pool_pre_ping=True`, `pool_size=10`, `max_overflow=20`)
+>
+> | 구분 | 대상 서비스 / 데이터 | Local (개발·테스트) | Render 배포 |
+> | :--- | :--- | :--- | :--- |
+> | **메인 DB** | 회원가입·로그인(`users`), 차단 이메일, AI 모델 설정, 이용·추천 기록(`service_usage_logs`), 비서 챗봇 이력 | SQLite (`app.db`, `NullPool`) | **Neon PostgreSQL** (영구 유지) |
+> | **개별 앱 (Neon 자동 전환, 8종)** | `app-05` 스케줄러(`schedule_memos`), `app-11`·`13`·`14`·`15` 어학공부 4종(`english/french/japanese/spanish_review_notes`), `app-19` SSH 터미널(`ssh_terminal_profiles`), `app-07` 몬스터 디펜스, `app-08` 초원의 개구리 | SQLite (`service_dbs/*.db`) | **Neon PostgreSQL** (영구 유지 · 언어별 개별 테이블 격리) |
+> | **개별 앱 (SQLite 유지)** | 스토리북(`app-01`), 주식체크(`app-03`), 기술면접(`app-04`), 오늘의 쉼표(`app-06`), 역량게임(`app-12`), PLANA(`app-16`), 생활서류(`app-17`), Formeter(`app-18`), `next-pickit`/`greenways`/`careermate`/`buddytrip` 및 임시 캐시(`user_cache.db`) | SQLite (`service_dbs/*.db`) | SQLite (재배포 시 초기화) |
+> | **사용자 PC 로컬 / 무상태** | 그림일기(`app-09`, `diary/`), 독서토론(`app-10`, `bookclub/`) / 그림해설(`app-02`), EDA Tool(`app-20`) | PC 로컬 폴더 / DB 미사용 | PC 로컬 폴더 / DB 미사용 (영향 없음) |
 
 ### 4.3 Frontend 환경변수 (`frontend/.env`)
 
@@ -434,4 +440,4 @@ npx playwright test
 | :--- | :--- | :--- |
 | **9. 화면 와이어프레임 (UI 구성)** | [documents/README_WIREFRAMES.md](./documents/README_WIREFRAMES.md) | 공통 헤더·대시보드·워크스페이스 및 24개 서비스 화면 와이어프레임 |
 | **10. UML 다이어그램** | [documents/README_UML.md](./documents/README_UML.md) | 시스템 아키텍처, 클래스/시퀀스/상태/ER 다이어그램 및 앱별 UML |
-| **11. 테스트 케이스 현황 및 커버리지** | [documents/README_TEST_CASES.md](./documents/README_TEST_CASES.md) | pytest **835개** · Playwright E2E **131개** (총 **966개**) 및 커버리지 현황 |
+| **11. 테스트 케이스 현황 및 커버리지** | [documents/README_TEST_CASES.md](./documents/README_TEST_CASES.md) | `pytest` **857개** · Playwright E2E **138개** (총 **995개**) 및 커버리지 현황 |

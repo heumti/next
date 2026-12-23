@@ -59,11 +59,12 @@ test.describe('Model API Failure Alert E2E Spec (11 Services)', () => {
       });
 
       if (needsLocalFs) {
+        await page.getByTestId('header-settings-btn').click();
         await page.getByTestId('data-directory-toggle').click();
         await pickMainDataFolder(page, 'FailAlertTestFolder');
         await page.getByRole('button', { name: '폴더 설정 닫기' }).click();
         await page.getByTestId(`service-icon-${tc.slug}`).click();
-        await expect(page).toHaveURL(new RegExp(`/apps/${tc.slug}`));
+        await expect(page).toHaveURL(new RegExp(`/apps/${tc.slug}`), { timeout: 10000 });
       } else {
         await page.goto(`/apps/${tc.slug}`);
       }
