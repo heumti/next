@@ -69,6 +69,107 @@ AI_PARTICIPANT_PROFILES: tuple[dict[str, str], ...] = (
 )
 
 
+PERSONA_PRESETS: tuple[dict[str, str], ...] = (
+    {
+        "id": "atmosphere",
+        "role_ko": "감성·분위기 리더",
+        "role_en": "Atmosphere & Prose Reader",
+        "description_ko": "문체의 리듬과 장면의 정서, 섬세한 분위기에 주목합니다.",
+        "persona_en": "Warm literary reader who notices prose rhythm, atmosphere, and subtle emotional details.",
+    },
+    {
+        "id": "critical",
+        "role_ko": "비판적 사고",
+        "role_en": "Critical Thinker",
+        "description_ko": "인물의 동기와 전개 방식, 반대 관점을 날카롭게 질문합니다.",
+        "persona_en": "Curious analytical reader who questions character motives, plot choices, and contrasting viewpoints.",
+    },
+    {
+        "id": "empathetic",
+        "role_ko": "공감·스토리텔러",
+        "role_en": "Empathetic Storyteller",
+        "description_ko": "등장인물의 감정에 공감하며 일상의 인간관계와 연결합니다.",
+        "persona_en": "Warm, empathetic reader who connects scenes to everyday human relationships and personal feelings.",
+    },
+    {
+        "id": "symbol",
+        "role_ko": "디테일·상징 탐색가",
+        "role_en": "Symbol & Detail Hunter",
+        "description_ko": "반복되는 모티프와 작은 복선, 은유적 표현을 찾아냅니다.",
+        "persona_en": "Observant reader who spots recurring motifs, small clues, and social or historical nuances.",
+    },
+    {
+        "id": "humorous",
+        "role_ko": "유머·가벼운 수다",
+        "role_en": "Witty Casual Reader",
+        "description_ko": "재치 있고 편안한 말투로 부담 없이 책 이야기를 나눕니다.",
+        "persona_en": "Witty, lighthearted reader who uses gentle humor and playful analogies while staying respectful of the book.",
+    },
+    {
+        "id": "historical",
+        "role_ko": "역사·배경 해설가",
+        "role_en": "Historical Context Guide",
+        "description_ko": "작품이 쓰인 시대적·사회적 배경과 맥락을 짚어 줍니다.",
+        "persona_en": "Thoughtful reader who highlights the historical, cultural, and social context behind characters and events.",
+    },
+    {
+        "id": "philosophical",
+        "role_ko": "철학·주제 탐구자",
+        "role_en": "Philosophical Inquirer",
+        "description_ko": "도덕적 딜레마와 삶의 의미 같은 깊은 질문을 던집니다.",
+        "persona_en": "Reflective reader who explores moral dilemmas, existential themes, and big philosophical questions raised by the chapter.",
+    },
+    {
+        "id": "pragmatic",
+        "role_ko": "현실적·직설적 비평가",
+        "role_en": "Direct & Pragmatic Critic",
+        "description_ko": "돌려 말하지 않고 현실적인 시각에서 장단점을 분명하게 평가합니다.",
+        "persona_en": "Direct, practical reader who gives honest, grounded critiques of character decisions and storytelling pacing.",
+    },
+)
+
+_PERSONA_PRESET_BY_ID: dict[str, dict[str, str]] = {p["id"]: p for p in PERSONA_PRESETS}
+
+
+def _apply_participant_persona_override(
+    base_profile: dict[str, str],
+    override: Any,
+) -> dict[str, str]:
+    profile = dict(base_profile)
+    if not isinstance(override, dict):
+        return profile
+
+    preset_id = str(override.get("preset_id") or "").strip()
+    if preset_id and preset_id in _PERSONA_PRESET_BY_ID:
+        preset = _PERSONA_PRESET_BY_ID[preset_id]
+        profile["preset_id"] = preset_id
+        profile["role_ko"] = preset["role_ko"]
+        profile["role_en"] = preset["role_en"]
+        profile["persona_en"] = preset["persona_en"]
+
+    custom_role = str(override.get("role_ko") or "").strip()[:40]
+    if custom_role:
+        profile["role_ko"] = custom_role
+
+    custom_role_en = str(override.get("role_en") or "").strip()[:60]
+    if custom_role_en:
+        profile["role_en"] = custom_role_en
+
+    custom_text = str(
+        override.get("persona_text")
+        or override.get("custom_persona")
+        or override.get("persona_en")
+        or ""
+    ).strip()[:300]
+    if custom_text:
+        profile["custom_persona"] = custom_text
+        profile["persona_en"] = (
+            f"User-configured disposition: {custom_text} "
+            f"(Base style: {profile['role_en']})."
+        )
+    return profile
+
+
 def _normalize_participant_count(raw_count: Any) -> int:
     try:
         val = int(raw_count)
@@ -80,16 +181,18 @@ def _normalize_participant_count(raw_count: Any) -> int:
 def _get_active_ai_participants(
     participant_count: int,
     selected_participant_ids: Any = None,
+    participant_personas: Any = None,
 ) -> list[dict[str, str]]:
     needed = _normalize_participant_count(participant_count) - 1
     by_id = {p["id"]: p for p in AI_PARTICIPANT_PROFILES}
+    personas_map = participant_personas if isinstance(participant_personas, dict) else {}
     chosen: list[dict[str, str]] = []
     seen: set[str] = set()
     if isinstance(selected_participant_ids, list):
         for pid in selected_participant_ids:
             key = str(pid or "").strip()
             if key in by_id and key not in seen:
-                chosen.append(dict(by_id[key]))
+                chosen.append(_apply_participant_persona_override(by_id[key], personas_map.get(key)))
                 seen.add(key)
                 if len(chosen) >= needed:
                     break
@@ -97,13 +200,13 @@ def _get_active_ai_participants(
         if len(chosen) >= needed:
             break
         if p["id"] not in seen:
-            chosen.append(dict(p))
+            chosen.append(_apply_participant_persona_override(p, personas_map.get(p["id"])))
             seen.add(p["id"])
     return chosen
 
 
 def _speaker_from_profile(p: dict[str, str]) -> dict[str, str]:
-    return {
+    speaker = {
         "id": p["id"],
         "name_en": p["name_en"],
         "name_ko": p["name_ko"],
@@ -112,6 +215,11 @@ def _speaker_from_profile(p: dict[str, str]) -> dict[str, str]:
         "role_ko": p["role_ko"],
         "role_en": p["role_en"],
     }
+    if p.get("preset_id"):
+        speaker["preset_id"] = p["preset_id"]
+    if p.get("custom_persona"):
+        speaker["custom_persona"] = p["custom_persona"]
+    return speaker
 
 
 def _detect_mentioned_participant_ids(
@@ -1208,6 +1316,7 @@ async def run_reading_club(payload: dict[str, Any], user_id: int) -> dict[str, A
             "min_participants": MIN_PARTICIPANTS,
             "max_participants": MAX_PARTICIPANTS,
             "ai_participants": [_speaker_from_profile(p) for p in AI_PARTICIPANT_PROFILES],
+            "persona_presets": [dict(p) for p in PERSONA_PRESETS],
             **_model_info_dict(client),
         }
 
@@ -1331,6 +1440,7 @@ async def run_reading_club(payload: dict[str, Any], user_id: int) -> dict[str, A
         active_ai = _get_active_ai_participants(
             participant_count,
             payload.get("selected_participant_ids") or book.get("selected_participant_ids"),
+            payload.get("participant_personas") or book.get("participant_personas"),
         )
         opener_profile = active_ai[0]
 
@@ -1551,6 +1661,7 @@ async def run_reading_club(payload: dict[str, Any], user_id: int) -> dict[str, A
         active_ai = _get_active_ai_participants(
             participant_count,
             payload.get("selected_participant_ids") or book.get("selected_participant_ids"),
+            payload.get("participant_personas") or book.get("participant_personas"),
         )
         responders, is_targeted, next_speaker_idx = _resolve_responders(
             active_ai=active_ai,

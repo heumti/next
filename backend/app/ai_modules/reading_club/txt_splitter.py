@@ -18,8 +18,13 @@ _EXCLUDED_SECTION_RE = re.compile(
     r"table\s+of\s+contents|contents|목\s*차|차\s*례|"
     r"list\s+of\s+illustrations|table\s+of\s+illustrations|illustrations|"
     r"preface|foreword|introduction|introductory\s+note|acknowledg(?:e)?ments?|dedication|copyright|title\s*page|"
-    r"author'?s?\s+note|publisher'?s?\s+note|editor'?s?\s+note|note\s+to\s+the\s+reader|about\s+the\s+author|translator'?s?\s+note|"
-    r"서\s*문|머리말|머리글|프롤로그|들어가며|여는\s*글|들어가는\s*글|추천사|감사의\s*글|저자\s*소개|역자\s*서문|옮긴이의\s*글|판권|일러두기|삽화\s*목록|출판사\s*서문|편집자\s*주"
+    r"author['’]?s?\s+(?:note|preface|introduction|foreword)|"
+    r"publisher['’]?s?\s+(?:note|preface|introduction|foreword)|"
+    r"editor['’]?s?\s+(?:note|preface|introduction|foreword)|"
+    r"translator['’]?s?\s+(?:note|preface|introduction|foreword)|"
+    r"etymology|extracts|epigraph|dramatis\s+personae|cast\s+of\s+characters|list\s+of\s+characters|chronology|"
+    r"note\s+to\s+the\s+reader|about\s+the\s+author|on\s+the\s+author|"
+    r"서\s*문|머리말|머리글|프롤로그|들어가며|여는\s*글|들어가는\s*글|추천사|감사의\s*글|저자\s*소개|역자\s*서문|역자\s*머리말|옮긴이의\s*글|판권|일러두기|삽화\s*목록|출판사\s*서문|편집자\s*주"
     r")\b",
     re.IGNORECASE,
 )
@@ -88,8 +93,11 @@ _FRONT_MATTER_LINE_RE = re.compile(
     r"(table\s+of\s+contents|contents|목\s*차|차\s*례|"
     r"list\s+of\s+illustrations|table\s+of\s+illustrations|"
     r"preface|foreword|introduction|introductory\s+note|dedication|acknowledg(?:e)?ments?|"
-    r"author'?s?\s+note|publisher'?s?\s+note|editor'?s?\s+note|translator'?s?\s+note|"
-    r"서\s*문|머리말|머리글|프롤로그|추천사|감사의\s*글|역자\s*서문|옮긴이의\s*글|일러두기|삽화\s*목록)"
+    r"author['’]?s?\s+(?:note|preface|introduction|foreword)|"
+    r"publisher['’]?s?\s+(?:note|preface|introduction|foreword)|"
+    r"editor['’]?s?\s+(?:note|preface|introduction|foreword)|"
+    r"translator['’]?s?\s+(?:note|preface|introduction|foreword)|"
+    r"서\s*문|머리말|머리글|프롤로그|추천사|감사의\s*글|역자\s*서문|역자\s*머리말|옮긴이의\s*글|일러두기|삽화\s*목록)"
     r"[\s.:—\-\]]*$",
     re.IGNORECASE,
 )
@@ -721,14 +729,37 @@ def analyze_and_split_txt(raw_bytes: bytes) -> TxtSplitResult:
         excluded_sections: list[str] = list(gb_excluded) + ["Contents / 목차"]
         located = _find_heading_positions(full_text, toc_entries, adjusted_body_offset)
         if len(located) >= 2:
+            # Skip any front-matter / container headings (e.g. ETYMOLOGY, EXTRACTS, TRANSLATOR'S PREFACE, PART I)
+            # that appear before the very first numbered Chapter heading.
+            first_chapter_idx: Optional[int] = None
+            for i, (et, _hs, _he) in enumerate(located):
+                cleaned_et = et.strip()
+                if (
+                    _CHAPTER_MARKER_RE.match(cleaned_et)
+                    or _KOREAN_CHAPTER_MARKER_RE.match(cleaned_et)
+                ):
+                    first_chapter_idx = i
+                    break
+
             chapters: list[SplitChapter] = []
             for idx, (entry_title, _h_start, h_end) in enumerate(located):
                 next_start = located[idx + 1][1] if idx + 1 < len(located) else len(full_text)
                 section_body = full_text[h_end:next_start].strip()
+                if first_chapter_idx is not None and idx < first_chapter_idx:
+                    excluded_sections.append(entry_title)
+                    continue
                 if is_excluded_section_title(entry_title):
                     excluded_sections.append(entry_title)
                     continue
                 if not section_body:
+                    continue
+                # Skip header-only container headings (e.g. "PART I" right before "CHAPTER I")
+                if (
+                    _PART_BOOK_MARKER_RE.match(entry_title.strip())
+                    and len(section_body) < 80
+                    and idx + 1 < len(located)
+                ):
+                    excluded_sections.append(entry_title)
                     continue
                 chapters.append(
                     SplitChapter(

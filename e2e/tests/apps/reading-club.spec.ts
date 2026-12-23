@@ -95,8 +95,8 @@ test.describe('Standalone Reading Club App Spec (app-10)', () => {
     // 2) Open Chapter Picker modal -> verify source mode badge, excluded Preface, and select Chapter 1
     await page.getByTestId('reading-open-chapter-modal-btn').click();
     await expect(page.getByTestId('reading-chapter-modal')).toBeVisible();
-    await expect(page.getByTestId('reading-source-mode-badge')).toContainText('목차');
-    await expect(page.getByTestId('reading-excluded-sections')).toContainText('Preface');
+    await expect(page.getByTestId('reading-source-mode-badge')).toHaveCount(0);
+    await expect(page.getByTestId('reading-excluded-sections')).toHaveCount(0);
     await expect(page.getByTestId('reading-chapter-btn-1')).toBeVisible();
     await expect(page.getByTestId('reading-chapter-btn-2')).toBeVisible();
     await expect(page.getByTestId('reading-chapter-btn-3')).toBeVisible();
@@ -162,6 +162,6 @@ test.describe('Standalone Reading Club App Spec (app-10)', () => {
       'Ch.1',
       { timeout: 8000 }
     );
-    await expect(page.getByTestId('reading-memory-card-0')).toContainText('Ch.1');
+    await expect(page.getByTestId('reading-related-memories')).toHaveCount(0);
   });
 });

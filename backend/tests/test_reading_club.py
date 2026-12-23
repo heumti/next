@@ -946,6 +946,63 @@ def test_reading_club_handler_validation_and_error_branches(client):
     assert init_res.status_code == 200
 
 
+def test_reading_club_participant_persona_customization(client):
+    from app.ai_modules.reading_club.handler import (
+        _build_group_participant_instruction,
+        _get_active_ai_participants,
+    )
+
+    headers = _register_and_login(client, "reader_persona")
+    init_res = client.post("/api/ai-apps/app-10/run", json={"action": "init"}, headers=headers)
+    assert init_res.status_code == 200
+    presets = init_res.json()["result"]["persona_presets"]
+    assert len(presets) >= 6
+    assert any(p["id"] == "humorous" for p in presets)
+
+    overrides = {
+        "ai_1": {
+            "preset_id": "humorous",
+            "role_ko": "유쾌한 드립러",
+            "persona_text": "가벼운 농담과 재치 있는 비유로 부담 없이 대화한다.",
+        },
+        "ai_2": {
+            "preset_id": "philosophical",
+        },
+    }
+    active = _get_active_ai_participants(3, ["ai_1", "ai_2"], overrides)
+    assert active[0]["role_ko"] == "유쾌한 드립러"
+    assert active[0]["preset_id"] == "humorous"
+    assert "가벼운 농담" in active[0]["persona_en"]
+    assert active[1]["role_ko"] == "철학·주제 탐구자"
+
+    prompt = _build_group_participant_instruction(
+        active_ai=active,
+        responders=active,
+        is_targeted=False,
+        reply_lang="ko",
+    )
+    assert "가벼운 농담" in prompt
+
+    start_res = client.post(
+        "/api/ai-apps/app-10/run",
+        json={
+            "action": "start_chapter",
+            "participant_count": 3,
+            "selected_participant_ids": ["ai_1", "ai_2"],
+            "participant_personas": overrides,
+            "book": {"title": "The Little Prince", "language_mode": "ko"},
+            "chapter": {"chapter_index": 1, "title": "Chapter 1", "text": "Once upon a time..."},
+            "chapters_meta": [{"chapter_index": 1, "title": "Chapter 1", "status": "not_started"}],
+        },
+        headers=headers,
+    )
+    assert start_res.status_code == 200
+    participants = start_res.json()["result"]["participants"]
+    assert participants[0]["role_ko"] == "유쾌한 드립러"
+    assert participants[0]["preset_id"] == "humorous"
+    assert participants[1]["role_ko"] == "철학·주제 탐구자"
+
+
 
 
 

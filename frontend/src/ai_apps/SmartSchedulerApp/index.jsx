@@ -1322,26 +1322,6 @@ export default function SmartSchedulerApp({ service }) {
                     )}
                   </div>
 
-                  {/* AI 상세 분석 내용 */}
-                  <div className="rounded-xl border border-cyan-100 bg-cyan-50/40 p-3.5 space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-cyan-900">
-                        AI 상세 분석 결과
-                      </span>
-                      {selectedItem.model && (
-                        <span className="font-mono text-[11px] text-cyan-700">
-                          {selectedItem.provider.toUpperCase()} · {selectedItem.model}
-                        </span>
-                      )}
-                    </div>
-                    <p
-                      data-testid="detail-analysis-content"
-                      className="text-xs text-slate-800 whitespace-pre-line leading-relaxed"
-                    >
-                      {selectedItem.analysis_detail}
-                    </p>
-                  </div>
-
                   {/* 예약 매장 · 전화번호 (카카오 로컬 검색 + 지도/플레이스 링크) */}
                   <div
                     data-testid="detail-place-panel"
