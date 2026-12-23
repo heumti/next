@@ -1552,9 +1552,28 @@ def test_period_message_is_kept_for_the_whole_week(client, fixed_today, monkeypa
     # 다른 일간 글을 저장할 때 화요일 글은 지워지고, 주간 글은 남는다
     message_cache.put("2026-12-10", "zodiac", "leo", "목요일 글")
     assert message_cache.get("2026-12-08", "zodiac", "cancer") is None
-    assert message_cache.get("2026-12-07", "zodiac:week", "cancer") == first
+    assert message_cache.get("2026-12-07", "zodiac:week:0", "cancer") == first
     message_cache.put("2026-12-14", "zodiac", "leo", "다음 주 월요일 글")
-    assert message_cache.get("2026-12-07", "zodiac:week", "cancer") is None  # 주가 끝나면 지운다
+    assert message_cache.get("2026-12-07", "zodiac:week:0", "cancer") is None  # 주가 끝나면 지운다
+
+
+@pytest.mark.parametrize("person", [{"mode": "zodiac", "birth_month": 7, "birth_day": 1}, {"mode": "saju", "birth_date": "1995-05-05"}])
+@pytest.mark.parametrize(
+    ("period", "later", "before", "after"),
+    [("week", date(2026, 12, 14), "다음 주", "이번 주"), ("month", date(2027, 1, 1), "다음 달", "이번 달")],
+)
+def test_next_period_text_is_not_reused_when_it_becomes_current(
+    client, fixed_today, monkeypatch, person, period, later, before, after
+):
+    """미리 본 '다음 주' 글이, 그 주가 되었을 때 '이번 주' 화면에 그대로 나오면 안 된다."""
+    h = _headers(client)
+    preview = _fortune(client, h, **person, period=period, offset=1)
+    assert before in preview["message"]
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: later)
+    current = _fortune(client, h, **person, period=period)
+    assert current["range_start"] == preview["range_start"]  # 같은 기간이라 점수는 그대로
+    assert current["scores"] == preview["scores"]
+    assert after in current["message"] and before not in current["message"]
 
 
 def test_period_fallback_when_ai_fails(client, fixed_today, monkeypatch):
