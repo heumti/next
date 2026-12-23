@@ -1,5 +1,6 @@
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from sqlalchemy.pool import NullPool
 
 from app.core.config import get_settings
 
@@ -21,16 +22,25 @@ def normalize_database_url(database_url: str) -> str:
 def _build_engine(database_url: str):
     normalized_url = normalize_database_url(database_url)
     is_sqlite = normalized_url.startswith("sqlite")
+    is_sqlite_memory = is_sqlite and (
+        ":memory:" in normalized_url or normalized_url in ("sqlite://", "sqlite:///")
+    )
     connect_args = (
         {"check_same_thread": False, "timeout": 30}
         if is_sqlite
         else {}
     )
-    eng = create_engine(
-        normalized_url,
-        connect_args=connect_args,
-        pool_pre_ping=True,
-    )
+    engine_kwargs: dict = {
+        "connect_args": connect_args,
+        "pool_pre_ping": not is_sqlite,
+    }
+    if is_sqlite and not is_sqlite_memory:
+        engine_kwargs["poolclass"] = NullPool
+    elif not is_sqlite:
+        engine_kwargs["pool_size"] = 10
+        engine_kwargs["max_overflow"] = 20
+
+    eng = create_engine(normalized_url, **engine_kwargs)
     if is_sqlite:
         @event.listens_for(eng, "connect")
         def set_sqlite_pragma(dbapi_connection, connection_record):
