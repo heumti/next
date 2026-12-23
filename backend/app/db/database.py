@@ -8,14 +8,30 @@ class Base(DeclarativeBase):
     pass
 
 
+def normalize_database_url(database_url: str) -> str:
+    """Normalize PostgreSQL URLs (e.g. Neon/Render postgres://) to SQLAlchemy psycopg v3."""
+    url = (database_url or "").strip()
+    if url.startswith("postgres://"):
+        return "postgresql+psycopg://" + url[len("postgres://") :]
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + url[len("postgresql://") :]
+    return url
+
+
 def _build_engine(database_url: str):
+    normalized_url = normalize_database_url(database_url)
+    is_sqlite = normalized_url.startswith("sqlite")
     connect_args = (
         {"check_same_thread": False, "timeout": 30}
-        if database_url.startswith("sqlite")
+        if is_sqlite
         else {}
     )
-    eng = create_engine(database_url, connect_args=connect_args)
-    if database_url.startswith("sqlite"):
+    eng = create_engine(
+        normalized_url,
+        connect_args=connect_args,
+        pool_pre_ping=True,
+    )
+    if is_sqlite:
         @event.listens_for(eng, "connect")
         def set_sqlite_pragma(dbapi_connection, connection_record):
             cursor = dbapi_connection.cursor()
