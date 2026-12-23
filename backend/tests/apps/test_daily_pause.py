@@ -2405,3 +2405,24 @@ def test_showcase_card_shows_pose_and_position(client, clock):
     _show(client, h)
     (piece,) = _gallery(client, _second_user_headers(client))["items"][0]["decor_pieces"]
     assert (piece["decor_id"], piece["x"], piece["y"], piece["flip"], piece["angle"]) == ("bee", 90, 40, True, 330)
+
+
+# ---------- 배포 DB(PostgreSQL) ----------
+
+
+@pytest.mark.parametrize("scheme", ["postgres", "postgresql", "postgresql+psycopg"])
+def test_db_url_uses_portal_postgres(monkeypatch, scheme):
+    from app.ai_modules.daily_pause import db as service_db
+
+    monkeypatch.delenv("DAILY_PAUSE_DATABASE_URL", raising=False)
+    # 배포 서버에 SERVICE_DB_DIR이 있어도 사라질 수 있는 파일보다 외부 DB를 먼저 씁니다.
+    monkeypatch.setenv("SERVICE_DB_DIR", "D:/x/service_dbs")
+    url = service_db.resolve_db_url(f"{scheme}://u:p@db.test/portal?sslmode=require")
+    assert url == "postgresql+psycopg://u:p@db.test/portal?sslmode=require"
+
+
+def test_db_url_explicit_wins_and_is_normalized(monkeypatch):
+    from app.ai_modules.daily_pause import db as service_db
+
+    monkeypatch.setenv("DAILY_PAUSE_DATABASE_URL", "postgres://u:p@db.test/own")
+    assert service_db.resolve_db_url("postgresql://u:p@db.test/portal") == "postgresql+psycopg://u:p@db.test/own"

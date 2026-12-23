@@ -736,4 +736,40 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await expect(page.getByTestId('service-error-fallback')).toBeVisible();
     await expect(page.getByTestId('fallback-back-to-dashboard-btn')).toBeVisible();
   });
+
+  test('기억한 생일은 같은 계정에만 다시 보이고, 다른 계정에는 보이지 않는다', async ({ page, request }) => {
+    const other = { ...user, username: 'daily_pause_e2e_b', email: 'daily_pause_e2e_b@example.com' };
+    await registerUserViaApi(request, other);
+    // 계정 구분 없이 남기던 예전 값: 누구에게도 보이지 않고 지워져야 한다.
+    await page.evaluate(() => localStorage.setItem('daily-pause:birthday:zodiac', '{"month":1,"day":1}'));
+
+    const open = async () => {
+      const me = page.waitForResponse((r) => r.url().endsWith('/api/auth/me') && r.ok());
+      await page.goto(`/apps/${SLUG}`);
+      await me;
+      await expect(page.getByTestId(`${ID}-minipot`)).toBeVisible();
+    };
+    const preview = page.getByTestId(`${ID}-zodiac-preview`);
+    const box = page.getByTestId(`${ID}-zodiac-remember`);
+
+    await open();
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('daily-pause:birthday:zodiac'))).toBeNull();
+    await expect(box).not.toBeChecked();
+    await page.getByTestId(`${ID}-zodiac-month-3`).click();
+    await page.getByTestId(`${ID}-zodiac-day-25`).click();
+    await box.check();
+    await page.getByTestId(`${ID}-zodiac-submit`).click();
+    await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('daily-pause:birthday:zodiac:')).length)).toBe(1);
+
+    await open();
+    await expect(box).toBeChecked();
+    await expect(preview).toContainText('3월 25일');
+
+    await page.getByRole('button', { name: '로그아웃' }).click();
+    await loginViaUI(page, { username: other.username, password: other.password });
+    await open();
+    await page.waitForLoadState('networkidle');
+    await expect(box).not.toBeChecked();
+    await expect(preview).not.toContainText('3월 25일');
+  });
 });
