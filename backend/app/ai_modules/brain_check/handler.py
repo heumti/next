@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from . import adaptive, games, habit, leaderboard, sets, standing
+from . import adaptive, games, habit, leaderboard, review, sets, standing
 from ._compat import ServiceContext, with_json_chat
 from .db import GameResult, GameSession, GameSet, service_session, utcnow
 from .prompt import build_facts, build_messages, build_set_messages, mock_explanation, mock_set_report
@@ -21,6 +21,7 @@ from .schema import (
     LeaderboardRequest,
     NbackBlockRequest,
     ProfileRequest,
+    ReviewRequest,
     SetGoalRequest,
     SetProfileRequest,
     SetReportRequest,
@@ -86,7 +87,11 @@ async def run(req: BrainCheckRequest, ctx: ServiceContext) -> dict[str, Any]:
             session = _get_session(db, body.session_id, user_id)  # 남의 판은 404
             if not session.config.get("adaptive") or session.submitted:
                 raise HTTPException(status_code=409, detail="자동 단계로 진행 중인 판이 아닙니다.")
-            return adaptive.next_block(session, [a.model_dump(exclude_none=True) for a in body.answers])
+            return adaptive.next_block(session, [a.model_dump(exclude_none=True) for a in body.answers], body.block)
+        if isinstance(body, ReviewRequest):
+            session = _get_session(db, body.session_id, user_id)  # 남의 판은 404
+            row = db.query(GameResult).filter(GameResult.session_id == session.id).one_or_none()
+            return review.build(session, row)
         if isinstance(body, HistoryRequest):
             return _history(db, body, user_id)
         if isinstance(body, ProfileRequest):
@@ -179,6 +184,12 @@ def _submit(db, body: SubmitRequest, user_id: int) -> dict[str, Any]:
     # exclude_none: 게임마다 쓰는 칸만 남깁니다(보기형 게임은 choice, 원판은 moves 등).
     answers = {a.index: a.model_dump(exclude_none=True) for a in body.answers}
     scored = games.score_game(session.game, session.items, answers)
+    # 화면의 시계는 이용자가 바꿀 수 있어, 서버가 잰 시작~제출 시간으로 제시 속도를 확인합니다(설계서 §18-1).
+    now = utcnow()
+    elapsed_ms = (now - sets._aware(session.created_at)).total_seconds() * 1000
+    too_short = games.is_too_short(
+        elapsed_ms, games.min_show_ms(session.game, session.config, session.items, set(answers))
+    )
     result = GameResult(
         session_id=session.id,
         user_id=user_id,
@@ -194,12 +205,14 @@ def _submit(db, body: SubmitRequest, user_id: int) -> dict[str, Any]:
             "extra": scored.get("extra", {}),
             # 단계 정보는 컬럼을 늘리지 않고 details(JSON)에 둡니다. 기록·해설·추천이 함께 씁니다.
             **_level_info(session, scored["score"]),
+            # flags에 넣지 않는 이유: 화면이 flags 개수를 「0.15초 미만 응답 수」로 보여 주기 때문입니다.
+            **({"compare_excluded": "too_short"} if too_short else {}),
         },
         flags=scored["flags"],
     )
     db.add(result)
     session.submitted = True
-    session.submitted_at = utcnow()
+    session.submitted_at = now
     sets.on_submit(db, session)
     return _result_payload(result, session)
 
