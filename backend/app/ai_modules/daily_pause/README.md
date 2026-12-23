@@ -36,6 +36,7 @@
 | `garden.py` / `garden_db.py` | 쉼 화분 규칙(단계·꽃 20종과 꽃말·뱃지·응원 글귀, 기본 물·미션 표, DB 없음) / 물 주기·심기·도감 담기·미션 판정과 상태 계산 |
 | `showcase.py` / `showcase_db.py` | 쉼 화분 전시관 규칙(별명 검사·금칙어, DB 없음) / 전시 켜기·끄기, 전시관 목록, 응원 하트 |
 | `decor.py` / `decor_db.py` | 쉼 포인트·장식 16종 표와 포인트 계산(DB 없음) / 잔액 계산, 장식 교환·놓기·옮기기·돌리기, 옛 기록 옮기기 |
+| `history_db.py` | 지난 운세 기록: 켜기·끄기, 그날 첫 결과 저장, 달력 조회, 지우기 |
 | `portal_usage.py` | 포털 이용 기록을 코어 `app.core.usage_summary.get_user_service_usage`로만 읽기 (코어 DB 직접 접근 없음, 못 읽으면 포털 미션만 '확인할 수 없음') |
 | `schema.py` | 요청·응답 형식 (`mode`로 구분) |
 
@@ -51,8 +52,9 @@
 - 옛 장식 표(지금은 읽기만 함, 처음 읽을 때 위 표로 옮김): `app_daily_pause_garden_decor_owned(user_id, seq, decor_id, price, acquired_at)` — 교환 한 번 = 한 줄, (user_id, seq)·(user_id, decor_id) 유일. `app_daily_pause_garden_decor_layout(user_id PK, soil, ground, air, updated_at)` — 놓은 장식. `app_daily_pause_garden_decor_pos(user_id PK, soil_x, soil_y, ground_x, ground_y, air_x, air_y, updated_at)` — 옮겨 둔 장식 위치(비면 기본 위치). `app_daily_pause_garden_decor_pose(user_id PK, soil_flip, soil_angle, ground_flip, ground_angle, air_flip, air_angle, updated_at)` — 장식 좌우 반전·각도(비면 뒤집지 않음·0도).
 - 미션: `app_daily_pause_garden_missions(user_id, day, mission_id, slot, target, claimed_at)` — (user_id, day, mission_id, slot)·(user_id, day, mission_id, target) 유일(같은 미션 두 번 수령 불가). `app_daily_pause_activity(user_id, day, kind)` — 오늘 운세·테스트를 했는지 표시, 30일 지나면 지움.
   - 물 기록의 `pot_id`에는 외래키를 걸지 않았습니다. 팀 E2E 초기화(`resetTestDb`)가 외래키 검사를 켠 채 표를 만든 순서대로 비우기 때문입니다.
+- 지난 운세: `app_daily_pause_history(user_id, day, kind, slot, data, created_at)` — (user_id, day, kind, slot) 유일, `app_daily_pause_history_pref(user_id PK, is_on, updated_at)`. 본인이 켠 사람 것만 남기고, 1년 지난 기록은 그 사람이 새로 남길 때 지웁니다.
 - 새로 저장할 때 30일 지난 타로 기록을 함께 지웁니다(쉼 화분은 성장 기록이라 지우지 않음, 한 사람 하루 최대 10줄).
-- 회원 삭제 때 지울 수 있게 `db.purge_user_data(user_id)`를 둡니다(타로·화분·물·미션·활동·화분 꾸미기·전시·하트·장식(새 표와 옛 표 모두) 기록 모두). 팀 포털에 서비스별 삭제 훅이 생기면 여기에 등록하면 됩니다(지금은 `users.id`를 재사용하지 않아 기록이 섞이지 않습니다).
+- 회원 삭제 때 지울 수 있게 `db.purge_user_data(user_id)`를 둡니다(타로·화분·물·미션·활동·화분 꾸미기·전시·하트·장식(새 표와 옛 표 모두)·지난 운세 기록 모두). 팀 포털에 서비스별 삭제 훅이 생기면 여기에 등록하면 됩니다(지금은 `users.id`를 재사용하지 않아 기록이 섞이지 않습니다).
 
 ## 운세 기간: 오늘 · 주간 · 월간
 - 타로도 같은 기간을 고를 수 있습니다. 기간마다 덱을 따로 섞고, 처음 고른 자리를 그 기간이 끝날 때까지 잠급니다. 표를 바꾸지 않으려고 잠금 표의 주제 칸에 `work:week`처럼 기간을 붙여 적습니다. 주간·월간 카드도 뽑은 날의 「오늘의 카드 뽑기」 미션으로 칩니다.
@@ -62,6 +64,12 @@
 - 기간 행운 항목은 `week:<월요일>`·`month:<YYYY-MM>` 씨앗으로 따로 뽑습니다. AI 글은 기간마다 한 번 쓰고 기간이 끝날 때까지 다시 씁니다. AI에는 생년월일 없이 별자리·일주와 계산 결과만 보냅니다.
 - 화면: 생일 입력 아래 [오늘 | 이번 주 | 이번 달]과 [이번 | 다음] 단추, 주간 막대 7칸, 월간 달력(`PeriodViews.jsx`). 결과를 본 뒤에는 단추만 눌러도 같은 생일로 다시 보여 줍니다. 어느 기간을 봐도 쉼 화분 「오늘의 운세 보기」 미션이 완료됩니다.
 - 막대·달력의 날짜를 누르면 그날 총운, 힘내기/쉬어 가기 표시, 흐름 한 줄, (사주) 그날 관계 설명이 열립니다. 다시 누르면 닫힙니다. 날짜 칸에 이미 오는 값만 쓰므로 API 변경은 없습니다.
+
+## 지난 운세 다시 보기
+- 머리말 아래 「지난 운세」로 달력을 엽니다(`HistoryView.jsx`, 탭 자리에 바꿔 보여 줌). 요청은 `history`(`month`), `history_day`(`day`), `history_set`(`is_on`), `history_delete`(`day` 또는 `all: true`)입니다. AI를 새로 부르지 않습니다.
+- **본인이 켜야 저장**합니다(기본 꺼짐). 「오늘」 결과만 남기고 주간·월간은 남기지 않습니다. 별자리·사주는 그날 처음 본 점수 네 개, 타로는 새로 뽑은 카드(번호·방향)와 글입니다.
+- 생년월일·별자리 이름·일주와 별자리·사주의 AI 글은 저장하지 않습니다. 다만 점수는 날짜와 별자리(일주)로 정해지므로 여러 날을 모으면 거꾸로 짐작할 수 있습니다. 그래서 점수도 개인 기록으로 보고 본인에게만 돌려주며, 켜기 전에 화면에서 알립니다.
+- `tarot_today`로 다시 볼 때는 기록을 새로 만들지 않습니다. 타로 탭은 열기만 해도 이 요청을 보내서, 만들면 지운 기록이 되살아납니다.
 
 ## 총운 100점
 - 총운만 **30~100점**, 일·관계·휴식은 별 5개(1~5) 그대로입니다. 바닥을 30점에 둔 것은 '최악의 날'을 만들지 않으려는 것입니다.

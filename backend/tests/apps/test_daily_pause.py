@@ -2426,3 +2426,182 @@ def test_db_url_explicit_wins_and_is_normalized(monkeypatch):
 
     monkeypatch.setenv("DAILY_PAUSE_DATABASE_URL", "postgres://u:p@db.test/own")
     assert service_db.resolve_db_url("postgresql://u:p@db.test/portal") == "postgresql+psycopg://u:p@db.test/own"
+
+
+# ---------- 지난 운세 다시 보기 (§22) ----------
+def _hist(client, h, **payload):
+    res = client.post(RUN_URL, json=payload, headers=h)
+    assert res.status_code == 200, res.text
+    return res.json()["result"]
+
+
+def _hist_on(client, h):
+    assert _hist(client, h, mode="history_set", is_on=True)["is_on"] is True
+
+
+def _hist_day(client, h, day=date(2026, 12, 8)):
+    return _hist(client, h, mode="history_day", day=day.isoformat())
+
+
+_ZODIAC = dict(mode="zodiac", birth_month=7, birth_day=1)
+_SAJU = dict(mode="saju", birth_date="1995-05-05", birth_hour=11)
+
+
+def _draw_one(client, h, topic="work", pick=3, **extra):
+    return _hist(client, h, mode="tarot", spread="one", topic=topic, picks=[pick], **extra)
+
+
+def test_history_is_off_until_user_turns_it_on(client, fixed_today):
+    h = _headers(client)
+    _hist(client, h, **_ZODIAC)
+    _draw_one(client, h)
+    month = _hist(client, h, mode="history", month="2026-12")
+    assert (month["is_on"], month["total"], month["days"]) == (False, 0, [])
+    assert (month["today"], month["first_month"]) == ("2026-12-08", "2025-12")
+
+
+def test_history_keeps_scores_and_cards_of_the_day(client, fixed_today):
+    h = _headers(client)
+    _hist_on(client, h)
+    zodiac, saju_res = _hist(client, h, **_ZODIAC), _hist(client, h, **_SAJU)
+    drawn = _draw_one(client, h)
+    three = _hist(client, h, mode="tarot", spread="three", topic="today", picks=[1, 2, 5])
+
+    (cell,) = _hist(client, h, mode="history", month="2026-12")["days"]
+    assert cell["zodiac"] == {
+        "overall": zodiac["scores"]["overall"],
+        "grade": zodiac["scores"]["overall_grade"],
+        "label": zodiac["scores"]["overall_label"],
+    }
+    assert cell["saju"]["overall"] == saju_res["scores"]["overall"] and cell["tarot_count"] == 2
+    day = _hist_day(client, h)
+    assert day["zodiac"] == zodiac["scores"] and day["saju"] == saju_res["scores"]
+    # 카드 이름·뜻·자리까지 뽑았을 때와 똑같이 되살아난다
+    assert [t["cards"] for t in day["tarot"]] == [drawn["cards"], three["cards"]]
+    assert day["tarot"][0]["message"] == drawn["message"] and day["tarot"][0]["topic_label"] == "일"
+    assert _hist(client, h, mode="history", month="2026-11")["days"] == []
+
+
+def test_history_keeps_first_result_of_the_day(client, fixed_today):
+    """내 운세를 본 뒤 친구 생일을 넣어 봐도 내 기록은 바뀌지 않는다."""
+    h = _headers(client)
+    _hist_on(client, h)
+    mine = _hist(client, h, **_ZODIAC)["scores"]
+    friend = _hist(client, h, mode="zodiac", birth_month=1, birth_day=1)["scores"]
+    assert friend != mine
+    assert _hist_day(client, h)["zodiac"] == mine
+
+
+def test_history_stores_no_birth_sign_or_pillar(client, fixed_today):
+    from app.ai_modules.daily_pause.db import History, service_session
+
+    h = _headers(client)
+    _hist_on(client, h)
+    _hist(client, h, **_ZODIAC)
+    _hist(client, h, **_SAJU)
+    with service_session() as s:
+        rows = s.query(History).all()
+        assert {r.kind for r in rows} == {"zodiac", "saju"}
+        assert all(set(r.data) == {"overall", "work", "relation", "rest"} and r.slot == "" for r in rows)
+
+
+def test_history_skips_week_and_month(client, fixed_today):
+    h = _headers(client)
+    _hist_on(client, h)
+    _hist(client, h, **_ZODIAC, period="week")
+    _hist(client, h, **_SAJU, period="month")
+    _draw_one(client, h, period="week")
+    assert _hist(client, h, mode="history", month="2026-12")["total"] == 0
+
+
+def test_history_turning_off_keeps_old_records(client, fixed_today, monkeypatch):
+    h = _headers(client)
+    _hist_on(client, h)
+    _hist(client, h, **_ZODIAC)
+    _hist(client, h, mode="history_set", is_on=False)
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: date(2026, 12, 9))
+    _hist(client, h, **_ZODIAC)
+    month = _hist(client, h, mode="history", month="2026-12")
+    assert month["is_on"] is False and [d["date"] for d in month["days"]] == ["2026-12-08"]
+
+
+def test_history_deleted_tarot_does_not_come_back(client, fixed_today, monkeypatch):
+    """타로 탭은 열기만 해도 오늘 카드를 다시 불러온다. 그때 지운 기록이 되살아나면 안 된다."""
+    h = _headers(client)
+    _hist_on(client, h)
+    _hist(client, h, **_ZODIAC)
+    _draw_one(client, h)
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: date(2026, 12, 9))
+    _hist(client, h, **_ZODIAC)
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: date(2026, 12, 8))
+    assert _hist(client, h, mode="history_delete", day="2026-12-08")["removed"] == 2
+    assert _hist(client, h, mode="tarot_today", spread="one", topic="work")["drawn"] is True
+    assert _hist_day(client, h)["tarot"] == []
+    assert [d["date"] for d in _hist(client, h, mode="history", month="2026-12")["days"]] == ["2026-12-09"]
+    assert _hist(client, h, mode="history_delete", all=True)["removed"] == 1
+    assert _hist(client, h, mode="history", month="2026-12")["total"] == 0
+
+
+def test_history_replaces_fallback_text_with_ai_text(client, fixed_today, monkeypatch):
+    h = _headers(client)
+    _hist_on(client, h)
+    with monkeypatch.context() as m:
+
+        async def broken(self, *a, **k):
+            raise RuntimeError("AI 꺼짐")
+
+        m.setattr(JsonChat, "chat_json", broken)
+        _draw_one(client, h)
+    assert _hist_day(client, h)["tarot"][0]["message_source"] == "fallback"
+    again = _hist(client, h, mode="tarot_today", spread="one", topic="work")["result"]
+    saved = _hist_day(client, h)["tarot"][0]
+    assert saved["message_source"] == "ai" and saved["message"] == again["message"]
+
+
+def test_history_is_private_and_cleanup_touches_only_own_rows():
+    from app.ai_modules.daily_pause import history_db
+
+    old, today = date(2025, 12, 1), date(2026, 12, 8)
+    for uid in (1, 2):
+        history_db.set_on(uid, True)
+        assert history_db.save_first(uid, old, "zodiac", "", {"overall": 50})
+    history_db.save_first(1, today, "zodiac", "", {"overall": 60})  # 1번의 1년 지난 기록만 지워진다
+    assert [i.day for i in history_db.list_items(1, old, today)] == [today]
+    assert [i.day for i in history_db.list_items(2, old, today)] == [old]
+    assert history_db.delete(1) == 1 and history_db.count(2) == 1
+
+
+def test_history_purged_with_user():
+    from app.ai_modules.daily_pause import db as service_db
+    from app.ai_modules.daily_pause import history_db
+
+    history_db.set_on(1, True)
+    history_db.save_first(1, date(2026, 12, 8), "zodiac", "", {"overall": 60})
+    assert service_db.purge_user_data(1) == 2  # 기록 1줄 + 설정 1줄
+    assert history_db.is_on(1) is False
+
+
+def test_fortune_survives_history_failure(client, fixed_today, monkeypatch):
+    from app.ai_modules.daily_pause import history_db
+
+    def broken(*a, **k):
+        raise RuntimeError("DB 꺼짐")
+
+    h = _headers(client)
+    monkeypatch.setattr(history_db, "save_first", broken)
+    assert _hist(client, h, **_ZODIAC)["scores"]["overall"] >= 30
+    assert _draw_one(client, h)["cards"]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"mode": "history", "month": "2026-13"},
+        {"mode": "history", "month": "2026-1"},
+        {"mode": "history_day", "day": "2026-02-30"},
+        {"mode": "history_delete"},  # 대상을 빠뜨린 요청이 전부 지우기가 되면 안 된다
+        {"mode": "history_delete", "day": "2026-12-08", "all": True},
+    ],
+)
+def test_history_rejects_bad_requests(client, payload):
+    assert client.post(RUN_URL, json=payload, headers=_headers(client)).status_code == 422

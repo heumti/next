@@ -265,6 +265,31 @@ class GardenDecorPiece(DailyPauseBase):
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
+class HistoryPref(DailyPauseBase):
+    """지난 운세를 남길지 (§22). 줄이 없으면 꺼짐: 본인이 켜야만 저장한다."""
+
+    __tablename__ = "app_daily_pause_history_pref"
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    is_on: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)  # 시간대 없는 UTC
+
+
+class History(DailyPauseBase):
+    """그날 본 결과 한 개 = 한 줄 (§22). 점수나 카드만 적고 생년월일·별자리 이름·일주는 적지 않는다."""
+
+    __tablename__ = "app_daily_pause_history"
+    __table_args__ = (UniqueConstraint("user_id", "day", "kind", "slot"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    day: Mapped[date] = mapped_column(Date, nullable=False)  # 한국 날짜
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)  # "zodiac" / "saju" / "tarot"
+    slot: Mapped[str] = mapped_column(String(24), nullable=False, default="")  # 타로만 "주제:방식"
+    data: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 def _normalize_pg(url: str) -> str:
     """postgres:// 와 postgresql:// 주소를 설치된 드라이버(psycopg 3)용으로 바꾼다. 그 밖의 주소는 그대로 둔다.
 
@@ -414,6 +439,9 @@ def purge_user_data(user_id: int, core_database_url: Optional[str] = None) -> in
         removed += session.query(GardenDecorPos).filter(GardenDecorPos.user_id == user_id).delete()
         removed += session.query(GardenDecorPose).filter(GardenDecorPose.user_id == user_id).delete()
         removed += session.query(GardenDecorPiece).filter(GardenDecorPiece.user_id == user_id).delete()
+        # 지난 운세 기록과 켜기 설정 (§22)
+        removed += session.query(History).filter(History.user_id == user_id).delete()
+        removed += session.query(HistoryPref).filter(HistoryPref.user_id == user_id).delete()
         return removed
 
 
