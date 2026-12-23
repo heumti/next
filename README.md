@@ -118,8 +118,9 @@
 
 ## 3. 기술 스택 및 디렉토리 구조
 
-- **Backend**: Python 3.12+, FastAPI, SQLAlchemy, SQLite, PyJWT, bcrypt, OpenAI Python SDK
+- **Backend**: Python 3.12+, FastAPI, SQLAlchemy, **SQLite (로컬·테스트) / Neon PostgreSQL (Render 배포, `psycopg`)**, PyJWT, bcrypt, OpenAI Python SDK
 - **Frontend**: React 18, Vite, Tailwind CSS, React Router, Axios, Lucide React
+- **Deploy / Cloud DB**: Render (Web Service) + **Neon (Serverless PostgreSQL)**
 - **E2E Verification**: Playwright (`@playwright/test`)
 
 ```text
@@ -254,7 +255,7 @@ Copy-Item backend\.env-example backend\.env
 | **Custom**     | `CUSTOM_AI_API_KEY`, `CUSTOM_AI_BASE_URL`                         | Ollama/vLLM 등 호환 서버 설정        | `http://localhost:11434/v1`                        |
 |                      | `CUSTOM_AI_STORY_MODEL`, `CUSTOM_AI_SCHEDULER_MODEL`              | 스토리북·스케줄러 기본 모델         | `solar-open-100b`                                  |
 |                      | `CUSTOM_AI_IMAGE_MODEL`, `CUSTOM_AI_EMBEDDING_MODEL`              | 이미지·임베딩 기본 모델             | `Qwen-Image` / `qwen3-embedding-4b`              |
-| **보안·DB**   | `DATABASE_URL`, `SERVICE_DB_DIR`                                  | 메인 DB 및 서비스별 DB 디렉터리      | `sqlite:///./app.db`                               |
+| **보안·DB**   | `DATABASE_URL`, `SERVICE_DB_DIR`                                  | 메인 DB 및 서비스별 DB 디렉터리      | 로컬 `sqlite:///./app.db` · Render 배포 **Neon PostgreSQL** (`postgresql://...?sslmode=require`, `psycopg` 자동 정규화 · `pool_pre_ping=True`) |
 |                      | `JWT_SECRET_KEY`, `ACCESS_TOKEN_EXPIRE_MINUTES`                   | JWT 서명 비밀키 및 만료(분)          | 필수 / `60`                                        |
 |                      | `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_EMAIL`               | 초기 관리자 자동 시딩 계정           | `ADMIN_PASSWORD` 필수                              |
 | **포털·외부** | `REC_WEIGHT_CLICK`, `REC_WEIGHT_DURATION`                         | 추천 점수 가중치                     | 각 `0.5`                                           |
@@ -262,6 +263,11 @@ Copy-Item backend\.env-example backend\.env
 |                      | `DART_API_KEY`, `DATA_GO_KR_API_KEY`, `EXTERNAL_DATA_MOCK_MODE` | 주식 정보 30초 체크 외부 API         | 선택 (`false`)                                     |
 |                      | `KAKAO_REST_API_KEY`                                                | 스케줄러 매장 전화번호·주소 조회    | 선택 (카카오맵 활성화 필요)                          |
 |                      | `PUBLIC_DATA_API_KEY`                                               | GreenWays·BuddyTrip 공공데이터 조회 | 선택 (미설정 시 예시 데이터)                         |
+
+> **배포 DB 안내 (SQLite ↔ Neon PostgreSQL 하이브리드)**:
+> - **로컬 개발 · 테스트(`pytest` / E2E)**는 `backend/.env`의 `sqlite:///./app.db`로 **SQLite**를 사용합니다.
+> - **Render 배포**에서는 Render 대시보드 `Environment`의 `DATABASE_URL`에 **Neon PostgreSQL** 접속 URL을 등록해 **회원가입·로그인·차단 이메일·AI 모델 설정·이용/추천 기록·챗봇 이력**이 재배포 후에도 영구 유지됩니다. (`postgres://` / `postgresql://` → `postgresql+psycopg://` 자동 변환 및 `pool_pre_ping=True` 적용)
+> - 개별 서비스 DB(`service_dbs/*.db`)는 별도 `*_DATABASE_URL`을 지정하지 않는 한 기존 SQLite를 유지하며, 그림일기(`app-09`)·독서토론(`app-10`)은 계속 접속자 PC 로컬 폴더에 저장됩니다.
 
 ### 4.3 Frontend 환경변수 (`frontend/.env`)
 
