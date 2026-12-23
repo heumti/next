@@ -175,6 +175,14 @@ async def _write_message(
     return fallback_text, "fallback"
 
 
+def _period_text_key(p: Period, mode: str, target: str) -> tuple[str, str, str]:
+    """주간·월간 글을 저장할 때 쓰는 이름표.
+
+    offset(0 이번, 1 다음)도 넣는다: '다음 주'로 쓴 글이 그 주가 되었을 때 '이번 주' 화면에 그대로 나오면 안 된다.
+    """
+    return p.start.isoformat(), f"{mode}:{p.kind}:{p.offset}", target
+
+
 def _period_scores(daily: list[tuple]) -> Scores:
     """기간 점수 = 그 기간 날짜들 일간 점수의 평균(반올림). daily: [(날짜, Scores)]"""
     return Scores(**{k: average([getattr(s, k) for _, s in daily]) for k in ("overall", "work", "relation", "rest")})
@@ -242,7 +250,7 @@ async def _zodiac_period(p: Period, today, sign, ctx: ServiceContext) -> ZodiacR
         ctx,
         build_zodiac_period_messages(sign, p, overall_by_day, scores, lucky, best, rest),
         period_fallback_message(sign.name, p, scores, lucky, best, rest),
-        (p.start.isoformat(), f"zodiac:{p.kind}", sign.key),
+        _period_text_key(p, "zodiac", sign.key),
         period=p,
         today=today,
     )
@@ -388,7 +396,7 @@ async def _saju_period(p: Period, today, mine, hour, today_p, rel, ctx: ServiceC
         ctx,
         build_saju_period_messages(mine, p, overall_by_day, scores, lucky, best, rest, top, counts[top.key]),
         saju_period_fallback_message(mine, p, lucky, best, rest, top, counts[top.key]),
-        (p.start.isoformat(), f"saju:{p.kind}", f"{key}-{hour.index if hour else 'none'}"),
+        _period_text_key(p, "saju", f"{key}-{hour.index if hour else 'none'}"),
         period=p,
         today=today,
     )
@@ -452,8 +460,7 @@ async def _tarot_result(
             ctx,
             build_tarot_period_messages(topic_label, p, drawn),
             tarot_period_fallback_message(p, drawn),
-            # offset도 넣는다: '다음 주'로 쓴 글이 그 주가 되었을 때 '이번 주' 화면에 그대로 나오면 어색하다.
-            (p.start.isoformat(), f"tarot:{p.kind}:{p.offset}", cards_key),
+            _period_text_key(p, "tarot", cards_key),
             period=p,
             today=today,
         )
