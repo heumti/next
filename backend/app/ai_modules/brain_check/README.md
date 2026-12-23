@@ -14,7 +14,7 @@
 - `review.py`: 틀린 문제 다시 보기(규칙 찾기·도형 회전). 제출한 판만 볼 수 있습니다.
 - `standing.py`: 참여자 중 내 위치와, 비교에서 빼는 조건(`exclusion_reason`, 리더보드도 함께 씀).
 - `prompt.py`: AI 해설 프롬프트와 Mock 응답.
-- `db.py`: 서비스 전용 파일 DB(`service_dbs/brain_check.db` 또는 `SERVICE_DB_DIR`), `purge_user_data(user_id)`.
+- `db.py`: 서비스 전용 DB. 포털이 PostgreSQL이면 같은 서버(표 이름 `app_brain_check_*`), 아니면 파일 `service_dbs/brain_check.db`. `BRAIN_CHECK_DATABASE_URL`로 따로 지정할 수 있음. `purge_user_data(user_id)`.
 - `team_entry.py`: 팀 라우터 입구 `run_team(payload, user_id)` → 입력 검사 422, 내부 오류는 내용 없는 502.
 - `_compat.py`: 개발 환경과 팀 포털의 차이(ServiceContext, JSON 응답 처리, 설정)를 한 곳에 모은 파일.
 

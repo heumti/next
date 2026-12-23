@@ -73,7 +73,7 @@
 
 ## 5. 데이터 저장
 팀 규칙(Database-per-Service)에 따라 interview-coach §7과 같은 방식의 **전용 파일 DB**(`db.py`)를 씁니다.
-- DB 위치: `BRAIN_CHECK_DATABASE_URL` → `SERVICE_DB_DIR/brain_check.db` → 포털 sqlite 옆 `service_dbs/brain_check.db` (테스트 DB면 `brain_check.<이름>.db`)
+- DB 위치: `BRAIN_CHECK_DATABASE_URL` → 포털이 PostgreSQL이면 같은 서버(§19) → `SERVICE_DB_DIR/brain_check.db` → 포털 sqlite 옆 `service_dbs/brain_check.db` (테스트 DB면 `brain_check.<이름>.db`)
 - 외래키 없이 `user_id` 인덱스 컬럼만 둡니다. `purge_user_data(user_id)`를 둡니다.
 
 | 테이블 | 주요 컬럼 |
@@ -557,3 +557,15 @@ recommend: { game: "stroop", reason: "new" | "rest" | "less", days: 9 | null, co
 
 ### 18-5. 이번에 하지 않는 것
 - 지난 기록 눌러 열기, 틀린 문제만 다시 풀기, 동점일 때 반응 속도로 순위 가르기, 시간 여유 모드.
+
+## 19. 배포 DB(PostgreSQL) 저장 (2026-12-23 합의·구현)
+**문제**: 팀 배포는 Render + Neon PostgreSQL인데 이 서비스 기록은 배포 서버의 파일(`service_dbs/brain_check.db`)에 저장됐습니다. 영구 디스크가 없으면 다시 배포할 때마다 기록·별명·리더보드가 사라집니다.
+
+- 저장 위치 순서: `BRAIN_CHECK_DATABASE_URL` → **포털이 PostgreSQL이면 같은 서버** → `SERVICE_DB_DIR` → 포털 DB 옆 `service_dbs/`. 팀 포털의 다른 서비스(aqua_quest 등)와 같은 순서입니다.
+- 로컬·테스트는 포털이 SQLite라 지금처럼 파일을 씁니다.
+- `postgres://`, `postgresql://` 주소를 psycopg 3용으로 바꿉니다. 드라이버는 팀 `requirements.txt`에 있고, 개발 환경(하네스)에는 넣지 않습니다.
+- 연결: 쓰기 전에 살아 있는지 확인(`pool_pre_ping`), 연결은 평소 2개·최대 5개.
+- 시각: PostgreSQL은 서버 시간대로 돌려줄 수 있어 날짜 계산 전에 UTC로 맞춥니다. `history`의 `created_at`에는 시간대를 붙입니다(전에는 한국에서 9시간 이르게 보임).
+- 팀 `restriction.md` §2의 "DB 완전 분리"와는 다릅니다. 팀이 먼저 5개 서비스에 적용한 방식을 따르며, 전용 `Base`와 표 접두사로 논리적으로 나눕니다.
+- 배포 서버 파일에 있던 기존 기록은 옮기지 않습니다.
+- 확인: 자동 테스트는 주소 결정·시간대만 봅니다. 실제 PostgreSQL 동작은 임시 서버(16.2, UTC로 응답)에서 단독 테스트를 돌려 확인했고, UTC가 아닌 시간대로 돌아오는 경우는 자동 테스트가 봅니다.

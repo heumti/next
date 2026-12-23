@@ -350,6 +350,40 @@ def test_resolve_db_url_follows_core_test_db(monkeypatch):
     assert url == "sqlite:///D:/x/service_dbs/brain_check.test_app.db"
 
 
+# ---------- 배포 DB(PostgreSQL) (설계서 §19) ----------
+
+
+@pytest.mark.parametrize("scheme", ["postgres", "postgresql", "postgresql+psycopg"])
+def test_resolve_db_url_uses_portal_postgres(monkeypatch, scheme):
+    monkeypatch.delenv("BRAIN_CHECK_DATABASE_URL", raising=False)
+    # 배포 서버에 SERVICE_DB_DIR이 있어도 사라질 수 있는 파일보다 외부 DB를 먼저 씁니다.
+    monkeypatch.setenv("SERVICE_DB_DIR", "D:/x/service_dbs")
+    url = bc_db.resolve_db_url(f"{scheme}://u:p@db.test/portal?sslmode=require")
+    assert url == "postgresql+psycopg://u:p@db.test/portal?sslmode=require"
+
+
+def test_resolve_db_url_explicit_wins_and_is_normalized(monkeypatch):
+    monkeypatch.setenv("BRAIN_CHECK_DATABASE_URL", "postgres://u:p@db.test/own")
+    assert bc_db.resolve_db_url("postgresql://u:p@db.test/portal") == "postgresql+psycopg://u:p@db.test/own"
+
+
+def test_local_day_ignores_db_server_timezone():
+    # 같은 순간을 DB가 어떤 시간대로 돌려줘도 이용자 날짜는 같아야 합니다.
+    kst = timezone(timedelta(hours=9))
+    moment = datetime(2026, 12, 23, 16, 0, tzinfo=timezone.utc)  # 한국 시각으로 24일 01시
+    days = {habit._local_day(dt, timedelta(hours=9)).isoformat()
+            for dt in (moment, moment.astimezone(kst), moment.replace(tzinfo=None))}
+    assert days == {"2026-12-24"}
+
+
+def test_history_time_has_timezone(client):
+    headers = _headers(client)
+    started = _post(client, headers, {"mode": "start", "game": "rule"}).json()["result"]
+    _post(client, headers, {"mode": "submit", "session_id": started["session_id"], "answers": []})
+    item = _post(client, headers, {"mode": "history"}).json()["result"]["items"][0]
+    assert datetime.fromisoformat(item["created_at"]).utcoffset() == timedelta(0)
+
+
 # ---------- 2차: 색 글자 집중 · 도형 회전 판단 · 연습 라운드 (설계서 §9) ----------
 def test_stroop_generation_rules():
     for seed in range(100):
