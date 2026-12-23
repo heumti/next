@@ -13,6 +13,25 @@ const GROUPS = [
   ['rsi', 'RSI'],
   ['macd', 'MACD'],
 ];
+// 이번 판에서 한 번이라도 켠 지표를 이 브라우저에 적어 둡니다. 끝난 뒤 결과 차트에 그대로 켜서 복기하기 위해서이고,
+// 도중에 새로고침해도 남아야 해서 화면 상태(useState)만으로는 부족합니다. 저장이 막힌 브라우저에서는 지금 켠 것만 씁니다.
+const USED_KEY = 'stock-check-trade-indicators';
+function readUsed(tradeId) {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(USED_KEY));
+    return saved?.id === tradeId && Array.isArray(saved.keys) ? saved.keys : [];
+  } catch {
+    return [];
+  }
+}
+function addUsed(tradeId, keys) {
+  try {
+    const merged = [...new Set([...readUsed(tradeId), ...keys])];
+    window.localStorage.setItem(USED_KEY, JSON.stringify({ id: tradeId, keys: merged }));
+  } catch {
+    // 저장 공간이 막혀 있어도 매매는 계속할 수 있어야 합니다
+  }
+}
 const STATUS = { open: '대기', filled: '체결', cancelled: '취소', expired: '만료' };
 const CHART_NOTE =
   '공시 전날 종가를 10,000원으로 바꾼 가상 가격입니다. 녹색 5일선, 주황 20일선, 보라 60일선, 회색 볼린저밴드.';
@@ -182,11 +201,19 @@ export default function TradePanel({ slug, onFatal, active }) {
   const update = (data) => {
     if (!data) return false;
     setPlay(data.trade_id ? data : null);
+    if (data.final || data.resumed) {
+      const used = readUsed(data.trade_id);
+      if (used.length) setGroups(used);
+    }
     if (data.message) setMessage(data.message);
     return true;
   };
   const start = async () => update(await call({ action: 'trade_start' }));
   const send = async (action, extra) => update(await call({ action, trade_id: play.trade_id, day: play.day, ...extra }));
+
+  useEffect(() => {
+    if (play && !play.final) addUsed(play.trade_id, groups);
+  }, [play, groups]);
 
   // 배열을 매번 새로 만들면 차트가 다시 그려지므로, 내용이 바뀔 때만 새로 만듭니다
   const lines = useMemo(() => (play?.indicators ?? []).filter((l) => groups.includes(l.group)), [play, groups]);
@@ -220,6 +247,23 @@ export default function TradePanel({ slug, onFatal, active }) {
     );
   }
 
+  const indicatorButtons = (
+    <div className="mb-2 flex flex-wrap gap-1">
+      {GROUPS.map(([key, name]) => (
+        <button
+          key={key}
+          type="button"
+          data-testid={`stock-check-trade-indicator-${key}`}
+          aria-pressed={groups.includes(key)}
+          onClick={() => setGroups((prev) => (prev.includes(key) ? prev.filter((g) => g !== key) : [...prev, key]))}
+          className={`rounded-md px-2.5 py-1 text-xs font-medium ${groups.includes(key) ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'}`}
+        >
+          {name}
+        </button>
+      ))}
+    </div>
+  );
+
   const left = play.last_day - play.day;
   const step = 'rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 disabled:opacity-50';
   return (
@@ -232,7 +276,7 @@ export default function TradePanel({ slug, onFatal, active }) {
         </p>
       </div>
       {play.final ? (
-        <TradeFinalView play={play} onNext={start} loading={loading}>
+        <TradeFinalView play={play} onNext={start} loading={loading} lines={lines} indicatorButtons={indicatorButtons}>
           <Fills fills={play.fills} />
         </TradeFinalView>
       ) : (
@@ -287,20 +331,7 @@ export default function TradePanel({ slug, onFatal, active }) {
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
             <div className="min-w-0 space-y-4 lg:col-span-3">
               <div>
-                <div className="mb-2 flex flex-wrap gap-1">
-                  {GROUPS.map(([key, name]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      data-testid={`stock-check-trade-indicator-${key}`}
-                      aria-pressed={groups.includes(key)}
-                      onClick={() => setGroups((prev) => (prev.includes(key) ? prev.filter((g) => g !== key) : [...prev, key]))}
-                      className={`rounded-md px-2.5 py-1 text-xs font-medium ${groups.includes(key) ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'}`}
-                    >
-                      {name}
-                    </button>
-                  ))}
-                </div>
+                {indicatorButtons}
                 <CandleChart chart={play.chart} note={CHART_NOTE} testId="stock-check-trade-chart" lines={lines} priceLines={priceLines} />
               </div>
               <Orders orders={play.orders} loading={loading} onCancel={(id) => send('trade_cancel', { order_id: id })} />
