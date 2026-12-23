@@ -291,3 +291,107 @@ def test_squad_defense_clear_vs_fail_complexity_progression(client):
     ally_add_clear = sum(it.get("ally_delta", 0) for it in st_clear["items"] if it["type"] == "ally_add")
     ally_add_fail = sum(it.get("ally_delta", 0) for it in st_fail["items"] if it["type"] == "ally_add")
     assert ally_add_fail >= ally_add_clear
+
+
+def test_squad_defense_ai_generator_non_mock_and_fallbacks(monkeypatch):
+    import asyncio
+    import json
+    from types import SimpleNamespace
+    from app.ai_modules.squad_defense import ai_generator as sd_ai
+
+    # _extract_json_block edge cases
+    assert sd_ai._extract_json_block("") is None
+    assert sd_ai._extract_json_block("no braces here") is None
+    assert sd_ai._extract_json_block("{bad json}") is None
+    assert sd_ai._extract_json_block('```json\n{"title": "ok"}\n```') == {"title": "ok"}
+
+    # _default_stage_blueprint item_adj="increase"
+    bp_inc = sd_ai._default_stage_blueprint(
+        next_stage=3,
+        cleared=True,
+        squad_remaining=10,
+        survived_ratio=0.0,
+        weapon_id="heavy",
+        item_adj="increase",
+    )
+    assert "ITEM 증가" in bp_inc["applied_tags"]
+
+    monkeypatch.setattr(sd_ai, "get_settings", lambda: SimpleNamespace(OPENAI_MOCK_MODE=False))
+
+    class FakeClient:
+        provider = "fake-prov"
+        default_model = "fake-model"
+
+        def __init__(self, reply=None, fail=False):
+            self._reply = reply
+            self._fail = fail
+
+        async def chat_completion(self, **_kwargs):
+            if self._fail:
+                raise RuntimeError("boom")
+            return self._reply
+
+    base_args = dict(
+        next_stage_number=3,
+        cleared=True,
+        squad_remaining=9,
+        survived_ratio=0.0,
+        weapon_id="light",
+        fire_rate_mult=1.6,
+        damage_mult=2.0,
+        user_id=11,
+        custom_comment="보스를 많이 배치해 주세요",
+    )
+
+    # 1) Valid JSON blueprint (without explicit enemies list)
+    reply_bp = json.dumps(
+        {
+            "title": "AI 전술 웨이브",
+            "subtitle": "고난도 전선",
+            "ai_note": "전술 배치 완료",
+            "enemy_count": 24,
+            "max_tier": 4,
+            "defense_scale": 1.3,
+            "obstacle_count": 7,
+            "scroll_speed": 48.0,
+            "items": [
+                {"type": "ally_add", "value": 2},
+                {"type": "weapon", "weapon_id": "heavy"},
+                {"type": "damage_up", "value": 1.2},
+            ],
+        },
+        ensure_ascii=False,
+    )
+    monkeypatch.setattr(sd_ai, "get_openai_client", lambda: FakeClient(reply=reply_bp))
+    st1, prov, model = asyncio.run(sd_ai.generate_ai_battle_stage(**base_args))
+    assert (prov, model) == ("fake-prov", "fake-model")
+    assert st1["title"] == "AI 전술 웨이브"
+    assert "보스를 많이 배치해 주세요" in st1["ai_note"]
+
+    # 2) Explicit enemies list (>=8) -> sanitize_stage_definition path
+    explicit_enemies = [
+        {"tier": (i % 5) + 1, "x": 60 + (i % 4) * 90, "y": -100 - i * 80, "defense": 20 + i * 5}
+        for i in range(10)
+    ]
+    reply_explicit = json.dumps(
+        {
+            "title": "직접 설계 웨이브",
+            "subtitle": "커스텀 괴물",
+            "ai_note": "명시적 괴물 구성",
+            "scroll_speed": 45.0,
+            "enemies": explicit_enemies,
+            "obstacles": [{"type": "rock", "x": 120, "y": -200, "span": 1}],
+            "items": [{"type": "ally_add", "value": 2}],
+        },
+        ensure_ascii=False,
+    )
+    monkeypatch.setattr(sd_ai, "get_openai_client", lambda: FakeClient(reply=reply_explicit))
+    st2, _, _ = asyncio.run(sd_ai.generate_ai_battle_stage(**base_args))
+    assert st2["title"] == "직접 설계 웨이브"
+    assert len(st2["enemies"]) >= 8
+
+    # 3) Exception fallback
+    monkeypatch.setattr(sd_ai, "get_openai_client", lambda: FakeClient(fail=True))
+    st3, _, _ = asyncio.run(sd_ai.generate_ai_battle_stage(**base_args))
+    assert st3["source"] == "ai"
+    assert len(st3["enemies"]) >= 12

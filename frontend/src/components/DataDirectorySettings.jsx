@@ -44,7 +44,7 @@ export default function DataDirectorySettings({ isOpen, onClose }) {
         className="w-full max-w-lg rounded-2xl bg-white shadow-xl border border-slate-200 p-6"
       >
         <div className="flex items-start justify-between gap-3 mb-4">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <span
               className={`w-10 h-10 rounded-xl inline-flex items-center justify-center shrink-0 ${
                 isWarning
@@ -60,7 +60,7 @@ export default function DataDirectorySettings({ isOpen, onClose }) {
                 <FolderCog className="w-5 h-5" aria-hidden="true" />
               )}
             </span>
-            <div>
+            <div className="min-w-0">
               <h2 id="data-directory-heading" className="text-lg font-bold text-slate-900">
                 내 PC 데이터 폴더 설정
               </h2>
@@ -73,7 +73,7 @@ export default function DataDirectorySettings({ isOpen, onClose }) {
             type="button"
             onClick={onClose}
             aria-label="폴더 설정 닫기"
-            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+            className="shrink-0 rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
           >
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
