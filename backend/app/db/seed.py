@@ -94,8 +94,8 @@ DEFAULT_SERVICES = [
     },
     {
         "slug": "app-03",
-        "name": "주식 정보 30초 체크",
-        "description": "리딩방·커뮤니티 주식 정보를 주장별로 DART·주가와 대조하고 판단을 훈련합니다",
+        "name": "주식 판단 훈련",
+        "description": "과거 공시 사례로 투자 판단을 연습하고, 받은 주식 정보를 DART·주가와 대조합니다",
         "icon_key": "BarChart",
         "badge_color": "rose",
         "route_path": "/apps/app-03",
@@ -385,9 +385,9 @@ def seed_initial_data(db: Session) -> None:
             db.add(existing)
         elif svc_data["slug"] == "app-03" and (
             existing.icon_key == "FileText"
-            or existing.name in ("AI Service 03", "AI Service 03 · 주식 정보 30초 체크")
+            or existing.name in ("AI Service 03", "AI Service 03 · 주식 정보 30초 체크", "주식 정보 30초 체크")
         ):
-            # Upgrade previously seeded placeholder slot 03 to 주식 정보 30초 체크 (stock-check)
+            # Upgrade previously seeded placeholder slot 03 to 주식 판단 훈련 (stock-check)
             existing.name = svc_data["name"]
             existing.description = svc_data["description"]
             existing.icon_key = svc_data["icon_key"]

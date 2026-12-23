@@ -3,9 +3,9 @@ import apiClient from '../../api/client';
 import { ServiceBadgeIcon } from '../../components/ServiceIconCard';
 import ResultCard from './ResultCard';
 
-// 주식 정보 30초 체크 전용 UI. 이 폴더 밖의 다른 AI 앱, pages/, context/ 는 참조하지 않습니다.
+// 주식 판단 훈련 전용 UI. 이 폴더 밖의 다른 AI 앱, pages/, context/ 는 참조하지 않습니다.
 const DISCLAIMER =
-  '이 서비스는 매수·매도를 추천하지 않습니다. 공개 자료(DART)와 대조한 결과일 뿐이며, 투자 판단과 책임은 이용자에게 있습니다.';
+  '이 서비스는 매수·매도를 추천하지 않습니다. 과거 사례로 연습하고 공개 자료와 대조해 볼 뿐이며, 투자 판단과 책임은 이용자에게 있습니다.';
 const MAX_LENGTH = 4000; // 서버 스키마(text 최대 4000자)와 같은 값
 
 // 판단 훈련 화면은 파일이 있을 때만 붙입니다.
@@ -25,13 +25,14 @@ const MODES = [
   ['report', '내 습관', PANELS['./ReportPanel.jsx']?.default], // §18: 훈련 기록에서 찾은 습관
 ].filter(([, , Panel]) => Panel);
 
+// 판단 훈련이 이 서비스의 대표 기능이라 맨 앞에 두고, 실전 체크는 보조 도구로 뒤에 둡니다 (§20).
 const TABS = [
-  ['check', '실전 체크'],
   ...(MODES.length > 0 ? [['quiz', '판단 훈련']] : []),
+  ['check', '실전 체크'],
 ];
 
 export default function StockCheckApp({ service }) {
-  const [tab, setTab] = useState('check');
+  const [tab, setTab] = useState(TABS[0][0]);
   const [mode, setMode] = useState(MODES[0]?.[0]);
   const [text, setText] = useState('');
   const [result, setResult] = useState(null);
@@ -76,6 +77,14 @@ export default function StockCheckApp({ service }) {
         </div>
       </div>
 
+      {/* 원칙 2: 어느 탭을 열어도 안내가 보이도록 탭 바깥에 둡니다 */}
+      <p
+        data-testid="stock-check-disclaimer"
+        className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800"
+      >
+        {DISCLAIMER}
+      </p>
+
       <div className="mb-4 flex gap-1 border-b border-slate-200">
         {TABS.map(([key, name]) => (
           <button
@@ -94,14 +103,6 @@ export default function StockCheckApp({ service }) {
 
       {/* 탭을 바꿔도 입력·결과가 사라지지 않게 두 화면을 모두 두고 숨기기만 합니다 */}
       <div hidden={tab !== 'check'}>
-        {/* 원칙 2: 입력 화면에 안내 문구를 항상 둡니다 */}
-        <p
-          data-testid="stock-check-disclaimer"
-          className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800"
-        >
-          {DISCLAIMER}
-        </p>
-
         <CaptureUpload slug={service.slug} hasText={!!text.trim()} onText={setText} onFatal={setFatalError}>
         <form onSubmit={handleSubmit} className="space-y-3">
           <textarea

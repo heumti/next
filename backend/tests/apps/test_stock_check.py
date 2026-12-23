@@ -43,7 +43,7 @@ RUN_URL = f"/api/ai-apps/{SLUG}/run"
 def _headers(client) -> dict[str, str]:
     user = {
         "username": "stock_check_user",
-        "name": "주식 정보 30초 체크 테스터",
+        "name": "주식 판단 훈련 테스터",
         "email": "stock_check_user@example.com",
         "password": "Password!123",
     }
@@ -235,6 +235,18 @@ def test_price_claims_are_compared_with_closes(client):
     assert evidence["value"] == "실제 -4.0% (2026-11-27 종가 12,000원)"
 
 
+def test_future_price_claim_is_not_compared_with_past_closes(client):
+    """미래 예측을 지난 등락률과 비교하면 엉뚱한 '불일치'가 나와서, 코드가 전망(판단 제외)으로 바로잡음 (2026-12-14 실제 모드에서 발견)."""
+    assert rules.is_future_price_claim("이번 주 안에 30% 이상 오릅니다")
+    assert rules.is_future_price_claim("내일 상한가 갑니다")
+    assert not rules.is_future_price_claim("이번 주 안에 30% 올랐다")  # 과거 표현이 있으면 과거 주장
+    assert not rules.is_future_price_claim("한빛전자 5일 만에 35% 급등")
+
+    # Mock AI는 '%'만 보고 주가로 분류하지만, 결과는 전망·판단 제외여야 함
+    result = _check(client, "한빛전자 이번 주 안에 30% 이상 오릅니다. 한빛전자 5일 만에 35% 급등")
+    assert [(c["kind"], c["grade"]) for c in result["claims"]] == [("전망", "판단 제외"), ("주가", "불일치")]
+
+
 def test_chart_has_day_week_month_series_and_markers(client):
     series = _check(client, "한빛전자 대박")["chart"]["series"]
     day = series["day"]
@@ -418,9 +430,15 @@ def test_insider_owner_change_and_thin_volume_rules():
         InsiderReport("20261106", "대표이사", -50_000, "u1"),
         InsiderReport("20261020", "10%이상주주", 30_000, "u2"),  # 증가는 제외
         InsiderReport("20260801", "이사", -1_000, "u3"),  # 90일 밖
+        # 대기업 임원 소량 매도: 지분율이 0.00(반올림)이면 규모가 작아 제외 (2026-12-14 실제 DART에서 확인한 형태)
+        InsiderReport("20261103", "전무", -1_355, "u4", 0.0),
+        # 지분율이 크게 줄었으면 포함. 총 주식 수 변화로 부호가 +로 와도 크기로 판단
+        InsiderReport("20261101", "최대주주", -200_000, "u5", -0.04),
+        InsiderReport("20261025", "임원", -100_000, "u6", 0.04),
+        InsiderReport("20261024", "부사장", -1_618, "u7", -100.0),  # 소량 매도가 -100%p로 온 입력 오류는 제외
     ]
     sells = rules.recent_insider_sells(reports, today)
-    assert [r.url for r in sells] == ["u1"]
+    assert [r.url for r in sells] == ["u1", "u5", "u6"]
     assert rules.near_surge(["20261106"], "2026-11-02") is True
     assert rules.near_surge(["20261106"], "2026-08-01") is False
     assert rules.near_surge(["20261106"], None) is False
@@ -670,6 +688,8 @@ def test_clean_text_strips_fence_and_truncates():
 
     out = capture.clean_text("```text\n  한빛전자 매출\n\n\n\n급등  \n```")
     assert out.text == "한빛전자 매출\n\n급등" and not out.empty and not out.truncated
+    # 실제 모델처럼 줄 끝에 공백 2칸(마크다운 줄바꿈)을 붙여도 지움
+    assert capture.clean_text("영업이익 1,234억  \n매수 필수입니다  \n\n문의 010").text == "영업이익 1,234억\n매수 필수입니다\n\n문의 010"
     long = capture.clean_text("가" * 4100)
     assert long.truncated and len(long.text) == 4000
     assert capture.clean_text("   ").empty

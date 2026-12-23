@@ -247,7 +247,7 @@ def test_registered_services_hide_service_number_while_placeholders_keep_it(clie
     # Registered services must NOT display "AI Service NN" or leading "AI " prefix
     assert by_slug["app-01"] == "스토리북"
     assert by_slug["app-02"] == "그림해설"
-    assert by_slug["app-03"] == "주식 정보 30초 체크"
+    assert by_slug["app-03"] == "주식 판단 훈련"
     assert by_slug["app-04"] == "기술 면접 모의 코치"
     assert by_slug["app-05"] == "스케줄러"
     assert by_slug["app-06"] == "오늘의 쉼표"
@@ -300,7 +300,7 @@ def test_registered_services_hide_service_number_while_placeholders_keep_it(clie
     specs_by_key = {s["service_key"]: s["service_name"] for s in ai_settings["service_specs"]}
     assert specs_by_key["app-01"] == "스토리북"
     assert specs_by_key["app-02"] == "그림해설"
-    assert specs_by_key["app-03"] == "주식 정보 30초 체크"
+    assert specs_by_key["app-03"] == "주식 판단 훈련"
     assert specs_by_key["app-04"] == "기술 면접 모의 코치"
     assert specs_by_key["app-05"] == "스케줄러"
     assert specs_by_key["app-06"] == "오늘의 쉼표"
@@ -316,7 +316,7 @@ def test_registered_services_hide_service_number_while_placeholders_keep_it(clie
         for slug, legacy, legacy_icon in (
             ("app-01", "AI Service 01 · AI 스토리북 스튜디오", "BookOpen"),
             ("app-02", "AI Service 02 · AI 그림·명화 해설 도슨트", "Image"),
-            ("app-03", "AI Service 03 · 주식 정보 30초 체크", "BarChart"),
+            ("app-03", "주식 정보 30초 체크", "BarChart"),
             ("app-05", "AI 스마트 일정 스케줄러", "Calendar"),
             ("app-07", "몬스터 디펜스", "Layers"),
             ("app-08", "초원의 개구리", "Sparkles"),
@@ -334,7 +334,7 @@ def test_registered_services_hide_service_number_while_placeholders_keep_it(clie
     by_slug_after = {svc["slug"]: svc["name"] for svc in dash_after["all_services"]}
     assert by_slug_after["app-01"] == "스토리북"
     assert by_slug_after["app-02"] == "그림해설"
-    assert by_slug_after["app-03"] == "주식 정보 30초 체크"
+    assert by_slug_after["app-03"] == "주식 판단 훈련"
     assert by_slug_after["app-04"] == "기술 면접 모의 코치"
     assert by_slug_after["app-05"] == "스케줄러"
     assert by_slug_after["app-06"] == "오늘의 쉼표"
