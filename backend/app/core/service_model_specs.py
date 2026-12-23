@@ -13,7 +13,7 @@ VALID_PROVIDERS = ("openai", "nvidia", "custom")
 SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
     {
         "service_key": "app-01",
-        "service_name": "스토리북 스튜디오",
+        "service_name": "스토리북",
         "description": "스토리 확장(텍스트)과 삽화 생성(이미지) 2개의 모델을 각각 설정할 수 있습니다.",
         "slots": [
             {
@@ -32,7 +32,7 @@ SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
     },
     {
         "service_key": "app-02",
-        "service_name": "그림·명화 해설 도슨트",
+        "service_name": "그림해설",
         "description": "그림 비전 분석과 한국어 해설 보강 2개의 모델을 각각 설정할 수 있습니다.",
         "slots": [
             {
@@ -77,7 +77,7 @@ SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
     },
     {
         "service_key": "app-05",
-        "service_name": "스마트 일정 스케줄러",
+        "service_name": "스케줄러",
         "description": "일정 메모 분석 및 스케줄러 자동 등록에 사용할 모델을 설정합니다.",
         "slots": [
             {
@@ -291,6 +291,77 @@ SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
         ],
     },
     {
+        "service_key": "app-16",
+        "service_name": "PLANA",
+        "description": "업무 기획서 생성, AI Tutor 상담·도우미 카드·자동 분석, 문장 다듬기에 사용할 모델을 설정합니다.",
+        "slots": [
+            {
+                "slot_key": "text",
+                "label": "기획서 작성 · AI Tutor 모델",
+                "kind": "text",
+                "description": "기획서 초안 생성, 맞춤법·문장 다듬기, AI Tutor 대화 및 자동 점검에 사용됩니다.",
+            },
+        ],
+    },
+    {
+        "service_key": "app-17",
+        "service_name": "생활서류 비서",
+        "description": "생활 서류 분석·챗봇 모델과 서류/안내자료 검색 임베딩 모델을 각각 설정할 수 있습니다.",
+        "slots": [
+            {
+                "slot_key": "text",
+                "label": "서류 분석 · 챗봇 모델",
+                "kind": "text",
+                "description": "고지서·안내문에서 기한·금액·필요서류·할 일을 추출하고 서류 챗봇 질문에 답합니다.",
+            },
+            {
+                "slot_key": "embedding",
+                "label": "서류 · 안내자료 검색 임베딩 모델",
+                "kind": "embedding",
+                "description": "서류 원문과 안내 지식 문서를 벡터 유사도로 검색하는 데 사용됩니다.",
+            },
+        ],
+    },
+    {
+        "service_key": "app-18",
+        "service_name": "Formeter",
+        "description": "수정 전·후 예시로 AI 변환 프롬프트를 생성하고 텍스트 파일을 변환하는 모델을 설정합니다.",
+        "slots": [
+            {
+                "slot_key": "text",
+                "label": "프롬프트 생성 · 파일 변환 모델",
+                "kind": "text",
+                "description": "예시 쌍으로 AI 변환 프롬프트를 설계하고 업로드된 텍스트 파일을 변환합니다.",
+            },
+        ],
+    },
+    {
+        "service_key": "app-19",
+        "service_name": "SSH 터미널",
+        "description": "자연어 조건/예시를 기반으로 SSH 원격 로그 필터 명령 및 정규식을 자동 생성하는 모델을 설정합니다.",
+        "slots": [
+            {
+                "slot_key": "text",
+                "label": "AI 로그 필터 생성 모델",
+                "kind": "text",
+                "description": "자연어 필터 조건을 grep -E 필터 명령과 정규표현식으로 변환합니다.",
+            },
+        ],
+    },
+    {
+        "service_key": "app-20",
+        "service_name": "EDA Tool",
+        "description": "CSV 파일 분리 기준을 해석해 조건별/항목별 분류 계획을 생성하는 모델을 설정합니다.",
+        "slots": [
+            {
+                "slot_key": "text",
+                "label": "AI CSV 분류 · 파일 분리 모델",
+                "kind": "text",
+                "description": "사용자가 입력한 자연어 분리 기준으로 CSV 분류 규칙을 생성합니다.",
+            },
+        ],
+    },
+    {
         "service_key": "assistant",
         "service_name": "비서 챗봇",
         "description": "로그인 브리핑 인사와 비서 대화에 사용할 모델을 설정합니다.",
@@ -435,9 +506,7 @@ def resolve_default_slot_model(
     prov = (provider or "openai").lower()
 
     if slot_key == "image":
-        if prov == "nvidia":
-            return settings.NVIDIA_IMAGE_MODEL.strip() or "black-forest-labs/flux-3-image-klein"
-        if prov == "custom":
+        if prov in ("nvidia", "custom"):
             return settings.CUSTOM_AI_IMAGE_MODEL.strip() or "Qwen-Image"
         return resolve_openai_service_default(service_key, "image")
 
@@ -450,7 +519,7 @@ def resolve_default_slot_model(
 
     if slot_key == "vision":
         if prov == "nvidia":
-            return settings.NVIDIA_VISION_MODEL.strip() or "google/paligemma"
+            return settings.NVIDIA_VISION_MODEL.strip() or "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
         if prov == "custom":
             return settings.CUSTOM_AI_VISION_MODEL.strip() or "qwen3-vl-32b"
         if settings.OPENAI_VISION_MODEL.strip():

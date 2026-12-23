@@ -65,7 +65,7 @@ test.describe('Recommendations & Layout (TC-05)', () => {
       await pageA.getByTestId(`service-icon-${slug}`).click();
       await expect(pageA).toHaveURL(new RegExp(`/apps/${slug}`));
       await pageA.waitForTimeout(waitMs);
-      await pageA.getByTestId('back-to-dashboard-btn').click();
+      await pageA.locator('header a[href="/"]').click();
       await expect(pageA).toHaveURL('/');
     }
 
@@ -77,7 +77,7 @@ test.describe('Recommendations & Layout (TC-05)', () => {
     await pageB.getByTestId('service-icon-app-02').click();
     await expect(pageB).toHaveURL(/\/apps\/app-02/);
     await pageB.waitForTimeout(1500);
-    await pageB.getByTestId('back-to-dashboard-btn').click();
+    await pageB.locator('header a[href="/"]').click();
     await expect(pageB).toHaveURL('/');
 
     // User B personal top 1 should be app-02
@@ -116,7 +116,7 @@ test.describe('Recommendations & Layout (TC-05)', () => {
     const skillCards = pageB
       .getByTestId('service-category-section-역량강화')
       .locator('[data-testid^="service-icon-"]');
-    await expect(skillCards).toHaveCount(7);
+    await expect(skillCards).toHaveCount(8);
     const firstSkillBox = await skillCards.nth(0).boundingBox();
     const fourthSkillBox = await skillCards.nth(3).boundingBox();
     expect(firstSkillBox).not.toBeNull();

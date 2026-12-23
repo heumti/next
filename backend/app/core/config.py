@@ -54,12 +54,12 @@ class Settings(BaseSettings):
         "qwen/qwen2.5-72b-instruct"
     )
     # NVIDIA GenAI image model, called at {NVIDIA_GENAI_BASE_URL}/{NVIDIA_IMAGE_MODEL}
-    NVIDIA_IMAGE_MODEL: str = "black-forest-labs/flux-3-image-klein"
+    NVIDIA_IMAGE_MODEL: str = "black-forest-labs/flux.1-dev"
     NVIDIA_GENAI_BASE_URL: str = "https://ai.api.nvidia.com/v1/genai"
     NVIDIA_IMAGE_STEPS: int = 50
     NVIDIA_EMBEDDING_MODEL: str = "nvidia/nemotron-3.5-embed-8b"
-    # NVIDIA VLM (image understanding), called at {NVIDIA_VLM_BASE_URL}/{NVIDIA_VISION_MODEL}
-    NVIDIA_VISION_MODEL: str = "google/paligemma"
+    # NVIDIA VLM (image understanding), default uses OpenAI-compatible chat/completions
+    NVIDIA_VISION_MODEL: str = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
     NVIDIA_VLM_BASE_URL: str = "https://ai.api.nvidia.com/v1/vlm"
     NVIDIA_VISION_MAX_TOKENS: int = 512
     NVIDIA_VISION_TOP_P: float = 0.7
@@ -118,6 +118,9 @@ class Settings(BaseSettings):
     # Today's Weather (Internet lookup, default city: 수원)
     WEATHER_DEFAULT_CITY: str = "수원"
     WEATHER_CACHE_TTL_SECONDS: int = 600
+
+    # Kakao Local API (Smart Scheduler store/reservation phone & address lookup)
+    KAKAO_REST_API_KEY: str = ""
 
     @field_validator("OPENAI_API_KEY", "JWT_SECRET_KEY", "ADMIN_PASSWORD")
     @classmethod

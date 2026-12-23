@@ -245,18 +245,18 @@ def test_registered_services_hide_service_number_while_placeholders_keep_it(clie
     cats_by_slug = {svc["slug"]: svc["categories"] for svc in dash["all_services"]}
 
     # Registered services must NOT display "AI Service NN" or leading "AI " prefix
-    assert by_slug["app-01"] == "스토리북 스튜디오"
-    assert by_slug["app-02"] == "그림·명화 해설 도슨트"
+    assert by_slug["app-01"] == "스토리북"
+    assert by_slug["app-02"] == "그림해설"
     assert by_slug["app-03"] == "주식 정보 30초 체크"
     assert by_slug["app-04"] == "기술 면접 모의 코치"
-    assert by_slug["app-05"] == "스마트 일정 스케줄러"
+    assert by_slug["app-05"] == "스케줄러"
     assert by_slug["app-06"] == "오늘의 쉼표"
     assert by_slug["app-07"] == "몬스터 디펜스"
     assert by_slug["app-08"] == "초원의 개구리"
     assert by_slug["app-09"] == "그림일기"
     assert by_slug["app-10"] == "독서 토론"
     assert by_slug["app-12"] == "역량 게임 연습장"
-    assert dash["category_order"] == ["그림", "게임", "주식", "일상생활", "역량강화"]
+    assert dash["category_order"] == ["그림", "게임", "주식", "일상생활", "역량강화", "Tools"]
     assert "그림" in cats_by_slug["app-09"] and "일상생활" in cats_by_slug["app-09"]
     assert cats_by_slug["app-04"] == ["역량강화"]
     assert cats_by_slug["app-10"] == ["역량강화"]
@@ -278,6 +278,7 @@ def test_registered_services_hide_service_number_while_placeholders_keep_it(clie
         "주식",
         "일상생활",
         "역량강화",
+        "Tools",
     ]
     assert build_visible_category_order([["그림"], ["기타"]]) == [
         "그림",
@@ -285,6 +286,7 @@ def test_registered_services_hide_service_number_while_placeholders_keep_it(clie
         "주식",
         "일상생활",
         "역량강화",
+        "Tools",
         "기타",
     ]
     for slug in ("app-01", "app-02", "app-03", "app-04", "app-05", "app-06", "app-07", "app-08", "app-09"):
@@ -296,11 +298,11 @@ def test_registered_services_hide_service_number_while_placeholders_keep_it(clie
     # Model settings service_specs also omit "AI " prefix for registered services
     ai_settings = client.get("/api/ai-settings/me", headers=headers).json()
     specs_by_key = {s["service_key"]: s["service_name"] for s in ai_settings["service_specs"]}
-    assert specs_by_key["app-01"] == "스토리북 스튜디오"
-    assert specs_by_key["app-02"] == "그림·명화 해설 도슨트"
+    assert specs_by_key["app-01"] == "스토리북"
+    assert specs_by_key["app-02"] == "그림해설"
     assert specs_by_key["app-03"] == "주식 정보 30초 체크"
     assert specs_by_key["app-04"] == "기술 면접 모의 코치"
-    assert specs_by_key["app-05"] == "스마트 일정 스케줄러"
+    assert specs_by_key["app-05"] == "스케줄러"
     assert specs_by_key["app-06"] == "오늘의 쉼표"
     assert specs_by_key["app-07"] == "몬스터 디펜스"
     assert specs_by_key["app-08"] == "초원의 개구리"
@@ -330,11 +332,11 @@ def test_registered_services_hide_service_number_while_placeholders_keep_it(clie
 
     dash_after = client.get("/api/services/dashboard", headers=headers).json()
     by_slug_after = {svc["slug"]: svc["name"] for svc in dash_after["all_services"]}
-    assert by_slug_after["app-01"] == "스토리북 스튜디오"
-    assert by_slug_after["app-02"] == "그림·명화 해설 도슨트"
+    assert by_slug_after["app-01"] == "스토리북"
+    assert by_slug_after["app-02"] == "그림해설"
     assert by_slug_after["app-03"] == "주식 정보 30초 체크"
     assert by_slug_after["app-04"] == "기술 면접 모의 코치"
-    assert by_slug_after["app-05"] == "스마트 일정 스케줄러"
+    assert by_slug_after["app-05"] == "스케줄러"
     assert by_slug_after["app-06"] == "오늘의 쉼표"
     assert by_slug_after["app-07"] == "몬스터 디펜스"
     assert by_slug_after["app-08"] == "초원의 개구리"

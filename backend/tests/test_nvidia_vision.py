@@ -67,8 +67,8 @@ def _nvidia_vision_client():
     return client
 
 
-def test_nvidia_vision_default_model_is_paligemma():
-    assert get_settings().NVIDIA_VISION_MODEL == "google/paligemma"
+def test_nvidia_vision_default_model_is_nemotron_omni():
+    assert get_settings().NVIDIA_VISION_MODEL == "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
 
 
 def test_nvidia_vision_calls_vlm_endpoint_with_single_user_turn(monkeypatch):

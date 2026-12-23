@@ -6,11 +6,12 @@ import {
   Landmark,
   Loader2,
   Palette,
+  Settings,
   Sparkles,
   Upload,
   Wand2,
 } from 'lucide-react';
-import { ServiceBadgeIcon } from '../../components/ServiceIconCard';
+import { getServiceImageUrl } from '../../components/ServiceIconCard';
 import { callArtDocent } from './api';
 
 const QUICK_QUESTIONS = [
@@ -31,6 +32,7 @@ export default function ArtDocentApp({ service }) {
   const uploadInputRef = useRef(null);
 
   const [artworks, setArtworks] = useState([]);
+  const [settingsPanelOpen, setSettingsPanelOpen] = useState(false);
   const [styles, setStyles] = useState([
     { id: 'docent', label: '미술관 도슨트 상세 해설' },
     { id: 'easy', label: '어린이·입문자 쉬운 설명' },
@@ -226,9 +228,11 @@ export default function ArtDocentApp({ service }) {
       <div className="rounded-2xl bg-white border border-slate-200 shadow-sm p-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
-            <ServiceBadgeIcon
-              iconKey={service.icon_key || 'Image'}
-              badgeColor={service.badge_color || 'indigo'}
+            <img
+              src={getServiceImageUrl(service.slug)}
+              alt="그림해설"
+              data-testid="art-docent-service-icon"
+              className="w-14 h-14 rounded-xl object-cover ring-1 ring-indigo-200 shadow-xs shrink-0"
             />
             <div>
               <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-700 mb-1">
@@ -239,23 +243,12 @@ export default function ArtDocentApp({ service }) {
                 data-testid="art-docent-title"
                 className="text-xl font-bold text-slate-900"
               >
-                그림·명화 해설 도슨트
+                그림해설
               </h1>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <span
-              data-testid="art-docent-vision-model"
-              className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 border border-indigo-200 px-3 py-1.5 text-xs font-mono font-semibold text-indigo-800"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-indigo-600" aria-hidden="true" />
-              <span>
-                {(providerInfo.provider || 'openai').toUpperCase()} ·{' '}
-                {providerInfo.vision_model}
-              </span>
-            </span>
-
             <input
               ref={uploadInputRef}
               type="file"
@@ -273,14 +266,48 @@ export default function ArtDocentApp({ service }) {
               <Upload className="w-3.5 h-3.5" aria-hidden="true" />
               <span>내 그림 올리기</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setSettingsPanelOpen((prev) => !prev)}
+              data-testid="art-docent-settings-toggle-btn"
+              aria-expanded={settingsPanelOpen}
+              aria-label="모델 설정 정보"
+              title="모델 설정 정보 보기"
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition-colors ${
+                settingsPanelOpen
+                  ? 'border-indigo-600 bg-indigo-600 text-white shadow-xs'
+                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <Settings className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>설정</span>
+            </button>
           </div>
         </div>
 
-        <p className="mt-3 pt-3 border-t border-slate-100 text-xs text-slate-500">
-          비전 모델 자동 연동: <strong>OpenAI → 기본 모델</strong> ·{' '}
-          <strong>NVIDIA → google/paligemma</strong> ·{' '}
-          <strong>사용자 설정(Custom) → qwen3-vl-32b</strong> (상단 Model 설정에 따라 자동 전환)
-        </p>
+        {settingsPanelOpen && (
+          <div
+            data-testid="art-docent-settings-panel"
+            className="mt-3.5 rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-3 space-y-2"
+          >
+            <span
+              data-testid="art-docent-vision-model"
+              className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 border border-indigo-200 px-3 py-1 text-xs font-mono font-semibold text-indigo-800"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-indigo-600" aria-hidden="true" />
+              <span>
+                Vision: {(providerInfo.provider || 'openai').toUpperCase()} ·{' '}
+                {providerInfo.vision_model}
+              </span>
+            </span>
+            <p className="text-xs text-slate-500">
+              비전 모델 자동 연동: <strong>OpenAI → 기본 모델</strong> ·{' '}
+              <strong>NVIDIA → google/paligemma</strong> ·{' '}
+              <strong>사용자 설정(Custom) → qwen3-vl-32b</strong> (상단 Model 설정에 따라 자동 전환)
+            </p>
+          </div>
+        )}
 
         {errorMsg && (
           <div

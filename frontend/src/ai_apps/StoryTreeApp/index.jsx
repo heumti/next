@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   CheckCircle2,
@@ -6,13 +6,14 @@ import {
   FilePlus2,
   GitBranch,
   Layers,
+  Settings,
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { ServiceBadgeIcon } from '../../components/ServiceIconCard';
+import { getServiceImageUrl } from '../../components/ServiceIconCard';
 import { callStoryTree } from './api';
 import AiGenerationProgress from './AiGenerationProgress';
-import AutoStoryStageView from './AutoStoryStageView';
+import AutoStoryStageView, { exportStorybookHtml } from './AutoStoryStageView';
 import DraftInputStep from './DraftInputStep';
 import NodeEditorPanel from './NodeEditorPanel';
 import ReferenceInfoPanel from './ReferenceInfoPanel';
@@ -24,6 +25,7 @@ export default function StoryTreeApp({ service }) {
   const slug = service.slug;
 
   const [projects, setProjects] = useState([]);
+  const [settingsPanelOpen, setSettingsPanelOpen] = useState(false);
   const [activeProject, setActiveProject] = useState(null);
   const [baseSentences, setBaseSentences] = useState([]);
   const [roundItems, setRoundItems] = useState([]);
@@ -42,6 +44,9 @@ export default function StoryTreeApp({ service }) {
   const [loadingInit, setLoadingInit] = useState(true);
   const [busy, setBusy] = useState(false);
   const [busyLabel, setBusyLabel] = useState('');
+  const [imageGenerating, setImageGenerating] = useState(false);
+  const [imageErrorMsg, setImageErrorMsg] = useState('');
+  const activeImageReqRef = useRef(0);
   const [activeAi, setActiveAi] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [fatalError, setFatalError] = useState(null);
@@ -87,6 +92,9 @@ export default function StoryTreeApp({ service }) {
       setCompletedNotice('');
       setRoundSummary(null);
       setCommitMessage('');
+      activeImageReqRef.current += 1;
+      setImageGenerating(false);
+      setImageErrorMsg('');
       try {
         const res = await callStoryTree(slug, 'get_project', {
           project_id: projectId,
@@ -161,16 +169,70 @@ export default function StoryTreeApp({ service }) {
     refreshProjects().catch(() => {});
   };
 
-  const handleProjectCreated = (res, initialViewMode = null) => {
+  const runStoryImageGeneration = useCallback(
+    async (projectId, expansionId, customImagePrompt = undefined) => {
+      if (!projectId) return;
+      const reqId = activeImageReqRef.current + 1;
+      activeImageReqRef.current = reqId;
+      setImageGenerating(true);
+      setImageErrorMsg('');
+      try {
+        const res = await callStoryTree(slug, 'regenerate_story_image', {
+          project_id: projectId,
+          expansion_id: expansionId || undefined,
+          custom_image_prompt: customImagePrompt || undefined,
+        });
+        if (activeImageReqRef.current !== reqId) return;
+        applyFullProjectState(res, selectedNodeId);
+        refreshProjects().catch(() => {});
+      } catch (err) {
+        if (activeImageReqRef.current !== reqId) return;
+        const detail = err.response?.data?.detail;
+        setImageErrorMsg(
+          typeof detail === 'string'
+            ? detail
+            : '삽화 생성에 실패했습니다. 확장된 스토리는 아래에서 그대로 확인할 수 있으며, [그림 다시 그리기]로 재시도할 수 있습니다.'
+        );
+      } finally {
+        if (activeImageReqRef.current === reqId) {
+          setImageGenerating(false);
+        }
+      }
+    },
+    [slug, applyFullProjectState, selectedNodeId, refreshProjects]
+  );
+
+  const handleProjectCreated = (res, initialViewMode = null, options = {}) => {
     setCompletedNotice('');
     setRoundSummary(null);
     setCommitMessage('');
+    setImageErrorMsg('');
     applyFullProjectState(res);
     if (initialViewMode) {
       setViewMode(initialViewMode);
     }
     setShowDraftForm(false);
     refreshProjects().catch(() => {});
+    if (
+      options?.autoGenerateImage &&
+      res?.project?.project_id &&
+      res?.auto_expansion?.expansion_id
+    ) {
+      runStoryImageGeneration(
+        res.project.project_id,
+        res.auto_expansion.expansion_id
+      );
+    }
+  };
+
+  const handleSaveHtmlAndReset = async () => {
+    if (!activeProject) return;
+    exportStorybookHtml(activeProject, autoExpansion, baseSentences);
+    if (autoExpansion?.expansion_id) {
+      const saved = await handleApplyAutoExpansionToBase(autoExpansion.expansion_id);
+      if (saved === false) return;
+    }
+    handleCompleteAndReset(activeProject.title);
   };
 
   const handleCompleteAndReset = (completedTitle) => {
@@ -187,6 +249,9 @@ export default function StoryTreeApp({ service }) {
     setViewMode('auto-story');
     setShowExportModal(false);
     setErrorMsg('');
+    activeImageReqRef.current += 1;
+    setImageGenerating(false);
+    setImageErrorMsg('');
     setDraftResetKey((k) => k + 1);
     setShowDraftForm(true);
     setCompletedNotice(
@@ -296,27 +361,35 @@ export default function StoryTreeApp({ service }) {
     if (!activeProject) return;
     setBusy(true);
     setBusyLabel(
-      `AI가 ${target_stages}단계 스토리 자동 확장 및 삽화를 생성하는 중입니다...`
+      `AI가 ${target_stages}단계 스토리를 자동 확장하는 중입니다...`
     );
     setErrorMsg('');
+    setImageErrorMsg('');
+    let expandedRes = null;
     try {
-      const res = await callStoryTree(slug, 'auto_expand_story', {
+      expandedRes = await callStoryTree(slug, 'auto_expand_story', {
         project_id: activeProject.project_id,
         location_info,
         time_info,
         related_info,
         target_stages,
-        generate_image,
+        generate_image: false,
       });
-      applyProjectUpdate(res);
+      applyProjectUpdate(expandedRes);
     } catch (err) {
       setErrorMsg(
         err.response?.data?.detail ||
-          '자동 3단계 확장 및 삽화 생성에 실패했습니다.'
+          '자동 3단계 스토리 확장에 실패했습니다.'
       );
     } finally {
       setBusy(false);
       setBusyLabel('');
+    }
+    if (generate_image && expandedRes?.auto_expansion?.expansion_id) {
+      runStoryImageGeneration(
+        activeProject.project_id,
+        expandedRes.auto_expansion.expansion_id
+      );
     }
   };
 
@@ -325,24 +398,12 @@ export default function StoryTreeApp({ service }) {
     custom_image_prompt,
   }) => {
     if (!activeProject) return;
-    setBusy(true);
-    setBusyLabel('AI가 영문 번역 후 삽화를 다시 그리는 중입니다...');
     setErrorMsg('');
-    try {
-      const res = await callStoryTree(slug, 'regenerate_story_image', {
-        project_id: activeProject.project_id,
-        expansion_id: expansion_id || undefined,
-        custom_image_prompt: custom_image_prompt || undefined,
-      });
-      applyProjectUpdate(res);
-    } catch (err) {
-      setErrorMsg(
-        err.response?.data?.detail || '삽화 다시 생성에 실패했습니다.'
-      );
-    } finally {
-      setBusy(false);
-      setBusyLabel('');
-    }
+    await runStoryImageGeneration(
+      activeProject.project_id,
+      expansion_id,
+      custom_image_prompt
+    );
   };
 
   const handleApplyAutoExpansionToBase = async (expansionId) => {
@@ -614,36 +675,22 @@ export default function StoryTreeApp({ service }) {
       <div className="rounded-2xl bg-white border border-slate-200 shadow-sm p-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
-            <ServiceBadgeIcon
-              iconKey={service.icon_key}
-              badgeColor={service.badge_color}
+            <img
+              src={getServiceImageUrl(service.slug)}
+              alt="스토리북"
+              data-testid="storybook-service-icon"
+              className="w-14 h-14 rounded-xl object-cover ring-1 ring-violet-200 shadow-xs shrink-0"
             />
             <div>
-              <div className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2.5 py-0.5 text-[11px] font-semibold text-violet-700 mb-1">
-                <BookOpen className="w-3 h-3" aria-hidden="true" />
-                <span>AI Storybook Studio · 독립 DB(story_tree.db)</span>
-              </div>
               <h1
                 data-testid="storybook-service-title"
-                className="text-xl font-bold text-slate-900"
+                className="text-xl sm:text-2xl font-bold text-slate-900"
               >
-                스토리북 스튜디오
+                스토리북
               </h1>
-              {activeAi && (
-                <div
-                  data-testid="storybook-active-ai-badge"
-                  className="mt-1 inline-flex flex-wrap items-center gap-1.5 rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-[11px] font-mono text-slate-700"
-                >
-                  <Sparkles className="w-3 h-3 text-violet-600" aria-hidden="true" />
-                  <span>
-                    스토리: {(activeAi.provider || 'openai').toUpperCase()} ·{' '}
-                    <strong>{activeAi.story_model}</strong>
-                    {' / '}
-                    삽화: {(activeAi.image_provider || activeAi.provider || 'openai').toUpperCase()} ·{' '}
-                    <strong>{activeAi.image_model}</strong>
-                  </span>
-                </div>
-              )}
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                글 확장과 삽화 삽입까지 한 번에 만드는 스토리북
+              </p>
             </div>
           </div>
 
@@ -670,30 +717,17 @@ export default function StoryTreeApp({ service }) {
               </select>
             )}
 
-            <button
-              type="button"
-              onClick={() => {
-                setCompletedNotice('');
-                setDraftResetKey((k) => k + 1);
-                setShowDraftForm(true);
-              }}
-              data-testid="story-new-project-btn"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              <FilePlus2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>새 스토리</span>
-            </button>
-
             {activeProject && !showDraftForm && (
               <>
                 <button
                   type="button"
-                  onClick={() => setShowExportModal(true)}
+                  disabled={busy}
+                  onClick={handleSaveHtmlAndReset}
                   data-testid="story-compile-btn"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
                 >
                   <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>통합 미리보기 &amp; 저장</span>
+                  <span>저장 (html)</span>
                 </button>
                 <button
                   type="button"
@@ -707,51 +741,50 @@ export default function StoryTreeApp({ service }) {
                 </button>
               </>
             )}
+
+            <button
+              type="button"
+              onClick={() => setSettingsPanelOpen((prev) => !prev)}
+              data-testid="storybook-settings-toggle-btn"
+              aria-expanded={settingsPanelOpen}
+              aria-label="모델 및 저장 설정 정보"
+              title="모델 및 저장 설정 정보 보기"
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold transition-colors ${
+                settingsPanelOpen
+                  ? 'border-violet-600 bg-violet-600 text-white shadow-xs'
+                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <Settings className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>설정</span>
+            </button>
           </div>
         </div>
 
-        {/* 보기 모드 전환 탭 (3단계 자동 확장·삽화 <-> 좌/우 1:1 문장 대응 편집 <-> 트리 계보 보기) */}
-        {activeProject && !showDraftForm && (
-          <div className="flex flex-wrap items-center gap-2 mt-4 pt-3 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={() => setViewMode('auto-story')}
-              data-testid="view-mode-auto-story"
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
-                viewMode === 'auto-story'
-                  ? 'bg-violet-600 text-white'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>3단계 자동 확장 · 삽화 스토리</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('side-by-side')}
-              data-testid="view-mode-side-by-side"
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
-                viewMode === 'side-by-side'
-                  ? 'bg-violet-600 text-white'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-              }`}
-            >
-              <Columns2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>좌/우 문장 대응 확장 편집</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('tree')}
-              data-testid="view-mode-tree"
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
-                viewMode === 'tree'
-                  ? 'bg-violet-600 text-white'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-              }`}
-            >
-              <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>트리(Tree) 계보 보기</span>
-            </button>
+        {settingsPanelOpen && (
+          <div
+            data-testid="storybook-settings-panel"
+            className="mt-3.5 rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-3 flex flex-wrap items-center gap-2"
+          >
+            <div className="inline-flex items-center gap-1 rounded-full bg-violet-50 border border-violet-200 px-2.5 py-1 text-xs font-semibold text-violet-700">
+              <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Storybook Studio · 독립 DB(story_tree.db)</span>
+            </div>
+            {activeAi && (
+              <div
+                data-testid="storybook-active-ai-badge"
+                className="inline-flex flex-wrap items-center gap-1.5 rounded-full bg-white border border-slate-200 px-3 py-1 text-xs font-mono text-slate-700"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-violet-600" aria-hidden="true" />
+                <span>
+                  스토리: {(activeAi.provider || 'openai').toUpperCase()} ·{' '}
+                  <strong>{activeAi.story_model}</strong>
+                  {' / '}
+                  삽화: {(activeAi.image_provider || activeAi.provider || 'openai').toUpperCase()} ·{' '}
+                  <strong>{activeAi.image_model}</strong>
+                </span>
+              </div>
+            )}
           </div>
         )}
 
@@ -785,83 +818,19 @@ export default function StoryTreeApp({ service }) {
           key={draftResetKey}
           slug={slug}
           onProjectCreated={handleProjectCreated}
-          onCancel={() => setShowDraftForm(false)}
-          hasExistingProjects={Boolean(activeProject)}
         />
       ) : (
-        <>
-          <ReferenceInfoPanel
-            references={references}
-            busy={busy}
-            onAddReference={handleAddReference}
-            onToggleReference={handleToggleReference}
-            onDeleteReference={handleDeleteReference}
-          />
-
-          {viewMode === 'auto-story' ? (
-            <AutoStoryStageView
-              project={activeProject}
-              autoExpansion={autoExpansion}
-              activeAi={activeAi}
-              busy={busy}
-              busyLabel={busyLabel}
-              onRunAutoExpand={handleRunAutoExpand}
-              onRegenerateImage={handleRegenerateStoryImage}
-              onApplyToBase={handleApplyAutoExpansionToBase}
-              onCompleteAndReset={handleCompleteAndReset}
-            />
-          ) : (
-            <>
-              {busy && (
-                <AiGenerationProgress
-                  title={busyLabel || 'AI 생성 요청이 진행 중입니다...'}
-                  description="AI 모델이 요청하신 스토리 작업을 처리하고 있습니다."
-                />
-              )}
-              {viewMode === 'side-by-side' ? (
-            <SideBySideEditor
-              project={activeProject}
-              baseSentences={baseSentences}
-              roundItems={roundItems}
-              usedSentenceCount={usedSentenceCount}
-              roundSummary={roundSummary}
-              commitMessage={commitMessage}
-              busy={busy}
-              onRequestRoundExpand={handleRequestRoundExpand}
-              onUpdateRoundItem={handleUpdateRoundItem}
-              onReExpandRoundItem={handleReExpandRoundItem}
-              onCommitRound={handleCommitRound}
-            />
-          ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              <div className="lg:col-span-5">
-                <StoryTreeView
-                  nodes={nodes}
-                  selectedNodeId={selectedNodeId}
-                  onSelectNode={setSelectedNodeId}
-                  onExpandAll={handleExpandAll}
-                  busy={busy}
-                />
-              </div>
-              <div className="lg:col-span-7">
-                <NodeEditorPanel
-                  nodes={nodes}
-                  selectedNode={selectedNode}
-                  busy={busy}
-                  onKeep={handleKeepNode}
-                  onExpand={handleExpandNode}
-                  onSplitToSentences={handleSplitNodeToSentences}
-                  onModify={handleModifyNode}
-                  onModifyAndExpand={handleModifyAndExpandNode}
-                  onDelete={handleDeleteNode}
-                  onSelectNode={setSelectedNodeId}
-                />
-              </div>
-            </div>
-          )}
-            </>
-          )}
-        </>
+        <AutoStoryStageView
+          project={activeProject}
+          autoExpansion={autoExpansion}
+          busy={busy}
+          busyLabel={busyLabel}
+          imageGenerating={imageGenerating}
+          imageErrorMsg={imageErrorMsg}
+          onRegenerateImage={handleRegenerateStoryImage}
+          onApplyToBase={handleApplyAutoExpansionToBase}
+          onCompleteAndReset={handleCompleteAndReset}
+        />
       )}
 
       {showExportModal && activeProject && (

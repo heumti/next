@@ -107,6 +107,7 @@ export function useUsageTracker({ slug, initialSessionId }) {
   }, []);
 
   useEffect(() => {
+    const mountTime = Date.now();
     const onUnloadOrHide = () => {
       sendKeepaliveEnd();
     };
@@ -118,6 +119,10 @@ export function useUsageTracker({ slug, initialSessionId }) {
       window.removeEventListener('pagehide', onUnloadOrHide);
       window.removeEventListener('beforeunload', onUnloadOrHide);
       window.removeEventListener('popstate', onUnloadOrHide);
+      // Skip React StrictMode's immediate dev-mode mount->unmount->remount cleanup
+      if (Date.now() - mountTime >= 250) {
+        sendKeepaliveEnd();
+      }
     };
   }, [sendKeepaliveEnd]);
 

@@ -22,6 +22,230 @@ from app.core.openai_client import get_openai_client
 
 _HANGUL_RE = re.compile(r"[가-힣]")
 
+MIN_PARTICIPANTS = 2
+MAX_PARTICIPANTS = 5
+
+AI_PARTICIPANT_PROFILES: tuple[dict[str, str], ...] = (
+    {
+        "id": "ai_1",
+        "name_en": "Emma",
+        "name_ko": "엠마",
+        "gender": "female",
+        "color": "teal",
+        "role_ko": "감성·분위기 리더",
+        "role_en": "Atmosphere & Prose Reader",
+        "persona_en": "Warm literary reader who notices prose rhythm, atmosphere, and subtle emotional details.",
+    },
+    {
+        "id": "ai_2",
+        "name_en": "Noah",
+        "name_ko": "노아",
+        "gender": "male",
+        "color": "indigo",
+        "role_ko": "비판적 사고",
+        "role_en": "Critical Thinker",
+        "persona_en": "Curious analytical reader who questions character motives, plot choices, and contrasting viewpoints.",
+    },
+    {
+        "id": "ai_3",
+        "name_en": "Sora",
+        "name_ko": "소라",
+        "gender": "female",
+        "color": "rose",
+        "role_ko": "공감·스토리텔러",
+        "role_en": "Empathetic Storyteller",
+        "persona_en": "Warm, empathetic reader who connects scenes to everyday human relationships and personal feelings.",
+    },
+    {
+        "id": "ai_4",
+        "name_en": "Leo",
+        "name_ko": "레오",
+        "gender": "male",
+        "color": "amber",
+        "role_ko": "디테일·상징 탐색가",
+        "role_en": "Symbol & Detail Hunter",
+        "persona_en": "Observant reader who spots recurring motifs, small clues, and social or historical nuances.",
+    },
+)
+
+
+def _normalize_participant_count(raw_count: Any) -> int:
+    try:
+        val = int(raw_count)
+    except (TypeError, ValueError):
+        return MIN_PARTICIPANTS
+    return max(MIN_PARTICIPANTS, min(MAX_PARTICIPANTS, val))
+
+
+def _get_active_ai_participants(
+    participant_count: int,
+    selected_participant_ids: Any = None,
+) -> list[dict[str, str]]:
+    needed = _normalize_participant_count(participant_count) - 1
+    by_id = {p["id"]: p for p in AI_PARTICIPANT_PROFILES}
+    chosen: list[dict[str, str]] = []
+    seen: set[str] = set()
+    if isinstance(selected_participant_ids, list):
+        for pid in selected_participant_ids:
+            key = str(pid or "").strip()
+            if key in by_id and key not in seen:
+                chosen.append(dict(by_id[key]))
+                seen.add(key)
+                if len(chosen) >= needed:
+                    break
+    for p in AI_PARTICIPANT_PROFILES:
+        if len(chosen) >= needed:
+            break
+        if p["id"] not in seen:
+            chosen.append(dict(p))
+            seen.add(p["id"])
+    return chosen
+
+
+def _speaker_from_profile(p: dict[str, str]) -> dict[str, str]:
+    return {
+        "id": p["id"],
+        "name_en": p["name_en"],
+        "name_ko": p["name_ko"],
+        "gender": p["gender"],
+        "color": p["color"],
+        "role_ko": p["role_ko"],
+        "role_en": p["role_en"],
+    }
+
+
+def _detect_mentioned_participant_ids(
+    active_ai: list[dict[str, str]],
+    raw_message: str,
+    delivered_text: str,
+) -> list[str]:
+    """Detect active AI participants explicitly addressed by name or @mention in the message."""
+    combined_raw = raw_message or ""
+    combined_en = f"{raw_message or ''} {delivered_text or ''}"
+    found: list[str] = []
+    for p in active_ai:
+        pid = p["id"]
+        name_en = p["name_en"]
+        name_ko = p["name_ko"]
+        en_pat = re.compile(rf"(?:^|[\s@,(]){re.escape(name_en)}(?=$|[\s,:!?.)'\"])", re.IGNORECASE)
+        ko_pat = re.compile(
+            rf"(?:^|[\s@,(]){re.escape(name_ko)}(?:님|씨)?(?:에게|한테|이랑|과|와|랑|께|은|는|이|가|도|의|야|아)?(?=$|[\s,:!?.)'\"])"
+        )
+        if en_pat.search(combined_en) or ko_pat.search(combined_raw):
+            found.append(pid)
+    return found
+
+
+_GROUP_ADDRESS_RE = re.compile(
+    r"(여러분|다들|모두|다같이|전부|\beveryone\b|\beverybody\b|\ball of you\b|\bguys\b|\bfolks\b)",
+    re.IGNORECASE,
+)
+_USER_QUESTION_RE = re.compile(
+    r"([?？]|어땠나요|어때요|어떻게\s*생각|궁금해요|어떨까요|인가요|할까요|맞나요|있나요|없나요|보시나요|느끼셨나요|\bwhat do you\b|\bhow did you\b|\bwhy did\b|\bdo you think\b)",
+    re.IGNORECASE,
+)
+
+
+def _find_question_asker_to_reply_to(
+    chapter_messages: Any,
+    active_ai: list[dict[str, str]],
+    raw_message: str,
+    delivered_text: str,
+) -> Optional[str]:
+    """If the user is answering the previous AI speaker's question (without calling a name
+    and without asking a new question or addressing the whole group), return that speaker's id."""
+    if len(active_ai) <= 1 or not isinstance(chapter_messages, list) or not chapter_messages:
+        return None
+
+    combined = f"{raw_message or ''} {delivered_text or ''}".strip()
+    if not combined:
+        return None
+    if _GROUP_ADDRESS_RE.search(combined) or _USER_QUESTION_RE.search(combined):
+        return None
+
+    last_assistant = None
+    for msg in reversed(chapter_messages):
+        if isinstance(msg, dict) and msg.get("role") == "assistant":
+            last_assistant = msg
+            break
+    if not last_assistant:
+        return None
+
+    last_text = str(last_assistant.get("text") or "")
+    if "?" not in last_text and "？" not in last_text:
+        return None
+
+    speaker = last_assistant.get("speaker")
+    speaker_id = str(speaker.get("id") or "").strip() if isinstance(speaker, dict) else ""
+    active_ids = {p["id"] for p in active_ai}
+    if speaker_id in active_ids:
+        return speaker_id
+    return None
+
+
+def _resolve_responders(
+    active_ai: list[dict[str, str]],
+    target_participant_ids: Any,
+    raw_message: str,
+    delivered_text: str,
+    next_speaker_index: int = 0,
+    chapter_messages: Any = None,
+) -> tuple[list[dict[str, str]], bool, int]:
+    """Choose which AI participants reply and in what order.
+
+    1. Explicit target_participant_ids or name/@mention in message -> ONLY those participant(s) reply.
+    2. Answering the previous AI speaker's question (no name called, not a group question) -> that speaker replies.
+    3. Otherwise -> addressed to everyone: ALL active AI participants take turns replying one by one in rotating order.
+    """
+    by_id = {p["id"]: p for p in active_ai}
+    ordered_target_ids: list[str] = []
+    if isinstance(target_participant_ids, list):
+        for tid in target_participant_ids:
+            key = str(tid or "").strip()
+            if key in by_id and key not in ordered_target_ids:
+                ordered_target_ids.append(key)
+
+    for mid in _detect_mentioned_participant_ids(active_ai, raw_message, delivered_text):
+        if mid in by_id and mid not in ordered_target_ids:
+            ordered_target_ids.append(mid)
+
+    if ordered_target_ids:
+        responders = [by_id[tid] for tid in ordered_target_ids]
+        return responders, True, next_speaker_index % len(active_ai)
+
+    asker_id = _find_question_asker_to_reply_to(
+        chapter_messages, active_ai, raw_message, delivered_text
+    )
+    if asker_id and asker_id in by_id:
+        return [by_id[asker_id]], True, next_speaker_index % len(active_ai)
+
+    start = int(next_speaker_index or 0) % len(active_ai)
+    responders = active_ai[start:] + active_ai[:start]
+    next_idx = (start + 1) % len(active_ai)
+    return responders, False, next_idx
+
+
+def _extract_json_object(raw: str) -> Optional[dict[str, Any]]:
+    text = (raw or "").strip()
+    if not text:
+        return None
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
+        text = re.sub(r"\s*```$", "", text)
+    try:
+        obj = json.loads(text)
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        pass
+    m = re.search(r"\{[\s\S]*\}", text)
+    if not m:
+        return None
+    try:
+        obj = json.loads(m.group(0))
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
 LENS_ORDER: tuple[str, ...] = ("memorable", "question", "empathy", "emotion")
 
 DISCUSSION_LENSES: dict[str, dict[str, str]] = {
@@ -155,6 +379,7 @@ def _normalize_chapter_state(raw_state: Any) -> dict[str, Any]:
         "stage": stage,
         "covered_lenses": covered,
         "current_lens": current_lens,
+        "next_speaker_index": int(st.get("next_speaker_index") or 0),
     }
 
 
@@ -482,26 +707,45 @@ async def _translate_en_to_ko(client, english_text: str) -> str:
     settings = get_settings()
     if settings.OPENAI_MOCK_MODE:
         return f"[한국어 번역] {english_text}"
-    try:
-        translated = await client.chat_completion(
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "Translate the following English reading-club discussion text into natural, warm Korean. "
-                        "Preserve any Korean names naturally, keep paragraphs and literary tone, and output ONLY the Korean translation."
-                    ),
-                },
-                {"role": "user", "content": english_text},
-            ],
-            temperature=0.2,
-        )
-        cleaned = (translated or "").strip()
-        if cleaned and not cleaned.startswith("[Mock:"):
-            return cleaned
-    except Exception:
-        pass
-    return f"[한국어 번역] {english_text}"
+
+    prompts = [
+        (
+            "You are a professional English-to-Korean literary translator. "
+            "Translate the user's English reading-club message into natural, warm Korean (한국어). "
+            "You MUST translate every sentence into Korean. Do NOT repeat the English text. "
+            "Output ONLY the Korean translation.",
+            english_text,
+        ),
+        (
+            "아래 영어 문장을 반드시 자연스러운 한국어(한글)로만 번역해서 출력하세요. "
+            "영어 원문을 그대로 출력하지 말고, 한국어 번역문만 출력하세요.",
+            f"영어 원문:\n{english_text}\n\n한국어 번역:",
+        ),
+    ]
+    last_err: Optional[Exception] = None
+    for sys_msg, user_msg in prompts:
+        try:
+            translated = await client.chat_completion(
+                messages=[
+                    {"role": "system", "content": sys_msg},
+                    {"role": "user", "content": user_msg},
+                ],
+                temperature=0.2,
+            )
+            cleaned = (translated or "").strip()
+            if cleaned and not cleaned.startswith("[Mock:") and _is_predominantly_korean(cleaned):
+                return cleaned
+        except Exception as exc:
+            last_err = exc
+    if last_err is not None:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"한국어 번역 요청에 실패했습니다: {last_err}",
+        ) from last_err
+    raise HTTPException(
+        status_code=status.HTTP_502_BAD_GATEWAY,
+        detail="AI 모델이 한국어 번역문을 반환하지 않았습니다. 다시 시도하거나 Model 설정을 확인해 주세요.",
+    )
 
 
 def _build_discussion_system_prompt(
@@ -780,6 +1024,169 @@ def _build_mock_reply(
     return prompts_en.get(next_lens, prompts_en["question"])
 
 
+def _build_mock_group_replies(
+    *,
+    responders: list[dict[str, str]],
+    chapter_index: int,
+    chapter_title: str,
+    reply_lang: str,
+    turn_directive: str,
+    retrieved_prev: list[dict[str, Any]],
+    related_memories: list[dict[str, Any]],
+    raw_user_text: str = "",
+    delivered_text: str = "",
+    reader_name: str = "",
+    is_targeted: bool = False,
+) -> list[dict[str, Any]]:
+    """Build distinct per-participant mock replies for 1 or more responders in speaking order."""
+    if len(responders) == 1:
+        p = responders[0]
+        base = _build_mock_reply(
+            chapter_index=chapter_index,
+            chapter_title=chapter_title,
+            reply_lang=reply_lang,
+            turn_directive=turn_directive,
+            retrieved_prev=retrieved_prev,
+            related_memories=related_memories,
+            raw_user_text=raw_user_text,
+            delivered_text=delivered_text,
+            reader_name=reader_name,
+        )
+        if is_targeted:
+            if reply_lang == "ko":
+                base = f"저({p['name_ko']})에게 물어봐 주셔서 감사해요! {base}"
+            else:
+                base = f"Thanks for asking me directly — this is {p['name_en']}! {base}"
+        return [{"speaker": p, "text": base}]
+
+    clarification_prefix = (
+        ""
+        if turn_directive == "close_chapter"
+        else _detect_unnatural_sentence_clarification(raw_user_text, delivered_text, reply_lang)
+    )
+    ko_addr = f"{reader_name}님, " if reader_name else ""
+    en_comma_name = f", {reader_name}" if reader_name else ""
+
+    persona_mid_ko = {
+        "ai_1": "저는 이 장면의 문체와 분위기가 참 섬세하게 느껴졌어요.",
+        "ai_2": "저는 조금 다른 각도에서 인물이 왜 그런 선택을 했는지 궁금해지더라고요.",
+        "ai_3": "저도 그 부분에서 인물들의 감정에 깊이 공감이 갔어요.",
+        "ai_4": "저는 본문 속 작은 디테일과 상징적인 표현이 눈에 띄었어요.",
+    }
+    persona_mid_en = {
+        "ai_1": "I really loved the quiet rhythm and mood in this part of the chapter.",
+        "ai_2": "Looking at it critically, I kept wondering why the character made that exact choice.",
+        "ai_3": "I totally felt that too — it's so easy to relate to what the characters are going through.",
+        "ai_4": "What caught my eye was a subtle recurring detail that adds extra meaning to the scene.",
+    }
+
+    out: list[dict[str, Any]] = []
+    total = len(responders)
+    for idx, p in enumerate(responders):
+        pid = p["id"]
+        is_first = idx == 0
+        is_last = idx == total - 1
+        if is_last:
+            closing_reply = _build_mock_reply(
+                chapter_index=chapter_index,
+                chapter_title=chapter_title,
+                reply_lang=reply_lang,
+                turn_directive=turn_directive,
+                retrieved_prev=retrieved_prev,
+                related_memories=related_memories,
+                raw_user_text="",
+                delivered_text="",
+                reader_name=reader_name,
+            )
+            if reply_lang == "ko":
+                lead = persona_mid_ko.get(pid, "저도 앞선 이야기에 덧붙여 보고 싶어요.")
+                text = f"{lead} {closing_reply}"
+            else:
+                lead = persona_mid_en.get(pid, "Building on what everyone just said,")
+                text = f"{lead} {closing_reply}"
+        elif is_first:
+            if reply_lang == "ko":
+                text = (
+                    f"{clarification_prefix}{ko_addr}좋은 화두네요! "
+                    f"{persona_mid_ko.get(pid, '이 챕터가 참 인상적이었어요.')}"
+                )
+            else:
+                text = (
+                    f"{clarification_prefix}Great point{en_comma_name}! "
+                    f"{persona_mid_en.get(pid, 'This chapter left a strong impression on me.')}"
+                )
+        else:
+            prev_p = responders[idx - 1]
+            if reply_lang == "ko":
+                text = (
+                    f"{prev_p['name_ko']} 이야기에도 공감해요. "
+                    f"{persona_mid_ko.get(pid, '저도 흥미롭게 읽었어요.')}"
+                )
+            else:
+                text = (
+                    f"Building on {prev_p['name_en']}'s point, "
+                    f"{persona_mid_en.get(pid, 'I found this scene really engaging too.')}"
+                )
+        out.append({"speaker": p, "text": text})
+    return out
+
+
+def _build_group_participant_instruction(
+    *,
+    active_ai: list[dict[str, str]],
+    responders: list[dict[str, str]],
+    is_targeted: bool,
+    reply_lang: str,
+) -> str:
+    roster_lines = "\n".join(
+        f"- {p['id']}: {p['name_en']} ({p['name_ko']}) — {p['persona_en']}"
+        for p in active_ai
+    )
+    if len(responders) == 1:
+        p = responders[0]
+        if len(active_ai) == 1:
+            return (
+                f"\nYOUR CHARACTER IN THIS BOOK CLUB:\n"
+                f"- You are {p['name_en']} ({p['name_ko']}): {p['persona_en']}\n"
+            )
+        target_note = (
+            f"The reader specifically addressed YOU ({p['name_en']} / {p['name_ko']}). Answer directly as {p['name_en']}!"
+            if is_targeted
+            else f"It is your turn ({p['name_en']} / {p['name_ko']}) to respond in this group book club."
+        )
+        return (
+            f"\nGROUP BOOK CLUB ROSTER ({len(active_ai) + 1} total participants including the reader):\n"
+            f"{roster_lines}\n"
+            f"- {target_note}\n"
+            f"- Stay in character as {p['name_en']} ({p['name_ko']}) and do NOT speak on behalf of the other AI members.\n"
+        )
+
+    order_desc = " -> ".join(f"{p['id']} ({p['name_en']}/{p['name_ko']})" for p in responders)
+    mode_desc = (
+        "The reader specifically addressed these members; ONLY these members should reply in order."
+        if is_targeted
+        else "The reader addressed the whole book club; each member takes a turn replying ONE BY ONE in order, naturally reacting to both the reader and the previous speaker."
+    )
+    lang_hint = "English" if reply_lang == "en" else "Korean"
+    return (
+        f"\nMULTI-PARTICIPANT BOOK CLUB MODE ({len(active_ai) + 1} total participants including the reader):\n"
+        f"{roster_lines}\n"
+        f"- {mode_desc}\n"
+        f"- REQUIRED SPEAKING ORDER: {order_desc}\n"
+        "- Keep EACH participant's reply concise (1 to 3 short conversational sentences) with their own distinct personality.\n"
+        "- Only the FIRST speaker should gently clarify if the reader's sentence was unnatural.\n"
+        "- Only the LAST speaker should ask the single follow-up (or wrap-up) question to the reader.\n"
+        "- Return ONLY valid JSON with this exact shape:\n"
+        "{\n"
+        '  "replies": [\n'
+        + ",\n".join(
+            f'    {{"speaker_id": "{p["id"]}", "text": "{p["name_en"]}\'s natural {lang_hint} reply"}}'
+            for p in responders
+        )
+        + "\n  ]\n}\n"
+    )
+
+
 async def run_reading_club(payload: dict[str, Any], user_id: int) -> dict[str, Any]:
     """Stateless entrypoint for Service 10 (app-10): Reading Club Discussion App.
 
@@ -798,6 +1205,9 @@ async def run_reading_club(payload: dict[str, Any], user_id: int) -> dict[str, A
             "host_storage_enabled": False,
             "reader_name": reader_name,
             "discussion_lenses": DISCUSSION_LENSES,
+            "min_participants": MIN_PARTICIPANTS,
+            "max_participants": MAX_PARTICIPANTS,
+            "ai_participants": [_speaker_from_profile(p) for p in AI_PARTICIPANT_PROFILES],
             **_model_info_dict(client),
         }
 
@@ -915,6 +1325,14 @@ async def run_reading_club(payload: dict[str, Any], user_id: int) -> dict[str, A
         chapter_index = int(chapter.get("chapter_index") or 1)
         chapter_title = str(chapter.get("title") or f"Chapter {chapter_index}").strip()
         chapter_text = str(chapter.get("text") or "")
+        participant_count = _normalize_participant_count(
+            payload.get("participant_count") or book.get("participant_count")
+        )
+        active_ai = _get_active_ai_participants(
+            participant_count,
+            payload.get("selected_participant_ids") or book.get("selected_participant_ids"),
+        )
+        opener_profile = active_ai[0]
 
         spoiler_policy = _compute_spoiler_policy(chapters_meta, chapter_index)
         prev_summaries, generated_summaries = await _summarize_missing_previous_chapters(
@@ -946,6 +1364,7 @@ async def run_reading_club(payload: dict[str, Any], user_id: int) -> dict[str, A
                 "stage": "discussing_lenses",
                 "covered_lenses": [],
                 "current_lens": LENS_ORDER[0],
+                "next_speaker_index": 0,
             }
             if settings.OPENAI_MOCK_MODE:
                 opening_text = _build_mock_opening(
@@ -971,6 +1390,11 @@ async def run_reading_club(payload: dict[str, Any], user_id: int) -> dict[str, A
                     turn_directive="opening",
                     chapter_state=chapter_state,
                     reader_name=reader_name,
+                ) + _build_group_participant_instruction(
+                    active_ai=active_ai,
+                    responders=[opener_profile],
+                    is_targeted=False,
+                    reply_lang=reply_lang,
                 )
                 try:
                     opening_text = (
@@ -980,7 +1404,7 @@ async def run_reading_club(payload: dict[str, Any], user_id: int) -> dict[str, A
                                 {
                                     "role": "user",
                                     "content": (
-                                        f"Start our 1-on-1 chat with {reader_name or 'the reader'} for Chapter {chapter_index} ('{chapter_title}') "
+                                        f"Start our book-club chat with {reader_name or 'the reader'} for Chapter {chapter_index} ('{chapter_title}') "
                                         "in 2-3 short sentences, greeting them by name and asking ONE gentle question about a memorable sentence or atmosphere."
                                     ),
                                 },
@@ -1001,6 +1425,7 @@ async def run_reading_club(payload: dict[str, Any], user_id: int) -> dict[str, A
                 "message_id": uuid.uuid4().hex[:12],
                 "chapter_index": chapter_index,
                 "role": "assistant",
+                "speaker": _speaker_from_profile(opener_profile),
                 "text": opening_text,
                 "language": reply_lang,
                 "korean_translation": opening_text if reply_lang == "ko" else "",
@@ -1014,6 +1439,9 @@ async def run_reading_club(payload: dict[str, Any], user_id: int) -> dict[str, A
             "action": "start_chapter",
             "host_storage_enabled": False,
             "opening_message": opening_message,
+            "opening_messages": [opening_message] if opening_message else [],
+            "participant_count": participant_count,
+            "participants": [_speaker_from_profile(p) for p in active_ai],
             "chapter_state": chapter_state,
             "generated_summaries": generated_summaries,
             "previous_summaries": prev_summaries,
@@ -1116,18 +1544,41 @@ async def run_reading_club(payload: dict[str, Any], user_id: int) -> dict[str, A
             delivered_text=delivered_text,
         )
 
+        # Resolve active AI participants & who responds this turn (targeted vs everyone round-robin)
+        participant_count = _normalize_participant_count(
+            payload.get("participant_count") or book.get("participant_count")
+        )
+        active_ai = _get_active_ai_participants(
+            participant_count,
+            payload.get("selected_participant_ids") or book.get("selected_participant_ids"),
+        )
+        responders, is_targeted, next_speaker_idx = _resolve_responders(
+            active_ai=active_ai,
+            target_participant_ids=payload.get("target_participant_ids"),
+            raw_message=raw_message,
+            delivered_text=delivered_text,
+            next_speaker_index=chapter_state.get("next_speaker_index", 0),
+            chapter_messages=chapter_messages,
+        )
+        chapter_state["next_speaker_index"] = next_speaker_idx
+
+        mock_replies = _build_mock_group_replies(
+            responders=responders,
+            chapter_index=chapter_index,
+            chapter_title=chapter_title,
+            reply_lang=reply_lang,
+            turn_directive=turn_directive,
+            retrieved_prev=retrieved_prev,
+            related_memories=related_memories,
+            raw_user_text=raw_message,
+            delivered_text=delivered_text,
+            reader_name=reader_name,
+            is_targeted=is_targeted,
+        )
+
+        generated_replies: list[dict[str, Any]] = []
         if settings.OPENAI_MOCK_MODE:
-            ai_reply = _build_mock_reply(
-                chapter_index=chapter_index,
-                chapter_title=chapter_title,
-                reply_lang=reply_lang,
-                turn_directive=turn_directive,
-                retrieved_prev=retrieved_prev,
-                related_memories=related_memories,
-                raw_user_text=raw_message,
-                delivered_text=delivered_text,
-                reader_name=reader_name,
-            )
+            generated_replies = mock_replies
         else:
             current_ctx = build_current_chapter_context(
                 chapter_text,
@@ -1148,9 +1599,14 @@ async def run_reading_club(payload: dict[str, Any], user_id: int) -> dict[str, A
                 turn_directive=turn_directive,
                 chapter_state=chapter_state,
                 reader_name=reader_name,
+            ) + _build_group_participant_instruction(
+                active_ai=active_ai,
+                responders=responders,
+                is_targeted=is_targeted,
+                reply_lang=reply_lang,
             )
             llm_messages: list[dict[str, str]] = [{"role": "system", "content": sys_prompt}]
-            for hist in chapter_messages[-8:]:
+            for hist in chapter_messages[-10:]:
                 if not isinstance(hist, dict):
                     continue
                 r = hist.get("role")
@@ -1160,6 +1616,10 @@ async def run_reading_club(payload: dict[str, Any], user_id: int) -> dict[str, A
                         if r == "user"
                         else str(hist.get("text") or "")
                     )
+                    if r == "assistant" and isinstance(hist.get("speaker"), dict):
+                        sp_name = hist["speaker"].get("name_en") or hist["speaker"].get("name_ko") or ""
+                        if sp_name:
+                            c_text = f"[{sp_name}]: {c_text}"
                     if c_text.strip():
                         llm_messages.append({"role": r, "content": c_text[:1800]})
 
@@ -1171,34 +1631,42 @@ async def run_reading_club(payload: dict[str, Any], user_id: int) -> dict[str, A
                 if was_auto_translated
                 else ""
             )
-            llm_messages.append({"role": "user", "content": f"{lens_hint}{orig_hint}{delivered_text}"})
+            target_hint = (
+                f"[Addressed specifically to: {', '.join(p['name_en'] for p in responders)}]\n"
+                if is_targeted
+                else (
+                    "[Addressed to everyone — reply one by one in the required order]\n"
+                    if len(responders) > 1
+                    else ""
+                )
+            )
+            llm_messages.append(
+                {"role": "user", "content": f"{lens_hint}{target_hint}{orig_hint}{delivered_text}"}
+            )
 
             try:
-                ai_reply = (await client.chat_completion(messages=llm_messages, temperature=0.65)).strip()
-                if not ai_reply or ai_reply.startswith("[Mock:"):
-                    ai_reply = _build_mock_reply(
-                        chapter_index=chapter_index,
-                        chapter_title=chapter_title,
-                        reply_lang=reply_lang,
-                        turn_directive=turn_directive,
-                        retrieved_prev=retrieved_prev,
-                        related_memories=related_memories,
-                        raw_user_text=raw_message,
-                        delivered_text=delivered_text,
-                        reader_name=reader_name,
-                    )
+                raw_out = (await client.chat_completion(messages=llm_messages, temperature=0.65)).strip()
+                if not raw_out or raw_out.startswith("[Mock:"):
+                    generated_replies = mock_replies
+                elif len(responders) == 1:
+                    generated_replies = [{"speaker": responders[0], "text": raw_out}]
+                else:
+                    parsed = _extract_json_object(raw_out)
+                    parsed_list = parsed.get("replies") if isinstance(parsed, dict) else None
+                    by_speaker_id: dict[str, str] = {}
+                    if isinstance(parsed_list, list):
+                        for item in parsed_list:
+                            if not isinstance(item, dict):
+                                continue
+                            sid = str(item.get("speaker_id") or "").strip()
+                            txt = str(item.get("text") or "").strip()
+                            if sid and txt and sid not in by_speaker_id:
+                                by_speaker_id[sid] = txt
+                    for idx, p in enumerate(responders):
+                        txt = by_speaker_id.get(p["id"]) or mock_replies[idx]["text"]
+                        generated_replies.append({"speaker": p, "text": txt})
             except Exception:
-                ai_reply = _build_mock_reply(
-                    chapter_index=chapter_index,
-                    chapter_title=chapter_title,
-                    reply_lang=reply_lang,
-                    turn_directive=turn_directive,
-                    retrieved_prev=retrieved_prev,
-                    related_memories=related_memories,
-                    raw_user_text=raw_message,
-                    delivered_text=delivered_text,
-                    reader_name=reader_name,
-                )
+                generated_replies = mock_replies
 
         now_iso = datetime.now(timezone.utc).isoformat()
         speaker_label = reader_name or "Reader"
@@ -1211,27 +1679,43 @@ async def run_reading_club(payload: dict[str, Any], user_id: int) -> dict[str, A
             "delivered_text": delivered_text,
             "was_auto_translated_to_en": was_auto_translated,
             "focus_tag": focus_tag,
+            "addressed_mode": "targeted" if is_targeted else "everyone",
+            "target_participants": [_speaker_from_profile(p) for p in responders] if is_targeted else [],
             "created_at": now_iso,
         }
-        ai_msg = {
-            "message_id": uuid.uuid4().hex[:12],
-            "chapter_index": chapter_index,
-            "role": "assistant",
-            "text": ai_reply,
-            "language": reply_lang,
-            "korean_translation": ai_reply if reply_lang == "ko" else "",
-            "focus_tag": focus_tag,
-            "retrieved_previous_chapters": [
-                {"chapter_index": r["chapter_index"], "title": r["title"]} for r in retrieved_prev
-            ],
-            "referenced_memories": related_memories,
-            "created_at": now_iso,
-        }
+        ai_msgs: list[dict[str, Any]] = []
+        for idx, item in enumerate(generated_replies):
+            p = item["speaker"]
+            reply_text = str(item["text"]).strip()
+            ai_msgs.append(
+                {
+                    "message_id": uuid.uuid4().hex[:12],
+                    "chapter_index": chapter_index,
+                    "role": "assistant",
+                    "speaker": _speaker_from_profile(p),
+                    "text": reply_text,
+                    "language": reply_lang,
+                    "korean_translation": reply_text if reply_lang == "ko" else "",
+                    "focus_tag": focus_tag if idx == 0 else "",
+                    "addressed_mode": "targeted" if is_targeted else "everyone",
+                    "retrieved_previous_chapters": [
+                        {"chapter_index": r["chapter_index"], "title": r["title"]} for r in retrieved_prev
+                    ]
+                    if idx == 0
+                    else [],
+                    "referenced_memories": related_memories if idx == 0 else [],
+                    "created_at": now_iso,
+                }
+            )
+        primary_ai_msg = ai_msgs[0]
+        combined_ai_excerpt = " / ".join(
+            f"{m['speaker']['name_en']}: {m['text'][:120]}" for m in ai_msgs
+        )
 
         memory_text = (
             f"Chapter {chapter_index} ({chapter_title}) "
             f"[{focus_tag or 'discussion'}]: {speaker_label} said: {delivered_text[:300]} | "
-            f"Partner noted: {ai_reply[:240]}"
+            f"Club noted: {combined_ai_excerpt[:240]}"
         )
         mem_vector = await _embed_one(client, f"{memory_text}\n{raw_message}", input_type="passage")
         new_memory = {
@@ -1239,9 +1723,9 @@ async def run_reading_club(payload: dict[str, Any], user_id: int) -> dict[str, A
             "chapter_index": chapter_index,
             "chapter_title": chapter_title,
             "focus_tag": focus_tag,
-            "summary_text": f"{speaker_label}: {raw_message[:180]} / Partner: {ai_reply[:180]}",
+            "summary_text": f"{speaker_label}: {raw_message[:180]} / {combined_ai_excerpt[:180]}",
             "user_excerpt": raw_message[:240],
-            "ai_excerpt": ai_reply[:240],
+            "ai_excerpt": combined_ai_excerpt[:240],
             "embedding_provider": client.embedding_provider,
             "embedding_model": client.embedding_model,
             "vector": mem_vector,
@@ -1253,7 +1737,12 @@ async def run_reading_club(payload: dict[str, Any], user_id: int) -> dict[str, A
             "action": "send_message",
             "host_storage_enabled": False,
             "user_message": user_msg,
-            "assistant_message": ai_msg,
+            "assistant_message": primary_ai_msg,
+            "assistant_messages": ai_msgs,
+            "participant_count": participant_count,
+            "participants": [_speaker_from_profile(p) for p in active_ai],
+            "addressed_mode": "targeted" if is_targeted else "everyone",
+            "responded_speaker_ids": [p["id"] for p in responders],
             "new_memory": new_memory,
             "chapter_state": chapter_state,
             "auto_completed": auto_completed,

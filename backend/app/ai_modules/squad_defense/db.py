@@ -62,10 +62,27 @@ _SessionLocal = None
 _current_db_url: Optional[str] = None
 
 
+def _fallback_postgres_url() -> str:
+    from app.core.config import get_settings
+    from app.db.database import normalize_database_url
+
+    core_url = os.getenv("DATABASE_URL", "").strip() or (get_settings().DATABASE_URL or "").strip()
+    normalized = normalize_database_url(core_url)
+    if normalized.startswith("postgresql"):
+        return normalized
+    return ""
+
+
 def resolve_squad_defense_db_url() -> str:
+    from app.db.database import normalize_database_url
+
     explicit = os.getenv("SQUAD_DEFENSE_DATABASE_URL", "").strip()
     if explicit:
-        return explicit
+        return normalize_database_url(explicit)
+
+    pg_url = _fallback_postgres_url()
+    if pg_url:
+        return pg_url
 
     service_dir = os.getenv("SERVICE_DB_DIR", "").strip()
     db_dir = Path(service_dir) if service_dir else (BACKEND_DIR / "service_dbs")
@@ -83,7 +100,7 @@ def _ensure_engine():
         _engine.dispose()
 
     connect_args = {"check_same_thread": False} if target_url.startswith("sqlite") else {}
-    _engine = create_engine(target_url, connect_args=connect_args, future=True)
+    _engine = create_engine(target_url, connect_args=connect_args, future=True, pool_pre_ping=True)
     _SessionLocal = sessionmaker(
         autocommit=False,
         autoflush=False,

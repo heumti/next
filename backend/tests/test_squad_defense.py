@@ -74,7 +74,6 @@ def test_squad_defense_init_rules_and_ai_next_stage_generation(client):
     st1 = data["initial_stage"]
     assert st1["stage_number"] == 1
     assert st1["homing_y_ratio"] == 0.90
-    assert st1["clear_max_survived_ratio"] == 0.05
     assert st1["max_allies"] == 20
     assert st1["max_fire_rate_mult"] == 3.0
     assert st1["max_damage_mult"] == 10.0
@@ -115,7 +114,7 @@ def test_squad_defense_init_rules_and_ai_next_stage_generation(client):
             assert it["shootable"] is False
             assert it["apply_on_contact_only"] is True
 
-    # 2) Clear Stage 1 (< 5% survived: 0 escaped of 20) -> AI generates Stage 2
+    # 2) Clear Stage 1 (squad survived: squad_remaining=9 > 0) -> AI generates Stage 2
     gen_clear = client.post(
         "/api/ai-apps/app-07/run",
         json={
@@ -143,7 +142,7 @@ def test_squad_defense_init_rules_and_ai_next_stage_generation(client):
     assert len(st2["items"]) >= 3
     assert st2["ai_note"]
 
-    # 3) Failed Stage 2 (>= 5% survived: 3 escaped of 20 = 15%) -> AI generates reinforced retry Stage 2
+    # 3) Failed Stage 2 (squad wiped out: squad_remaining=0) -> AI generates reinforced retry Stage 2
     gen_fail = client.post(
         "/api/ai-apps/app-07/run",
         json={
@@ -153,7 +152,7 @@ def test_squad_defense_init_rules_and_ai_next_stage_generation(client):
             "total_enemies": 20,
             "killed_enemies": 17,
             "escaped_enemies": 3,
-            "squad_remaining": 2,
+            "squad_remaining": 0,
             "weapon_id": "smg",
             "fire_rate_mult": 1.8,
             "damage_mult": 1.3,
@@ -223,3 +222,72 @@ def test_squad_defense_init_rules_and_ai_next_stage_generation(client):
     st_easy = gen_easy.json()["result"]["stage"]
     assert len(st_easy["enemies"]) < len(st_boost["enemies"])
     assert "가볍게 연습할 수 있게" in st_easy["ai_note"]
+
+
+def test_squad_defense_clear_vs_fail_complexity_progression(client):
+    """Same starting stage: CLEAR must generate a more complex wave than FAIL."""
+    headers = _register_and_login(client, "squad_cmp_player")
+
+    clear_res = client.post(
+        "/api/ai-apps/app-07/run",
+        json={
+            "action": "generate_next_stage",
+            "current_stage_number": 2,
+            "stage_title": "Stage 2",
+            "cleared": True,
+            "total_enemies": 20,
+            "killed_enemies": 20,
+            "escaped_enemies": 0,
+            "squad_remaining": 10,
+            "weapon_id": "heavy",
+            "fire_rate_mult": 2.4,
+            "damage_mult": 3.5,
+        },
+        headers=headers,
+    )
+    assert clear_res.status_code == 200
+    st_clear = clear_res.json()["result"]["stage"]
+    assert clear_res.json()["result"]["cleared"] is True
+
+    fail_res = client.post(
+        "/api/ai-apps/app-07/run",
+        json={
+            "action": "generate_next_stage",
+            "current_stage_number": 2,
+            "stage_title": "Stage 2",
+            "cleared": False,
+            "total_enemies": 20,
+            "killed_enemies": 14,
+            "escaped_enemies": 6,
+            "squad_remaining": 1,
+            "weapon_id": "rifleman",
+            "fire_rate_mult": 1.2,
+            "damage_mult": 1.1,
+        },
+        headers=headers,
+    )
+    assert fail_res.status_code == 200
+    st_fail = fail_res.json()["result"]["stage"]
+    assert fail_res.json()["result"]["cleared"] is False
+
+    # Clear stage must be strictly more complex than Fail stage
+    assert st_clear["source"] == "ai"
+    assert st_fail["source"] == "ai"
+    assert st_clear["stage_number"] == 3
+    assert st_fail["stage_number"] == 2
+    assert len(st_clear["enemies"]) > len(st_fail["enemies"])
+    assert len(st_clear["obstacles"]) > len(st_fail["obstacles"])
+    assert st_clear["scroll_speed"] > st_fail["scroll_speed"]
+
+    max_tier_clear = max(e["tier"] for e in st_clear["enemies"])
+    max_tier_fail = max(e["tier"] for e in st_fail["enemies"])
+    assert max_tier_clear >= max_tier_fail
+
+    avg_def_clear = sum(e["defense"] for e in st_clear["enemies"]) / len(st_clear["enemies"])
+    avg_def_fail = sum(e["defense"] for e in st_fail["enemies"]) / len(st_fail["enemies"])
+    assert avg_def_clear > avg_def_fail
+
+    # Fail retry stage must provide more ally reinforcement than Clear stage
+    ally_add_clear = sum(it.get("ally_delta", 0) for it in st_clear["items"] if it["type"] == "ally_add")
+    ally_add_fail = sum(it.get("ally_delta", 0) for it in st_fail["items"] if it["type"] == "ally_add")
+    assert ally_add_fail >= ally_add_clear

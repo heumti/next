@@ -36,9 +36,83 @@ function highlight(text, quotes) {
   return parts;
 }
 
-export default function ScoreCard({ card, answerText }) {
+// 다시 풀기의 '지난번과 비교' (설계서 §24). 나누는 규칙(부분은 다룬 것으로 치지 않음)은 서버 scoring.compare_points가 정합니다.
+// 나빠진 포인트(lost)도 숨기지 않습니다. 고쳤다고 착각하지 않게 하려는 것입니다.
+const COMPARE_GROUPS = [
+  ['gained', '새로 다룬 포인트', 'text-emerald-700', '＋'],
+  ['still', '아직 부족한 포인트', 'text-rose-700', '·'],
+  ['lost', '이번에 놓친 포인트', 'text-amber-700', '－'],
+];
+
+// '부분'과 '다룸' 사이는 같은 답도 가끔 다르게 채점됩니다(설계서 §25-8 측정, 약 1%). 측정을 다시 하면 이 문장도 고칩니다.
+const EDGE_NOTE = "'부분'과 '다룸' 사이는 같은 답도 가끔 다르게 채점돼요(측정 약 1%). 확실한 변화(✕ ↔ ✓)를 먼저 보세요.";
+
+function CompareBox({ cmp, score, grade }) {
+  const diff = score - cmp.prev_score;
+  const hasEdge = COMPARE_GROUPS.some(([key]) => cmp[key].some((p) => p.edge));
   return (
-    <div data-testid="interview-coach-score-card" className="space-y-4 rounded-xl border border-slate-200 p-5">
+    <div data-testid="interview-coach-compare" className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-3 text-sm">
+      <p className="font-semibold text-slate-800">지난번과 비교 ({cmp.prev_date})</p>
+      <p data-testid="interview-coach-compare-score" className="mt-1 text-slate-700">
+        {cmp.prev_score}점 → {score}점{' '}
+        <span className={diff > 0 ? 'text-emerald-700' : diff < 0 ? 'text-rose-700' : 'text-slate-500'}>
+          ({diff > 0 ? '+' : ''}
+          {diff})
+        </span>
+        {cmp.prev_grade !== grade && (
+          <span className="ml-2 text-slate-500">
+            {cmp.prev_grade} → {grade}
+          </span>
+        )}
+      </p>
+      <div className="mt-2 space-y-1">
+        {COMPARE_GROUPS.map(([key, title, cls, mark]) =>
+          cmp[key].length > 0 ? (
+            <div key={key} data-testid={`interview-coach-compare-${key}`}>
+              <span className={`font-medium ${cls}`}>{title}</span>
+              <ul className="ml-4">
+                {cmp[key].map((p) => (
+                  <li key={p.id} data-testid={`interview-coach-compare-point-${p.id}`} className="text-slate-700">
+                    {mark} {p.label}
+                    {/* 판정 변화: 점수 카드와 같은 기호(✓ 다룸, △ 부분, ✕ 안 다룸) */}
+                    {p.prev !== p.now && (
+                      <span className="ml-2 whitespace-nowrap text-xs text-slate-500">
+                        {STATUS[p.prev].mark} → {STATUS[p.now].mark}
+                      </span>
+                    )}
+                    {p.edge && (
+                      <span
+                        data-testid={`interview-coach-compare-edge-${p.id}`}
+                        className="ml-1 rounded bg-slate-100 px-1 text-xs text-slate-500"
+                      >
+                        경계
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null,
+        )}
+      </div>
+      {hasEdge && (
+        <p data-testid="interview-coach-compare-edge-note" className="mt-2 text-xs text-slate-500">
+          {EDGE_NOTE}
+        </p>
+      )}
+      <details className="mt-2">
+        <summary className="cursor-pointer text-slate-500">지난번 내 답 보기</summary>
+        <p data-testid="interview-coach-compare-prev-answer" className="mt-2 whitespace-pre-wrap text-slate-600">
+          {cmp.prev_answer_text}
+        </p>
+      </details>
+    </div>
+  );
+}
+
+export default function ScoreCard({ card, answerText, followupText }) {
+  return (
+    <div data-testid="interview-coach-score-card" className="space-y-4 rounded-xl border border-slate-200 p-4 sm:p-5">
       <div className="flex items-baseline gap-3">
         <span data-testid="interview-coach-score" className="text-3xl font-bold text-slate-900">
           {card.score}
@@ -55,6 +129,8 @@ export default function ScoreCard({ card, answerText }) {
         )}
       </div>
 
+      {card.compare && <CompareBox cmp={card.compare} score={card.score} grade={card.grade} />}
+
       <ul className="space-y-2">
         {card.points.map((p) => {
           const s = STATUS[p.status];
@@ -69,9 +145,9 @@ export default function ScoreCard({ card, answerText }) {
                   {p.required && <span className="ml-1 text-xs text-rose-600">(핵심)</span>}
                 </span>
               </div>
-              {p.quote && <p className="ml-14 mt-1 text-xs text-slate-500">근거: “{p.quote}”</p>}
+              {p.quote && <p className="ml-4 sm:ml-14 mt-1 text-xs text-slate-500">근거: “{p.quote}”</p>}
               {p.downgraded && (
-                <p className="ml-14 mt-1 text-xs text-slate-400">AI가 다뤘다고 판단했지만 답변에서 근거 문장을 찾지 못해 인정하지 않았습니다.</p>
+                <p className="ml-4 sm:ml-14 mt-1 text-xs text-slate-400">AI가 다뤘다고 판단했지만 답변에서 근거 문장을 찾지 못해 인정하지 않았습니다.</p>
               )}
             </li>
           );
@@ -130,9 +206,18 @@ export default function ScoreCard({ card, answerText }) {
 
       <details className="text-sm">
         <summary className="cursor-pointer text-slate-500">내 답변 보기 (근거 문장 표시)</summary>
-        <p className="mt-2 whitespace-pre-wrap text-slate-700">
+        <p data-testid="interview-coach-my-answer" className="mt-2 whitespace-pre-wrap text-slate-700">
           {highlight(answerText, card.points.map((p) => p.quote))}
         </p>
+        {/* 꼬리질문 답으로 인정된 포인트의 근거는 이 답에 있으므로 함께 보여 줍니다. */}
+        {followupText && (
+          <div data-testid="interview-coach-my-followup" className="mt-3">
+            <p className="text-xs font-semibold text-slate-500">꼬리질문 답</p>
+            <p className="mt-1 whitespace-pre-wrap text-slate-700">
+              {highlight(followupText, card.points.map((p) => p.quote))}
+            </p>
+          </div>
+        )}
       </details>
     </div>
   );

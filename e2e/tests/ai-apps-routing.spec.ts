@@ -34,7 +34,7 @@ test.describe('All AI Apps Routing (TC-06)', () => {
     await expect(app01Title).toBeVisible();
     const imgLoaded = await app01Img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0);
     expect(imgLoaded).toBe(true);
-    await expect(app01Card).toHaveText('스토리북 스튜디오');
+    await expect(app01Card).toHaveText('스토리북');
     await expect(app01Card).not.toContainText('초안과 지역');
 
     const app01CardBox = await app01Card.boundingBox();
@@ -60,16 +60,20 @@ test.describe('All AI Apps Routing (TC-06)', () => {
 
     const slugs: string[] = [];
     for (let i = 0; i < count; i++) {
-      const testId = await allIcons.nth(i).getAttribute('data-testid');
-      if (testId) slugs.push(testId.replace('service-icon-', ''));
+      const slugAttr = await allIcons.nth(i).getAttribute('data-service-slug');
+      if (slugAttr && !slugs.includes(slugAttr)) slugs.push(slugAttr);
     }
 
     for (const slug of slugs) {
       await page.getByTestId(`service-icon-${slug}`).click();
+      const prereqProceed = page.getByTestId('prereq-proceed-btn');
+      if (await prereqProceed.isVisible({ timeout: 500 }).catch(() => false)) {
+        await prereqProceed.click();
+      }
       await expect(page).toHaveURL(new RegExp(`/apps/${slug}`));
       await expect(page.getByTestId(`app-workspace-${slug}`)).toBeVisible();
       await expect(page.getByTestId('service-error-fallback')).toHaveCount(0);
-      await page.getByTestId('back-to-dashboard-btn').click();
+      await page.locator('header a[href="/"]').click();
       await expect(page).toHaveURL('/');
     }
   });

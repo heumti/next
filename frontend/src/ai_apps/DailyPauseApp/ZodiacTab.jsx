@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import FortuneResult from './FortuneResult';
+import { PeriodPicker, periodLabel } from './PeriodViews';
 import { RememberBirthday, Twinkle, useRemembered } from './BirthShared';
 
 // 2월은 29일까지 고를 수 있게 둡니다 (윤년 생일). 서버도 같은 규칙으로 없는 날짜를 막습니다.
@@ -43,6 +44,10 @@ export default function ZodiacTab({ run }) {
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [period, setPeriod] = useState('day');
+  const [offset, setOffset] = useState(0);
+  // 마지막으로 운세를 본 생일. 기간 단추를 바꾸면 생일을 다시 고르지 않고 이 값으로 다시 묻는다.
+  const [asked, setAsked] = useState(null);
 
   const maxDay = month ? DAYS_IN_MONTH[month - 1] : 31;
   const sign = month && day ? findSign(month, day) : null;
@@ -56,13 +61,24 @@ export default function ZodiacTab({ run }) {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!sign) return;
+    remember({ month, day });
+    await ask({ mode: 'zodiac', birth_month: month, birth_day: day }, period, offset);
+  };
+
+  const ask = async (birth, p, o) => {
     setLoading(true);
     setError('');
-    remember({ month, day });
-    const res = await run({ mode: 'zodiac', birth_month: month, birth_day: day });
+    setAsked(birth);
+    const res = await run({ ...birth, period: p, offset: o });
     setLoading(false);
     if (res.error) setError(res.error);
     else setResult(res.result);
+  };
+
+  const changePeriod = (p, o) => {
+    setPeriod(p);
+    setOffset(o);
+    if (asked) ask(asked, p, o); // 이미 결과를 봤다면 같은 생일로 바로 다시 보여 준다
   };
 
   return (
@@ -129,13 +145,15 @@ export default function ZodiacTab({ run }) {
 
         <RememberBirthday checked={remembered} onChange={setRemembered} testid="daily-pause-zodiac-remember" />
 
+        <PeriodPicker prefix="zodiac" period={period} offset={offset} onChange={changePeriod} disabled={loading} />
+
         <button
           type="submit"
           data-testid="daily-pause-zodiac-submit"
           disabled={loading || !sign}
           className="w-full rounded-xl bg-violet-600 py-3 text-sm font-semibold text-white transition hover:bg-violet-700 disabled:opacity-40"
         >
-          {loading ? <Twinkle label="별을 읽는 중" /> : sign ? `${sign[1]}의 오늘 읽기` : '달과 날을 골라 주세요'}
+          {loading ? <Twinkle label="별을 읽는 중" /> : sign ? `${sign[1]}의 ${periodLabel(period, offset)} 읽기` : '달과 날을 골라 주세요'}
         </button>
       </form>
 

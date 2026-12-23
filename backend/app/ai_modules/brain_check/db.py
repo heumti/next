@@ -83,10 +83,33 @@ class GameSet(BrainCheckBase):
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     user_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
     nback_level: Mapped[int] = mapped_column(Integer, nullable=False)
-    status: Mapped[str] = mapped_column(String(16), nullable=False, default="in_progress")  # in_progress/done/expired
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="in_progress")  # in_progress/done/expired/replaced
     report: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)  # AI 종합 해설. 한 번 만들면 저장
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True, nullable=False)
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class HabitGoal(BrainCheckBase):
+    """주간 목표(설계서 §13). 이용자당 한 줄. 연습한 날은 결과 기록에서 계산하므로 여기엔 목표만 둡니다."""
+
+    __tablename__ = "app_brain_check_goals"
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    goal_days: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # 1~7, 없으면 목표 꺼짐
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class Profile(BrainCheckBase):
+    """리더보드 별명과 참여 여부(설계서 §15). 이름 대신 쓰는 별명이라 포털 회원 정보와 연결하지 않습니다."""
+
+    __tablename__ = "app_brain_check_profiles"
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    nickname: Mapped[str] = mapped_column(String(12), nullable=False)
+    # 대소문자만 다른 별명을 막으려고 소문자로 바꾼 값을 따로 두고 고유하게 합니다.
+    nickname_key: Mapped[str] = mapped_column(String(12), unique=True, nullable=False)
+    leaderboard_on: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
 def resolve_db_url(core_database_url: Optional[str]) -> str:
@@ -157,4 +180,6 @@ def purge_user_data(user_id: int, core_database_url: Optional[str] = None) -> in
     with service_session(core_database_url) as session:
         session.query(GameResult).filter(GameResult.user_id == user_id).delete()
         session.query(GameSet).filter(GameSet.user_id == user_id).delete()
+        session.query(HabitGoal).filter(HabitGoal.user_id == user_id).delete()
+        session.query(Profile).filter(Profile.user_id == user_id).delete()
         return session.query(GameSession).filter(GameSession.user_id == user_id).delete()

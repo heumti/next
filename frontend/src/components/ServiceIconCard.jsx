@@ -70,6 +70,15 @@ export const SERVICE_IMAGE_MAP = {
   'app-13': '/service-icons/app-13.svg',
   'app-14': '/service-icons/app-14.svg',
   'app-15': '/service-icons/app-15.svg',
+  'app-16': '/service-icons/app-16.svg',
+  'app-17': '/service-icons/app-17.svg',
+  'app-18': '/service-icons/app-18.svg',
+  'app-19': '/service-icons/app-19.svg',
+  'app-20': '/service-icons/app-20.svg',
+  'next-pickit': '/service-icons/next-pickit.svg',
+  'next-greenways': '/service-icons/next-greenways.svg',
+  'next-careermate': '/service-icons/next-careermate.svg',
+  'next-buddytrip': '/service-icons/next-buddytrip.svg',
 };
 
 export function getServiceImageUrl(slug) {

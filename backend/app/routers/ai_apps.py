@@ -40,11 +40,19 @@ async def run_ai_app(
         }
 
     active_cfg = build_active_ai_config(db, current_user.id, service_key=slug)
+    user_id = current_user.id
     effective_payload = payload
     if slug == "app-10":
         effective_payload = dict(payload or {})
         if not str(effective_payload.get("reader_name") or "").strip():
-            effective_payload["reader_name"] = current_user.name or current_user.username
+            book_info = effective_payload.get("book") or {}
+            lang_mode = str(book_info.get("language_mode") or "en").strip().lower()
+            if lang_mode == "en":
+                effective_payload["reader_name"] = (
+                    current_user.name_en or current_user.name or current_user.username
+                )
+            else:
+                effective_payload["reader_name"] = current_user.name or current_user.username
     elif slug in ("app-11", "app-13", "app-14", "app-15"):
         effective_payload = dict(payload or {})
         # Language study apps address the learner by the English name given at sign-up
@@ -55,14 +63,20 @@ async def run_ai_app(
         # Account gender (server-trusted): learner voice + opposite-gender date partner
         effective_payload["learner_profile_gender"] = current_user.gender or ""
 
+    # Release the core DB connection before awaiting slow service/AI handlers
+    # to avoid holding pool connections (and triggering TimeoutError on nested reads).
+    db.close()
+
     try:
         with use_active_ai_config(active_cfg):
-            result = await handler(effective_payload, current_user.id)
+            result = await handler(effective_payload, user_id)
         return {"slug": slug, "status": "ok", "result": result}
     except HTTPException:
         raise
     except Exception as exc:
+        err_type = type(exc).__name__
+        err_msg = str(exc).strip() or "상세 원인 메시지가 없습니다."
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"AI 서비스({slug}) 실행 중 격리된 오류가 발생했습니다: {str(exc)}",
+            detail=f"AI 서비스({slug}) 모델 호출 실패 [{err_type}]: {err_msg}",
         )

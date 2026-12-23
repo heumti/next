@@ -8,8 +8,8 @@ cd /d "%~dp0backend"
 set "PY=python.exe"
 if exist ".venv\Scripts\python.exe" set "PY=.venv\Scripts\python.exe"
 
-echo [1/2] Installing backend packages (kokoro-onnx, misaki ...)
-"%PY%" -m pip install -r requirements.txt
+echo [1/2] Installing local Kokoro TTS packages (requirements-local.txt ...)
+"%PY%" -m pip install -r requirements-local.txt
 if errorlevel 1 (
     echo Package install failed.
     pause

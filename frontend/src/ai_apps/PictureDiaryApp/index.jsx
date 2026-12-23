@@ -15,10 +15,12 @@ import {
   Plus,
   Save,
   Search,
+  Settings,
   Sparkles,
   Unlock,
   X,
 } from 'lucide-react';
+import { getSavedWeatherCity } from '../../components/LocationSettingsModal';
 import { callPictureDiary } from './api';
 import {
   listDiaryRecords,
@@ -85,6 +87,7 @@ export default function PictureDiaryApp({ service }) {
   const [showPassword, setShowPassword] = useState(false);
 
   // AI model info
+  const [settingsPanelOpen, setSettingsPanelOpen] = useState(false);
   const [modelInfo, setModelInfo] = useState({
     provider: 'openai',
     model: '',
@@ -196,11 +199,17 @@ export default function PictureDiaryApp({ service }) {
     return () => window.removeEventListener('keydown', onEsc);
   }, [viewedPastDiary]);
 
-  const fetchInit = useCallback(async () => {
+  const fetchInit = useCallback(async (explicitCity = undefined) => {
     setLoadingInit(true);
     setErrorMsg('');
     try {
-      const res = await callPictureDiary(slug, 'init');
+      const savedCity =
+        explicitCity !== undefined ? explicitCity : getSavedWeatherCity();
+      const res = await callPictureDiary(
+        slug,
+        'init',
+        savedCity ? { city: savedCity } : {}
+      );
       if (res) {
         const td = res.today_date || new Date().toISOString().slice(0, 10);
         setTodayDate(td);
@@ -217,6 +226,16 @@ export default function PictureDiaryApp({ service }) {
 
   useEffect(() => {
     fetchInit();
+  }, [fetchInit]);
+
+  useEffect(() => {
+    const onLocationChanged = (event) => {
+      const nextCity =
+        event?.detail?.manualCity ?? event?.detail?.city ?? getSavedWeatherCity();
+      fetchInit(nextCity || null);
+    };
+    window.addEventListener('weather-location-changed', onLocationChanged);
+    return () => window.removeEventListener('weather-location-changed', onLocationChanged);
   }, [fetchInit]);
 
   // 메인 화면 데이터 폴더(diary 하위 폴더)가 준비되면 저장된 일기를 읽어옵니다.
@@ -467,6 +486,7 @@ export default function PictureDiaryApp({ service }) {
       const savedPair = unlocked.find(([rec]) => rec.entry_id === diaryPayload.entry_id);
       const detail = savedPair ? toDiaryDetail(savedPair[0], savedPair[1]) : { ...diaryPayload, relative_dir: relativeDir };
       setEntryId(detail.entry_id);
+      setTitle(detail.title || '');
       setSavedDiary(detail);
       setViewedPastDiary(null);
       setNoticeMsg(
@@ -620,27 +640,49 @@ export default function PictureDiaryApp({ service }) {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+          <button
+            type="button"
+            onClick={() => setSettingsPanelOpen((prev) => !prev)}
+            data-testid="diary-settings-toggle-btn"
+            aria-expanded={settingsPanelOpen}
+            aria-label="모델 설정 정보"
+            title="모델 설정 정보 보기"
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs sm:text-sm font-bold shrink-0 transition-colors ${
+              settingsPanelOpen
+                ? 'border-amber-600 bg-amber-600 text-white shadow-xs'
+                : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            <Settings className="w-4 h-4" aria-hidden="true" />
+            <span>설정</span>
+          </button>
+        </div>
+
+        {settingsPanelOpen && (
+          <div
+            data-testid="diary-settings-panel"
+            className="rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-3 flex flex-wrap items-center gap-2 text-xs font-mono"
+          >
             <span
               data-testid="diary-embedding-model-badge"
-              className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-emerald-800 font-semibold"
+              className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-emerald-800 font-semibold"
             >
-              <Layers className="w-3 h-3" aria-hidden="true" />
+              <Layers className="w-3.5 h-3.5" aria-hidden="true" />
               <span>
                 Embed: {(modelInfo.embedding_provider || 'openai').toUpperCase()} · {modelInfo.embedding_model}
               </span>
             </span>
             <span
               data-testid="diary-image-model-badge"
-              className="inline-flex items-center gap-1 rounded-full bg-violet-50 border border-violet-200 px-2.5 py-1 text-violet-800 font-semibold"
+              className="inline-flex items-center gap-1.5 rounded-full bg-violet-50 border border-violet-200 px-3 py-1 text-violet-800 font-semibold"
             >
-              <ImageIcon className="w-3 h-3" aria-hidden="true" />
+              <ImageIcon className="w-3.5 h-3.5" aria-hidden="true" />
               <span>
                 Image: {(modelInfo.image_provider || 'openai').toUpperCase()} · {modelInfo.image_model}
               </span>
             </span>
           </div>
-        </div>
+        )}
 
         {/* 저장 위치(메인 화면 데이터 폴더/diary) + 사용자 암호 (SHA-256 해시 대칭키) 설정 영역 */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 pt-3 border-t border-slate-100">
@@ -1030,7 +1072,7 @@ export default function PictureDiaryApp({ service }) {
                   data-testid="diary-title-input"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="오늘 그림일기의 제목을 입력해 주세요 (비워두면 첫 문장으로 자동 설정)"
+                  placeholder="오늘 그림일기의 제목을 입력해 주세요"
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-amber-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-200"
                 />
               </div>

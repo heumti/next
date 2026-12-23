@@ -2,11 +2,13 @@
 // visitor's own PC via the File System Access API (Chrome / Edge):
 //   <chosen folder>/diary     -> 그림일기 (app-09)
 //   <chosen folder>/bookclub  -> 독서토론 (app-10)
+//   <chosen folder>/sshlog    -> SSH 터미널 로그 (app-19)
 // The folder handle is remembered in IndexedDB; nothing is stored on the backend host.
 
 export const DIARY_SUBDIR = 'diary';
 export const BOOKCLUB_SUBDIR = 'bookclub';
-export const DATA_SUBDIRS = [DIARY_SUBDIR, BOOKCLUB_SUBDIR];
+export const SSHLOG_SUBDIR = 'sshlog';
+export const DATA_SUBDIRS = [DIARY_SUBDIR, BOOKCLUB_SUBDIR, SSHLOG_SUBDIR];
 
 const IDB_NAME = 'portal_data_directory_v1';
 const IDB_STORE = 'handles';

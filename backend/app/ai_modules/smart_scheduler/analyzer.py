@@ -90,6 +90,22 @@ def _parse_korean_date(text: str, base_date: date) -> tuple[date, str]:
         delta = int(m.group(1))
         return base_date + timedelta(days=delta), f"상대 표현('{m.group(0)}')"
 
+    # 5b) Standalone D일 (e.g. '24일 12시 예정') -> current month (or next month if already past)
+    m = re.search(r"(?<!\d)(\d{1,2})\s*일(?!\s*(?:후|뒤|간|동안))", text)
+    if m:
+        day_num = int(m.group(1))
+        if 1 <= day_num <= 31:
+            year, month = base_date.year, base_date.month
+            try:
+                candidate = date(year, month, day_num)
+                if candidate < base_date:
+                    next_m = month + 1 if month < 12 else 1
+                    next_y = year if month < 12 else year + 1
+                    candidate = date(next_y, next_m, day_num)
+                return candidate, f"명시된 일자('{m.group(0)}')"
+            except ValueError:
+                pass
+
     # 6) 다음주 X요일 / 이번주 X요일 / X요일
     m = re.search(r"(다음\s*주|이번\s*주)?\s*([월화수목금토일])요일", text)
     if m:
@@ -334,9 +350,14 @@ async def analyze_memo_with_llm(
         return fallback
 
     wd = WEEKDAY_KO[now.weekday()]
+    upcoming_lines = ", ".join(
+        f"{(now.date() + timedelta(days=offset)).strftime('%Y-%m-%d')}({WEEKDAY_KO[(now.date() + timedelta(days=offset)).weekday()]})"
+        for offset in range(14)
+    )
     system_prompt = (
         "당신은 한국어 일정 메모 분석 및 스케줄러 등록 전문 AI 비서입니다.\n"
         f"현재 기준 시각(KST): {now.strftime('%Y-%m-%d')} ({wd}요일) {now.strftime('%H:%M')}\n"
+        f"향후 14일 달력 참조표(반드시 이 표의 날짜와 요일을 그대로 사용하세요): {upcoming_lines}\n"
         "사용자의 메모를 분석하여 반드시 아래 JSON 객체 하나만 출력하세요 (코드블록·마크다운·추가 설명 금지):\n"
         "{\n"
         '  "target_date": "YYYY-MM-DD",\n'
@@ -344,7 +365,8 @@ async def analyze_memo_with_llm(
         '  "status": "시작전" | "진행중" | "시작예정" | "지연중" | "미완료종료",\n'
         '  "todo_title": "할일 핵심 제목 (50자 이내)",\n'
         '  "todo_summary": "일정 핵심 요약 (1~2문장)",\n'
-        '  "analysis_detail": "목표 시각 해석 근거, 진행 상태 판단 이유, 실행 체크리스트를 포함한 상세 분석"\n'
+        '  "analysis_detail": "목표 시각 해석 근거, 진행 상태 판단 이유, 실행 체크리스트를 포함한 상세 분석",\n'
+        '  "place_query": "메모에 상점·식당·병원·미용실 등 방문할 실제 매장·장소명이 있으면 상호명(및 지점명/지역명)만 추출 (예: 정초손만두 인계본점). \'예약\', \'방문\', \'식사\', \'예정\' 등 비(非)상호명 단어는 반드시 제외하고, 없으면 빈 문자열"\n'
         "}\n"
         "규칙:\n"
         "1. '내일', '모레', '다음주 수요일' 등 상대 날짜는 현재 기준 시각(KST)으로 정확히 계산하세요.\n"
@@ -354,7 +376,8 @@ async def analyze_memo_with_llm(
         "   - 이미 진행·작업·작성 중인 일이면 '진행중'\n"
         "   - 회의·미팅·예약·착수 예정 일정이면 '시작예정'\n"
         "   - 아직 착수하지 않은 준비/할일이면 '시작전'\n"
-        "3. target_time은 24시간 형식 HH:MM (예: 14:30)으로 작성하세요."
+        "3. target_time은 24시간 형식 HH:MM (예: 14:30)으로 작성하세요.\n"
+        "4. place_query(상호명) 추출 시에는 '예약', '예약완료', '예약확인', '예정', '방문', '식사', '점심', '저녁', '회식', '모임', '미팅', '약속', '검진', '진료', '픽업', '포장', '문의', '확인', '변경', '취소', 날짜·시간 표현 및 조사처럼 상호명과 무관한 단어는 반드시 제외하고 순수 상호명·지점명만 남기세요."
     )
 
     try:
@@ -375,6 +398,21 @@ async def analyze_memo_with_llm(
             return fallback
 
         target_date = _validate_date_str(parsed.get("target_date"), fallback["target_date"])
+        # If the memo explicitly mentions a date or Korean weekday (e.g. '금요일', '내일', '다음주 수요일', '12월 20일'),
+        # verify against deterministic KST calendar parsing so LLM weekday arithmetic mistakes never shift the day.
+        parsed_det_date, det_reason = _parse_korean_date(memo_text, now.date())
+        if not det_reason.startswith("날짜 미지정"):
+            try:
+                llm_date_obj = date.fromisoformat(target_date)
+                wd_match = re.search(r"(다음\s*주|이번\s*주)?\s*([월화수목금토일])요일", memo_text)
+                if wd_match:
+                    expected_wd = WEEKDAY_MAP[wd_match.group(2)]
+                    if llm_date_obj.weekday() != expected_wd:
+                        target_date = parsed_det_date.isoformat()
+                elif det_reason.startswith(("명시된 날짜", "명시된 월·일", "상대 표현")):
+                    target_date = parsed_det_date.isoformat()
+            except ValueError:
+                target_date = parsed_det_date.isoformat()
         target_time = _validate_time_str(parsed.get("target_time"), fallback["target_time"])
         status = normalize_status(parsed.get("status"), allow_done=False)
         todo_title = str(parsed.get("todo_title") or "").strip()[:200] or fallback["todo_title"]
@@ -382,6 +420,7 @@ async def analyze_memo_with_llm(
         analysis_detail = (
             str(parsed.get("analysis_detail") or "").strip() or fallback["analysis_detail"]
         )
+        place_query = str(parsed.get("place_query") or "").strip()[:80]
         return {
             "target_date": target_date,
             "target_time": target_time,
@@ -389,6 +428,7 @@ async def analyze_memo_with_llm(
             "todo_title": todo_title,
             "todo_summary": todo_summary,
             "analysis_detail": analysis_detail,
+            "place_query": place_query,
             "provider": client.provider,
             "model": target_model,
         }

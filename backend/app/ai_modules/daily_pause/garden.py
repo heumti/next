@@ -5,6 +5,7 @@ AI는 쓰지 않는다(한마디도 미리 써 둔 문구 표에서 고른다).
 """
 
 import hashlib
+import os
 from dataclasses import dataclass
 from datetime import date
 from typing import Optional
@@ -12,6 +13,16 @@ from typing import Optional
 # 물은 기다려서 충전하지 않고 '기본 물 + 미션으로 받은 물'로 얻는다 (§13-11, 2026-12-10 합의).
 BASE_WATER = 3  # 미션 없이도 매일 받는 물: 미션이 숙제가 되지 않게, 화분만 쓰는 사람도 꽃을 피울 수 있게
 DAILY_LIMIT = 10  # 하루(한국 날짜) 최대 10번 = 기본 3 + 미션 최대 7
+
+# 테스트 모드: 꽃이 자라는 모습을 직접 눌러 보며 확인할 때만 켠다 (미리보기 서버 전용, 기본 꺼짐).
+# 켜면 '하루 최대'와 '남은 물' 제한만 건너뛴다. 나머지 규칙(화분 없음·만개 뒤 물 주기 금지·중복 클릭 차단)은 그대로다.
+# 설정 파일이 아니라 환경 변수로 둔 이유: 배포 설정(.env 예시)에 섞여 실수로 켜지는 일을 막고, 켜려면 실행할 때 일부러 넣어야 하게.
+TEST_MODE_ENV = "DAILY_PAUSE_GARDEN_TEST_MODE"
+TEST_WATER_LEFT = 99  # 테스트 모드에서 화면에 보여 줄 '남은 물' (사실상 무제한)
+
+
+def water_test_mode() -> bool:
+    return os.environ.get(TEST_MODE_ENV, "").strip().lower() == "true"
 BLOOM_DROPS = 30  # 30방울이면 만개
 WELCOME_BACK_DAYS = 3  # 이만큼 안 왔으면 "기다렸어요" 인사
 
@@ -117,6 +128,10 @@ class Badge:
     earned_on: date
 
 
+# 뱃지 통계(§13-12): 화분을 심어 본 사람이 이보다 적으면 %를 숨긴다 (1~2명일 때 0%·100%처럼 극단적으로 보이지 않게).
+BADGE_PERCENT_MIN_GARDENERS = 5
+
+
 def badges_for(first_bloomed: dict[str, date]) -> list[Badge]:
     """도감 기록(꽃 → 처음 피운 날)으로 뱃지를 계산한다. 뱃지를 따로 저장하지 않아 기록과 어긋날 일이 없다."""
     out = [
@@ -129,6 +144,76 @@ def badges_for(first_bloomed: dict[str, date]) -> list[Badge]:
         # 마지막 한 종을 피운 날이 큰 뱃지를 받은 날이다.
         out.append(Badge(GRAND_BADGE_ID, "grand", None, GRAND_BADGE_NAME, max(random_days)))
     return out
+
+
+# ---------- 화분 꾸미기 (§13-13) ----------
+@dataclass(frozen=True)
+class PotStyle:
+    id: str
+    kind: str  # "milestone"(모은 꽃 뱃지 수) / "flower"(그 꽃 뱃지)
+    name: str
+    need: int = 0  # milestone: 필요한 꽃 뱃지 수 (큰 뱃지는 세지 않음)
+    flower: Optional[str] = None  # flower: 이 꽃 뱃지를 받으면 열림
+    grand: bool = False  # 큰 뱃지(무작위 10종 완성)로 열림
+
+
+DEFAULT_POT_STYLE = "basic"
+_FLOWER_POT_NAMES: dict[str, str] = {
+    "phalaenopsis": "나비 도자기 화분",
+    "lily_of_the_valley": "방울 단지",
+    "kalanchoe": "설렘 지그재그 토분",
+    "cornflower": "코발트 별꽃 화분",
+    "babys_breath": "물방울 유리 화분",
+    "campanula": "종 모양 화분",
+    "daffodil": "햇살 물결 화분",
+    "statice": "라탄 바구니",
+    "rosemary": "허브 라벨 토분",
+    "iris": "남보라 금테 화분",
+    "marigold": "해님 화분",
+    "petunia": "도트 법랑 양동이",
+    "freesia": "새봄 줄무늬 화분",
+    "daisy": "피크닉 체크 화분",
+    "gerbera": "도전 원색 화분",
+    "geranium": "지중해 창가 화분",
+    "sunflower": "나무 들판 상자",
+    "tulip": "델프트 블루 화분",
+    "carnation": "리본 선물 화분",
+    "lavender": "프로방스 석회 화분",
+}
+POT_STYLES: tuple[PotStyle, ...] = (
+    PotStyle("basic", "milestone", "기본 토분"),
+    PotStyle("glaze", "milestone", "하늘색 유약 화분", need=3),
+    PotStyle("stripe", "milestone", "줄무늬 도자기", need=6),
+    PotStyle("crate", "milestone", "나무 상자", need=10),
+    PotStyle("gold", "milestone", "황금 화분", grand=True),
+) + tuple(PotStyle(f"flower:{f.id}", "flower", _FLOWER_POT_NAMES[f.id], flower=f.id) for f in RANDOM_FLOWERS + CHOSEN_FLOWERS)
+POT_STYLE_IDS: tuple[str, ...] = tuple(p.id for p in POT_STYLES)
+POT_STYLE_BY_ID: dict[str, PotStyle] = {p.id: p for p in POT_STYLES}
+
+
+def pot_style_unlocked(style: PotStyle, badges: list[Badge]) -> bool:
+    """열렸는지는 뱃지(=도감 기록)로 계산한다. 따로 저장하지 않아 기록과 어긋날 일이 없다."""
+    if style.grand:
+        return any(b.kind == "grand" for b in badges)
+    if style.flower:
+        return any(b.flower == style.flower for b in badges)
+    return sum(1 for b in badges if b.kind == "flower") >= style.need
+
+
+def pot_unlock_text(style: PotStyle, badges: list[Badge]) -> str:
+    if pot_style_unlocked(style, badges):
+        return "열렸어요"
+    if style.grand:
+        return "무작위 꽃 10종을 모두 피우면 열려요"
+    if style.flower:
+        return f"{FLOWERS[style.flower].name}{'을' if _has_final(FLOWERS[style.flower].name) else '를'} 피우면 열려요"
+    have = sum(1 for b in badges if b.kind == "flower")
+    return f"꽃 뱃지 {style.need}개 모으면 열려요(지금 {have}개)"
+
+
+def _has_final(word: str) -> bool:
+    last = word[-1]
+    return "가" <= last <= "힣" and (ord(last) - 0xAC00) % 28 != 0
 
 
 def subject(word: str) -> str:

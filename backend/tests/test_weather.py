@@ -463,3 +463,125 @@ def test_weather_per_user_local_db_caches_across_relogins_and_refreshes_on_next_
     assert r5.json()["cached"] is True
     assert r5.json()["hour_slot"] == "2026-12-07 10"
     assert fetch_count[0] == 3
+
+
+def test_weather_helpers_wttr_icons_ip_api_fallback_and_mem_cache(monkeypatch):
+    import asyncio
+    from app.services import weather as weather_svc
+
+    # _resolve_client_ip & _is_public_ip
+    assert weather_svc.extract_client_ip("1.2.3.4, 5.6.7.8", None, None) == "1.2.3.4"
+    assert weather_svc.extract_client_ip(None, "9.9.9.9", None) == "9.9.9.9"
+    assert weather_svc.extract_client_ip(None, None, "127.0.0.1") == "127.0.0.1"
+    assert weather_svc.extract_client_ip(None, None, None) is None
+    assert weather_svc._is_public_ip(None) is False
+    assert weather_svc._is_public_ip("not-an-ip") is False
+    assert weather_svc._is_public_ip("127.0.0.1") is False
+    assert weather_svc._is_public_ip("8.8.8.8") is True
+
+    # _normalize_ip_city_display
+    assert weather_svc._normalize_ip_city_display("Suwon-si")[0] == "수원"
+    assert weather_svc._normalize_ip_city_display("서울특별시")[0] == "서울"
+    city_f, res_f = weather_svc._normalize_ip_city_display("Tokyo", "Kanto", "Japan")
+    assert city_f == "Tokyo" and "Japan" in res_f and "Kanto" in res_f
+    assert weather_svc._normalize_ip_city_display("Paris", "Paris", "France")[1] == "France Paris"
+
+    # _wmo_to_korean
+    for code, expected_icon in [
+        (None, "partly_cloudy"),
+        (0, "clear"),
+        (2, "partly_cloudy"),
+        (3, "cloudy"),
+        (45, "fog"),
+        (51, "rain"),
+        (61, "rain"),
+        (71, "snow"),
+        (80, "rain"),
+        (95, "thunder"),
+        (999, "cloudy"),
+    ]:
+        assert weather_svc._wmo_to_korean(code)[1] == expected_icon
+
+    # _build_weather_advice & _build_summary
+    assert "우산" in weather_svc._build_weather_advice("rain", 20, 10)
+    assert "눈" in weather_svc._build_weather_advice("snow", 0, 10)
+    assert "쌀쌀" in weather_svc._build_weather_advice("clear", 1, 0)
+    assert "수분" in weather_svc._build_weather_advice("clear", 30, 0)
+    assert "안개" in weather_svc._build_weather_advice("fog", 15, 0)
+    assert "무난" in weather_svc._build_weather_advice("clear", 18, 10)
+    assert weather_svc._build_summary("서울", "맑음", None, None, None) == "오늘 서울 날씨는 맑음입니다."
+    assert "15.0°C" in weather_svc._build_summary("서울", "맑음", 15.0, None, None)
+
+    # _resolve_location_from_ip: secondary ip-api.com fallback + cache hit
+    class _FakeResp:
+        def __init__(self, data):
+            self._data = data
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self._data
+
+    class _IpApiClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, params=None):
+            if "ipwho.is" in url:
+                raise RuntimeError("primary down")
+            return _FakeResp({"status": "success", "city": "부산광역시", "regionName": "부산", "country": "KR", "lat": 35.1, "lon": 129.0})
+
+    weather_svc.clear_weather_cache()
+    loc1 = asyncio.run(weather_svc._resolve_location_from_ip(_IpApiClient(), "8.8.8.8", force_refresh=True))
+    assert loc1 is not None and loc1[0] == "부산"
+    loc2 = asyncio.run(weather_svc._resolve_location_from_ip(_IpApiClient(), "8.8.8.8", force_refresh=False))
+    assert loc2 == loc1
+
+    # _fetch_from_wttr icon keyword branches + empty current_condition
+    for desc, expected_icon in [
+        ("thunderstorm", "thunder"),
+        ("light snow", "snow"),
+        ("rain shower", "rain"),
+        ("mist", "fog"),
+        ("sunny", "clear"),
+        ("partly cloudy", "partly_cloudy"),
+        ("overcast", "cloudy"),
+    ]:
+        class _WttrClient:
+            def __init__(self, d):
+                self.d = d
+
+            async def get(self, url, params=None):
+                return _FakeResp({
+                    "current_condition": [{"temp_C": "bad", "FeelsLikeC": "10", "humidity": "bad", "windspeedKmph": "5", "weatherDesc": [{"value": self.d}]}],
+                    "weather": [{"mintempC": "1", "maxtempC": "9"}],
+                })
+
+        wr = asyncio.run(weather_svc._fetch_from_wttr(_WttrClient(desc), "서울", location_source="manual"))
+        assert wr is not None and wr.icon_key == expected_icon
+
+    class _EmptyWttrClient:
+        async def get(self, url, params=None):
+            return _FakeResp({"current_condition": []})
+
+    assert asyncio.run(weather_svc._fetch_from_wttr(_EmptyWttrClient(), "서울", location_source="manual")) is None
+
+    # fetch_today_weather with user_id=None (in-memory cache + total failure error response)
+    class _FailAllClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, params=None):
+            raise RuntimeError("all down")
+
+    weather_svc.clear_weather_cache()
+    monkeypatch.setattr(weather_svc.httpx, "AsyncClient", lambda **kw: _FailAllClient())
+    fail_res = asyncio.run(weather_svc.fetch_today_weather(city="수원", user_id=None, force_refresh=True))
+    assert fail_res.condition == "조회 실패" and fail_res.error

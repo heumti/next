@@ -13,7 +13,8 @@ from app.ai_modules.daily_pause.clock import KST
 from app.ai_modules.daily_pause.prompt import ieyo
 from app.ai_modules.daily_pause import work_style_questions as wq
 from app.ai_modules.daily_pause import work_style_types as wt
-from app.ai_modules.daily_pause.fortune_seed import daily_lucky, daily_scores
+from app.ai_modules.daily_pause.fortune_seed import daily_lucky, daily_scores, saju_overall, two_dice
+from app.ai_modules.daily_pause.grades import overall_grade
 from app.ai_modules.daily_pause.zodiac import find_sign
 from app.ai_modules.daily_pause import MODULE
 from app.ai_modules.daily_pause._compat import JsonChat
@@ -139,7 +140,11 @@ def test_zodiac_runs_in_mock_mode(client, fixed_today):
     assert result["date"] == "2026-12-08"
     assert result["sign"]["key"] == "pisces"
     assert result["sign"]["period"] == "2/19~3/20"
-    assert all(1 <= v <= 5 for v in result["scores"].values())
+    sc = result["scores"]
+    # 총운만 100점(30~100), 나머지는 별 5개 (설계서 §16). 단계는 서버가 계산해 함께 준다.
+    assert 30 <= sc["overall"] <= 100
+    assert all(1 <= sc[k] <= 5 for k in ("work", "relation", "rest"))
+    assert (sc["overall_grade"], sc["overall_label"]) == overall_grade(sc["overall"])
     assert result["message_source"] == "ai"
     assert result["message"].startswith("(예시 문장)")
 
@@ -291,10 +296,11 @@ def test_saju_runs_in_mock_mode(client, fixed_today):
     assert result["day_pillar"]["stem_element"] == "토(흙)"
     assert result["hour_pillar"]["hanja"] == "戊午"  # 戊일 午시 → 戊午
     assert result["today_pillar"]["hanja"] == saju.day_pillar(fixed_today).hanja
-    # 총운은 오행 관계가 정한다
+    # 총운은 오행 관계의 구간 안에서 날짜마다 정한다
     expected = saju.relation("토", saju.day_pillar(fixed_today).element)
     assert result["relation"]["key"] == expected.key
-    assert result["scores"]["overall"] == expected.overall
+    lo, hi = expected.band
+    assert lo <= result["scores"]["overall"] <= hi
     assert result["message"].startswith("(예시 문장)")
 
 
@@ -698,6 +704,103 @@ def test_tarot_rejects_invalid_payload(client, payload):
     assert client.post(RUN_URL, headers=_headers(client), json=payload).status_code == 422
 
 
+# ---------- 타로 주간·월간 (설계서 §20) ----------
+def _tarot_p(client, h, period, offset=0, spread="one", topic="today", picks=(3,)):
+    body = {"mode": "tarot", "spread": spread, "topic": topic, "picks": list(picks), "period": period, "offset": offset}
+    r = client.post(RUN_URL, headers=h, json=body)
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+def test_tarot_day_deck_is_unchanged_by_periods():
+    from app.ai_modules.daily_pause.period import period_of
+
+    # 기간을 더해도 이미 오늘 카드를 뽑아 둔 사람의 카드가 바뀌면 안 된다
+    assert tarot.shuffled_deck(period_of("day", _DAY), 7, "work") == tarot.shuffled_deck(_DAY, 7, "work")
+    decks = [tarot.shuffled_deck(period_of(k, _DAY, o), 7, "work") for k, o in (("day", 0), ("week", 0), ("week", 1), ("month", 0), ("month", 1))]
+    assert all(decks[i] != decks[j] for i in range(5) for j in range(i))
+
+
+def test_tarot_period_result_fields(client, fixed_today):
+    h = _headers(client)
+    week = _tarot_p(client, h, "week", spread="three", picks=(5, 0, 17))
+    assert (week["period"], week["period_label"], week["range_start"], week["range_end"]) == ("week", "이번 주", "2026-12-07", "2026-12-13")
+    assert week["topic_label"] == "한 주 전체"
+    assert [x["position_label"] for x in week["cards"]] == ["초반", "중반", "후반"]
+    assert week["message"].startswith("(예시 문장) 이번 주에 당신에게 온 카드는") and "오늘" not in week["message"]
+    month = _tarot_p(client, h, "month", offset=1)
+    assert (month["period_label"], month["range_start"], month["range_end"]) == ("다음 달", "2027-01-01", "2027-01-31")
+    assert month["topic_label"] == "한 달 전체" and month["cards"][0]["position_label"] == "다음 달의 카드"
+
+
+def test_tarot_period_lock_lasts_whole_period_and_next_becomes_this(client, monkeypatch):
+    h = _headers(client)
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: date(2026, 12, 7))  # 월요일 = 주간의 첫날
+    day = _tarot(client, h, spread="one", topic="work", picks=(1,))
+    week = _tarot_p(client, h, "week", topic="work", picks=(2,))
+    assert day["locked"] is False and week["locked"] is False  # 같은 날짜로 저장돼도 서로 잠그지 않는다
+    coming = _tarot_p(client, h, "week", offset=1, topic="work", picks=(4,))
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: date(2026, 12, 13))  # 일요일: 아직 같은 주
+    again = _tarot_p(client, h, "week", topic="work", picks=(9,))
+    assert again["locked"] is True and _keys(again) == _keys(week)
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: date(2026, 12, 14))  # 다음 주가 되면 미리 뽑은 카드가 '이번 주'가 된다
+    now = _tarot_p(client, h, "week", topic="work", picks=(9,))
+    assert now["locked"] is True and _keys(now) == _keys(coming)
+    assert now["message"].startswith("(예시 문장) 이번 주에")
+    body = {"mode": "tarot_today", "spread": "one", "topic": "work", "period": "week", "offset": 1}
+    assert client.post(RUN_URL, headers=h, json=body).json()["result"]["drawn"] is False
+
+
+def test_tarot_next_month_draw_keeps_this_month(client, monkeypatch):
+    """다음 달 1일 기준으로 오래된 기록을 지우면 이번 달 기록까지 사라진다 → 진짜 오늘을 기준으로 지워야 한다."""
+    h = _headers(client)
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: date(2026, 12, 31))
+    first = _tarot_p(client, h, "month", picks=(2,))
+    _tarot_p(client, h, "month", offset=1, picks=(5,))
+    again = _tarot_p(client, h, "month", picks=(8,))
+    assert again["locked"] is True and _keys(again) == _keys(first)
+
+
+def test_tarot_period_counts_for_mission_only_on_the_day_drawn(client, monkeypatch):
+    h = _headers(client)
+    at = {"now": datetime(2026, 12, 8, 10, 0, tzinfo=KST)}
+    monkeypatch.setattr(daily_handler, "now_kst", lambda: at["now"])
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: at["now"].date())
+
+    def done():
+        g = client.post(RUN_URL, headers=h, json={"mode": "garden"}).json()["result"]["garden"]
+        return next(m["done"] for m in g["missions"] if m["id"] == "tarot")
+
+    assert done() is False
+    _tarot_p(client, h, "week", offset=1)
+    assert done() is True
+    at["now"] = datetime(2026, 12, 14, 10, 0, tzinfo=KST)  # 미리 뽑아 둔 주의 첫날: 이날 뽑은 것은 아니다
+    assert done() is False
+    _tarot_p(client, h, "week")  # 잠긴 카드를 다시 보는 것도 새로 뽑은 것이 아니다
+    assert done() is False
+
+
+def test_tarot_period_prompt_and_fallback_text():
+    from app.ai_modules.daily_pause import prompt as pr
+    from app.ai_modules.daily_pause.period import period_of
+    from app.ai_modules.daily_pause.tarot import Drawn
+
+    p = period_of("week", _DAY)
+    msgs = pr.build_tarot_period_messages("일", p, tarot.draw(p, 987654, "work", "three", [0, 1, 2]))
+    assert "987654" not in msgs[1]["content"] and "오늘" not in msgs[1]["content"]
+    assert "정확히 5문장" in msgs[1]["content"] and "(2) 초반" in msgs[1]["content"]
+    assert "특정 날짜나 요일" in msgs[0]["content"] and "오늘 당신에게" not in msgs[0]["content"]
+    for card in tc.CARDS:
+        for rev in (False, True):
+            assert "오늘" not in pr.tarot_period_fallback_message(p, [Drawn(card, rev, "period", "이번 주의 카드")])
+
+
+@pytest.mark.parametrize("extra", [{"period": "year"}, {"period": "week", "offset": 2}, {"period": "week", "offset": -1}, {"period": "day", "offset": 1}])
+def test_tarot_rejects_invalid_period(client, extra):
+    for body in ({"mode": "tarot", "spread": "one", "topic": "today", "picks": [1]}, {"mode": "tarot_today", "spread": "one", "topic": "today"}):
+        assert client.post(RUN_URL, headers=_headers(client), json={**body, **extra}).status_code == 422
+
+
 # ---------- 팀 포털 입구(team_entry) ----------
 def test_team_entry_hides_internal_error(monkeypatch):
     """팀 라우터는 일반 예외 내용을 응답에 싣기 때문에, 입구가 내용 없는 502로 바꿔야 한다."""
@@ -874,6 +977,30 @@ def test_garden_base_water_then_no_water_and_next_day(client, clock):
     assert nxt["garden"]["pot"]["drops"] == 4  # 남은 물은 넘어가지 않지만 자란 방울은 그대로
 
 
+def test_garden_test_mode_is_off_by_default(client, clock, monkeypatch):
+    """테스트 모드는 환경 변수를 일부러 넣었을 때만 켜진다 (실서비스에서 실수로 제한이 풀리지 않게)."""
+    monkeypatch.delenv(gd.TEST_MODE_ENV, raising=False)
+    h = _headers(client)
+    g = _garden(client, h)["garden"]
+    assert g["test_mode"] is False and g["water_left"] == gd.BASE_WATER
+
+
+def test_garden_test_mode_waters_without_limit(client, clock, monkeypatch):
+    """테스트 모드: 하루 최대·남은 물 제한만 풀리고, 만개 뒤 물 금지 같은 나머지 규칙은 그대로다."""
+    monkeypatch.setenv(gd.TEST_MODE_ENV, "true")
+    h = _headers(client)
+    _garden(client, h, "garden_plant", seed="chosen", flower="tulip")
+    for n in range(1, gd.BLOOM_DROPS + 1):  # 같은 날, 미션 없이 만개까지 (하루 최대 10번을 넘어간다)
+        res = _garden(client, h, "garden_water")
+        assert res["ok"], (n, res.get("reason"))
+    g = res["garden"]
+    assert g["test_mode"] is True and g["water_left"] == gd.TEST_WATER_LEFT
+    assert g["today_waters"] == gd.BLOOM_DROPS > gd.DAILY_LIMIT
+    assert g["pot"]["stage"] == gd.BLOOM_STAGE
+    more = _garden(client, h, "garden_water")
+    assert more["ok"] is False and more["reason"] == "bloomed"
+
+
 def test_garden_grows_through_stages_and_stops_at_bloom(client, clock):
     h = _headers(client)
     _garden(client, h, "garden_plant", seed="chosen", flower="sunflower")
@@ -930,6 +1057,127 @@ def test_garden_grand_badge_after_all_random_flowers(client, clock):
     new_ids = [b["id"] for b in done["new_badges"]]
     assert new_ids == [f"flower:{gd.RANDOM_FLOWERS[0].id}", gd.GRAND_BADGE_ID]
     assert len(done["garden"]["badges"]) == 11
+
+
+def _bloomed(uid, flower, day, pot_no=1, collected=True):
+    """도감 기록을 직접 적는다 (다른 사용자는 포털 회원 없이 번호만: 쉼표 DB에는 외래키가 없다)."""
+    from app.ai_modules.daily_pause.db import GardenPot, service_session
+
+    with service_session() as s:
+        s.add(GardenPot(user_id=uid, pot_no=pot_no, seed_kind="chosen", flower=flower,
+                        planted_at=datetime(2026, 10, 1), collected_at=day if collected else None))
+
+
+def _badge(garden_state, badge_id):
+    return next(b for b in garden_state["badges"] if b["id"] == badge_id)
+
+
+def test_badge_stats_holders_rank_and_ties(client, clock):
+    """§13-12: 받은 사람 수, 나보다 엄격히 빨리 받은 사람 수 + 1 = 내 순위 (같은 시각이면 같은 순위)."""
+    h = _headers(client)
+    me = _user_id()
+    _bloomed(9001, "sunflower", datetime(2026, 11, 1, 3))
+    _bloomed(me, "sunflower", datetime(2026, 11, 2, 3))
+    _bloomed(9002, "sunflower", datetime(2026, 11, 2, 3))  # 나와 같은 시각
+    _bloomed(9003, "sunflower", datetime(2026, 11, 3, 3))
+    _bloomed(9003, "daisy", datetime(2026, 11, 1, 3), pot_no=2)  # 다른 꽃은 세지 않는다
+    b = _badge(_garden(client, h)["garden"], "flower:sunflower")
+    assert (b["holders"], b["my_rank"]) == (3 + 1, 2)
+    # 화분을 심어 본 사람이 4명(<5)이라 %는 숨긴다
+    assert b["percent"] is None
+    # 다른 사람 정보는 숫자로만: 응답 항목에 사용자 번호·이름이 없다
+    assert set(b) == {"id", "kind", "flower", "name", "earned_on", "holders", "my_rank", "percent"}
+
+
+def test_badge_stats_percent_of_gardeners(client, clock):
+    h = _headers(client)
+    me = _user_id()
+    _bloomed(me, "tulip", datetime(2026, 11, 2, 3))
+    _bloomed(9001, "tulip", datetime(2026, 11, 1, 3))
+    for uid in (9002, 9003, 9004, 9005):  # 심었지만 아직 튤립을 피우지 않은 사람도 분모에 든다
+        _bloomed(uid, "daisy", None, collected=False)
+    b = _badge(_garden(client, h)["garden"], "flower:tulip")
+    assert (b["holders"], b["my_rank"], b["percent"]) == (2, 2, round(2 * 100 / 6))
+
+
+def test_badge_stats_grand_badge_ranks_by_last_flower(client, clock):
+    """큰 뱃지는 무작위 10종 중 마지막 종을 담은 시각으로 줄 세운다."""
+    h = _headers(client)
+    me = _user_id()
+    for i, f in enumerate(gd.RANDOM_FLOWERS, start=1):
+        _bloomed(me, f.id, datetime(2026, 11, i, 3), pot_no=i)  # 마지막 종: 11월 10일
+        _bloomed(9001, f.id, datetime(2026, 11, 1, 3) + timedelta(hours=i), pot_no=i)  # 마지막 종: 11월 1일
+    g = _garden(client, h)["garden"]
+    grand = _badge(g, gd.GRAND_BADGE_ID)
+    assert (grand["holders"], grand["my_rank"]) == (2, 2)
+    # 꽃 뱃지는 꽃마다 따로: 첫 꽃은 나 11월 1일 3시, 9001은 4시 → 내가 1번째
+    first = _badge(g, f"flower:{gd.RANDOM_FLOWERS[0].id}")
+    assert first["my_rank"] == 1
+
+
+# ---------- 화분 꾸미기 (§13-13) ----------
+def _styles(garden_state):
+    return {st["id"]: st for st in garden_state["pot_styles"]}
+
+
+def test_pot_styles_start_with_basic_only(client, clock):
+    h = _headers(client)
+    g = _garden(client, h)["garden"]
+    styles = _styles(g)
+    assert len(styles) == 25 and g["pot_style"] == "basic"
+    assert [i for i, st in styles.items() if st["unlocked"]] == ["basic"]
+    assert styles["glaze"]["unlock_text"] == "꽃 뱃지 3개 모으면 열려요(지금 0개)"
+    assert styles["flower:tulip"]["unlock_text"] == "분홍 튤립을 피우면 열려요"
+    assert styles["flower:geranium"]["unlock_text"] == "제라늄을 피우면 열려요"
+
+
+def test_pot_styles_unlock_by_badge_count_flower_and_grand(client, clock):
+    h = _headers(client)
+    me = _user_id()
+    for i, f in enumerate(("tulip", "daisy"), start=1):
+        _bloomed(me, f, datetime(2026, 11, i, 3), pot_no=i)
+    styles = _styles(_garden(client, h)["garden"])
+    assert styles["flower:tulip"]["unlocked"] and styles["flower:daisy"]["unlocked"]
+    assert not styles["glaze"]["unlocked"]  # 꽃 뱃지 2개 < 3
+    _bloomed(me, "sunflower", datetime(2026, 11, 3, 3), pot_no=3)
+    styles = _styles(_garden(client, h)["garden"])
+    assert styles["glaze"]["unlocked"] and not styles["stripe"]["unlocked"] and not styles["gold"]["unlocked"]
+    for i, f in enumerate(gd.RANDOM_FLOWERS, start=10):
+        _bloomed(me, f.id, datetime(2026, 11, 5, 3), pot_no=i)
+    styles = _styles(_garden(client, h)["garden"])
+    # 꽃 뱃지 13개 → 단계 화분 모두, 큰 뱃지 → 황금 화분
+    assert all(styles[i]["unlocked"] for i in ("glaze", "stripe", "crate", "gold"))
+
+
+def test_pot_style_choose_saved_locked_refused_unknown_422(client, clock):
+    h = _headers(client)
+    locked = _garden(client, h, "garden_pot_style", pot_style="flower:tulip")
+    assert locked["ok"] is False and locked["reason"] == "pot_locked"
+    assert locked["garden"]["pot_style"] == "basic"  # 저장되지 않음
+    r = client.post(RUN_URL, headers=h, json={"mode": "garden_pot_style", "pot_style": "flower:rose"})
+    assert r.status_code == 422
+
+    _bloomed(_user_id(), "tulip", datetime(2026, 11, 1, 3))
+    done = _garden(client, h, "garden_pot_style", pot_style="flower:tulip")
+    assert done["ok"] and done["garden"]["pot_style"] == "flower:tulip"
+    assert "델프트 블루 화분" in done["garden"]["message"]
+    # 다시 불러와도(새로고침) 고른 화분이 유지된다
+    assert _garden(client, h)["garden"]["pot_style"] == "flower:tulip"
+    # 기본 토분으로 되돌리기
+    assert _garden(client, h, "garden_pot_style", pot_style="basic")["garden"]["pot_style"] == "basic"
+
+
+def test_collect_reports_new_pot_styles(client, clock):
+    h = _headers(client)
+    me = _user_id()
+    _bloomed(me, "daisy", datetime(2026, 11, 1, 3), pot_no=1)
+    _bloomed(me, "sunflower", datetime(2026, 11, 2, 3), pot_no=2)
+    _garden(client, h, "garden_plant", seed="chosen", flower="tulip")
+    _grow(client, h, clock, 30)
+    done = _garden(client, h, "garden_collect")
+    # 튤립 전용 화분 + 꽃 뱃지 3개째로 하늘색 유약 화분 (표 순서: 단계 화분 먼저)
+    assert done["new_pot_styles"] == ["glaze", "flower:tulip"]
+    assert _garden(client, h)["new_pot_styles"] == []
 
 
 def test_garden_welcome_back_after_three_days(client, clock):
@@ -1232,3 +1480,909 @@ def test_garden_purge_removes_missions_and_activity(client, day_clock):
 )
 def test_garden_rejects_invalid_claim(client, payload):
     assert client.post(RUN_URL, headers=_headers(client), json=payload).status_code == 422
+
+
+# ---------- 운세 기간 3단계: 오늘·주간·월간 (§14) ----------
+from app.ai_modules.daily_pause import period as pd  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    ("today", "offset", "start", "end"),
+    [
+        (date(2026, 12, 8), 0, date(2026, 12, 7), date(2026, 12, 13)),  # 화요일 → 그 주 월~일
+        (date(2026, 12, 7), 0, date(2026, 12, 7), date(2026, 12, 13)),  # 월요일이면 그날부터
+        (date(2026, 12, 13), 0, date(2026, 12, 7), date(2026, 12, 13)),  # 일요일은 그 주의 끝
+        (date(2026, 12, 13), 1, date(2026, 12, 14), date(2026, 12, 20)),  # 다음 주
+    ],
+)
+def test_period_week_is_monday_to_sunday(today, offset, start, end):
+    p = pd.period_of("week", today, offset)
+    assert (p.start, p.end, len(p.days)) == (start, end, 7)
+    assert p.label == ("이번 주" if offset == 0 else "다음 주")
+
+
+@pytest.mark.parametrize(
+    ("today", "offset", "start", "days"),
+    [
+        (date(2026, 12, 8), 0, date(2026, 12, 1), 31),
+        (date(2026, 12, 8), 1, date(2027, 1, 1), 31),  # 다음 달이 해를 넘긴다
+        (date(2027, 1, 31), 1, date(2027, 2, 1), 28),
+        (date(2028, 1, 15), 1, date(2028, 2, 1), 29),  # 윤년 2월
+        (date(2026, 11, 30), 0, date(2026, 11, 1), 30),
+    ],
+)
+def test_period_month_lengths_and_year_wrap(today, offset, start, days):
+    p = pd.period_of("month", today, offset)
+    assert p.start == start and len(p.days) == days and p.end.month == start.month
+
+
+def test_period_average_rounds_half_up_and_pick_days_prefers_earlier():
+    assert pd.average([3, 4]) == 4 and pd.average([2, 3]) == 3 and pd.average([2, 2, 3]) == 2
+    d = [date(2026, 12, i) for i in range(7, 14)]
+    best, rest = pd.pick_days(list(zip(d, [3, 5, 2, 5, 2, 4, 3])), 1)
+    assert best == [date(2026, 12, 8)] and rest == [date(2026, 12, 9)]  # 동점이면 이른 날
+    # 모든 날 점수가 같아도 좋은 날과 쉬어 갈 날이 겹치지 않는다
+    best, rest = pd.pick_days([(x, 3) for x in d], 3)
+    assert best == d[:3] and rest == d[3:6]
+
+
+def _fortune(client, h, **payload):
+    r = client.post(RUN_URL, headers=h, json=payload)
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+def test_zodiac_week_days_match_daily_scores(client, fixed_today, monkeypatch):
+    h = _headers(client)
+    week = _fortune(client, h, mode="zodiac", birth_month=7, birth_day=1, period="week")
+    assert (week["period"], week["range_start"], week["range_end"]) == ("week", "2026-12-07", "2026-12-13")
+    assert [d["weekday"] for d in week["days"]] == list("월화수목금토일")
+    # 주간 화면의 날짜별 총운 = 그날 본 '오늘 운세' 총운
+    for d in week["days"]:
+        day = date.fromisoformat(d["date"])
+        monkeypatch.setattr(daily_handler, "today_kst", lambda day=day: day)
+        today = _fortune(client, h, mode="zodiac", birth_month=7, birth_day=1)
+        assert today["scores"]["overall"] == d["overall"] and today["period"] == "day"
+    daily = [daily_scores(date.fromisoformat(d["date"]), "zodiac", "cancer") for d in week["days"]]
+    assert week["scores"]["work"] == pd.average([s.work for s in daily])
+    assert len(week["best_days"]) == 1 and len(week["rest_days"]) == 1
+    assert week["message"].startswith("(예시 문장) 게자리님, 이번 주")
+    assert week["relation_counts"] == {}
+
+
+def test_saju_month_counts_relations_and_matches_daily(client, fixed_today, monkeypatch):
+    h = _headers(client)
+    payload = dict(mode="saju", birth_date="1995-05-05", period="month", offset=1)
+    month = _fortune(client, h, **payload)
+    assert (month["range_start"], month["range_end"], len(month["days"])) == ("2027-01-01", "2027-01-31", 31)
+    assert sum(month["relation_counts"].values()) == 31
+    assert len(month["best_days"]) == 3 and len(month["rest_days"]) == 3
+    assert month["date"] == "2026-12-08"  # 본 날(오늘)은 그대로
+    mine = saju.day_pillar(date(1995, 5, 5))
+    for d in month["days"][:5]:
+        rel = saju.relation(mine.element, saju.day_pillar(date.fromisoformat(d["date"])).element)
+        assert d["relation_key"] == rel.key
+        assert d["overall"] == saju_overall(date.fromisoformat(d["date"]), str(mine.index), rel.band)
+        assert d["grade"] == overall_grade(d["overall"])[0]
+    assert "다음 달에는" in month["message"]
+
+
+def test_period_message_is_kept_for_the_whole_week(client, fixed_today, monkeypatch):
+    """주간 글은 기간이 끝날 때까지 같은 글, 일간 글은 다음 날 지운다."""
+    h = _headers(client)
+    payload = dict(mode="zodiac", birth_month=7, birth_day=1, period="week")
+    first = _fortune(client, h, **payload)["message"]
+    _fortune(client, h, mode="zodiac", birth_month=7, birth_day=1)  # 화요일 일간 글
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: date(2026, 12, 10))  # 같은 주 목요일
+    calls = []
+
+    async def _fail(*a, **k):
+        calls.append(1)
+        raise RuntimeError("AI 꺼짐")
+
+    monkeypatch.setattr(JsonChat, "chat_json", _fail)
+    again = _fortune(client, h, **payload)
+    assert again["message"] == first and again["message_source"] == "ai" and not calls  # 저장된 글
+    # 다른 일간 글을 저장할 때 화요일 글은 지워지고, 주간 글은 남는다
+    message_cache.put("2026-12-10", "zodiac", "leo", "목요일 글")
+    assert message_cache.get("2026-12-08", "zodiac", "cancer") is None
+    assert message_cache.get("2026-12-07", "zodiac:week", "cancer") == first
+    message_cache.put("2026-12-14", "zodiac", "leo", "다음 주 월요일 글")
+    assert message_cache.get("2026-12-07", "zodiac:week", "cancer") is None  # 주가 끝나면 지운다
+
+
+def test_period_fallback_when_ai_fails(client, fixed_today, monkeypatch):
+    async def _fail(*a, **k):
+        raise RuntimeError("AI 꺼짐")
+
+    monkeypatch.setattr(JsonChat, "chat_json", _fail)
+    h = _headers(client)
+    week = _fortune(client, h, mode="saju", birth_date="1995-05-05", period="week")
+    assert week["message_source"] == "fallback"
+    assert "이번 주에는 '" in week["message"] and "에는 쉬어 가 보세요" in week["message"]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"period": "day", "offset": 1}, {"period": "week", "offset": 2}, {"period": "year"}, {"period": "week", "offset": -1}],
+)
+def test_period_request_validation(client, extra):
+    r = client.post(RUN_URL, headers=_headers(client), json={"mode": "zodiac", "birth_month": 7, "birth_day": 1, **extra})
+    assert r.status_code == 422
+
+
+def test_period_fortune_completes_fortune_mission(client, day_clock):
+    h = _headers(client)
+    _fortune(client, h, mode="saju", birth_date="1995-05-05", period="month")
+    assert _mission(_garden(client, h)["garden"], "fortune")[0]["done"]
+
+
+@pytest.mark.parametrize(("word", "expected"), [("'세상을 비추는 태양'", "'세상을 비추는 태양'을"), ("'큰 나무'", "'큰 나무'를")])
+def test_eul_reul_follows_final_consonant(word, expected):
+    from app.ai_modules.daily_pause.prompt import eul_reul
+
+    assert eul_reul(word) == expected
+
+
+def test_period_picks_days_from_today_onward(client, monkeypatch):
+    """이번 달·이번 주의 좋은 날은 오늘부터 고르고, 남은 날이 모자라면 기간 전체에서 고른다."""
+    h = _headers(client)
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: date(2026, 12, 15))
+    month = _fortune(client, h, mode="zodiac", birth_month=7, birth_day=1, period="month")
+    assert all(d >= "2026-12-15" for d in month["best_days"] + month["rest_days"])
+    nxt = _fortune(client, h, mode="zodiac", birth_month=7, birth_day=1, period="month", offset=1)
+    assert len(nxt["best_days"]) == 3  # 다음 달은 기간 전체
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: date(2026, 12, 13))  # 일요일: 남은 날 1일
+    week = _fortune(client, h, mode="zodiac", birth_month=7, birth_day=1, period="week")
+    assert len(week["best_days"]) == 1 and len(week["rest_days"]) == 1
+
+
+# ---------- 쉼 화분 전시관 (§15) ----------
+def _show(client, h, is_on=True, nickname="쉼표정원사", flowers=()):
+    """전시 설정 저장. nickname=None이면 보내지 않는다(저장된 별명 유지)."""
+    extra = {"nickname": nickname} if nickname is not None else {}
+    return _garden(client, h, "garden_showcase_set", is_on=is_on, flowers=list(flowers), **extra)
+
+
+def _gallery(client, h, **extra):
+    r = client.post(RUN_URL, headers=h, json={"mode": "garden_showcase_list", **extra})
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+def _heart(client, h, showcase_id):
+    r = client.post(RUN_URL, headers=h, json={"mode": "garden_heart", "showcase_id": showcase_id})
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+def test_showcase_starts_off_and_hidden(client, clock):
+    h = _headers(client)
+    mine = _garden(client, h)["garden"]["my_showcase"]
+    assert mine == {"is_on": False, "nickname": None, "flowers": [], "hearts_total": 0, "hearts_today": 0}
+    assert _gallery(client, h)["items"] == []
+
+
+def test_showcase_on_shows_card_and_off_hides_it(client, clock):
+    h = _headers(client)
+    _bloomed(_user_id(), "sunflower", datetime(2026, 11, 1, 3))
+    _garden(client, h, "garden_plant", seed="chosen", flower="tulip")
+    res = _show(client, h, nickname="  쉼표   정원사 ", flowers=["sunflower"])
+    assert res["ok"] and res["garden"]["my_showcase"]["nickname"] == "쉼표 정원사"  # 공백 정리
+
+    other = _second_user_headers(client)
+    [card] = _gallery(client, other)["items"]
+    assert card["nickname"] == "쉼표 정원사" and card["flowers"] == ["sunflower"]
+    assert card["pot"]["flower_name"] == "분홍 튤립" and card["is_mine"] is False
+    assert (card["book_count"], card["badge_count"]) == (1, 1)
+    # 다른 사람을 가리키는 값은 무작위 showcase_id뿐: 사용자 번호·아이디가 없다
+    assert "user_id" not in card and "daily_pause_user" not in str(card)
+    assert _gallery(client, h)["items"][0]["is_mine"] is True
+
+    off = _show(client, h, is_on=False, nickname=None)
+    assert off["ok"] and off["garden"]["my_showcase"]["nickname"] == "쉼표 정원사"  # 끄더라도 별명은 남는다
+    assert _gallery(client, other)["items"] == []
+
+
+@pytest.mark.parametrize(
+    ("nickname", "reason"),
+    [("가", "nickname_invalid"), ("열한글자가넘는긴별명이야", "nickname_invalid"), ("ㅋㅋ", "nickname_invalid"),
+     ("정원사!", "nickname_invalid"), ("관 리 자", "nickname_banned"), ("ADMIN kim", "nickname_banned"), (None, "nickname_invalid")],
+)
+def test_showcase_nickname_rules(client, clock, nickname, reason):
+    h = _headers(client)
+    res = _show(client, h, nickname=nickname)
+    assert (res["ok"], res["reason"]) == (False, reason)
+    assert res["garden"]["my_showcase"]["is_on"] is False
+
+
+def test_showcase_nickname_must_be_unique_ignoring_case_and_spaces(client, clock):
+    h = _headers(client)
+    assert _show(client, h, nickname="Pause Fan")["ok"]
+    res = _show(client, _second_user_headers(client), nickname="pausefan")
+    assert (res["ok"], res["reason"]) == (False, "nickname_taken")
+    assert _show(client, h, nickname="pause fan")["ok"]  # 내 별명을 대소문자만 바꾸는 것은 된다
+
+
+def test_showcase_flowers_must_be_collected(client, clock):
+    h = _headers(client)
+    res = _show(client, h, flowers=["sunflower"])
+    assert (res["ok"], res["reason"]) == (False, "flower_not_collected")
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"flowers": ["sunflower", "tulip", "daisy", "lavender"]}, {"flowers": ["sunflower", "sunflower"]}, {"flowers": ["rose"]}],
+)
+def test_showcase_flowers_validation(client, extra):
+    r = client.post(RUN_URL, headers=_headers(client), json={"mode": "garden_showcase_set", "is_on": True, "nickname": "정원사", **extra})
+    assert r.status_code == 422
+
+
+def test_showcase_hides_random_flower_until_bloom(client, clock):
+    h = _headers(client)
+    _garden(client, h, "garden_plant", seed="random")
+    _show(client, h)
+    card = _gallery(client, _second_user_headers(client))["items"][0]
+    assert card["pot"]["flower_name"] is None and card["pot"]["stage"] == 0
+
+
+def test_showcase_heart_once_per_day(client, clock):
+    h = _headers(client)
+    _show(client, h)
+    sid = _gallery(client, h)["items"][0]["showcase_id"]
+    assert _heart(client, h, sid)["reason"] == "own"  # 내 화분에는 못 누른다
+
+    other = _second_user_headers(client)
+    first = _heart(client, other, sid)
+    assert (first["ok"], first["hearts"], first["hearted_today"]) == (True, 1, True)
+    again = _heart(client, other, sid)
+    assert (again["ok"], again["reason"], again["hearts"]) == (False, "already", 1)
+    assert _gallery(client, other)["items"][0]["hearted_today"] is True
+
+    clock.now += timedelta(days=1)
+    assert _heart(client, other, sid)["hearts"] == 2  # 다음 날 다시
+    mine = _garden(client, h)["garden"]["my_showcase"]
+    assert (mine["hearts_total"], mine["hearts_today"]) == (2, 1)
+
+
+def test_showcase_heart_on_hidden_or_unknown_is_not_found(client, clock):
+    h = _headers(client)
+    _show(client, h)
+    sid = _gallery(client, h)["items"][0]["showcase_id"]
+    _show(client, h, is_on=False, nickname=None)
+    other = _second_user_headers(client)
+    assert _heart(client, other, sid)["reason"] == "not_found"
+    assert _heart(client, other, "no-such-id")["reason"] == "not_found"
+
+
+def test_showcase_sort_and_paging(client, clock):
+    """하트 많은 순·최근 가꾼 순 정렬, 12개씩 더 보기. 다른 사용자는 쉼표 DB에 번호로만 적는다."""
+    from app.ai_modules.daily_pause.db import GardenHeart, GardenShowcase, GardenWater, service_session
+
+    h = _headers(client)
+    stamp = datetime(2026, 12, 1)
+    with service_session() as s:
+        for i in range(13):
+            uid = 9100 + i
+            s.add(GardenShowcase(user_id=uid, showcase_id=f"sc{i}", nickname=f"정원사{i}", nickname_key=f"정원사{i}",
+                                 is_on=True, flowers="", created_at=stamp, updated_at=stamp))
+            s.add(GardenWater(user_id=uid, pot_id=0, day=date(2026, 12, 1), seq=1, watered_at=stamp + timedelta(hours=i)))
+        for v in range(3):  # 정원사0에게 하트 3개
+            s.add(GardenHeart(viewer_id=9900 + v, owner_id=9100, day=date(2026, 12, 1), created_at=stamp))
+
+    first = _gallery(client, h)
+    assert len(first["items"]) == 12 and first["has_more"] is True
+    assert first["items"][0]["nickname"] == "정원사12"  # 가장 최근에 물 준 정원
+    rest = _gallery(client, h, page=1)
+    assert [c["nickname"] for c in rest["items"]] == ["정원사0"] and rest["has_more"] is False
+    top = _gallery(client, h, sort="hearts")["items"][0]
+    assert (top["nickname"], top["hearts"]) == ("정원사0", 3)
+
+
+def test_showcase_purge_removes_showcase_and_hearts(client, clock):
+    from app.ai_modules.daily_pause import db as service_db
+
+    h = _headers(client)
+    _show(client, h)
+    sid = _gallery(client, h)["items"][0]["showcase_id"]
+    other = _second_user_headers(client)
+    _heart(client, other, sid)
+    assert service_db.purge_user_data(_user_id()) == 2  # 전시 1줄 + 받은 하트 1줄
+    assert _gallery(client, other)["items"] == []
+
+
+# ---------- 총운 100점 (설계서 §16) ----------
+from collections import Counter  # noqa: E402
+
+from app.ai_modules.daily_pause.prompt import describe_scores, fallback_message  # noqa: E402
+from app.ai_modules.daily_pause.schema import Lucky, Scores  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    "score,grade,label",
+    [(30, 1, "쉬어 가기"), (44, 1, "쉬어 가기"), (45, 2, "숨 고르기"), (59, 2, "숨 고르기"), (60, 3, "보통"),
+     (74, 3, "보통"), (75, 4, "좋음"), (89, 4, "좋음"), (90, 5, "아주 좋음"), (100, 5, "아주 좋음")],
+)
+def test_overall_grade_boundaries(score, grade, label):
+    assert overall_grade(score) == (grade, label)
+
+
+def test_zodiac_overall_is_30_to_100_and_bell_shaped():
+    """3년치를 돌려 보면 늘 30~100이고, 가운데(보통) 단계가 양 끝 단계보다 훨씬 흔하다."""
+    start = date(2026, 1, 1)
+    values = [daily_scores(start + timedelta(days=i), "zodiac", "virgo").overall for i in range(1095)]
+    assert min(values) >= 30 and max(values) <= 100
+    grades = Counter(overall_grade(v)[0] for v in values)
+    assert grades[3] > grades[5] * 3 and grades[3] > grades[1] * 3
+    # 같은 날 같은 별자리면 언제나 같은 점수 (새로고침해도 그대로)
+    assert daily_scores(start, "zodiac", "virgo") == daily_scores(start, "zodiac", "virgo")
+
+
+def test_two_dice_covers_both_ends():
+    assert two_dice(bytes([0, 0, 0, 0]), 30, 100) == 30
+    # 각 쌍이 고를 수 있는 가장 큰 값: 35(0~35)와 35(0~35) → 100
+    assert two_dice((35).to_bytes(2, "big") + (35).to_bytes(2, "big"), 30, 100) == 100
+
+
+@pytest.mark.parametrize("key", ["same", "supported", "giving", "leading", "resting"])
+def test_saju_overall_stays_in_relation_band(key):
+    band = saju._RELATIONS[key].band
+    values = [saju_overall(date(2026, 1, 1) + timedelta(days=i), "12", band) for i in range(400)]
+    assert band[0] <= min(values) and max(values) <= band[1]
+    assert len(set(values)) > 5  # 관계가 같아도 날마다 점수가 다르다
+
+
+def test_saju_band_order_keeps_relation_meaning():
+    """구간 가운데값 순서: 도움 > 같음 > 이끎 > 나눔 > 쉼 (별 5개 시절 5·4·4·3·2 순서를 지킨다)."""
+    mid = {k: sum(r.band) / 2 for k, r in saju._RELATIONS.items()}
+    assert mid["supported"] > mid["same"] > mid["leading"] > mid["giving"] > mid["resting"]
+
+
+def test_describe_scores_tells_ai_100_scale_and_grade():
+    text = describe_scores(Scores(overall=82, work=4, relation=3, rest=5))
+    assert text == "총운 82/100 (좋음), 일 4/5, 관계 3/5, 휴식 5/5"
+
+
+def test_lowest_grade_fallback_is_gentle():
+    msg = fallback_message("처녀자리", Scores(overall=31, work=2, relation=2, rest=2), Lucky(color="민트", number=3, keyword="산책"))
+    assert msg.startswith("처녀자리님, 오늘은 나를 돌보는")
+
+
+def test_scores_reject_old_5_point_overall():
+    with pytest.raises(ValueError):
+        Scores(overall=5, work=3, relation=3, rest=3)
+
+
+# ---------- 쉼 포인트와 화분 장식 (설계서 §17) ----------
+from app.ai_modules.daily_pause import decor as dc  # noqa: E402
+
+
+def _rich(uid, flowers, start=date(2026, 9, 1)):
+    """만개해 도감에 담은 화분을 꽃마다 하나씩 직접 적는다 (물 30방울 기록 포함). 꽃 하나에 60 + 새 뱃지 20 = 80포인트."""
+    from app.ai_modules.daily_pause.db import GardenPot, GardenWater, service_session
+
+    with service_session() as s:
+        for i, flower in enumerate(flowers):
+            day = start + timedelta(days=i * 10)
+            pot = GardenPot(user_id=uid, pot_no=i + 1, seed_kind="chosen", flower=flower,
+                            planted_at=datetime(2026, 8, 1), collected_at=datetime.combine(day, datetime.min.time()))
+            s.add(pot)
+            s.flush()
+            for n in range(gd.BLOOM_DROPS):  # 하루 seq 유일 조건을 피하려고 날마다 10방울씩
+                s.add(GardenWater(user_id=uid, pot_id=pot.id, day=day + timedelta(days=n // 10), seq=n % 10 + 1,
+                                  watered_at=datetime(2026, 8, 1)))
+
+
+def _decor(g, decor_id):
+    return next(d for d in g["decor"] if d["id"] == decor_id)
+
+
+@pytest.mark.parametrize(("stage", "points"), [(0, 0), (1, 5), (2, 15), (3, 15), (4, 15), (5, 30), (6, 60)])
+def test_stage_points_add_up_to_60_per_pot(stage, points):
+    assert dc.stage_points(stage) == points
+
+
+def test_earned_points_from_pots_and_badges():
+    flower = gd.Badge("flower:tulip", "flower", "tulip", "튤립", date(2026, 1, 1))
+    grand = gd.Badge(gd.GRAND_BADGE_ID, "grand", None, "큰 뱃지", date(2026, 1, 1))
+    # 만개 60 + 새싹(7방울) 15 + 씨앗 0 + 꽃 뱃지 20
+    assert dc.earned_points([30, 7, 0], [flower]) == 95
+    assert dc.earned_points([], [grand]) == 100
+    # 방울 수가 혹시 30을 넘어도 만개 포인트까지만
+    assert dc.earned_points([45], []) == 60
+
+
+def test_decor_catalog_is_12_basic_and_4_christmas():
+    basic = [d for d in dc.DECORS if not d.theme]
+    assert len(basic) == 12
+    assert {k: sum(1 for d in basic if d.kind == k) for k in dc.KINDS} == {"soil": 4, "ground": 4, "air": 4}
+    assert sum(d.price for d in basic) == 1260
+    # 크리스마스 4종 (§19): 값과 모양 종류
+    xmas = {d.id: (d.kind, d.price) for d in dc.DECORS if d.theme == "christmas"}
+    assert xmas == {"gift": ("soil", 30), "bell": ("air", 50), "snowman": ("ground", 60), "xmas_tree": ("ground", 100)}
+    assert len(dc.DECORS) == len(dc.DECOR_BY_ID) == 16  # 겹치는 id 없음
+    assert (dc.MAX_PLACED, dc.MAX_PER_DECOR) == (6, 6)
+
+
+def test_christmas_decors_can_be_bought_and_placed(client, clock):
+    h = _headers(client)
+    _rich(_user_id(), ["tulip", "iris", "daisy"])  # 240 = 4종 값의 합
+    for decor_id in ("gift", "bell", "snowman", "xmas_tree"):
+        r = _buy(client, h, decor_id)
+        assert r["ok"] is True, decor_id
+    garden = r["garden"]
+    assert garden["points"]["balance"] == 0
+    assert [p["decor_id"] for p in garden["decor_pieces"] if p["placed"]] == ["gift", "bell", "snowman", "xmas_tree"]
+    assert {d["id"] for d in garden["decor"] if d["theme"] == "christmas"} == {"gift", "bell", "snowman", "xmas_tree"}
+    # 눈사람과 트리는 모양 종류가 같아 처음부터 겹치지 않게 비켜 놓인다
+    pos = {p["decor_id"]: (p["x"], p["y"]) for p in garden["decor_pieces"]}
+    assert pos["snowman"] != pos["xmas_tree"]
+
+
+def test_points_count_pots_grown_before_this_feature(client, clock):
+    """받은 포인트는 기록에서 계산하므로, 기능 전에 키운 화분도 자동으로 들어간다 (§17-1)."""
+    h = _headers(client)
+    _rich(_user_id(), ["tulip", "iris"])
+    g = _garden(client, h)["garden"]
+    assert g["points"] == {"earned": 160, "spent": 0, "balance": 160}
+    assert all(d["owned_count"] == 0 for d in g["decor"])
+    assert g["decor_pieces"] == []
+    assert (g["decor_max_placed"], g["decor_max_per_item"]) == (6, 6)
+
+
+def test_watering_to_new_stage_reports_points(client, clock, monkeypatch):
+    monkeypatch.setenv(gd.TEST_MODE_ENV, "true")
+    h = _headers(client)
+    _garden(client, h, "garden_plant", seed="chosen", flower="tulip")
+    gained = [_garden(client, h, "garden_water")["points_gained"] for _ in range(7)]
+    # 3방울째 발아 +5, 7방울째 새싹 +10, 나머지는 0
+    assert gained == [0, 0, 5, 0, 0, 0, 10]
+    assert _garden(client, h)["garden"]["points"]["earned"] == 15
+    # 조회만 할 때는 늘 0
+    assert _garden(client, h)["points_gained"] == 0
+
+
+def test_collecting_new_flower_gives_badge_points_once(client, clock, monkeypatch):
+    monkeypatch.setenv(gd.TEST_MODE_ENV, "true")
+    h = _headers(client)
+    for round_ in (1, 2):
+        _garden(client, h, "garden_plant", seed="chosen", flower="tulip")
+        for _ in range(gd.BLOOM_DROPS):
+            _garden(client, h, "garden_water")
+        done = _garden(client, h, "garden_collect")
+        assert done["ok"]
+        # 첫 튤립은 새 뱃지 +20, 두 번째 튤립은 뱃지가 없어 0
+        assert done["points_gained"] == (20 if round_ == 1 else 0)
+    assert done["garden"]["points"]["earned"] == 60 * 2 + 20
+
+
+# ---------- 장식 하나하나 (설계서 §17-11) ----------
+def _pieces(g, decor_id=None):
+    return [p for p in g["decor_pieces"] if decor_id is None or p["decor_id"] == decor_id]
+
+
+def _placed(g):
+    return [p for p in g["decor_pieces"] if p["placed"]]
+
+
+def _buy(client, h, decor_id):
+    return _garden(client, h, "garden_decor_buy", decor_id=decor_id)
+
+
+def _piece_id(g, decor_id, nth=0):
+    return _pieces(g, decor_id)[nth]["id"]
+
+
+def test_buy_decor_checks_points_and_places_right_away(client, clock):
+    h = _headers(client)
+    _rich(_user_id(), ["tulip"])  # 80포인트
+    short = _buy(client, h, "rainbow")  # 250
+    assert (short["ok"], short["reason"]) == (False, "points_short")
+
+    got = _buy(client, h, "mushroom")  # 50
+    assert got["ok"] and got["reason"] is None
+    g = got["garden"]
+    assert g["points"] == {"earned": 80, "spent": 50, "balance": 30}
+    assert _decor(g, "mushroom")["owned_count"] == 1
+    (piece,) = g["decor_pieces"]
+    # 놓은 장식이 6개보다 적어 바로 놓였고, 흙 위 모양의 기본 위치에 있다
+    assert (piece["placed"], piece["x"], piece["y"], piece["flip"], piece["angle"]) == (True, 44, 104, False, 0)
+
+    # 같은 모양(흙 위)을 하나 더 놓아도 자리 제한이 없다 → 둘 다 놓이고, 두 번째는 옆으로 비켜 있다
+    pebbles = _buy(client, h, "pebbles")  # 30
+    assert pebbles["ok"] and pebbles["garden"]["points"]["balance"] == 0
+    first, second = _placed(pebbles["garden"])
+    assert (first["decor_id"], second["decor_id"]) == ("mushroom", "pebbles")
+    assert (second["x"], second["y"]) == (44 + dc.STAGGER_STEP, 104)
+
+
+def test_same_decor_can_be_bought_up_to_six(client, clock):
+    h = _headers(client)
+    _rich(_user_id(), ["tulip", "iris", "daisy"])  # 240
+    for _ in range(6):
+        assert _buy(client, h, "pebbles")["ok"]  # 30 × 6 = 180
+    seventh = _buy(client, h, "pebbles")
+    assert (seventh["ok"], seventh["reason"]) == (False, "decor_max")
+    g = seventh["garden"]
+    assert g["points"]["spent"] == 180
+    assert _decor(g, "pebbles")["owned_count"] == 6
+    placed = _placed(g)
+    assert len(placed) == 6
+    # 여섯 개가 한 곳에 겹치지 않는다
+    assert len({(p["x"], p["y"]) for p in placed}) == 6
+
+
+def test_buy_records_price_and_continues_old_exchange_number(client, clock):
+    """교환할 때의 값을 적어 둔다. 교환 번호는 옛 교환 표에 이어서 센다 (동시 교환 막기, §17-3)."""
+    from app.ai_modules.daily_pause.db import GardenDecorOwned, GardenDecorPiece, service_session
+
+    h = _headers(client)
+    uid = _user_id()
+    _rich(uid, ["tulip", "iris"])  # 160
+    with service_session() as s:
+        s.add(GardenDecorOwned(user_id=uid, seq=1, decor_id="pebbles", price=30, acquired_at=datetime(2026, 12, 1)))
+    assert _buy(client, h, "bee")["ok"]
+    with service_session() as s:
+        row = s.query(GardenDecorPiece).filter_by(decor_id="bee").one()
+        assert (row.price, row.seq) == (60, 2)
+
+
+def test_seventh_piece_waits_in_storage_and_place_limit(client, clock):
+    h = _headers(client)
+    _rich(_user_id(), ["tulip", "iris", "daisy"])  # 240
+    for _ in range(6):
+        _buy(client, h, "pebbles")  # 180
+    g = _buy(client, h, "bee")["garden"]  # 60 → 놓을 칸이 없어 보관만 된다
+    bee = _pieces(g, "bee")[0]
+    assert bee["placed"] is False
+    assert g["decor_pieces"][-1]["id"] == bee["id"]  # 안 놓은 것은 놓은 것 뒤에
+
+    full = _garden(client, h, "garden_decor_place", piece_id=bee["id"], placed=True)
+    assert (full["ok"], full["reason"]) == (False, "decor_full")
+
+    first = _placed(g)[0]["id"]
+    _garden(client, h, "garden_decor_place", piece_id=first, placed=False)
+    on = _garden(client, h, "garden_decor_place", piece_id=bee["id"], placed=True)
+    assert on["ok"]
+    # 나중에 놓은 장식이 맨 위(목록 끝)에 그려진다
+    assert _placed(on["garden"])[-1]["id"] == bee["id"]
+
+
+def test_remove_keeps_position_and_replace_goes_on_top(client, clock):
+    h = _headers(client)
+    _rich(_user_id(), ["tulip", "iris"])  # 160
+    _buy(client, h, "mushroom")
+    g = _buy(client, h, "bee")["garden"]
+    mush = _piece_id(g, "mushroom")
+    _garden(client, h, "garden_decor_move", piece_id=mush, x=70, y=120)
+    off = _garden(client, h, "garden_decor_place", piece_id=mush, placed=False)
+    assert off["ok"]
+    piece = _pieces(off["garden"], "mushroom")[0]
+    assert (piece["placed"], piece["x"], piece["y"]) == (False, 70, 120)
+    assert _decor(off["garden"], "mushroom")["owned_count"] == 1  # 빼도 가진 장식은 그대로
+
+    back = _garden(client, h, "garden_decor_place", piece_id=mush, placed=True)["garden"]
+    assert [p["decor_id"] for p in _placed(back)] == ["bee", "mushroom"]
+    assert (_placed(back)[-1]["x"], _placed(back)[-1]["y"]) == (70, 120)
+
+
+def test_cannot_touch_someone_elses_or_unknown_piece(client, clock):
+    h = _headers(client)
+    _rich(_user_id(), ["tulip"])
+    mine = _piece_id(_buy(client, h, "mushroom")["garden"], "mushroom")
+    other = _second_user_headers(client)
+    for mode, extra in (
+        ("garden_decor_place", {"placed": False}),
+        ("garden_decor_move", {"x": 60, "y": 60}),
+        ("garden_decor_pose", {"flip": True, "angle": 30}),
+    ):
+        for pid in (mine, 9999):
+            r = _garden(client, other, mode, piece_id=pid, **extra)
+            assert (r["ok"], r["reason"]) == (False, "decor_not_owned"), (mode, pid)
+    # 주인 쪽 장식은 그대로
+    piece = _pieces(_garden(client, h)["garden"], "mushroom")[0]
+    assert (piece["placed"], piece["x"], piece["flip"]) == (True, 44, False)
+
+
+def test_not_placed_piece_cannot_be_moved_or_turned(client, clock):
+    h = _headers(client)
+    _rich(_user_id(), ["tulip"])
+    pid = _piece_id(_buy(client, h, "mushroom")["garden"], "mushroom")
+    _garden(client, h, "garden_decor_place", piece_id=pid, placed=False)
+    moved = _garden(client, h, "garden_decor_move", piece_id=pid, x=60, y=60)
+    assert (moved["ok"], moved["reason"]) == (False, "decor_not_placed")
+    turned = _garden(client, h, "garden_decor_pose", piece_id=pid, flip=True, angle=10)
+    assert (turned["ok"], turned["reason"]) == (False, "decor_not_placed")
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"placed": True},  # 번호 빠짐
+        {"piece_id": 0, "placed": True},  # 번호는 1부터
+        {"piece_id": 3},  # placed 빠짐
+        {"piece_id": "abc", "placed": True},
+    ],
+)
+def test_place_rejects_bad_input(client, payload):
+    r = client.post(RUN_URL, headers=_headers(client), json={"mode": "garden_decor_place", **payload})
+    assert r.status_code == 422
+
+
+def test_buy_rejects_unknown_decor(client):
+    r = client.post(RUN_URL, headers=_headers(client), json={"mode": "garden_decor_buy", "decor_id": "gold_crown"})
+    assert r.status_code == 422
+
+
+def test_showcase_card_shows_placed_pieces_in_order(client, clock):
+    h = _headers(client)
+    _rich(_user_id(), ["tulip", "iris"])  # 160
+    _buy(client, h, "bee")
+    _buy(client, h, "bee")
+    g = _buy(client, h, "pebbles")["garden"]
+    _garden(client, h, "garden_decor_place", piece_id=_piece_id(g, "pebbles"), placed=False)
+    _show(client, h)
+    card = _gallery(client, _second_user_headers(client))["items"][0]
+    # 안 놓은 조약돌은 빠지고, 꿀벌 두 마리가 놓은 순서대로
+    assert [p["decor_id"] for p in card["decor_pieces"]] == ["bee", "bee"]
+    assert all(p["placed"] for p in card["decor_pieces"])
+
+
+def test_purge_removes_decor(client, clock):
+    from app.ai_modules.daily_pause import db as service_db
+    from app.ai_modules.daily_pause.db import GardenDecorPiece, GardenPot, GardenWater, service_session
+
+    h = _headers(client)
+    uid = _user_id()
+    _rich(uid, ["tulip"])
+    _buy(client, h, "pebbles")
+    _buy(client, h, "pebbles")
+    with service_session() as s:
+        made = s.query(GardenWater).filter_by(user_id=uid).count() + s.query(GardenPot).filter_by(user_id=uid).count()
+    # 물·화분 + 장식 2줄
+    assert service_db.purge_user_data(uid) == made + 2
+    with service_session() as s:
+        assert s.query(GardenDecorPiece).filter_by(user_id=uid).count() == 0
+    g = _garden(client, h)["garden"]
+    assert g["points"] == {"earned": 0, "spent": 0, "balance": 0}
+
+
+# ---------- 옛 기록 옮기기 (§17-11) ----------
+def _legacy(uid):
+    """§17-11 전의 저장 방식(자리마다 하나)으로 기록을 직접 적는다."""
+    from app.ai_modules.daily_pause.db import (
+        GardenDecorLayout, GardenDecorOwned, GardenDecorPos, GardenDecorPose, service_session,
+    )
+
+    t = datetime(2026, 12, 1)
+    with service_session() as s:
+        for seq, (did, price) in enumerate((("mushroom", 50), ("bee", 60), ("pebbles", 30)), start=1):
+            s.add(GardenDecorOwned(user_id=uid, seq=seq, decor_id=did, price=price, acquired_at=t))
+        s.add(GardenDecorLayout(user_id=uid, soil="mushroom", ground=None, air="bee", updated_at=t))
+        s.add(GardenDecorPos(user_id=uid, soil_x=70, soil_y=120, updated_at=t))
+        s.add(GardenDecorPose(user_id=uid, air_flip=True, air_angle=30, soil_flip=True, soil_angle=0, updated_at=t))
+
+
+def test_old_records_move_to_pieces_once(client, clock):
+    from app.ai_modules.daily_pause.db import GardenDecorPiece, service_session
+
+    h = _headers(client)
+    uid = _user_id()
+    _rich(uid, ["tulip", "iris"])  # 160
+    _legacy(uid)
+    g = _garden(client, h)["garden"]
+    assert g["points"] == {"earned": 160, "spent": 140, "balance": 20}  # 포인트는 그대로
+    got = {p["decor_id"]: p for p in g["decor_pieces"]}
+    assert (got["mushroom"]["placed"], got["mushroom"]["x"], got["mushroom"]["y"], got["mushroom"]["flip"]) == (True, 70, 120, True)
+    # 하늘 기본 위치(17, 60)는 30도로 돌리면 잘려서 범위 안으로 맞춘다 (§17-10과 같은 규칙)
+    assert (got["bee"]["x"], got["bee"]["y"], got["bee"]["flip"], got["bee"]["angle"]) == (18, 60, True, 30)
+    assert got["pebbles"]["placed"] is False  # 자리에 놓여 있지 않던 장식은 보관
+    # 예전처럼 흙 위 → 하늘 순서로 그린다
+    assert [p["decor_id"] for p in _placed(g)] == ["mushroom", "bee"]
+    # 옮긴 장식 번호로 바로 다룰 수 있다
+    assert _garden(client, h, "garden_decor_move", piece_id=got["bee"]["id"], x=60, y=30)["ok"]
+    _garden(client, h)
+    with service_session() as s:
+        assert s.query(GardenDecorPiece).filter_by(user_id=uid).count() == 3  # 두 번 읽어도 한 번만 옮긴다
+
+
+def test_old_records_show_on_showcase_before_moving(client, clock):
+    """전시관은 읽기만 한다: 아직 옮기지 않은 옛 기록도 그대로 그린다 (번호 0)."""
+    from app.ai_modules.daily_pause.decor_db import pieces_of
+    from app.ai_modules.daily_pause.db import GardenDecorPiece, service_session
+
+    _headers(client)
+    uid = _user_id()
+    _legacy(uid)
+    with service_session() as s:
+        placed = [p for p in pieces_of(s, uid) if p.placed]
+        assert [(p.id, p.decor_id) for p in placed] == [(0, "mushroom"), (0, "bee")]
+        assert s.query(GardenDecorPiece).count() == 0
+
+
+def test_buy_after_old_records_counts_old_spending(client, clock):
+    h = _headers(client)
+    uid = _user_id()
+    _rich(uid, ["tulip", "iris", "daisy"])  # 240
+    _legacy(uid)  # 140 씀 → 남은 100
+    r = _buy(client, h, "lantern")  # 150 > 100
+    assert (r["ok"], r["reason"]) == (False, "points_short")
+    g = _buy(client, h, "pebbles")["garden"]  # 옛 표에 조약돌 1개 + 새로 1개
+    assert g["points"]["balance"] == 70
+    assert _decor(g, "pebbles")["owned_count"] == 2
+
+
+# ---------- 장식 자유 배치 (설계서 §17-9) ----------
+def test_clamp_pos_keeps_decor_inside_picture():
+    assert dc.clamp_pos("soil", 60, 100) == (60, 100)  # 범위 안은 그대로
+    assert dc.clamp_pos("soil", 0, 0) == (10, 19)  # 왼쪽 위로 넘치면 모서리로
+    assert dc.clamp_pos("air", 120, 150) == (105, 140)
+    for kind, (x_min, x_max, y_min, y_max) in dc.POS_BOUNDS.items():
+        assert 0 < x_min < x_max < dc.CANVAS_W and 0 < y_min < y_max <= dc.CANVAS_H, kind
+
+
+def test_start_pos_steps_toward_middle_and_stays_inside():
+    assert dc.start_pos("soil", 0) == dc.DEFAULT_POS["soil"]
+    assert dc.start_pos("soil", 1) == (58, 104)  # 왼쪽에 있는 기본 위치 → 오른쪽으로
+    assert dc.start_pos("ground", 1) == (92, 148)  # 오른쪽 끝 → 왼쪽으로
+    for kind in dc.KINDS:
+        for n in range(dc.MAX_PLACED):
+            assert dc.clamp_pos(kind, *dc.start_pos(kind, n)) == dc.start_pos(kind, n)
+
+
+def test_move_decor_saves_position_and_reset(client, clock):
+    h = _headers(client)
+    _rich(_user_id(), ["tulip"])  # 80
+    pid = _piece_id(_buy(client, h, "mushroom")["garden"], "mushroom")
+    moved = _garden(client, h, "garden_decor_move", piece_id=pid, x=80, y=120)
+    assert moved["ok"] and moved["mode"] == "garden_decor_move"
+    assert (_pieces(moved["garden"])[0]["x"], _pieces(moved["garden"])[0]["y"]) == (80, 120)
+    # 새로 불러와도 그대로 (저장됨)
+    assert _pieces(_garden(client, h)["garden"])[0]["x"] == 80
+
+    back = _garden(client, h, "garden_decor_move", piece_id=pid, x=None, y=None)["garden"]
+    assert (_pieces(back)[0]["x"], _pieces(back)[0]["y"]) == dc.DEFAULT_POS["soil"]
+
+
+def test_any_decor_can_go_anywhere_in_picture(client, clock):
+    """자리 구분이 없어졌다: 하늘 장식을 바닥에, 흙 장식을 하늘에 놓을 수 있다 (그림 밖으로 잘리는 곳만 맞춘다)."""
+    h = _headers(client)
+    _rich(_user_id(), ["tulip", "iris"])  # 160
+    _buy(client, h, "mushroom")
+    g = _buy(client, h, "bee")["garden"]
+    bee, mush = _piece_id(g, "bee"), _piece_id(g, "mushroom")
+    down = _garden(client, h, "garden_decor_move", piece_id=bee, x=60, y=140)["garden"]
+    assert (_pieces(down, "bee")[0]["x"], _pieces(down, "bee")[0]["y"]) == (60, 140)
+    up = _garden(client, h, "garden_decor_move", piece_id=mush, x=60, y=20)["garden"]
+    assert (_pieces(up, "mushroom")[0]["x"], _pieces(up, "mushroom")[0]["y"]) == (60, 20)
+    edge = _garden(client, h, "garden_decor_move", piece_id=bee, x=120, y=0)["garden"]
+    assert (_pieces(edge, "bee")[0]["x"], _pieces(edge, "bee")[0]["y"]) == (105, 12)
+
+
+def test_reset_second_same_kind_goes_beside_first(client, clock):
+    h = _headers(client)
+    _rich(_user_id(), ["tulip"])  # 80
+    _buy(client, h, "pebbles")
+    g = _buy(client, h, "pebbles")["garden"]
+    second = _piece_id(g, "pebbles", 1)
+    _garden(client, h, "garden_decor_move", piece_id=second, x=100, y=40)
+    back = _garden(client, h, "garden_decor_move", piece_id=second, x=None, y=None)["garden"]
+    p = next(p for p in back["decor_pieces"] if p["id"] == second)
+    assert (p["x"], p["y"]) == (58, 104)  # 첫 번째(44, 104)와 겹치지 않는 곳으로
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"x": 50, "y": 40},  # 번호 빠짐
+        {"piece_id": 1, "x": 50},  # y 없이 x만
+        {"piece_id": 1, "x": None, "y": 40},  # 하나만 null
+        {"piece_id": 1, "x": 121, "y": 40},  # 그림 칸 밖
+        {"piece_id": 1, "x": 50, "y": -1},
+        {"piece_id": 1, "x": 50.5, "y": 40},  # 정수만
+    ],
+)
+def test_move_rejects_bad_input(client, payload):
+    r = client.post(RUN_URL, headers=_headers(client), json={"mode": "garden_decor_move", **payload})
+    assert r.status_code == 422
+
+
+# ---------- 장식 좌우 반전과 자유 회전 (설계서 §17-10) ----------
+def test_rotated_bounds_keep_turning_circle_inside_picture():
+    for kind in dc.KINDS:
+        x_min, x_max, y_min, y_max = dc.bounds_for(kind, 45)
+        cx, cy = dc.PIVOT[kind]
+        r = dc.TURN_RADIUS[kind]
+        # 범위 양 끝에서도 회전 원이 그림 칸 안에 있다
+        assert x_min + cx - r >= 0 and x_max + cx + r <= dc.CANVAS_W, kind
+        assert y_min + cy - r >= 0 and y_max + cy + r <= dc.CANVAS_H, kind
+    assert dc.bounds_for("soil", 0) == dc.POS_BOUNDS["soil"]  # 돌리지 않으면 원래 범위
+    assert dc.bounds_for("soil", 360) == dc.POS_BOUNDS["soil"]
+
+
+def test_default_pos_matches_unrotated_bounds():
+    for kind, (x, y) in dc.DEFAULT_POS.items():
+        assert dc.clamp_pos(kind, x, y) == (x, y), kind
+
+
+def test_pose_saves_flip_and_angle(client, clock):
+    h = _headers(client)
+    _rich(_user_id(), ["tulip"])
+    pid = _piece_id(_buy(client, h, "mushroom")["garden"], "mushroom")
+    r = _garden(client, h, "garden_decor_pose", piece_id=pid, flip=True, angle=30)
+    assert r["ok"] and r["mode"] == "garden_decor_pose"
+    assert (_pieces(r["garden"])[0]["flip"], _pieces(r["garden"])[0]["angle"]) == (True, 30)
+    again = _pieces(_garden(client, h)["garden"])[0]  # 저장됨
+    assert (again["flip"], again["angle"]) == (True, 30)
+
+
+def test_pose_moves_position_inside_when_rotation_would_clip(client, clock):
+    """화분 옆 기본 위치(106, 148)는 돌리면 오른쪽 아래가 잘린다 → 돌릴 때 범위 안으로 옮겨 저장."""
+    h = _headers(client)
+    _rich(_user_id(), ["tulip", "iris", "daisy"])  # 240
+    pid = _piece_id(_buy(client, h, "cat")["garden"], "cat")  # 200, 화분 옆 모양
+    r = _garden(client, h, "garden_decor_pose", piece_id=pid, flip=False, angle=45)
+    assert (_pieces(r["garden"])[0]["x"], _pieces(r["garden"])[0]["y"]) == (99, 142)
+    # 뒤집기만 하면(0도) 칸이 바뀌지 않아 위치를 건드리지 않는다
+    _garden(client, h, "garden_decor_move", piece_id=pid, x=None, y=None)
+    flip_only = _garden(client, h, "garden_decor_pose", piece_id=pid, flip=True, angle=0)
+    assert (_pieces(flip_only["garden"])[0]["x"], _pieces(flip_only["garden"])[0]["y"]) == (106, 148)
+
+
+def test_move_while_rotated_uses_turning_bounds(client, clock):
+    h = _headers(client)
+    _rich(_user_id(), ["tulip"])
+    pid = _piece_id(_buy(client, h, "mushroom")["garden"], "mushroom")
+    _garden(client, h, "garden_decor_pose", piece_id=pid, flip=False, angle=90)
+    r = _garden(client, h, "garden_decor_move", piece_id=pid, x=10, y=148)  # 돌리지 않았다면 (10, 148) 그대로
+    assert (_pieces(r["garden"])[0]["x"], _pieces(r["garden"])[0]["y"]) == (15, 143)
+
+
+def test_reset_clears_position_and_pose(client, clock):
+    h = _headers(client)
+    _rich(_user_id(), ["tulip"])
+    pid = _piece_id(_buy(client, h, "mushroom")["garden"], "mushroom")
+    _garden(client, h, "garden_decor_move", piece_id=pid, x=70, y=120)
+    _garden(client, h, "garden_decor_pose", piece_id=pid, flip=True, angle=200)
+    back = _pieces(_garden(client, h, "garden_decor_move", piece_id=pid, x=None, y=None)["garden"])[0]
+    assert (back["x"], back["y"], back["flip"], back["angle"]) == (44, 104, False, 0)
+
+
+def test_each_piece_keeps_its_own_pose(client, clock):
+    """같은 장식 두 개도 모양이 따로 저장된다."""
+    h = _headers(client)
+    _rich(_user_id(), ["tulip"])
+    _buy(client, h, "pebbles")
+    g = _buy(client, h, "pebbles")["garden"]
+    a, b = _piece_id(g, "pebbles", 0), _piece_id(g, "pebbles", 1)
+    g = _garden(client, h, "garden_decor_pose", piece_id=b, flip=True, angle=90)["garden"]
+    got = {p["id"]: (p["flip"], p["angle"]) for p in g["decor_pieces"]}
+    assert got == {a: (False, 0), b: (True, 90)}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"piece_id": 1, "flip": True, "angle": 360},  # 0~359만
+        {"piece_id": 1, "flip": True, "angle": -15},
+        {"piece_id": 1, "flip": True, "angle": 12.5},  # 정수만
+        {"piece_id": 1, "angle": 30},  # flip 빠짐
+        {"piece_id": 1, "flip": True},  # angle 빠짐
+        {"flip": True, "angle": 0},  # 번호 빠짐
+    ],
+)
+def test_pose_rejects_bad_input(client, payload):
+    r = client.post(RUN_URL, headers=_headers(client), json={"mode": "garden_decor_pose", **payload})
+    assert r.status_code == 422
+
+
+def test_showcase_card_shows_pose_and_position(client, clock):
+    h = _headers(client)
+    _rich(_user_id(), ["tulip"])
+    pid = _piece_id(_buy(client, h, "bee")["garden"], "bee")
+    _garden(client, h, "garden_decor_move", piece_id=pid, x=90, y=40)
+    _garden(client, h, "garden_decor_pose", piece_id=pid, flip=True, angle=330)
+    _show(client, h)
+    (piece,) = _gallery(client, _second_user_headers(client))["items"][0]["decor_pieces"]
+    assert (piece["decor_id"], piece["x"], piece["y"], piece["flip"], piece["angle"]) == ("bee", 90, 40, True, 330)

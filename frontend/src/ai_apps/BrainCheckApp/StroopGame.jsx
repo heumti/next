@@ -6,10 +6,12 @@ import useGameKeys from './useGameKeys';
 // 색 글자 집중(스트룹) 진행 화면. 버튼 순서는 서버 stroop.COLORS와 같아야 합니다(choice = 색 번호).
 // 어두운 바탕에 밝은 잉크를 쓰는 이유: 흰 바탕에서는 노랑 글자가 잘 안 보여서 색마다 읽기 난이도가 달라지기 때문.
 export const STROOP_COLORS = [
-  { key: 'red', name: '빨강', hex: '#fb7185' },
-  { key: 'blue', name: '파랑', hex: '#60a5fa' },
-  { key: 'green', name: '초록', hex: '#4ade80' },
-  { key: 'yellow', name: '노랑', hex: '#facc15' },
+  // 색맹(적록·청황) 시뮬레이션에서도 네 색이 서로 구분되도록 고른 값입니다(어두운 배경 대비 3:1 이상).
+  // 이전 값은 노랑·초록이 적색맹 기준으로 거의 같아 보였습니다. 보기 버튼에는 색 이름도 함께 적어 둡니다.
+  { key: 'red', name: '빨강', hex: '#ef4444' },
+  { key: 'blue', name: '파랑', hex: '#3b82f6' },
+  { key: 'green', name: '초록', hex: '#10b981' },
+  { key: 'yellow', name: '노랑', hex: '#fde047' },
 ];
 const NAME_BY_KEY = Object.fromEntries(STROOP_COLORS.map((c) => [c.key, c.name]));
 

@@ -18,7 +18,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator, Optional
 
-from sqlalchemy import JSON, Date, DateTime, Integer, String, UniqueConstraint, create_engine
+from sqlalchemy import JSON, Boolean, Date, DateTime, Integer, String, UniqueConstraint, create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
@@ -84,6 +84,16 @@ class GardenWater(DailyPauseBase):
     watered_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
+class GardenPref(DailyPauseBase):
+    """고른 화분 디자인 (§13-13). 사람마다 한 줄. 열렸는지는 저장하지 않고 뱃지로 계산한다."""
+
+    __tablename__ = "app_daily_pause_garden_prefs"
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    pot_style: Mapped[str] = mapped_column(String(40), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)  # 시간대 없는 UTC
+
+
 class GardenMission(DailyPauseBase):
     """받은 미션 한 개 = 한 줄 (§13-11-4). 받은 기록을 남겨 두면 나중에 이용 기록이 바뀌어도 이미 준 물은 그대로다."""
 
@@ -114,8 +124,142 @@ class Activity(DailyPauseBase):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
     day: Mapped[date] = mapped_column(Date, nullable=False)
-    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # "fortune" / "test"
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # "fortune" / "test" / "tarot"(주간·월간 카드)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class GardenShowcase(DailyPauseBase):
+    """쉼 화분 전시 설정 (§15). 사람마다 한 줄. 끄더라도 별명·대표 꽃은 남겨 다시 켤 때 그대로 쓴다."""
+
+    __tablename__ = "app_daily_pause_garden_showcase"
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # 다른 사람에게 보이는 식별자. 사용자 번호 대신 쓰므로 추측할 수 없는 무작위 문자열이다.
+    showcase_id: Mapped[str] = mapped_column(String(24), unique=True, nullable=False)
+    nickname: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    # 같은 별명 비교용(공백 제거·소문자). 유일 조건으로 두 사람이 동시에 같은 별명을 저장하는 것도 DB가 막는다.
+    nickname_key: Mapped[Optional[str]] = mapped_column(String(20), unique=True, nullable=True)
+    is_on: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    flowers: Mapped[str] = mapped_column(String(120), nullable=False, default="")  # 대표 꽃 id를 쉼표로 이음
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)  # 시간대 없는 UTC
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class GardenHeart(DailyPauseBase):
+    """응원 하트 한 번 = 한 줄 (§15). 누가 눌렀는지는 '하루 한 번' 판정에만 쓰고 응답에는 싣지 않는다."""
+
+    __tablename__ = "app_daily_pause_garden_hearts"
+    __table_args__ = (UniqueConstraint("viewer_id", "owner_id", "day"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    viewer_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    owner_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    day: Mapped[date] = mapped_column(Date, nullable=False)  # 한국 날짜
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class GardenDecorOwned(DailyPauseBase):
+    """장식 교환 한 번 = 한 줄 (§17). 잔액 = 받은 포인트(기록에서 계산) − 여기 적힌 값의 합."""
+
+    __tablename__ = "app_daily_pause_garden_decor_owned"
+    __table_args__ = (
+        # seq: 그 사람의 몇 번째 교환인지. 두 요청이 동시에 교환하려 하면 같은 seq를 쓰려다 DB가 하나를 막는다
+        # → 잔액을 두 번 확인하고 둘 다 통과해 음수가 되는 일을 막는다 (물 기록의 seq와 같은 방식).
+        UniqueConstraint("user_id", "seq"),
+        UniqueConstraint("user_id", "decor_id"),  # 같은 장식은 한 번만
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    decor_id: Mapped[str] = mapped_column(String(24), nullable=False)
+    # 교환할 때의 값을 적어 둔다: 나중에 장식 값을 바꿔도 이미 쓴 포인트는 달라지지 않는다.
+    price: Mapped[int] = mapped_column(Integer, nullable=False)
+    acquired_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)  # 시간대 없는 UTC
+
+
+class GardenDecorLayout(DailyPauseBase):
+    """화분에 놓은 장식 (§17). 사람마다 한 줄, 자리마다 장식 하나. 화분을 바꾸거나 새로 심어도 그대로다."""
+
+    __tablename__ = "app_daily_pause_garden_decor_layout"
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    soil: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    ground: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    air: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class GardenDecorPos(DailyPauseBase):
+    """옮겨 둔 장식 위치 (§17-9). 사람마다 한 줄, 자리마다 (x, y). 비어 있으면 기본 위치에 그린다.
+
+    놓은 장식 표에 칸을 더하지 않고 표를 따로 두는 이유: create_all은 이미 만들어진 표에 칸을 더하지 못한다.
+    위치는 장식이 아니라 자리에 붙는다 → 같은 자리 장식을 바꿔 놓아도 옮겨 둔 곳에 그려진다.
+    """
+
+    __tablename__ = "app_daily_pause_garden_decor_pos"
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    soil_x: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    soil_y: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    ground_x: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    ground_y: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    air_x: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    air_y: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class GardenDecorPose(DailyPauseBase):
+    """장식 모양: 좌우 반전·회전 각도 (§17-10). 사람마다 한 줄, 자리마다. 비어 있으면 뒤집지 않음·0도.
+
+    위치 표(decor_pos)에 칸을 더하지 않고 표를 따로 두는 이유는 위치 표와 같다 (create_all은 칸을 더하지 못한다).
+    """
+
+    __tablename__ = "app_daily_pause_garden_decor_pose"
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    soil_flip: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    soil_angle: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    ground_flip: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    ground_angle: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    air_flip: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    air_angle: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class GardenDecorPiece(DailyPauseBase):
+    """가진 장식 하나 = 한 줄 (§17-11). 위치·모양·놓았는지가 장식 하나하나에 붙는다.
+
+    왜 새 표인가: 옛 교환 표(GardenDecorOwned)에 '같은 장식은 한 번만' 규칙이 있는데, create_all은 이미 만든 표의
+    규칙을 바꾸지 못한다. 그래서 여러 개 교환은 이 표에만 적고, 옛 표의 장식은 읽을 때 이 표로 옮긴다
+    (origin_owned_id). 옛 표 4개는 지우지 않고 읽기만 한다.
+    """
+
+    __tablename__ = "app_daily_pause_garden_decor_piece"
+    __table_args__ = (
+        # 새 교환마다 그 사람의 다음 교환 번호(옛 표와 이어지는 번호)를 쓴다. 두 요청이 동시에 교환하면
+        # 같은 번호를 쓰려다 DB가 하나를 막는다 → 잔액이 두 번 빠지는 일이 없다 (§17-3과 같은 방식).
+        # 옛 표에서 옮긴 줄은 seq가 비어(NULL) 있고, SQLite는 NULL끼리는 겹쳐도 막지 않는다.
+        UniqueConstraint("user_id", "seq"),
+        # 옛 교환 한 줄은 한 번만 옮긴다 (두 요청이 동시에 옮기려 해도 하나만 남는다).
+        UniqueConstraint("origin_owned_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)  # 화면이 쓰는 장식 번호
+    user_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    seq: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    decor_id: Mapped[str] = mapped_column(String(24), nullable=False)
+    # 교환할 때 쓴 포인트. 옛 표에서 옮긴 줄은 0 (쓴 포인트는 옛 표에 이미 적혀 있다).
+    price: Mapped[int] = mapped_column(Integer, nullable=False)
+    origin_owned_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    placed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    place_seq: Mapped[int] = mapped_column(Integer, nullable=False, default=0)  # 그리는 순서 (클수록 위)
+    x: Mapped[int] = mapped_column(Integer, nullable=False)
+    y: Mapped[int] = mapped_column(Integer, nullable=False)
+    flip: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    angle: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    acquired_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)  # 시간대 없는 UTC
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
 def resolve_db_url(core_database_url: Optional[str]) -> str:
@@ -194,11 +338,19 @@ def get_picks(user_id: int, day: date, topic: str, spread: str, core_database_ur
 
 
 def lock_picks(
-    user_id: int, day: date, topic: str, spread: str, picks: list[int], core_database_url: Optional[str] = None
+    user_id: int,
+    day: date,
+    topic: str,
+    spread: str,
+    picks: list[int],
+    core_database_url: Optional[str] = None,
+    today: Optional[date] = None,
 ) -> tuple[list[int], bool]:
     """처음 고른 자리를 저장하고 (실제로 쓸 자리, 이미 잠겨 있었는지)를 돌려준다.
 
     이미 오늘 고른 기록이 있으면 새 picks는 무시하고 저장된 것을 돌려준다 → '원하는 카드가 나올 때까지 다시 고르기'를 막는다.
+    주간·월간은 day가 기간의 첫날이라 오늘과 다르다. 오래된 기록 정리는 반드시 진짜 오늘(today)을 기준으로 한다:
+    다음 달 1일을 기준으로 지우면 아직 쓰는 이번 달 기록까지 지워진다.
     """
     try:
         with service_session(core_database_url) as session:
@@ -206,7 +358,7 @@ def lock_picks(
             if row:
                 return list(row.picks), True
             # 요청마다 오래된 기록을 같이 정리한다. 하루 몇 줄뿐이라 따로 예약 작업을 둘 필요가 없다.
-            session.query(TarotDraw).filter(TarotDraw.day < day - timedelta(days=KEEP_DAYS)).delete()
+            session.query(TarotDraw).filter(TarotDraw.day < (today or day) - timedelta(days=KEEP_DAYS)).delete()
             session.add(TarotDraw(user_id=user_id, day=day, topic=topic, spread=spread, picks=list(picks)))
     except IntegrityError:
         # 두 요청이 거의 동시에 들어와 다른 쪽이 먼저 저장한 경우: 먼저 저장된 자리를 따른다.
@@ -229,6 +381,20 @@ def purge_user_data(user_id: int, core_database_url: Optional[str] = None) -> in
         removed += session.query(GardenPot).filter(GardenPot.user_id == user_id).delete()
         removed += session.query(GardenMission).filter(GardenMission.user_id == user_id).delete()
         removed += session.query(Activity).filter(Activity.user_id == user_id).delete()
+        removed += session.query(GardenPref).filter(GardenPref.user_id == user_id).delete()
+        # 전시와 하트: 내가 누른 하트와 내가 받은 하트를 모두 지운다 (§15-2)
+        removed += session.query(GardenShowcase).filter(GardenShowcase.user_id == user_id).delete()
+        removed += (
+            session.query(GardenHeart)
+            .filter((GardenHeart.viewer_id == user_id) | (GardenHeart.owner_id == user_id))
+            .delete(synchronize_session=False)
+        )
+        # 장식: 교환 기록과 놓은 자리 (§17)
+        removed += session.query(GardenDecorOwned).filter(GardenDecorOwned.user_id == user_id).delete()
+        removed += session.query(GardenDecorLayout).filter(GardenDecorLayout.user_id == user_id).delete()
+        removed += session.query(GardenDecorPos).filter(GardenDecorPos.user_id == user_id).delete()
+        removed += session.query(GardenDecorPose).filter(GardenDecorPose.user_id == user_id).delete()
+        removed += session.query(GardenDecorPiece).filter(GardenDecorPiece.user_id == user_id).delete()
         return removed
 
 

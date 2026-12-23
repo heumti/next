@@ -8,8 +8,12 @@ import { PracticeBanner, PracticeDone } from './PracticeParts';
 import RotationGame, { CellShape } from './RotationGame';
 import RuleGame from './RuleGame';
 import ResultView from './ResultView';
+import { HabitCard, TodayNote } from './HabitViews';
+import { LeaderboardPanel, LeaderboardPeek } from './LeaderboardViews';
 import { GrowthPanel, ReportList, SetCard, SetIntro, SetProgress, SetReport, SetResultActions } from './SetViews';
 import StroopGame, { STROOP_COLORS } from './StroopGame';
+import { PendingNotice, SubmitFailed } from './ResendViews';
+import { clearPending, loadPending, savePending } from './pendingSubmit';
 import { GAME_INFO, NBACK_DEFAULT_LEVEL, NBACK_LEVELS, nbackTarget } from './gameInfo';
 import { ShapeMark, Tile } from './Shapes';
 
@@ -22,9 +26,10 @@ import { ShapeMark, Tile } from './Shapes';
 const QUESTION_GAMES = { rule: RuleGame, stroop: StroopGame, rotation: RotationGame, hanoi: HanoiGame };
 
 // 주소에 ?speed=fast 가 있으면 도형을 빨리 넘깁니다. E2E 테스트가 한 판을 몇 초 안에 끝내려고 쓰는 장치이며,
-// 점수 계산은 서버가 하므로 이 값을 바꿔도 채점 방식은 같습니다.
+// 개발 서버에서만 읽습니다. 배포된 화면(빌드 결과)에서는 import.meta.env.DEV가 false라 무시됩니다.
+// 화면 코드는 이용자가 고칠 수 있으므로, 서버도 걸린 시간을 재서 너무 짧은 판을 비교에서 뺍니다(설계서 §18-1).
 function readShowMs(defaultMs) {
-  const fast = new URLSearchParams(window.location.search).get('speed') === 'fast';
+  const fast = import.meta.env.DEV && new URLSearchParams(window.location.search).get('speed') === 'fast';
   return fast ? 300 : defaultMs;
 }
 
@@ -32,6 +37,9 @@ export default function BrainCheckApp({ service }) {
   const [view, setView] = useState('home');
   const [gameKey, setGameKey] = useState(null);
   const [level, setLevel] = useState(NBACK_DEFAULT_LEVEL); // 기억 짝 찾기 단계(N)
+  // 기억 짝 찾기 자동 단계(§17): 3구간으로 나눠 구간 점수에 따라 서버가 다음 구간 단계를 정합니다.
+  const [adaptive, setAdaptive] = useState(false);
+  const [blockBreak, setBlockBreak] = useState(null); // 구간 사이 안내 { level, block, blocks, score }
   const [game, setGame] = useState(null); // start 응답
   const [result, setResult] = useState(null);
   const [practiceSummary, setPracticeSummary] = useState(null);
@@ -42,9 +50,11 @@ export default function BrainCheckApp({ service }) {
   const [setStatus, setSetStatus] = useState({ current: null, finished: [] }); // 서버의 set_status 응답
   const [activeSet, setActiveSet] = useState(null); // 지금 세트 안에서 게임 중이면 그 세트 상태, 아니면 null
   const [afterSet, setAfterSet] = useState(null); // 세트 게임 제출 직후 다시 읽은 진행 상황
+  const [failed, setFailed] = useState(null); // 보내지 못한 답 { kind: 'submit' | 'block', payload }
   const [setNback, setSetNback] = useState(NBACK_DEFAULT_LEVEL);
   const [reportSetId, setReportSetId] = useState(null);
-  const [homeTab, setHomeTab] = useState('history');
+  // 경쟁 동기를 주려고 홈에 들어오면 리더보드가 먼저 보이게 합니다(탭도 맨 앞).
+  const [homeTab, setHomeTab] = useState('leaderboard');
 
   if (fatalError) {
     throw fatalError; // ServiceErrorBoundary가 이 앱 안에서만 격리 처리
@@ -53,18 +63,23 @@ export default function BrainCheckApp({ service }) {
   // 모든 기능이 같은 주소(/run)를 mode만 바꿔 부르므로 호출과 오류 처리를 한곳에 모았습니다.
   // 4xx(입력 문제)는 { error }로 돌려 화면 안에 안내하고, 5xx·연결 실패는 던져서 오류 화면으로 넘깁니다.
   const run = useCallback(
-    async (payload) => {
+    // keepScreen: 연결이 끊겨도 오류 화면으로 넘기지 않고 { offline: true }를 돌려줍니다(답을 다시 보낼 수 있게).
+    async (payload, { keepScreen = false } = {}) => {
       try {
         const res = await apiClient.post(`/api/ai-apps/${service.slug}/run`, payload);
         return { result: res.data?.result ?? null };
       } catch (err) {
         const status = err.response?.status;
+        if (!status && keepScreen) return { offline: true };
         if (!status || status >= 500) {
           setFatalError(new Error('서비스 오류'));
           return { result: null };
         }
         const detail = err.response?.data?.detail;
-        return { error: typeof detail === 'string' ? detail : '요청을 처리하지 못했어요. 다시 시도해 주세요.' };
+        if (typeof detail === 'string') return { error: detail, status };
+        // 입력 검사(422)는 [{ msg: 'Value error, …' }] 모양이라, 서버가 쓴 안내 문장만 꺼내 보여 줍니다.
+        const msg = Array.isArray(detail) ? detail[0]?.msg?.replace(/^Value error, /, '') : null;
+        return { error: msg || '요청을 처리하지 못했어요. 다시 시도해 주세요.', status };
       }
     },
     [service.slug]
@@ -126,9 +141,14 @@ export default function BrainCheckApp({ service }) {
   };
 
   const start = async () => {
+    // 보관은 한 판만 합니다. 새 판을 제출하면 앞의 답이 지워지므로 시작 전에 알려 줍니다.
+    if (loadPending() && !window.confirm('보내지 못한 판이 있어요. 새 판을 끝내면 그 답은 지워져요. 그래도 시작할까요?')) {
+      setView('home');
+      return;
+    }
     setBusy(true);
     setError('');
-    let payload = gameKey === 'nback' ? { mode: 'start', game: gameKey, level } : { mode: 'start', game: gameKey };
+    let payload = gameKey === 'nback' ? { mode: 'start', game: gameKey, level, adaptive } : { mode: 'start', game: gameKey };
     // 세트 안에서는 단계를 보내지 않습니다(서버가 세트에 정한 단계를 씀).
     if (activeSet) payload = { mode: 'start', game: gameKey, set_id: activeSet.set_id };
     const { result: r, error: err } = await run(payload);
@@ -138,13 +158,41 @@ export default function BrainCheckApp({ service }) {
       setPracticeSummary(null);
       // 연습 문항이 있으면 연습부터 합니다. 연습 결과는 서버에 보내지 않습니다.
       setView(r.practice?.length ? 'practice' : 'play');
+    } else if (err && activeSet) {
+      // 세트 안에서 시작이 거절되면(다른 탭에서 진행했거나 시간이 지나 끝남) 같은 오류를 되풀이하지 않도록
+      // 세트 상태를 다시 읽어 맞는 다음 게임이나 홈으로 안내합니다.
+      const { result: s } = await run({ mode: 'set_status' });
+      const cur = s?.current;
+      if (cur && cur.set_id === activeSet.set_id && cur.next_game) {
+        openSetGame(cur);
+        setError(`세트 진행 상황이 바뀌어 다음 차례인 「${GAME_INFO[cur.next_game].title}」로 안내했어요.`);
+      } else {
+        setActiveSet(null);
+        setView('home');
+        setError('이 세트는 이미 끝났거나 시간이 지나 끝났어요. 홈에서 확인해 주세요.');
+      }
     } else if (err) setError(err);
+  };
+
+  // 게임 도중 그만두기. 제출하지 않으므로 그 판은 기록에 남지 않습니다(세트 진행은 그대로).
+  const quit = () => {
+    const msg = activeSet
+      ? '이번 게임을 그만둘까요? 기록은 남지 않고, 세트는 홈의 「이어 하기」로 이 게임부터 다시 할 수 있어요.'
+      : '이번 게임을 그만둘까요? 기록은 남지 않아요.';
+    if (window.confirm(msg)) setView('home');
   };
 
   // 게임 중에 다른 탭·창으로 가서 이 화면이 숨겨지면 그 판을 멈춥니다.
   // 왜: 숨은 탭에서는 브라우저가 타이머를 늦추고, 이용자는 지나간 도형·숫자를 못 봅니다.
   // 그대로 두면 점수와 반응 시간이 실제 실력과 상관없이 망가지므로, 기록을 남기지 않고 다시 하게 합니다.
   // (서버에는 제출하지 않으므로 그 판은 기록에 남지 않습니다. 세트라면 같은 게임을 새 문제로 다시 합니다.)
+  // 구간 사이 안내는 2초 뒤 저절로 다음 구간으로 넘어갑니다.
+  useEffect(() => {
+    if (view !== 'block-break') return undefined;
+    const t = setTimeout(() => setView('play'), 2000);
+    return () => clearTimeout(t);
+  }, [view]);
+
   useEffect(() => {
     if (view !== 'play' && view !== 'practice') return undefined;
     const onVisibility = () => {
@@ -162,7 +210,8 @@ export default function BrainCheckApp({ service }) {
   // 연습과 본 게임은 같은 화면 부품을 쓰고 문항만 바꿉니다. key를 다르게 줘서
   // 「연습 건너뛰기」로 바로 넘어갈 때도 연습 중이던 진행 상태(몇 번째 문항 등)가 본 게임으로 이어지지 않게 합니다.
   const renderGame = (practice) => {
-    const key = practice ? 'practice' : 'main';
+    // 자동 단계는 구간마다 문항이 새로 오므로 구간 번호를 key에 넣어 게임 부품을 새로 그립니다(타이머를 처음부터).
+    const key = practice ? 'practice' : `main-${game.config.block ?? 0}`;
     const props = {
       game: practice ? { ...game, items: game.practice } : game,
       practice,
@@ -174,31 +223,81 @@ export default function BrainCheckApp({ service }) {
     return <Comp key={key} {...props} />;
   };
 
-  const finish = useCallback(
-    async (answers) => {
+  // 판 전체 제출. 게임을 막 끝냈을 때, 「다시 보내기」, 홈의 「보내기」가 모두 이 함수를 씁니다.
+  // 서버는 같은 판이 두 번 와도 첫 결과를 돌려주므로, 응답만 끊긴 경우에 다시 보내도 안전합니다.
+  const submitGame = useCallback(
+    async (payload) => {
+      savePending(payload); // 보내기 전에 보관: 5xx·로그인 만료로 화면이 바뀌어도 답이 남게
+      setError('');
       setView('submitting');
-      const { result: r, error: err } = await run({ mode: 'submit', session_id: game.session_id, answers });
+      const { result: r, error: err, status, offline } = await run(
+        { mode: 'submit', session_id: payload.session_id, answers: payload.answers },
+        { keepScreen: true }
+      );
+      if (offline) {
+        setFailed({ kind: 'submit', payload });
+        setView('submit-failed');
+        return;
+      }
       if (r) {
+        clearPending();
         if (r.set_id) {
           // 세트 진행 상황을 다시 읽습니다. 진행 중 세트가 더 이상 이 세트가 아니면 6개를 다 끝낸 것.
           const { result: s } = await run({ mode: 'set_status' });
           const cur = s?.current;
-          setAfterSet(
-            cur && cur.set_id === r.set_id
-              ? { finished: false, done: cur.done, next_game: cur.next_game, status: cur }
-              : { finished: true, set_id: r.set_id }
-          );
+          const done = s?.finished.some((f) => f.set_id === r.set_id);
+          if (cur && cur.set_id === r.set_id) {
+            setAfterSet({ finished: false, done: cur.done, next_game: cur.next_game, status: cur });
+          } else {
+            // 늦게 보내 세트가 이미 만료됐으면 리포트가 없으므로 개별 게임처럼 보여 줍니다.
+            setAfterSet(done ? { finished: true, set_id: r.set_id } : null);
+          }
         } else {
           setAfterSet(null);
         }
         setResult(r);
         setView('result');
       } else if (err) {
+        // 없는 판·끝난 판·잘못된 답은 다시 보내도 같은 답이라 지웁니다. 그 밖(401 로그인 만료 등)은 나중에 보낼 수 있게 남깁니다.
+        const gone = [404, 409, 422].includes(status);
+        if (gone) clearPending();
+        setError(gone ? `${err} 이 판은 기록하지 못했어요.` : err);
+        setView('home');
+      }
+    },
+    [run]
+  );
+
+  // 자동 단계의 중간 구간: 서버가 이 구간을 채점하고 다음 구간 단계와 도형을 정해 줍니다.
+  // block(구간 번호)을 함께 보내야, 다시 보낸 요청을 서버가 알아보고 두 번 채점하지 않습니다.
+  const submitBlock = useCallback(
+    async (payload) => {
+      setView('submitting');
+      const { result: r, error: err, offline } = await run({ mode: 'nback_block', ...payload }, { keepScreen: true });
+      if (offline) {
+        setFailed({ kind: 'block', payload });
+        setView('submit-failed');
+      } else if (r) {
+        setGame((g) => ({ ...g, config: r.config, items: r.items }));
+        setBlockBreak({ level: r.config.n, block: r.config.block, blocks: r.config.blocks, score: r.block_score });
+        setView('block-break');
+      } else if (err) {
         setError(err);
         setView('intro');
       }
     },
-    [game, run]
+    [run]
+  );
+
+  const finish = useCallback(
+    (answers) => {
+      const cfg = game.config;
+      if (cfg.adaptive && cfg.block < cfg.blocks - 1) {
+        return submitBlock({ session_id: game.session_id, block: cfg.block, answers });
+      }
+      return submitGame({ session_id: game.session_id, game: game.game, answers });
+    },
+    [game, submitBlock, submitGame]
   );
 
   return (
@@ -218,6 +317,8 @@ export default function BrainCheckApp({ service }) {
       )}
 
       {view === 'home' && (
+        <>
+        <PendingNotice onSend={submitGame} />
         <Home
           history={history}
           onPick={openIntro}
@@ -229,6 +330,7 @@ export default function BrainCheckApp({ service }) {
           run={run}
           onOpenReport={openReport}
         />
+        </>
       )}
 
       {view === 'set-intro' && (
@@ -251,12 +353,15 @@ export default function BrainCheckApp({ service }) {
           activeSet={activeSet}
           level={level}
           onLevel={setLevel}
+          adaptive={adaptive}
+          onAdaptive={setAdaptive}
           busy={busy}
           onStart={start}
           onBack={() => setView('home')}
         />
       )}
 
+      {(view === 'practice' || view === 'play') && game && <QuitBar onQuit={quit} />}
       {view === 'practice' && game && (
         <>
           <PracticeBanner onSkip={() => setView('play')} />
@@ -265,12 +370,21 @@ export default function BrainCheckApp({ service }) {
       )}
       {view === 'practice-done' && <PracticeDone summary={practiceSummary} onStart={() => setView('play')} />}
       {view === 'play' && game && renderGame(false)}
+      {view === 'block-break' && blockBreak && <BlockBreak info={blockBreak} />}
 
       {view === 'interrupted' && game && (
         <Interrupted
           gameKey={game.game}
           inSet={Boolean(activeSet)}
           onRestart={() => (activeSet ? openSetGame(activeSet) : openIntro(game.game, game.config?.n))}
+          onHome={() => setView('home')}
+        />
+      )}
+
+      {view === 'submit-failed' && failed && (
+        <SubmitFailed
+          saved={failed.kind === 'submit'}
+          onRetry={() => (failed.kind === 'submit' ? submitGame(failed.payload) : submitBlock(failed.payload))}
           onHome={() => setView('home')}
         />
       )}
@@ -282,13 +396,16 @@ export default function BrainCheckApp({ service }) {
       )}
 
       {view === 'result' && result && (
+        <>
+        {/* 판마다 새로 읽도록 session_id를 key로 줍니다. */}
+        <TodayNote key={result.session_id} run={run} />
         <ResultView
           result={result}
           run={run}
           onRetry={() => openIntro(result.game, result.next_level ?? undefined)}
           onHome={() => setView('home')}
           footer={
-            result.set_id ? (
+            result.set_id && afterSet ? (
               <SetResultActions
                 status={afterSet}
                 onNext={() => openSetGame(afterSet.status)}
@@ -298,12 +415,14 @@ export default function BrainCheckApp({ service }) {
             ) : undefined
           }
         />
+        </>
       )}
     </div>
   );
 }
 
 const HOME_TABS = [
+  ['leaderboard', '리더보드'],
   ['history', '최근 기록'],
   ['growth', '성장 그래프'],
   ['reports', '세트 리포트'],
@@ -312,7 +431,24 @@ const HOME_TABS = [
 function Home({ history, onPick, setStatus, onContinueSet, onNewSet, tab, onTab, run, onOpenReport }) {
   return (
     <div data-testid="brain-check-home-view" className="space-y-8">
-      <SetCard current={setStatus.current} onContinue={onContinueSet} onNew={onNewSet} />
+      <HabitCard run={run} onPick={onPick} />
+      <LeaderboardPeek
+        run={run}
+        history={history}
+        onOpen={() => {
+          // 탭을 리더보드로 바꾸고 그 자리로 내려 줍니다(탭 묶음이 게임 카드 아래에 있어서).
+          onTab('leaderboard');
+          requestAnimationFrame(() =>
+            document.querySelector('[data-testid="brain-check-home-tabs"]')?.scrollIntoView({ behavior: 'smooth' })
+          );
+        }}
+      />
+      <SetCard
+        current={setStatus.current}
+        lastExpired={setStatus.last_expired}
+        onContinue={onContinueSet}
+        onNew={onNewSet}
+      />
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {Object.entries(GAME_INFO).map(([key, info]) => (
           <button
@@ -336,7 +472,7 @@ function Home({ history, onPick, setStatus, onContinueSet, onNewSet, tab, onTab,
         ))}
       </div>
 
-      <div>
+      <div data-testid="brain-check-home-tabs" className="scroll-mt-4">
         <div className="mb-4 flex gap-1 border-b border-slate-200" role="tablist">
           {HOME_TABS.map(([key, label]) => (
             <button
@@ -356,6 +492,7 @@ function Home({ history, onPick, setStatus, onContinueSet, onNewSet, tab, onTab,
         </div>
         {tab === 'growth' && <GrowthPanel run={run} />}
         {tab === 'reports' && <ReportList finished={setStatus.finished} onOpen={onOpenReport} />}
+        {tab === 'leaderboard' && <LeaderboardPanel run={run} />}
         {tab === 'history' && <HistoryList history={history} />}
       </div>
     </div>
@@ -377,7 +514,11 @@ function HistoryList({ history }) {
               >
                 <span className="text-slate-600">
                   {GAME_INFO[h.game]?.title ?? h.game}
-                  {h.level ? <span className="ml-1.5 text-xs text-indigo-500">{h.level}단계</span> : null}
+                  {h.adaptive_levels ? (
+                    <span className="ml-1.5 text-xs text-indigo-500">자동 {h.adaptive_levels.join('→')}단계</span>
+                  ) : h.level ? (
+                    <span className="ml-1.5 text-xs text-indigo-500">{h.level}단계</span>
+                  ) : null}
                 </span>
                 <span className="text-xs text-slate-400">{new Date(h.created_at).toLocaleString('ko-KR')}</span>
                 <span className="w-14 text-right font-bold tabular-nums text-slate-900">{h.score}점</span>
@@ -436,6 +577,21 @@ function RulePreview() {
   ));
 }
 
+function QuitBar({ onQuit }) {
+  return (
+    <div className="-mt-2 mb-2 flex justify-end">
+      <button
+        type="button"
+        data-testid="brain-check-quit"
+        onClick={onQuit}
+        className="rounded-lg px-3 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+      >
+        그만두기
+      </button>
+    </div>
+  );
+}
+
 function Interrupted({ gameKey, inSet, onRestart, onHome }) {
   return (
     <div data-testid="brain-check-interrupted" className="space-y-5 py-8 text-center">
@@ -468,7 +624,21 @@ function Interrupted({ gameKey, inSet, onRestart, onHome }) {
   );
 }
 
-function Intro({ gameKey, activeSet, level, onLevel, busy, onStart, onBack }) {
+function BlockBreak({ info }) {
+  return (
+    <div data-testid="brain-check-block-break" className="flex flex-col items-center gap-3 py-16 text-center">
+      <p className="text-sm text-slate-500">
+        구간 {info.block}/{info.blocks} 점수 {info.score}점
+      </p>
+      <p className="text-2xl font-bold text-slate-900">
+        다음 구간: <span className="text-indigo-600">{info.level}단계</span> ({nbackTarget(info.level)})
+      </p>
+      <p className="text-sm text-slate-500">잠시 후 시작해요</p>
+    </div>
+  );
+}
+
+function Intro({ gameKey, activeSet, level, onLevel, adaptive, onAdaptive, busy, onStart, onBack }) {
   const info = GAME_INFO[gameKey];
   const isNback = gameKey === 'nback';
   const shownLevel = activeSet ? activeSet.nback_level : level; // 세트 안에서는 세트에 정한 단계로 고정
@@ -487,8 +657,36 @@ function Intro({ gameKey, activeSet, level, onLevel, busy, onStart, onBack }) {
         {isNback && <span className="ml-2 text-base font-semibold text-indigo-500">{shownLevel}단계</span>}
       </h2>
       {isNback && !activeSet && (
-        <div>
-          <p className="mb-2 text-sm font-medium text-slate-600">단계 고르기 · 몇 칸 전과 비교할까요?</p>
+        <div className="space-y-2">
+          <div className="inline-flex rounded-lg border border-slate-200 p-0.5 text-sm" role="radiogroup" aria-label="진행 방식">
+            {[
+              [false, '단계 고정', 'brain-check-mode-fixed'],
+              [true, '자동 단계', 'brain-check-mode-adaptive'],
+            ].map(([value, label, testid]) => (
+              <button
+                key={label}
+                type="button"
+                role="radio"
+                aria-checked={adaptive === value}
+                data-testid={testid}
+                onClick={() => onAdaptive(value)}
+                className={`rounded-md px-3 py-1 font-semibold ${
+                  adaptive === value ? 'bg-slate-800 text-white' : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {adaptive && (
+            <p data-testid="brain-check-adaptive-note" className="text-xs text-slate-500">
+              3구간으로 나눠, 구간 점수가 85점 이상이면 다음 구간 단계를 올리고 60점 미만이면 내려요. 이 판은
+              단계가 바뀌어서 리더보드·내 위치·성장 그래프 비교에는 들어가지 않아요.
+            </p>
+          )}
+          <p className="mb-2 text-sm font-medium text-slate-600">
+            {adaptive ? '시작 단계 고르기' : '단계 고르기'} · 몇 칸 전과 비교할까요?
+          </p>
           <div className="grid grid-cols-6 gap-2" role="radiogroup" aria-label="단계">
             {NBACK_LEVELS.map((n) => (
               <button

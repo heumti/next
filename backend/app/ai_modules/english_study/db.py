@@ -7,6 +7,9 @@ from typing import Any, Optional
 from sqlalchemy import DateTime, Integer, String, Text, create_engine, event
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
+from app.core.config import get_settings
+from app.db.database import normalize_database_url
+
 BACKEND_DIR = Path(__file__).resolve().parents[3]
 
 
@@ -14,9 +17,7 @@ class EnglishStudyBase(DeclarativeBase):
     """Dedicated DeclarativeBase completely isolated from core app.db.database.Base."""
 
 
-class EnglishReviewNote(EnglishStudyBase):
-    __tablename__ = "english_review_notes"
-
+class _ReviewNoteColumns:
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     # Physical DB isolation: logical user_id index only (NO ForeignKey to core users table)
     user_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
@@ -36,6 +37,39 @@ class EnglishReviewNote(EnglishStudyBase):
     )
 
 
+class EnglishReviewNote(_ReviewNoteColumns, EnglishStudyBase):
+    __tablename__ = "english_review_notes"
+
+
+class FrenchReviewNote(_ReviewNoteColumns, EnglishStudyBase):
+    __tablename__ = "french_review_notes"
+
+
+class JapaneseReviewNote(_ReviewNoteColumns, EnglishStudyBase):
+    __tablename__ = "japanese_review_notes"
+
+
+class SpanishReviewNote(_ReviewNoteColumns, EnglishStudyBase):
+    __tablename__ = "spanish_review_notes"
+
+
+_POSTGRES_MODELS = {
+    "en": EnglishReviewNote,
+    "fr": FrenchReviewNote,
+    "ja": JapaneseReviewNote,
+    "es": SpanishReviewNote,
+}
+
+
+def _review_model_for(lang: str, target_url: str):
+    """On SQLite each language has its own file (legacy table name english_review_notes).
+    On PostgreSQL (e.g. shared Neon DB) each language uses its own isolated table.
+    """
+    if target_url.startswith("sqlite"):
+        return EnglishReviewNote
+    return _POSTGRES_MODELS.get((lang or "en").strip().lower(), EnglishReviewNote)
+
+
 _ENGINE_CACHE: dict[str, tuple[str, Any, Any]] = {}
 
 
@@ -46,15 +80,28 @@ def _lang_db_meta(lang: str) -> tuple[str, str]:
     return profile["db_env"], profile["db_filename"]
 
 
+def _fallback_postgres_url() -> str:
+    core_url = os.getenv("DATABASE_URL", "").strip() or (get_settings().DATABASE_URL or "").strip()
+    normalized = normalize_database_url(core_url)
+    if normalized.startswith("postgresql"):
+        return normalized
+    return ""
+
+
 def resolve_english_study_db_url(lang: str = "en") -> str:
     env_name, filename = _lang_db_meta(lang)
     explicit_url = os.getenv(env_name, "").strip()
     if explicit_url:
-        if explicit_url.startswith("sqlite:///"):
-            file_part = explicit_url.replace("sqlite:///", "", 1)
+        normalized = normalize_database_url(explicit_url)
+        if normalized.startswith("sqlite:///"):
+            file_part = normalized.replace("sqlite:///", "", 1)
             if file_part and file_part != ":memory:":
                 Path(file_part).parent.mkdir(parents=True, exist_ok=True)
-        return explicit_url
+        return normalized
+
+    pg_url = _fallback_postgres_url()
+    if pg_url:
+        return pg_url
 
     db_dir = Path(os.getenv("SERVICE_DB_DIR", str(BACKEND_DIR / "service_dbs")))
     db_dir.mkdir(parents=True, exist_ok=True)
@@ -71,9 +118,10 @@ def _ensure_engine(lang: str = "en"):
     if cached is not None:
         cached[1].dispose()
 
-    connect_args = {"check_same_thread": False} if target_url.startswith("sqlite") else {}
-    eng = create_engine(target_url, connect_args=connect_args)
-    if target_url.startswith("sqlite"):
+    is_sqlite = target_url.startswith("sqlite")
+    connect_args = {"check_same_thread": False} if is_sqlite else {}
+    eng = create_engine(target_url, connect_args=connect_args, pool_pre_ping=True)
+    if is_sqlite:
 
         @event.listens_for(eng, "connect")
         def _set_sqlite_pragma(dbapi_connection, _connection_record):
@@ -81,7 +129,8 @@ def _ensure_engine(lang: str = "en"):
             cursor.execute("PRAGMA foreign_keys=ON")
             cursor.close()
 
-    EnglishStudyBase.metadata.create_all(bind=eng)
+    model = _review_model_for(key, target_url)
+    EnglishStudyBase.metadata.create_all(bind=eng, tables=[model.__table__])
     factory = sessionmaker(autocommit=False, autoflush=False, bind=eng)
     _ENGINE_CACHE[key] = (target_url, eng, factory)
     return eng, factory
@@ -90,6 +139,13 @@ def _ensure_engine(lang: str = "en"):
 def get_english_study_session(lang: str = "en") -> Session:
     _, factory = _ensure_engine(lang)
     return factory()
+
+
+def _get_session_and_model(lang: str = "en"):
+    key = (lang or "en").strip().lower()
+    target_url = resolve_english_study_db_url(key)
+    _, factory = _ensure_engine(key)
+    return factory(), _review_model_for(key, target_url)
 
 
 def reset_english_study_engine(lang: Optional[str] = None) -> None:
@@ -141,23 +197,23 @@ def save_review_note(
     if not cleaned_sentence or not recommended_expressions:
         return None
 
-    db = get_english_study_session(lang)
+    db, model = _get_session_and_model(lang)
     try:
         # Avoid exact duplicate within the same 10-minute window
         cutoff = datetime.now(timezone.utc) - timedelta(minutes=10)
         existing = (
-            db.query(EnglishReviewNote)
+            db.query(model)
             .filter(
-                EnglishReviewNote.user_id == user_id,
-                EnglishReviewNote.user_sentence == cleaned_sentence,
-                EnglishReviewNote.created_at >= cutoff,
+                model.user_id == user_id,
+                model.user_sentence == cleaned_sentence,
+                model.created_at >= cutoff,
             )
             .first()
         )
         if existing is not None:
             return _serialize_note(existing)
 
-        note = EnglishReviewNote(
+        note = model(
             user_id=user_id,
             location_name_ko=(location_name_ko or "")[:80],
             situation_title_ko=(situation_title_ko or "")[:200],
@@ -178,15 +234,15 @@ def save_review_note(
 def get_recent_review_notes(user_id: int, days: int = 7, lang: str = "en") -> list[dict[str, Any]]:
     """Return review notes created within the last `days` days (default: 7 days)."""
     cutoff = datetime.now(timezone.utc) - timedelta(days=max(1, days))
-    db = get_english_study_session(lang)
+    db, model = _get_session_and_model(lang)
     try:
         rows = (
-            db.query(EnglishReviewNote)
+            db.query(model)
             .filter(
-                EnglishReviewNote.user_id == user_id,
-                EnglishReviewNote.created_at >= cutoff,
+                model.user_id == user_id,
+                model.created_at >= cutoff,
             )
-            .order_by(EnglishReviewNote.created_at.desc(), EnglishReviewNote.id.desc())
+            .order_by(model.created_at.desc(), model.id.desc())
             .all()
         )
         return [_serialize_note(r) for r in rows]
@@ -196,13 +252,13 @@ def get_recent_review_notes(user_id: int, days: int = 7, lang: str = "en") -> li
 
 def count_recent_review_notes(user_id: int, days: int = 7, lang: str = "en") -> int:
     cutoff = datetime.now(timezone.utc) - timedelta(days=max(1, days))
-    db = get_english_study_session(lang)
+    db, model = _get_session_and_model(lang)
     try:
         return (
-            db.query(EnglishReviewNote)
+            db.query(model)
             .filter(
-                EnglishReviewNote.user_id == user_id,
-                EnglishReviewNote.created_at >= cutoff,
+                model.user_id == user_id,
+                model.created_at >= cutoff,
             )
             .count()
         )
@@ -211,13 +267,13 @@ def count_recent_review_notes(user_id: int, days: int = 7, lang: str = "en") -> 
 
 
 def delete_review_note(user_id: int, note_id: int, lang: str = "en") -> bool:
-    db = get_english_study_session(lang)
+    db, model = _get_session_and_model(lang)
     try:
         row = (
-            db.query(EnglishReviewNote)
+            db.query(model)
             .filter(
-                EnglishReviewNote.user_id == user_id,
-                EnglishReviewNote.id == note_id,
+                model.user_id == user_id,
+                model.id == note_id,
             )
             .first()
         )

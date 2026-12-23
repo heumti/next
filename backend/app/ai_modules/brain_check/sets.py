@@ -25,6 +25,7 @@ COMPETENCY = {
 SET_TTL = timedelta(hours=24)  # 시작 후 24시간이 지나면 만료(며칠에 걸쳐 나눠 하면 같은 컨디션의 기록이 아니게 되므로)
 GROWTH_LIMIT = 30
 SET_NOT_FOUND = "세트 기록을 찾을 수 없습니다."
+EXPIRED_NOTICE_DAYS = 7  # 시간이 지나 끝난 세트를 홈에서 알려 주는 기간
 
 
 def _aware(dt: datetime) -> datetime:
@@ -81,9 +82,10 @@ def get_set(db, set_id: str, user_id: int) -> GameSet:
 
 
 def start_set(db, user_id: int, nback_level: Optional[int]) -> dict[str, Any]:
-    # 진행 중인 세트가 있으면 그만둔 것으로 보고 만료 처리합니다. 화면은 「새로 시작」 전에 한 번 확인을 받습니다.
+    # 진행 중인 세트가 있으면 이용자가 그만둔 것으로 봅니다. 화면은 「새로 시작」 전에 한 번 확인을 받습니다.
+    # 시간이 지나 끝난 세트(expired)와 구분해 replaced로 둡니다. 홈의 "세트가 만료됐어요" 안내는 expired에만 띄웁니다.
     for old in db.query(GameSet).filter(GameSet.user_id == user_id, GameSet.status == "in_progress").all():
-        old.status = "expired"
+        old.status = "replaced"
     s = GameSet(
         id=uuid.uuid4().hex,
         user_id=user_id,
@@ -125,8 +127,28 @@ def status(db, user_id: int) -> dict[str, Any]:
         .limit(10)
         .all()
     )
+    # 진행 중인 세트가 없고, 가장 최근 세트가 24시간이 지나 끝났다면 홈에서 알려 줍니다.
+    # 아무 말 없이 「이어 하기」가 사라지면 이용자가 오류로 오해하기 쉬워서입니다.
+    last_expired = None
+    if current is None:
+        # 이용자가 「새로 시작」으로 그만둔 세트(replaced)는 빼고 가장 최근 세트를 봅니다.
+        latest = (
+            db.query(GameSet)
+            .filter(GameSet.user_id == user_id, GameSet.status != "replaced")
+            .order_by(GameSet.created_at.desc())
+            .first()
+        )
+        if latest is not None and _refresh(latest) == "expired":
+            expired_at = _aware(latest.created_at) + SET_TTL
+            if utcnow() - expired_at <= timedelta(days=EXPIRED_NOTICE_DAYS):
+                last_expired = {
+                    "set_id": latest.id,
+                    "done_count": len(done_games(db, latest)),
+                    "expired_at": expired_at.isoformat(),
+                }
     return {
         "current": current,
+        "last_expired": last_expired,
         "finished": [
             {"set_id": s.id, "nback_level": s.nback_level, "completed_at": _aware(s.completed_at).isoformat()}
             for s in finished
@@ -213,6 +235,10 @@ def growth(db, user_id: int, game: str, level: Optional[int]) -> dict[str, Any]:
         .limit(200)
         .all()
     )
+    # 자동 단계 판은 판 도중 단계가 바뀌어 단계별 점수선에 넣을 수 없어 뺍니다(§17-4).
+    # 빠진 판 수는 화면에 알려 줍니다. 안 알리면 방금 한 판이 「기록 없음」으로 보여 고장으로 오해합니다(팀 main 점검).
+    adaptive_excluded = sum(1 for r, _ in rows if r.details.get("adaptive"))
+    rows = [(r, c) for r, c in rows if not r.details.get("adaptive")]
     levels = sorted({r.details.get("level") for r, _ in rows if r.details.get("level")})
     if game == "nback":
         level = level or (rows[0][0].details.get("level") if rows else None)
@@ -227,4 +253,5 @@ def growth(db, user_id: int, game: str, level: Optional[int]) -> dict[str, Any]:
         }
         for r, config in rows[:GROWTH_LIMIT]
     ]
-    return {"game": game, "level": level if game == "nback" else None, "levels": levels, "points": list(reversed(points))}
+    return {"game": game, "level": level if game == "nback" else None, "levels": levels, "points": list(reversed(points)),
+            "adaptive_excluded": adaptive_excluded}

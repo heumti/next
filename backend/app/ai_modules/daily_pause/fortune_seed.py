@@ -9,9 +9,10 @@ import hashlib
 from datetime import date
 from typing import Optional
 
+from .grades import OVERALL_MAX, OVERALL_MIN
 from .schema import Lucky, Scores
 
-# 점수 후보: 1점은 빼고 2~5점 중심으로 둔다. 기분 환기용 서비스라 "최악의 날"을 만들지 않으려는 선택.
+# 일·관계·휴식 점수 후보(별 5개): 1점은 빼고 2~5점 중심으로 둔다. 기분 환기용 서비스라 "최악의 날"을 만들지 않으려는 선택.
 _SCORE_POOL = (2, 3, 3, 4, 4, 5)
 
 LUCKY_COLORS = (
@@ -28,12 +29,31 @@ def _digest(*parts: str) -> bytes:
     return hashlib.sha256("|".join(parts).encode("utf-8")).digest()
 
 
+def two_dice(d: bytes, lo: int, hi: int) -> int:
+    """lo~hi 사이 점수를 '주사위 두 개를 더하듯' 고른다: 가운데가 흔하고 양 끝은 드물다.
+
+    해시의 두 바이트 쌍을 각각 0~half, 0~(폭-half)로 줄여 더한다. 두 바이트(0~65535)를 쓰는 이유는
+    한 바이트(0~255)를 36으로 나누면 앞쪽 값이 조금 더 자주 나오는 치우침이 생기기 때문이다.
+    """
+    width = hi - lo
+    half = width // 2
+    a = int.from_bytes(d[0:2], "big") % (half + 1)
+    b = int.from_bytes(d[2:4], "big") % (width - half + 1)
+    return lo + a + b
+
+
+def saju_overall(day: date, key: str, band: tuple[int, int]) -> int:
+    """사주 총운: 그날 오행 관계의 구간(band) 안에서 날짜·일주 해시로 고른다 → 관계의 뜻은 지키면서 날마다 조금씩 다르다."""
+    return two_dice(_digest(day.isoformat(), "saju", key, "overall"), *band)
+
+
 def daily_scores(day: date, mode: str, key: str, overall: Optional[int] = None) -> Scores:
     """overall을 넘기면 총운은 그 값을 쓴다 (사주는 오행 관계로 총운을 먼저 정하기 때문)."""
     d = _digest(day.isoformat(), mode, key, "scores")
     pick = lambda b: _SCORE_POOL[b % len(_SCORE_POOL)]  # noqa: E731
     return Scores(
-        overall=overall if overall is not None else pick(d[0]),
+        # 별자리 총운: 30~100점. 해시의 4~7번째 바이트를 쓴다(0~3번째는 아래 별점들이 쓴다).
+        overall=overall if overall is not None else two_dice(d[4:8], OVERALL_MIN, OVERALL_MAX),
         work=pick(d[1]),
         relation=pick(d[2]),
         rest=pick(d[3]),
@@ -41,7 +61,12 @@ def daily_scores(day: date, mode: str, key: str, overall: Optional[int] = None) 
 
 
 def daily_lucky(day: date, mode: str, key: str) -> Lucky:
-    d = _digest(day.isoformat(), mode, key, "lucky")
+    return seed_lucky(day.isoformat(), mode, key)
+
+
+def seed_lucky(seed: str, mode: str, key: str) -> Lucky:
+    """seed: 일간은 날짜, 주간·월간은 'week:<월요일>'·'month:<YYYY-MM>' (period.Period.seed)."""
+    d = _digest(seed, mode, key, "lucky")
     return Lucky(
         color=LUCKY_COLORS[d[0] % len(LUCKY_COLORS)],
         number=d[1] % 99 + 1,  # 1~99

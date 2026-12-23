@@ -1,11 +1,10 @@
 import { Suspense, useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Clock } from 'lucide-react';
 import apiClient from '../api/client';
 import Header from '../components/Header';
 import ServiceErrorBoundary from '../components/ServiceErrorBoundary';
 import { resolveAppComponent } from '../ai_apps/registry';
-import { formatTimer, useUsageTracker } from '../hooks/useUsageTracker';
+import { useUsageTracker } from '../hooks/useUsageTracker';
 
 function ServiceMount({ slug }) {
   const [service, setService] = useState(null);
@@ -68,7 +67,7 @@ export default function AppWorkspacePage() {
   const navigate = useNavigate();
 
   const initialSessionId = searchParams.get('session');
-  const { elapsedSeconds, endSession } = useUsageTracker({
+  const { endSession } = useUsageTracker({
     slug,
     initialSessionId,
   });
@@ -78,12 +77,27 @@ export default function AppWorkspacePage() {
     navigate('/');
   };
 
+  const isTerminalPopup = slug === 'app-19' && searchParams.get('mode') === 'terminal';
+
+  if (isTerminalPopup) {
+    return (
+      <div className="min-h-screen bg-slate-100 p-3 sm:p-4" data-testid="app-workspace-app-19-popup">
+        <ServiceErrorBoundary slug={slug} onReset={() => window.close()}>
+          <ServiceMount slug={slug} />
+        </ServiceErrorBoundary>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-50" data-testid={`app-workspace-${slug}`}>
       <Header />
 
       <div
         className={`${
+          slug === 'app-01' ||
+          slug === 'app-02' ||
+          slug === 'app-05' ||
           slug === 'app-07' ||
           slug === 'app-08' ||
           slug === 'app-09' ||
@@ -91,31 +105,20 @@ export default function AppWorkspacePage() {
           slug === 'app-11' ||
           slug === 'app-13' ||
           slug === 'app-14' ||
-          slug === 'app-15'
-            ? 'max-w-7xl'
-            : 'max-w-5xl'
-        } mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6`}
+          slug === 'app-15' ||
+          slug === 'app-16' ||
+          slug === 'app-17' ||
+          slug === 'app-18' ||
+          slug === 'app-19' ||
+          slug === 'app-20' ||
+          slug === 'next-pickit' ||
+          slug === 'next-greenways' ||
+          slug === 'next-careermate' ||
+          slug === 'next-buddytrip'
+            ? 'max-w-7xl px-3 sm:px-4 lg:px-5'
+            : 'max-w-5xl px-4 sm:px-6 lg:px-8'
+        } mx-auto py-4 sm:py-6`}
       >
-        <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
-          <button
-            type="button"
-            onClick={handleReturnDashboard}
-            data-testid="back-to-dashboard-btn"
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
-          >
-            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-            <span>전체 서비스로 돌아가기</span>
-          </button>
-
-          <div
-            data-testid="connection-timer"
-            className="inline-flex items-center gap-2 rounded-full bg-indigo-50 border border-indigo-200 px-3.5 py-1.5 text-sm font-medium text-indigo-700"
-          >
-            <Clock className="w-4 h-4" aria-hidden="true" />
-            <span>연결 시간: {formatTimer(elapsedSeconds)}</span>
-          </div>
-        </div>
-
         <ServiceErrorBoundary
           key={slug}
           slug={slug}

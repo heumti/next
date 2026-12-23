@@ -28,7 +28,29 @@ def _norm(text: str) -> str:
 FUZZY_MIN_RATIO = 0.85  # 인용문 글자의 85% 이상이 같은 순서로 답변 한 구간에 있으면 같은 문장으로 봅니다
 
 
+# 문장 끝(. ? ! 。) 뒤 공백, 또는 AI가 생략 표시로 쓰는 '…'·'...'에서 근거를 나눕니다.
+_QUOTE_SPLIT = re.compile(r"(?<=[.!?。])\s+|\s*(?:…|\.{3})\s*")
+QUOTE_JOIN = " … "  # 여러 문장을 찾았을 때 화면에 이어 보이는 구분 표시
+
+
 def find_quote(quote: str, answer_text: str) -> Optional[str]:
+    """AI 인용문을 답변에서 찾습니다. 통째로 못 찾으면 문장마다 따로 찾습니다 (설계서 §20).
+
+    왜 문장별로도 보나: 실제 AI가 답변의 1번째와 3번째 문장을 이어 붙여 근거 하나로 보낸 일이 있었습니다.
+    두 문장 모두 답변에 있는데도 한 구간으로는 맞지 않아 '근거 없음'으로 깎였고, 같은 답이 회차마다 75점·62점을 오갔습니다.
+    나눈 문장이 '모두' 답변에 있어야 인정하므로, 지어낸 문장이 하나라도 섞이면 지금처럼 내려갑니다.
+    """
+    found = _find_span(quote, answer_text)
+    if found:
+        return found
+    pieces = [x for x in (part.strip(" \"'“”‘’") for part in _QUOTE_SPLIT.split(quote or "")) if x]
+    if len(pieces) < 2:
+        return None
+    spans = [_find_span(piece, answer_text) for piece in pieces]
+    return QUOTE_JOIN.join(spans) if all(spans) else None
+
+
+def _find_span(quote: str, answer_text: str) -> Optional[str]:
     """AI가 준 인용문이 답변 속 어느 구간인지 찾아 그 구간(답변 쪽 글자)을 돌려줍니다. 없으면 None.
 
     왜 '거의 같음'까지 인정하나: 실제 AI는 인용할 때 조사·띄어쓰기를 살짝 바꾸는 일이 잦습니다.
@@ -142,7 +164,7 @@ def choose_target(candidates: list[str], ai_choice: Optional[str]) -> Optional[s
     return ai_choice if ai_choice in candidates else candidates[0]
 
 
-MAX_NOTES = 3
+MAX_NOTES = 2  # 프롬프트의 '최대 2개'와 같은 값 (설계서 §19)
 
 
 def verify_notes(items: Iterable[Any], answer_text: str, limit: int = MAX_NOTES) -> list[dict]:
@@ -256,6 +278,43 @@ def visible_terms(question: Question, shown_text: str, answered: bool) -> list[T
     return terms
 
 
+STUDY_TERMS_LIMIT = 6
+
+
+def study_terms(
+    track_questions: list[Question], session_questions: list[Question], missed: dict[str, int],
+    limit: int = STUDY_TERMS_LIMIT,
+) -> list[tuple[Term, Question]]:
+    """채점을 기다리는 동안 보여 줄 용어와 그 용어가 나온 문항 (설계서 §22-5).
+
+    기다리는 동안에는 꼬리질문과 이번 연습의 다음 문항이 아직 남아 있어, 아무 용어나 보여 주면 정답을 흘립니다.
+    1. 후보: 이번 연습에 '없는' 같은 트랙 문항의 질문 문장(원래 질문 + 상황 질문)에 나오는 용어
+    2. 그 문항 기준으로 답하기 전에 숨기는 용어(개념 용어·채점 단어와 겹침)는 뺌: 나중 연습에서 그 문항이 나올 때 대비
+    3. 이번 연습의 모든 문항 기준으로도 숨김 대상이거나 설명이 채점 단어를 흘리면 뺌
+    자주 빠뜨린 포인트가 있는 문항의 용어를 먼저, 나머지는 문항 은행 순서. 무작위가 없어 같은 입력이면 늘 같은 결과입니다.
+    """
+    in_session = {q.id for q in session_questions}
+    candidates = [q for q in track_questions if q.id not in in_session]
+    order = {q.id: i for i, q in enumerate(candidates)}
+    candidates.sort(key=lambda q: (-missed.get(q.id, 0), order[q.id]))
+
+    def leaks_now(term: Term) -> bool:
+        return any(term_hidden_before_answer(sq, term) or term_leaks(sq, term, sq.text) for sq in session_questions)
+
+    picked: list[tuple[Term, Question]] = []
+    seen: set[str] = set()
+    for q in candidates:
+        # 원래 질문과 직접 써 둔 상황 질문 문장 모두에서 찾습니다(원래 질문만으로는 트랙당 1~3개뿐이었음).
+        for t in find_terms(" ".join((q.text, *q.scenarios))):
+            if t.id in seen or term_hidden_before_answer(q, t) or leaks_now(t):
+                continue
+            seen.add(t.id)
+            picked.append((t, q))
+            if len(picked) >= limit:
+                return picked
+    return picked
+
+
 def term_leaks(question: Question, term: Term, shown_text: str) -> list[str]:
     """답하기 전에 보이는 용어 설명이 채점 단어를 흘리는지 (설계서 §11-5, 변형 질문 검사와 같은 규칙).
 
@@ -291,21 +350,57 @@ def missed_by_question(judgment_lists: Iterable[tuple[str, list[dict]]]) -> dict
 
 
 def weak_points(judgment_lists: Iterable[tuple[str, list[dict]]], topics: dict[str, str], limit: int = 5) -> list[dict]:
-    """자주 놓친 포인트 Top N. 같은 횟수면 가중치 큰 것 먼저."""
+    """자주 놓친 포인트 Top N. 같은 횟수면 가중치 큰 것 먼저.
+
+    judgment_lists는 오래된 답부터 와야 합니다. 질문마다 마지막 판정을 '가장 최근 답'으로 보고,
+    거기서 다룬 포인트는 fixed=True로 표시합니다(설계서 §24-5). 놓친 횟수는 기록이라 줄이지 않고,
+    Top N을 고른 뒤에 고치지 못한 것을 앞으로 옮깁니다.
+    """
     counts: Counter = Counter()
     info: dict[tuple[str, str], dict] = {}
+    latest: dict[str, dict[str, str]] = {}
     for qid, results in judgment_lists:
+        latest[qid] = {r["id"]: r["status"] for r in results}
         for r in results:
             if r["status"] == "missing":
                 key = (qid, r["id"])
                 counts[key] += 1
                 info[key] = r
-    ranked = sorted(counts.items(), key=lambda kv: (-kv[1], -info[kv[0]]["weight"], kv[0]))
-    return [
+    ranked = sorted(counts.items(), key=lambda kv: (-kv[1], -info[kv[0]]["weight"], kv[0]))[:limit]
+    rows = [
         {"question_id": qid, "point_id": pid, "label": info[(qid, pid)]["label"],
-         "topic": topics.get(qid, ""), "missed": n}
-        for (qid, pid), n in ranked[:limit]
+         "topic": topics.get(qid, ""), "missed": n,
+         "fixed": latest.get(qid, {}).get(pid) == "covered"}
+        for (qid, pid), n in ranked
     ]
+    return sorted(rows, key=lambda r: r["fixed"])  # 안정 정렬이라 같은 그룹 안의 순서는 그대로
+
+
+def compare_points(prev: list[dict], now: list[dict]) -> dict[str, list[dict]]:
+    """같은 질문의 두 판정(지난번, 이번)을 비교합니다 (설계서 §24-5). 둘 다 최종 판정이어야 합니다.
+
+    '부분'은 다룬 것으로 치지 않습니다(§21 기준). 그래서 부분 → 다룸만 '새로 다룸', 다룸 → 부분은 '놓침'입니다.
+
+    포인트마다 지난번·이번 판정(prev·now)과 경계 변화 여부(edge)를 함께 싣습니다(§26).
+    edge = 두 판정이 다르고 그중 하나가 '부분'. 같은 답도 가끔 이 경계에서 판정이 바뀌므로(§25-8),
+    화면이 '확실한 변화(안 다룸 ↔ 다룸)'와 구분해 보여 줍니다. 묶음(gained·still·lost)은 그대로 둡니다.
+    순서는 채점표 순서를 따르되, 각 묶음 안에서 확실한 변화를 경계 변화보다 앞에 둡니다.
+    """
+    before = {r["id"]: r["status"] for r in prev}
+    out: dict[str, list[dict]] = {"gained": [], "still": [], "lost": []}
+    for r in now:
+        old = before.get(r["id"], "missing")
+        new = r["status"]
+        was, is_ = old == "covered", new == "covered"
+        ref = {"id": r["id"], "label": r["label"], "prev": old, "now": new,
+               "edge": old != new and "partial" in (old, new)}
+        if is_ and not was:
+            out["gained"].append(ref)
+        elif was and not is_:
+            out["lost"].append(ref)
+        elif not was and not is_:
+            out["still"].append(ref)
+    return {k: sorted(v, key=lambda ref: ref["edge"]) for k, v in out.items()}  # 안정 정렬: 확실한 변화 먼저
 
 
 def summarize(items: list[tuple[Question, int, str, list[dict]]]) -> dict:

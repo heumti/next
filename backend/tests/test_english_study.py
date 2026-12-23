@@ -798,3 +798,77 @@ def test_english_study_learner_voice_gender_matches_scene_illustration(client):
         assert female_res["preset_scene_url"] == expected_url
         assert female_res["situation"]["learner_gender"] == "female"
 
+
+def test_english_study_date_partner_prompt_and_opening_are_natural(client):
+    from app.ai_modules.english_study.handler import (
+        _build_role_boundary_instruction,
+        _describe_partner_persona,
+    )
+
+    assert _describe_partner_persona("Date Partner", "female", "date") == "the learner's girlfriend"
+    assert _describe_partner_persona("Date Partner", "male", "date") == "the learner's boyfriend"
+    assert _describe_partner_persona("Check-in Agent", "female", "default") == "a female 'Check-in Agent'"
+
+    date_rule = _build_role_boundary_instruction(
+        "Date Partner", "Airport", "공항", partner_gender="female", partner_tone="date"
+    )
+    assert "girlfriend" in date_rule
+    assert "NEVER say 'Date Partner'" in date_rule
+    assert "How can I help you today?" in date_rule
+
+    headers = _register_and_login(client, "date_prompt_user")
+    init_res = client.post("/api/ai-apps/app-11/run", json={"action": "init"}, headers=headers)
+    assert init_res.status_code == 200
+    airport_loc = next(l for l in init_res.json()["result"]["locations"] if l["id"] == "airport")
+    airport_date = next(s for s in airport_loc["situations"] if s["id"] == "airport_6")
+
+    started = client.post(
+        "/api/ai-apps/app-11/run",
+        json={
+            "action": "start_conversation",
+            "location_id": "airport",
+            "situation": airport_date,
+            "difficulty": "intermediate",
+        },
+        headers=headers,
+    )
+    assert started.status_code == 200
+    opening_text = started.json()["result"]["opening_message"]["text"]
+    assert "date partner" not in opening_text.lower()
+    assert "how can i help you" not in opening_text.lower()
+
+
+def test_english_study_validation_and_additional_actions(client):
+    headers = _register_and_login(client, "eng_extra_u")
+
+    # Unknown action & missing required inputs
+    assert client.post("/api/ai-apps/app-11/run", json={"action": "bad_action"}, headers=headers).status_code == 400
+    assert client.post("/api/ai-apps/app-11/run", json={"action": "translate_message", "text": ""}, headers=headers).status_code == 400
+    assert client.post("/api/ai-apps/app-11/run", json={"action": "speak", "text": ""}, headers=headers).status_code == 400
+
+    # Delete nonexistent review note (idempotent delete)
+    del_res = client.post(
+        "/api/ai-apps/app-11/run",
+        json={"action": "delete_review_item", "note_id": 99999},
+        headers=headers,
+    )
+    assert del_res.status_code == 200
+
+    # Review notes query succeeds
+    rev = client.post("/api/ai-apps/app-11/run", json={"action": "get_review_items", "days": 7}, headers=headers)
+    assert rev.status_code == 200
+    assert isinstance(rev.json()["result"]["count"], int)
+
+    # send_message validation with empty message
+    assert client.post(
+        "/api/ai-apps/app-11/run",
+        json={
+            "action": "send_message",
+            "location": {"id": "airport", "name_ko": "공항", "name_en": "Airport"},
+            "situation": {"id": "airport_1", "title_ko": "체크인", "title_en": "Check-in"},
+            "message": "   ",
+        },
+        headers=headers,
+    ).status_code == 400
+
+

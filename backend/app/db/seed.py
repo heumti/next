@@ -11,7 +11,7 @@ from app.models.user import User
 _SERVICE_NUMBER_PREFIX_RE = re.compile(r"^AI\s*Service\s*\d+\s*[·:\-]\s*", re.IGNORECASE)
 _LEADING_AI_PREFIX_RE = re.compile(r"^AI\s+", re.IGNORECASE)
 
-BASE_SERVICE_CATEGORIES: list[str] = ["그림", "게임", "주식", "일상생활", "역량강화"]
+BASE_SERVICE_CATEGORIES: list[str] = ["그림", "게임", "주식", "일상생활", "역량강화", "Tools"]
 SERVICE_CATEGORIES: list[str] = [*BASE_SERVICE_CATEGORIES, "기타"]
 
 SERVICE_CATEGORY_MAP: dict[str, list[str]] = {
@@ -19,7 +19,7 @@ SERVICE_CATEGORY_MAP: dict[str, list[str]] = {
     "app-02": ["그림"],
     "app-03": ["주식"],
     "app-04": ["역량강화"],
-    "app-05": ["일상생활"],
+    "app-05": ["일상생활", "Tools"],
     "app-06": ["일상생활"],
     "app-07": ["게임"],
     "app-08": ["게임"],
@@ -30,6 +30,15 @@ SERVICE_CATEGORY_MAP: dict[str, list[str]] = {
     "app-13": ["역량강화"],
     "app-14": ["역량강화"],
     "app-15": ["역량강화"],
+    "app-16": ["Tools"],
+    "app-17": ["Tools"],
+    "app-18": ["Tools"],
+    "app-19": ["Tools"],
+    "app-20": ["Tools"],
+    "next-pickit": ["게임"],
+    "next-greenways": ["일상생활"],
+    "next-careermate": ["역량강화"],
+    "next-buddytrip": ["일상생활"],
 }
 
 
@@ -65,7 +74,7 @@ def format_service_display_name(slug: str, name: str) -> str:
 DEFAULT_SERVICES = [
     {
         "slug": "app-01",
-        "name": "스토리북 스튜디오",
+        "name": "스토리북",
         "description": "초안과 지역·시간·관련 정보로 3단계 자동 스토리 확장과 맞춤 삽화를 생성·저장합니다",
         "icon_key": "BookOpen",
         "badge_color": "violet",
@@ -75,7 +84,7 @@ DEFAULT_SERVICES = [
     },
     {
         "slug": "app-02",
-        "name": "그림·명화 해설 도슨트",
+        "name": "그림해설",
         "description": "세계 명화 10선 갤러리 또는 직접 올린 그림을 비전 모델이 상세히 해설해 드립니다",
         "icon_key": "Image",
         "badge_color": "indigo",
@@ -105,7 +114,7 @@ DEFAULT_SERVICES = [
     },
     {
         "slug": "app-05",
-        "name": "스마트 일정 스케줄러",
+        "name": "스케줄러",
         "description": "일정 메모를 분석해 목표 시각·진행 상태·할일을 자동 추출하고 날짜별 스케줄러에 등록합니다",
         "icon_key": "Calendar",
         "badge_color": "cyan",
@@ -213,6 +222,96 @@ DEFAULT_SERVICES = [
         "is_active": True,
         "default_order": 15,
     },
+    {
+        "slug": "app-16",
+        "name": "PLANA",
+        "description": "회사 업무 기획서 작성·현황 분석·추진 일정·담당자 관리와 AI Tutor·PDF/Word 내보내기를 지원합니다",
+        "icon_key": "FileText",
+        "badge_color": "indigo",
+        "route_path": "/apps/app-16",
+        "is_active": True,
+        "default_order": 16,
+    },
+    {
+        "slug": "app-17",
+        "name": "생활서류 비서",
+        "description": "고지서·안내문 PDF/텍스트를 분석해 기한·금액·필요서류·할 일 체크리스트와 D-Day, 서류 챗봇을 제공합니다",
+        "icon_key": "FileText",
+        "badge_color": "teal",
+        "route_path": "/apps/app-17",
+        "is_active": True,
+        "default_order": 17,
+    },
+    {
+        "slug": "app-18",
+        "name": "Formeter",
+        "description": "수정 전·후 예시로 AI 변환 프롬프트를 생성하고 텍스트 파일을 AI 모델로 일괄 변환·다운로드합니다",
+        "icon_key": "Code",
+        "badge_color": "emerald",
+        "route_path": "/apps/app-18",
+        "is_active": True,
+        "default_order": 18,
+    },
+    {
+        "slug": "next-pickit",
+        "name": "Pickit 취향 월드컵",
+        "description": "음식·영화·책·여행 32강 이상형 월드컵으로 내 취향을 분석하고 결과 기록과 이미지를 저장합니다",
+        "icon_key": "Sparkles",
+        "badge_color": "rose",
+        "route_path": "/apps/next-pickit",
+        "is_active": True,
+        "default_order": 19,
+    },
+    {
+        "slug": "next-greenways",
+        "name": "GreenWays 둘레길·자전거길",
+        "description": "전국 코리아둘레길과 자전거길을 지도·사진·날씨로 보고, 내 주변 길을 찾고, 국토종주 목표와 완주 기록을 남겨요",
+        "icon_key": "GitBranch",
+        "badge_color": "emerald",
+        "route_path": "/apps/next-greenways",
+        "is_active": True,
+        "default_order": 20,
+    },
+    {
+        "slug": "app-19",
+        "name": "SSH 터미널",
+        "description": "외부 서버 SSH 터미널 접속(새 창), AI 기반 원격 수신 로그 필터링, 1MB 줄 단위 자동 분할 저장 및 메모리 트리거 로깅을 지원합니다",
+        "icon_key": "Code",
+        "badge_color": "emerald",
+        "route_path": "/apps/app-19",
+        "is_active": True,
+        "default_order": 21,
+    },
+    {
+        "slug": "next-careermate",
+        "name": "CareerMate 직업 흥미 검사",
+        "description": "36개 질문에 답하면 홀랜드 6가지 유형 중 나의 흥미 유형과 잘 맞는 직업 120개 중 추천 직업을 캐릭터로 알려주고, 결과를 내 기록에 저장해요",
+        "icon_key": "Brain",
+        "badge_color": "violet",
+        "route_path": "/apps/next-careermate",
+        "is_active": True,
+        "default_order": 22,
+    },
+    {
+        "slug": "app-20",
+        "name": "EDA Tool",
+        "description": "CSV·Excel 파일 및 폴더를 불러와 최대 100줄 미리보기, Column/Sub Column 통계 그래프 분석, AI 기준 CSV 파일 자동 분리를 지원합니다",
+        "icon_key": "BarChart",
+        "badge_color": "indigo",
+        "route_path": "/apps/app-20",
+        "is_active": True,
+        "default_order": 23,
+    },
+    {
+        "slug": "next-buddytrip",
+        "name": "BuddyTrip 반려동물 동반 여행",
+        "description": "반려동물과 함께 갈 수 있는 관광지·식당·숙소를 지도·날씨로 찾고, 여행 코스와 준비물, 다녀온 곳 사진·메모를 내 기록에 남겨요",
+        "icon_key": "Sparkles",
+        "badge_color": "amber",
+        "route_path": "/apps/next-buddytrip",
+        "is_active": True,
+        "default_order": 24,
+    },
 ]
 
 
@@ -260,9 +359,10 @@ def seed_initial_data(db: Session) -> None:
                 "AI Service 01 · 스토리 트리",
                 "AI Service 01 · AI 스토리북 스튜디오",
                 "AI 스토리북 스튜디오",
+                "스토리북 스튜디오",
             )
         ):
-            # Upgrade previously seeded app-01 to 스토리북 스튜디오
+            # Upgrade previously seeded app-01 to 스토리북
             existing.name = svc_data["name"]
             existing.description = svc_data["description"]
             existing.icon_key = svc_data["icon_key"]
@@ -274,9 +374,10 @@ def seed_initial_data(db: Session) -> None:
                 "AI Service 02",
                 "AI Service 02 · AI 그림·명화 해설 도슨트",
                 "AI 그림·명화 해설 도슨트",
+                "그림·명화 해설 도슨트",
             )
         ):
-            # Upgrade previously seeded placeholder slot 02 to 그림·명화 해설 도슨트
+            # Upgrade previously seeded placeholder slot 02 to 그림해설
             existing.name = svc_data["name"]
             existing.description = svc_data["description"]
             existing.icon_key = svc_data["icon_key"]
@@ -313,9 +414,10 @@ def seed_initial_data(db: Session) -> None:
                 "AI Service 05",
                 "AI Service 05 · AI 스마트 일정 스케줄러",
                 "AI 스마트 일정 스케줄러",
+                "스마트 일정 스케줄러",
             )
         ):
-            # Upgrade placeholder slot 05 to 스마트 일정 스케줄러
+            # Upgrade placeholder slot 05 to 스케줄러
             existing.name = svc_data["name"]
             existing.description = svc_data["description"]
             existing.icon_key = svc_data["icon_key"]

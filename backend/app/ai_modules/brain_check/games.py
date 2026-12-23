@@ -28,12 +28,13 @@ LEVEL_UP_SCORE = 85
 LEVEL_DOWN_SCORE = 60
 
 
-def make_nback(seed: int, level: int = NBACK_DEFAULT_LEVEL) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def make_nback(seed: int, level: int = NBACK_DEFAULT_LEVEL,
+               judged: int = NBACK_JUDGED) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """(config, items)를 돌려줍니다. items 각 칸의 is_target이 정답(N칸 전과 같은지)입니다."""
     if not NBACK_MIN_LEVEL <= level <= NBACK_MAX_LEVEL:
         raise ValueError(f"level must be {NBACK_MIN_LEVEL}~{NBACK_MAX_LEVEL}")
     rng = random.Random(seed)
-    length = level + NBACK_JUDGED
+    length = level + judged  # 자동 단계의 구간은 판정 칸이 10개라 길이를 받아서 씁니다(§17)
     # 일치 칸이 너무 적거나 많으면 연습이 안 되므로 범위(20~40%) 안에 들 때까지 다시 뽑습니다.
     # rng가 seed로 고정돼 있어서 다시 뽑아도 결과는 결정적입니다.
     while True:
@@ -49,7 +50,7 @@ def make_nback(seed: int, level: int = NBACK_DEFAULT_LEVEL) -> tuple[dict[str, A
                 seq.append(rng.choice([s for s in NBACK_SHAPES if s != banned]))
                 targets.append(False)
         count = sum(targets)
-        if round(NBACK_JUDGED * 0.2) <= count <= round(NBACK_JUDGED * 0.4):
+        if round(judged * 0.2) <= count <= round(judged * 0.4):
             break
     config = {"n": level, "length": length, "show_ms": NBACK_SHOW_MS[level]}
     items = [
@@ -352,6 +353,27 @@ def score_game(game: str, items: list[dict[str, Any]], answers: dict[int, dict[s
     if game == "digits":
         return digits.score(items, answers)
     return score_rule(items, answers)
+
+
+# 시계 오차를 생각해 최소 시간의 95%까지는 정상으로 봅니다.
+MIN_SHOW_RATIO = 0.95
+
+
+def min_show_ms(game: str, config: dict[str, Any], items: list[dict[str, Any]], answered: set[int]) -> int:
+    """도형·숫자를 정해진 속도로 다 보여 주는 데 꼭 필요한 시간(설계서 §18-1).
+
+    이보다 빨리 제출됐다면 제시 속도를 바꾼 판입니다. 나머지 게임은 스스로 빨리 답할 수 있어 0입니다.
+    """
+    if game == "nback":
+        return config["length"] * config["show_ms"]
+    if game == "digits":
+        # 멈춤 규칙 때문에 보여 주지 않은 시도가 있으므로 답한 시도만 셉니다.
+        return sum(it["length"] * config["show_ms"] for it in items if it["index"] in answered)
+    return 0
+
+
+def is_too_short(elapsed_ms: float, need_ms: int) -> bool:
+    return elapsed_ms < need_ms * MIN_SHOW_RATIO
 
 
 def max_index(game: str, config: dict[str, Any]) -> int:

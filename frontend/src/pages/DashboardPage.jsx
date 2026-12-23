@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { AlertTriangle, FolderCog, KeyRound, Sliders, X } from 'lucide-react';
 import apiClient from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { useDataDirectory } from '../context/DataDirectoryContext';
 import AssistantChatbot from '../components/AssistantChatbot';
-import DataDirectorySettings from '../components/DataDirectorySettings';
 import Header from '../components/Header';
+import HomeWidgets from '../components/HomeWidgets';
 import RecommendBanner from '../components/RecommendBanner';
 import ServiceIconCard from '../components/ServiceIconCard';
-import TodayWeatherBanner from '../components/TodayWeatherBanner';
 import { markServiceVisitedForSession } from '../utils/assistantChatStorage';
 
-const DEFAULT_CATEGORIES = ['그림', '게임', '주식', '일상생활', '역량강화'];
+const LOCAL_FOLDER_REQUIRED_SLUGS = new Set(['app-09', 'app-10']);
+
+const DEFAULT_CATEGORIES = ['그림', '게임', '주식', '일상생활', '역량강화', 'Tools'];
 
 const CATEGORY_STYLE = {
   그림: {
@@ -38,6 +41,11 @@ const CATEGORY_STYLE = {
     dot: 'bg-sky-500',
     activeTab: 'bg-sky-600 text-white border-sky-600',
   },
+  Tools: {
+    badge: 'bg-teal-50 text-teal-800 border-teal-200',
+    dot: 'bg-teal-500',
+    activeTab: 'bg-teal-600 text-white border-teal-600',
+  },
   기타: {
     badge: 'bg-slate-100 text-slate-700 border-slate-200',
     dot: 'bg-slate-500',
@@ -45,8 +53,24 @@ const CATEGORY_STYLE = {
   },
 };
 
+const API_KEY_BLOCKED_SLUGS = new Set(['app-01', 'app-02', 'app-09']);
+const MISSING_KEY_ISSUE_CODES = new Set([
+  'missing_openai_key',
+  'missing_nvidia_key',
+  'missing_custom_api_key',
+  'missing_custom_base_url',
+]);
+
+function isApiKeyBlockedWarning(warning) {
+  if (!warning?.service?.slug || !API_KEY_BLOCKED_SLUGS.has(warning.service.slug)) {
+    return false;
+  }
+  return (warning.issues || []).some((issue) => MISSING_KEY_ISSUE_CODES.has(issue.code));
+}
+
 export default function DashboardPage() {
   const { token } = useAuth();
+  const dataDir = useDataDirectory();
   const navigate = useNavigate();
   const location = useLocation();
   const justLoggedIn = Boolean(location.state?.justLoggedIn);
@@ -57,9 +81,22 @@ export default function DashboardPage() {
     all_services: [],
     category_order: DEFAULT_CATEGORIES,
   });
+  const [readinessMap, setReadinessMap] = useState({});
+  const [prereqWarning, setPrereqWarning] = useState(null);
+  // 비서 챗봇이 펼쳐져 있을 때만 그 오른쪽에 카드 칸을 둔다. 접으면 옆이 비므로 카드를 챗봇 아래로 내린다.
+  const [assistantOpen, setAssistantOpen] = useState(true);
   const [selectedCategory, setSelectedCategory] = useState('전체');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  const fetchReadiness = useCallback(async () => {
+    try {
+      const res = await apiClient.get('/api/services/readiness');
+      setReadinessMap(res.data?.services || {});
+    } catch {
+      // Do not block dashboard rendering if readiness check fails
+    }
+  }, []);
 
   const fetchDashboard = useCallback(async () => {
     setError('');
@@ -77,22 +114,71 @@ export default function DashboardPage() {
 
   useEffect(() => {
     fetchDashboard();
-  }, [fetchDashboard]);
+    fetchReadiness();
+  }, [fetchDashboard, fetchReadiness]);
 
-  const handleSelectService = async (service) => {
+  useEffect(() => {
+    const onSettingsUpdated = () => {
+      fetchReadiness();
+    };
+    window.addEventListener('ai-settings-updated', onSettingsUpdated);
+    return () => window.removeEventListener('ai-settings-updated', onSettingsUpdated);
+  }, [fetchReadiness]);
+
+  // query: 메인 카드가 서비스 안의 특정 화면을 바로 열고 싶을 때 주소에 붙일 값 (예: { tab: 'garden' })
+  const proceedOpenService = async (service, query = {}) => {
     markServiceVisitedForSession(token);
+    const params = new URLSearchParams(query);
     try {
       const res = await apiClient.post('/api/usage/start', {
         service_id: service.id,
       });
       const sessionId = res.data?.session_id;
-      const target = sessionId
-        ? `${service.route_path}?session=${sessionId}`
-        : service.route_path;
-      navigate(target);
+      if (sessionId) params.set('session', sessionId);
     } catch {
-      navigate(service.route_path);
+      // 이용 기록을 시작하지 못해도 서비스는 열어 준다
     }
+    const search = params.toString();
+    navigate(search ? `${service.route_path}?${search}` : service.route_path);
+  };
+
+  const handleSelectService = async (service, query = {}) => {
+    const issues = [...(readinessMap[service.slug] || [])];
+
+    if (LOCAL_FOLDER_REQUIRED_SLUGS.has(service.slug)) {
+      if (dataDir.status === 'unset') {
+        issues.push({
+          code: 'missing_local_folder',
+          title: '내 PC 데이터 폴더가 설정되지 않았습니다',
+          detail:
+            '이 서비스는 서버가 아닌 내 PC 로컬 폴더에 데이터를 저장합니다. 상단 헤더의 [폴더 설정] 버튼에서 저장 폴더를 먼저 지정해 주세요.',
+          action_hint: 'folder_settings',
+        });
+      } else if (dataDir.status === 'needs-permission') {
+        issues.push({
+          code: 'needs_local_folder_permission',
+          title: '내 PC 데이터 폴더 접근 권한 허용이 필요합니다',
+          detail:
+            '브라우저가 재시작되어 폴더 접근 권한이 초기화되었습니다. 상단 헤더의 [폴더 설정]에서 접근 권한을 다시 허용해 주세요.',
+          action_hint: 'folder_settings',
+        });
+      } else if (dataDir.status === 'unsupported') {
+        issues.push({
+          code: 'unsupported_local_folder',
+          title: '현재 브라우저에서는 로컬 폴더 저장이 지원되지 않습니다',
+          detail:
+            'Chrome 또는 Edge 브라우저로 접속한 뒤 상단 헤더의 [폴더 설정]에서 폴더를 지정해 주세요.',
+          action_hint: 'folder_settings',
+        });
+      }
+    }
+
+    if (issues.length > 0) {
+      setPrereqWarning({ service, issues, query });
+      return;
+    }
+
+    await proceedOpenService(service, query);
   };
 
   const categoryOrder = useMemo(() => {
@@ -167,11 +253,20 @@ export default function DashboardPage() {
           </div>
         ) : (
           <>
-            <TodayWeatherBanner justLoggedIn={justLoggedIn} />
-
-            <DataDirectorySettings />
-
-            <AssistantChatbot returnedFromService={returnedFromService} />
+            {/* 넓은 화면(1280px 이상)에서만 두 칸. 카드가 없거나 숨으면 챗봇이 전체 폭을 쓴다(flex-1). */}
+            <div className={assistantOpen ? 'xl:flex xl:gap-5' : ''}>
+              <div className="min-w-0 flex-1">
+                <AssistantChatbot
+                  returnedFromService={returnedFromService}
+                  onOpenChange={setAssistantOpen}
+                />
+              </div>
+              <HomeWidgets
+                services={dashboard.all_services}
+                onOpen={handleSelectService}
+                side={assistantOpen}
+              />
+            </div>
 
             <RecommendBanner
               personalTop3={dashboard.personal_top3}
@@ -306,6 +401,97 @@ export default function DashboardPage() {
           </>
         )}
       </main>
+
+      {/* 서비스 실행 전 누락 설정 경고 모달 */}
+      {prereqWarning && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="서비스 실행 전 설정 확인"
+          data-testid="service-prereq-modal"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPrereqWarning(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+        >
+          <div className="w-full max-w-lg rounded-2xl bg-white border border-amber-200 shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between gap-3 px-5 py-4 bg-amber-50 border-b border-amber-200">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-9 h-9 rounded-xl bg-amber-500 text-white inline-flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <h2 className="text-base font-bold text-slate-900 truncate">
+                    {prereqWarning.service.name} 실행 전 설정 필요
+                  </h2>
+                  <p className="text-xs text-amber-900/80">
+                    아래 설정이 누락되어 일부 또는 전체 기능이 정상 동작하지 않을 수 있습니다.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPrereqWarning(null)}
+                aria-label="닫기"
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-white hover:text-slate-800"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3 max-h-[60vh] overflow-y-auto">
+              {prereqWarning.issues.map((issue) => (
+                <div
+                  key={issue.code}
+                  data-testid={`prereq-issue-${issue.code}`}
+                  className="rounded-xl border border-rose-200 bg-rose-50/60 p-3.5 space-y-1"
+                >
+                  <div className="flex items-center gap-1.5 text-sm font-bold text-rose-900">
+                    {issue.action_hint === 'folder_settings' ? (
+                      <FolderCog className="w-4 h-4 text-rose-600 shrink-0" aria-hidden="true" />
+                    ) : issue.action_hint === 'model_settings' ? (
+                      <Sliders className="w-4 h-4 text-rose-600 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <KeyRound className="w-4 h-4 text-rose-600 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>{issue.title}</span>
+                  </div>
+                  <p className="text-xs text-slate-700 leading-relaxed pl-5.5">
+                    {issue.detail}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 px-5 py-3.5 bg-slate-50 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setPrereqWarning(null)}
+                data-testid="prereq-close-btn"
+                className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
+              >
+                {isApiKeyBlockedWarning(prereqWarning)
+                  ? 'Main 화면으로 돌아가기'
+                  : '닫고 설정 먼저 업데이트'}
+              </button>
+              {!isApiKeyBlockedWarning(prereqWarning) && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const { service: targetSvc, query } = prereqWarning;
+                    setPrereqWarning(null);
+                    await proceedOpenService(targetSvc, query);
+                  }}
+                  data-testid="prereq-proceed-btn"
+                  className="rounded-xl bg-amber-600 hover:bg-amber-700 px-4 py-2 text-xs font-bold text-white shadow-xs"
+                >
+                  그래도 열기
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

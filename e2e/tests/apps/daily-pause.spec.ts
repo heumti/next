@@ -1,8 +1,12 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
+import { execFileSync } from 'child_process';
+import path from 'path';
 import {
+  BACKEND_URL,
   loginViaUI,
   registerUserViaApi,
   resetTestDb,
+  resolvePythonExe,
 } from '../../fixtures/auth.fixture';
 
 // daily-pause 단독 스펙: npx playwright test tests/apps/daily-pause.spec.ts
@@ -18,6 +22,41 @@ const user = {
   password: 'Password!123',
 };
 
+// 「내 장식」 목록에서 그 장식의 번호(piece id)를 읽는다. 같은 장식이 여러 개면 nth번째(교환 순서).
+async function pieceIdOf(page: Page, decor: string, nth = 0) {
+  const el = page.locator(`[data-testid^="${ID}-garden-decor-piece-"][data-decor="${decor}"]`).nth(nth);
+  return (await el.getAttribute('data-testid'))!.split('-').pop()!;
+}
+
+// 쉼 포인트가 필요한 E2E(§17)용: 만개해 도감에 담은 튤립 화분(물 30방울) + 지금 키우는 씨앗 화분을 서비스 DB에 직접 적는다.
+// 포인트는 서버가 이 기록에서 계산하므로(튤립 60 + 새 꽃 뱃지 20 = 80P), 교환·놓기는 실제 서버 판정을 그대로 거친다.
+// 브라우저로 물을 30번 주려면 하루 물 제한 때문에 며칠이 걸려서 기록을 바로 넣는다.
+function seedFinishedTulip(username: string) {
+  const backendDir = path.resolve(__dirname, '../../../backend');
+  const script = `
+import sqlite3, sys
+core = sqlite3.connect(sys.argv[1])
+uid = core.execute("SELECT id FROM users WHERE username=?", (sys.argv[3],)).fetchone()[0]
+core.close()
+conn = sqlite3.connect(sys.argv[2])
+cur = conn.execute("INSERT INTO app_daily_pause_garden_pots (user_id, pot_no, seed_kind, flower, planted_at, collected_at) "
+                   "VALUES (?, 1, 'chosen', 'tulip', '2026-11-01 00:00:00', '2026-11-05 00:00:00')", (uid,))
+pot_id = cur.lastrowid
+for n in range(30):
+    conn.execute("INSERT INTO app_daily_pause_garden_waters (user_id, pot_id, day, seq, watered_at) VALUES (?, ?, ?, ?, '2026-11-01 00:00:00')",
+                 (uid, pot_id, f"2026-11-0{1 + n // 10}", n % 10 + 1))
+conn.execute("INSERT INTO app_daily_pause_garden_pots (user_id, pot_no, seed_kind, flower, planted_at, collected_at) "
+             "VALUES (?, 2, 'random', 'iris', '2026-11-06 00:00:00', NULL)", (uid,))
+conn.commit()
+conn.close()
+`;
+  execFileSync(
+    resolvePythonExe(),
+    ['-c', script, path.join(backendDir, 'test_app.db'), path.join(backendDir, 'test_service_dbs', 'daily_pause.db'), username],
+    { cwd: backendDir },
+  );
+}
+
 test.describe('오늘의 쉼표 (daily-pause)', () => {
   test.beforeEach(async ({ page, request }) => {
     resetTestDb();
@@ -26,6 +65,13 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await page.getByTestId(`service-icon-${SLUG}`).first().click();
     await expect(page).toHaveURL(new RegExp(`/apps/${SLUG}`));
     await expect(page.getByTestId(`app-workspace-${SLUG}`)).toBeVisible();
+  });
+
+  // 응답을 고쳐 주는 route는 route.fetch()로 실제 서버를 부른다. 테스트가 끝나는 순간 그 요청이
+  // 아직 진행 중이면 "Test ended" 오류가 나서, 다음 테스트의 실패로 잘못 잡힌다(가끔만 실패).
+  // 테스트마다 끝에서 route를 걷어 내고, 진행 중이던 요청의 오류는 무시한다.
+  test.afterEach(async ({ page }) => {
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
   });
 
   test('별자리 운세를 보여 준다 (백엔드 Mock 모드)', async ({ page }) => {
@@ -38,6 +84,12 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     const result = page.getByTestId(`${ID}-fortune-result`);
     await expect(result).toBeVisible();
     await expect(result).toContainText('물고기자리');
+    // 총운은 100점 게이지: 「82/100 좋음」처럼 숫자·단계 이름과 막대(meter)
+    const overall = page.getByTestId(`${ID}-fortune-overall`);
+    await expect(overall).toContainText(/\d+\/100(아주 좋음|좋음|보통|숨 고르기|쉬어 가기)/);
+    const now = Number(await overall.getByRole('meter').getAttribute('aria-valuenow'));
+    expect(now).toBeGreaterThanOrEqual(30);
+    expect(now).toBeLessThanOrEqual(100);
     await expect(page.getByTestId(`${ID}-fortune-message`)).toContainText('(예시 문장)');
   });
 
@@ -54,6 +106,61 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await expect(result).toBeVisible();
     await expect(result).toContainText('戊午');
     await expect(result).toContainText('시주');
+  });
+
+  test('운세 기간: 이번 주 막대 7칸 → 다음 달 달력, 사주 월간 관계 분포', async ({ page }) => {
+    await page.getByTestId(`${ID}-zodiac-month-3`).click();
+    await page.getByTestId(`${ID}-zodiac-day-14`).click();
+    await page.getByTestId(`${ID}-zodiac-period-week`).click();
+    await expect(page.getByTestId(`${ID}-zodiac-submit`)).toHaveText('물고기자리의 이번 주 읽기');
+    await page.getByTestId(`${ID}-zodiac-submit`).click();
+
+    // 이번 주: 월~일 7칸, 오늘이 그 안에 있다 (실제 날짜를 쓰므로 모양만 확인)
+    const week = page.getByTestId(`${ID}-zodiac-week`);
+    await expect(week).toBeVisible();
+    await expect(week.locator(`[data-testid^="${ID}-zodiac-day-"]`)).toHaveCount(7);
+    await expect(week).toContainText('오늘');
+    await expect(page.getByTestId(`${ID}-fortune-range`)).toContainText('이번 주');
+    await expect(page.getByTestId(`${ID}-fortune-message`)).toContainText('이번 주');
+
+    // 막대를 누르면 그날 점수·설명이 열리고, 같은 막대를 다시 누르면 닫힌다
+    const detail = page.getByTestId(`${ID}-zodiac-selected-day`);
+    await expect(detail).toHaveCount(0);
+    const firstBar = week.locator(`[data-testid^="${ID}-zodiac-day-"]`).first();
+    await firstBar.click();
+    await expect(firstBar).toHaveAttribute('aria-pressed', 'true');
+    await expect(detail).toContainText('(월)');
+    await expect(detail).toContainText(/총운 \d+점 · /);
+    await firstBar.click();
+    await expect(detail).toHaveCount(0);
+
+    // 결과를 본 뒤에는 기간 단추만 눌러도 같은 생일로 바로 다시 보여 준다
+    await page.getByTestId(`${ID}-zodiac-period-month`).click();
+    await page.getByTestId(`${ID}-zodiac-offset-1`).click();
+    const month = page.getByTestId(`${ID}-zodiac-calendar`);
+    await expect(page.getByTestId(`${ID}-fortune-range`)).toContainText('다음 달');
+    const days = await month.locator(`[data-testid^="${ID}-zodiac-day-"]`).count();
+    expect(days).toBeGreaterThanOrEqual(28);
+    expect(days).toBeLessThanOrEqual(31);
+    await expect(page.getByTestId(`${ID}-zodiac-best-days`)).toContainText('월');
+
+    // 사주 월간: 날마다의 관계를 세어 합이 그 달 날짜 수가 된다
+    await page.getByTestId(`${ID}-tab-saju`).click();
+    await page.getByTestId(`${ID}-saju-year`).selectOption('2000');
+    await page.getByTestId(`${ID}-saju-month`).selectOption('1');
+    await page.getByTestId(`${ID}-saju-day`).selectOption('1');
+    await page.getByTestId(`${ID}-saju-period-month`).click();
+    await expect(page.getByTestId(`${ID}-saju-preview`)).toContainText('당신의 이번 달');
+    await page.getByTestId(`${ID}-saju-submit`).click();
+    const rel = page.getByTestId(`${ID}-saju-relations`);
+    await expect(rel).toBeVisible();
+    const total = (await rel.innerText()).match(/(\d+)일/g)!.reduce((a, x) => a + parseInt(x, 10), 0);
+    const sajuDays = await page.getByTestId(`${ID}-saju-calendar`).locator(`[data-testid^="${ID}-saju-day-"]`).count();
+    expect(total).toBe(sajuDays);
+
+    // 사주 달력의 날짜를 누르면 그날의 관계 이름과 설명까지 보인다
+    await page.getByTestId(`${ID}-saju-calendar`).locator(`[data-testid^="${ID}-saju-day-"]`).nth(9).click();
+    await expect(page.getByTestId(`${ID}-saju-selected-day`)).toContainText(/날 — /);
   });
 
   test('일하는 스타일: 안내 → 40문항 → 결과', async ({ page }) => {
@@ -118,6 +225,42 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await expect(page.getByTestId(`${ID}-tarot-message`)).toHaveText(first ?? '');
   });
 
+  test('타로 주간·월간: 이번 주 세 장(초반·중반·후반) → 새로고침 뒤 잠김, 다음 달·오늘은 따로 뽑는다', async ({ page }) => {
+    const T = `${ID}-tarot`;
+    await page.getByTestId(`${ID}-tab-tarot`).click();
+    await page.getByTestId(`${T}-period-week`).click();
+    await expect(page.getByTestId(`${T}-topic-today`)).toHaveText('한 주 전체');
+    await expect(page.getByTestId(`${T}-limit`)).toContainText('한 주에 한 번');
+    await page.getByTestId(`${T}-spread-three`).click();
+    await page.getByTestId(`${T}-shuffle`).click();
+    for (const i of [2, 9, 15]) await page.getByTestId(`${T}-slot-${i}`).press('Enter');
+    await page.getByTestId(`${T}-open`).click();
+    for (const [i, label] of ['초반', '중반', '후반'].entries()) {
+      await expect(page.getByTestId(`${T}-card-${i}`)).toContainText(label);
+    }
+    await expect(page.getByTestId(`${T}-result`)).toContainText('이번 주 (');
+    await expect(page.getByTestId(`${T}-message`)).toContainText('이번 주에 당신에게 온 카드는');
+
+    await page.reload();
+    await page.getByTestId(`${ID}-tab-tarot`).click();
+    await page.getByTestId(`${T}-spread-three`).click();
+    await expect(page.getByTestId(`${T}-shuffle`)).toBeEnabled(); // 오늘 타로는 아직 뽑지 않았다
+    await page.getByTestId(`${T}-period-week`).click();
+    await expect(page.getByTestId(`${T}-locked`)).toContainText('이번 주 카드는 이미 뽑았어요');
+
+    // 휴대폰 폭에서 다음 달 한 장
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.getByTestId(`${T}-period-month`).click();
+    await page.getByTestId(`${T}-offset-1`).click();
+    await page.getByTestId(`${T}-spread-one`).click();
+    await page.getByTestId(`${T}-shuffle`).click();
+    await page.getByTestId(`${T}-slot-4`).press('Enter');
+    await page.getByTestId(`${T}-open`).click();
+    await expect(page.getByTestId(`${T}-card-0`)).toContainText('다음 달의 카드');
+    const box = (await page.getByTestId(`${T}-result`).boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(375);
+  });
+
   test('쉼 화분: 씨앗 심기 → 기본 물 3번 → 미션(운세)으로 물 받기, 머리말 화분과 새로고침 뒤에도 유지', async ({ page }) => {
     const G = `${ID}-garden`;
     // 처음에는 씨앗이 없어 머리말 화분이 '씨앗 심기'를 안내한다
@@ -174,6 +317,411 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await expect(page.getByTestId(`${G}-book-tulip`)).toHaveAttribute('data-collected', 'false');
   });
 
+  test('쉼 화분 뱃지: 마우스 올리면 통계 말풍선, 누르면 고정·Esc로 닫기, 좁은 화면에서도 화면 안', async ({ page }) => {
+    const G = `${ID}-garden`;
+    // 뱃지는 만개(30방울)해야 받으므로, 실제 서버 응답에 뱃지만 덧붙인다. 모킹은 이 서비스 주소로만 한정한다.
+    // 맨 왼쪽은 이름이 짧은(버튼이 좁은) 뱃지에 긴 안내 문구(percent=null)를 넣어, 말풍선을 가운데 맞추면
+    // 화면 왼쪽 밖으로 넘치는 경우를 재현한다.
+    const badges = [
+      { id: 'flower:daisy', kind: 'flower', flower: 'daisy', name: '데이지 뱃지', earned_on: '2026-12-01', holders: 3, my_rank: 2, percent: null },
+      { id: 'flower:sunflower', kind: 'flower', flower: 'sunflower', name: '해바라기 뱃지', earned_on: '2026-12-02', holders: 12, my_rank: 3, percent: 18 },
+    ];
+    await page.route(`**/api/ai-apps/${SLUG}/**`, async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      if (json?.result?.garden) json.result.garden.badges = badges;
+      await route.fulfill({ response, json });
+    });
+    await page.setViewportSize({ width: 320, height: 720 }); // 좁은 휴대폰
+    await page.reload();
+    await page.getByTestId(`${ID}-tab-garden`).click();
+
+    const daisy = page.getByTestId(`${G}-badge-flower-daisy`);
+    const tip = page.getByTestId(`${G}-badge-stats-flower-daisy`);
+    await expect(daisy).toBeVisible();
+    await expect(tip).toHaveCount(0);
+
+    // 마우스를 올리면 열리고(화면 안에 들어옴), 치우면 닫힌다
+    await daisy.hover();
+    await expect(tip).toContainText('3명이 받았어요');
+    await expect(tip).toContainText('나는 2번째');
+    await expect(tip).toContainText('아직 함께 키우는 사람이 적어요'); // 심어 본 사람이 적으면 % 대신 안내
+    const box = await tip.boundingBox();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(320);
+    await page.mouse.move(2, 2);
+    await expect(tip).toHaveCount(0);
+
+    // 누르면 마우스를 치워도 열린 채로 고정되고, Esc로 닫힌다
+    const sun = page.getByTestId(`${G}-badge-flower-sunflower`);
+    const sunTip = page.getByTestId(`${G}-badge-stats-flower-sunflower`);
+    await sun.click();
+    await page.mouse.move(2, 2);
+    await expect(sunTip).toContainText('화분 키우는 사람의 18%');
+    await expect(sun).toHaveAttribute('aria-expanded', 'true');
+    await page.keyboard.press('Escape');
+    await expect(sunTip).toHaveCount(0);
+  });
+
+  test('쉼 화분 꾸미기: 잠긴 화분은 여는 방법 안내, 열린 화분을 고르면 큰 화분·머리말 화분이 바뀐다', async ({ page }) => {
+    const G = `${ID}-garden`;
+    // 화분이 열리려면 뱃지(만개 30방울)가 필요하므로, 실제 서버 응답에서 튤립 화분만 열린 것으로 바꾼다.
+    // 화분 고르기 요청은 서버가 잠김을 다시 판정하므로(pytest가 확인), 여기서는 고른 결과만 흉내 낸다.
+    // 모킹은 이 서비스 주소로만 한정한다.
+    await page.route(`**/api/ai-apps/${SLUG}/**`, async (route) => {
+      const body = route.request().postDataJSON() ?? {};
+      const choosing = body.mode === 'garden_pot_style';
+      const response = await route.fetch(choosing ? { postData: JSON.stringify({ mode: 'garden' }) } : undefined);
+      const json = await response.json();
+      const garden = json?.result?.garden;
+      if (garden) {
+        for (const st of garden.pot_styles) if (st.id === 'flower:tulip') st.unlocked = true;
+        if (choosing) {
+          Object.assign(json.result, { mode: 'garden_pot_style', ok: true, reason: null });
+          garden.pot_style = body.pot_style;
+          garden.message = '델프트 블루 화분에 옮겨 심었어요.';
+        }
+      }
+      await route.fulfill({ response, json });
+    });
+    await page.reload();
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await page.getByTestId(`${G}-seed-tulip`).click();
+    await page.getByTestId(`${G}-plant`).click();
+    await expect(page.getByTestId(`${G}-stage`)).toHaveText('씨앗');
+
+    // 처음에는 기본 토분
+    const basic = page.getByTestId(`${G}-potstyle-basic`);
+    await expect(basic).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId(`${G}-pot`).locator('[data-pot-style]')).toHaveAttribute('data-pot-style', 'basic');
+
+    // 잠긴 화분: 누르면 여는 방법을 알려 주고 고르지 않는다
+    await page.getByTestId(`${G}-potstyle-gold`).click();
+    await expect(page.getByTestId(`${G}-potstyle-hint`)).toContainText('무작위 꽃 10종을 모두 피우면 열려요');
+    await expect(page.getByTestId(`${G}-potstyle-gold`)).toHaveAttribute('aria-pressed', 'false');
+
+    // 열린 화분: 고르면 큰 화분과 머리말 작은 화분이 함께 바뀐다
+    const tulip = page.getByTestId(`${G}-potstyle-flower-tulip`);
+    await expect(tulip).toHaveAttribute('data-unlocked', 'true');
+    await tulip.click();
+    await expect(tulip).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId(`${G}-message`)).toContainText('델프트 블루 화분');
+    await expect(page.getByTestId(`${G}-pot`).locator('[data-pot-style]')).toHaveAttribute('data-pot-style', 'flower:tulip');
+    await expect(page.getByTestId(`${ID}-minipot`).locator('[data-pot-style]')).toHaveAttribute('data-pot-style', 'flower:tulip');
+  });
+
+  test('쉼 화분 전시관: 별명 금칙어 안내 → 전시 켜기 → 이웃 화분에 하트 하루 한 번, 내 화분에는 못 누름', async ({ page, request }) => {
+    const G = `${ID}-garden`;
+    // 이웃 정원사: API로 가입·로그인해 무작위 씨앗을 심고 전시를 켠다 (다른 사람 화면을 따로 열 필요 없음)
+    const neighbor = { username: 'daily_pause_e2e_nb', name: '이웃', email: 'daily_pause_e2e_nb@example.com', password: 'Password!123' };
+    await registerUserViaApi(request, neighbor);
+    const login = await request.post(`${BACKEND_URL}/api/auth/login`, { data: { username: neighbor.username, password: neighbor.password } });
+    const headers = { Authorization: `Bearer ${(await login.json()).access_token}` };
+    const call = (data: object) => request.post(`${BACKEND_URL}/api/ai-apps/${SLUG}/run`, { headers, data });
+    await call({ mode: 'garden_plant', seed: 'random' });
+    const on = await call({ mode: 'garden_showcase_set', is_on: true, nickname: '이웃 정원사', flowers: [] });
+    expect((await on.json()).result.ok).toBe(true);
+
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    // 전시를 켜기 전에도 전시관은 볼 수 있다: 이웃 카드 하나
+    await page.getByTestId(`${G}-view-showcase`).click();
+    await expect(page.locator(`[data-testid^="${G}-showcase-card-"]`)).toHaveCount(1);
+
+    // 내 전시 켜기: 금칙어는 저장되지 않고 안내만, 올바른 별명이면 전시관에 걸린다
+    await page.getByTestId(`${G}-view-mine`).click();
+    await page.getByTestId(`${G}-showcase-toggle`).click();
+    await page.getByTestId(`${G}-showcase-nickname`).fill('운영자');
+    await page.getByTestId(`${G}-showcase-save`).click();
+    await expect(page.getByTestId(`${G}-showcase-note`)).toContainText('쓸 수 없는 낱말');
+    await page.getByTestId(`${G}-showcase-nickname`).fill('쉼표 정원사');
+    await page.getByTestId(`${G}-showcase-save`).click();
+    await expect(page.getByTestId(`${G}-showcase-note`)).toContainText('걸었어요');
+
+    await page.getByTestId(`${G}-view-showcase`).click();
+    const cards = page.locator(`[data-testid^="${G}-showcase-card-"]`);
+    await expect(cards).toHaveCount(2);
+    const mine = cards.filter({ hasText: '내 화분' });
+    await expect(mine).toContainText('쉼표 정원사');
+    await expect(mine.locator(`[data-testid^="${G}-showcase-heart-"]`)).toBeDisabled();
+
+    const nb = cards.filter({ hasText: '이웃 정원사' });
+    const heart = nb.locator(`[data-testid^="${G}-showcase-heart-"]`);
+    await expect(heart).toContainText('0');
+    await heart.click();
+    await expect(heart).toHaveAttribute('aria-pressed', 'true');
+    await expect(heart).toContainText('1');
+    await expect(heart).toBeDisabled(); // 오늘은 한 번만
+
+    // 이웃이 받은 하트는 이웃의 내 전시 설정에 숫자로만 보인다
+    const nbGarden = await (await call({ mode: 'garden' })).json();
+    expect(nbGarden.result.garden.my_showcase.hearts_total).toBe(1);
+  });
+
+  test('크리스마스 장식: 교환소 맨 위에 4종이 모여 있고, 교환하면 화분에 그려진다', async ({ page }) => {
+    const G = `${ID}-garden`;
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await expect(page.getByTestId(`${G}-points`)).toHaveText('0');
+    seedFinishedTulip(user.username);
+    await page.reload();
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await expect(page.getByTestId(`${G}-points`)).toHaveText('80');
+
+    const group = page.getByTestId(`${G}-decor-group-christmas`);
+    await expect(group.locator(`[data-testid^="${G}-decor-buy-"]`)).toHaveCount(4);
+    // 모양 종류 칸에 한 번 더 나오지 않는다
+    await expect(page.getByTestId(`${G}-decor-gift`)).toHaveCount(1);
+    await expect(page.getByTestId(`${G}-decor-buy-xmas_tree`)).toBeDisabled(); // 100P
+
+    await page.getByTestId(`${G}-decor-buy-gift`).click();
+    await expect(page.getByTestId(`${G}-decor-note`)).toContainText('선물 상자를 교환해 화분에 놓았어요');
+    await page.getByTestId(`${G}-decor-buy-bell`).click();
+    await expect(page.getByTestId(`${G}-points`)).toHaveText('0');
+    await expect(page.locator('[data-decor="gift"]').first()).toBeVisible();
+    await expect(page.locator('[data-decor="bell"]').first()).toBeVisible();
+  });
+
+  test('쉼 포인트와 장식: 교환하면 바로 놓이고, 같은 모양도 여러 개 놓으며, 「내 장식」에서 빼기·놓기', async ({ page }) => {
+    const G = `${ID}-garden`;
+    // 먼저 화분 탭을 한 번 열어 서비스 DB의 표가 만들어지게 한 뒤 기록을 넣는다.
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await expect(page.getByTestId(`${G}-points`)).toHaveText('0');
+    seedFinishedTulip(user.username);
+    await page.reload();
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await expect(page.getByTestId(`${G}-points`)).toHaveText('80');
+
+    // 나비(90P)는 10P가 모자라 잠겨 있다
+    await expect(page.getByTestId(`${G}-decor-buy-butterfly`)).toBeDisabled();
+    await expect(page.getByTestId(`${G}-decor-butterfly`)).toContainText('10P 더 필요');
+
+    // 빨간 버섯(50P) 교환 → 바로 화분에 놓인다
+    await page.getByTestId(`${G}-decor-buy-mushroom`).click();
+    await expect(page.getByTestId(`${G}-decor-note`)).toContainText('빨간 버섯을 교환해 화분에 놓았어요');
+    await expect(page.getByTestId(`${G}-points`)).toHaveText('30');
+    await expect(page.getByTestId(`${G}-decor-mushroom`)).toContainText('가진 1개');
+    const pot = page.getByTestId(`${G}-pot`);
+    await expect(pot.locator('[data-decor="mushroom"]')).toHaveCount(1);
+
+    // 조약돌(30P)도 같은 흙 위 모양이지만 자리 제한이 없어(§17-11) 둘 다 놓인다
+    await page.getByTestId(`${G}-decor-buy-pebbles`).click();
+    await expect(page.getByTestId(`${G}-points`)).toHaveText('0');
+    await expect(pot.locator('[data-decor="pebbles"]')).toHaveCount(1);
+    await expect(pot.locator('[data-decor="mushroom"]')).toHaveCount(1);
+    await expect(page.getByTestId(`${G}-decor-placed-count`)).toHaveText('2/6');
+
+    // 「내 장식」에서 빼면 그림에서 사라지고, 다시 놓으면 돌아온다 (가진 장식은 그대로)
+    const id = await pieceIdOf(page, 'mushroom');
+    const toggle = page.getByTestId(`${G}-decor-toggle-${id}`);
+    await toggle.click();
+    await expect(toggle).toHaveText('놓기');
+    await expect(pot.locator('[data-decor="mushroom"]')).toHaveCount(0);
+    await expect(page.getByTestId(`${G}-decor-placed-count`)).toHaveText('1/6');
+    await toggle.click();
+    await expect(toggle).toHaveText('빼기');
+    await expect(pot.locator('[data-decor="mushroom"]')).toHaveCount(1);
+  });
+
+  test('장식 자유 배치: 옮기기 모드에서 끌어 놓으면 저장되어 새로고침 뒤에도 그 자리, 제자리로 돌아가기', async ({ page }) => {
+    const G = `${ID}-garden`;
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await expect(page.getByTestId(`${G}-points`)).toHaveText('0');
+    seedFinishedTulip(user.username);
+    await page.reload();
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await page.getByTestId(`${G}-decor-buy-mushroom`).click();
+    await expect(page.getByTestId(`${G}-decor-placed-count`)).toHaveText('1/6');
+    const id = await pieceIdOf(page, 'mushroom');
+
+    const pot = page.getByTestId(`${G}-pot`);
+    const mushroom = pot.locator('[data-decor="mushroom"]');
+    await expect(mushroom).toHaveAttribute('transform', 'translate(44 104)'); // 기본 위치
+
+    // 옮기기 모드에 들어가 점선 손잡이를 오른쪽 아래로 끈다
+    await page.getByTestId(`${G}-decor-move`).click();
+    const handle = page.getByTestId(`${G}-decor-handle-${id}`);
+    await handle.scrollIntoViewIfNeeded();
+    const box = (await handle.boundingBox())!;
+    const saved = page.waitForResponse((r) => r.url().includes(`/api/ai-apps/${SLUG}/`) && r.request().postDataJSON()?.mode === 'garden_decor_move');
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i++) await page.mouse.move(box.x + box.width / 2 + i * 5, box.y + box.height / 2 + i * 3);
+    await page.mouse.up();
+    const body = (await (await saved).json()).result;
+    expect(body.ok).toBe(true);
+    const moved = body.garden.decor_pieces.find((p: { id: number }) => String(p.id) === id);
+    expect(moved.x).toBeGreaterThan(44);
+    expect(moved.y).toBeGreaterThan(104);
+    await page.getByTestId(`${G}-decor-move-done`).click();
+    await expect(mushroom).toHaveAttribute('transform', `translate(${moved.x} ${moved.y})`);
+
+    // 새로고침해도 옮긴 자리에 있다 (서버에 저장됨)
+    await page.reload();
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await expect(mushroom).toHaveAttribute('transform', `translate(${moved.x} ${moved.y})`);
+
+    // 제자리로: 장식을 눌러 고르면 아래 막대에 버튼이 생긴다
+    await page.getByTestId(`${G}-decor-move`).click();
+    await handle.scrollIntoViewIfNeeded();
+    await handle.click();
+    await page.getByTestId(`${G}-decor-reset`).click();
+    await expect(mushroom).toHaveAttribute('transform', 'translate(44 104)');
+  });
+
+  test('장식 뒤집기·돌리기: 버튼으로 반전·15°, 새로고침 뒤 유지, 회전 손잡이를 끌면 90°에 딱 맞춰진다', async ({ page }) => {
+    const G = `${ID}-garden`;
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await expect(page.getByTestId(`${G}-points`)).toHaveText('0');
+    seedFinishedTulip(user.username);
+    await page.reload();
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await page.getByTestId(`${G}-decor-buy-mushroom`).click();
+    await expect(page.getByTestId(`${G}-decor-placed-count`)).toHaveText('1/6');
+    const id = await pieceIdOf(page, 'mushroom');
+
+    const pot = page.getByTestId(`${G}-pot`);
+    const mushroom = pot.locator('[data-decor="mushroom"]');
+    await page.getByTestId(`${G}-decor-move`).click();
+    const handle = page.getByTestId(`${G}-decor-handle-${id}`);
+    await handle.scrollIntoViewIfNeeded();
+    await handle.click(); // 누르면 골라지고 뒤집기·돌리기 버튼이 나온다
+    await expect(handle).toHaveAttribute('data-selected', 'on');
+    await expect(page.getByTestId(`${G}-decor-pose-bar`)).toContainText('빨간 버섯');
+
+    await page.getByTestId(`${G}-decor-flip`).click();
+    await expect(mushroom).toHaveAttribute('data-flip', 'on');
+    await page.getByTestId(`${G}-decor-turn-right`).click();
+    await expect(mushroom).toHaveAttribute('data-angle', '15');
+    await expect(page.getByTestId(`${G}-decor-angle`)).toHaveText('15°');
+
+    // 새로고침해도 그대로 (서버에 저장됨)
+    await page.reload();
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await expect(mushroom).toHaveAttribute('data-flip', 'on');
+    await expect(mushroom).toHaveAttribute('data-angle', '15');
+
+    // 회전 손잡이를 회전 중심의 오른쪽(시계 방향 90°, 3°만큼 덜)으로 끌면 90°에 딱 맞춰져 저장된다
+    await page.getByTestId(`${G}-decor-move`).click();
+    await handle.scrollIntoViewIfNeeded();
+    await handle.click();
+    const turn = page.getByTestId(`${G}-decor-turn-${id}`);
+    await expect(turn).toBeVisible();
+    const center = await handle.evaluate((el) => {
+      const m = (el as SVGGraphicsElement).getScreenCTM()!; // 장식 기준점까지 옮긴 좌표계 → 화면
+      const [cx, cy] = [0, -8.5]; // 흙 위 장식의 회전 중심
+      return { x: m.a * cx + m.c * cy + m.e, y: m.b * cx + m.d * cy + m.f };
+    });
+    const tb = (await turn.locator('circle').nth(1).boundingBox())!;
+    const saved = page.waitForResponse((r) => r.url().includes(`/api/ai-apps/${SLUG}/`) && r.request().postDataJSON()?.mode === 'garden_decor_pose');
+    await page.mouse.move(tb.x + tb.width / 2, tb.y + tb.height / 2);
+    await page.mouse.down();
+    const R = 50;
+    for (let i = 1; i <= 10; i++) {
+      const a = ((15 + (87 - 15) * (i / 10)) * Math.PI) / 180;
+      await page.mouse.move(center.x + R * Math.sin(a), center.y - R * Math.cos(a));
+    }
+    await page.mouse.up();
+    const body = (await (await saved).json()).result;
+    const posed = body.garden.decor_pieces.find((p: { id: number }) => String(p.id) === id);
+    expect([posed.flip, posed.angle]).toEqual([true, 90]);
+    await expect(mushroom).toHaveAttribute('data-angle', '90');
+
+    // 제자리로: 위치와 모양이 함께 처음으로
+    await page.getByTestId(`${G}-decor-reset`).click();
+    await expect(mushroom).toHaveAttribute('data-flip', 'off');
+    await expect(mushroom).toHaveAttribute('data-angle', '0');
+  });
+
+  test('메인 화분 카드: 누르면 「쉼 화분」 탭이 바로 열리고, 심고 돌아오면 카드가 바뀐다', async ({ page }) => {
+    await page.locator('header a[href="/"]').click();
+    const card = page.getByTestId(`${ID}-home-card`);
+    await expect(card).toContainText('아직 심은 씨앗이 없어요');
+
+    // 서비스 아이콘과 같은 길로 열리므로 이용 기록은 딱 한 번만 시작되어야 한다(두 번이면 클릭 수가 부풀려진다).
+    let starts = 0;
+    page.on('request', (r) => {
+      if (r.url().endsWith('/api/usage/start')) starts += 1;
+    });
+    await card.click();
+    await expect(page).toHaveURL(new RegExp(`/apps/${SLUG}\\?.*tab=garden`));
+    await expect(page).toHaveURL(/session=\d+/);
+    await expect(page.getByTestId(`${ID}-tab-garden`)).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId(`${ID}-garden-seed-picker`)).toBeVisible();
+    expect(starts).toBe(1);
+
+    await page.getByTestId(`${ID}-garden-seed-tulip`).click();
+    await page.getByTestId(`${ID}-garden-plant`).click();
+    await expect(page.getByTestId(`${ID}-garden-seed-picker`)).toBeHidden();
+    await page.locator('header a[href="/"]').click();
+    await expect(page.getByTestId(`${ID}-home-title`)).toContainText('튤립');
+    await expect(page.getByTestId(`${ID}-home-detail`)).toContainText('물 3번');
+
+    // 메인에서 바로 물 주기: 화면을 옮기지 않고 남은 물이 줄고, 다 쓰면 버튼이 잠긴다
+    const waterBtn = page.getByTestId(`${ID}-home-water`);
+    for (const left of ['물 2번', '물 1번', '미션을 하면']) {
+      await waterBtn.click();
+      await expect(page.getByTestId(`${ID}-home-detail`)).toContainText(left);
+    }
+    await expect(waterBtn).toBeDisabled();
+    await expect(page).toHaveURL('/');
+    expect(starts).toBe(1); // 물 주기는 서비스를 연 것이 아니다
+
+    // 휴대폰 폭에서도 화면이 가로로 넘치지 않는다
+    await page.setViewportSize({ width: 375, height: 812 });
+    await expect(card).toBeVisible();
+    const box = (await card.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(375);
+  });
+
+  test('메인 화분 카드: 물 주기가 실패하면 안내만 하고, 카드와 남은 물은 그대로다', async ({ page }) => {
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await page.getByTestId(`${ID}-garden-seed-tulip`).click();
+    await page.getByTestId(`${ID}-garden-plant`).click();
+    await expect(page.getByTestId(`${ID}-garden-seed-picker`)).toBeHidden();
+    await page.locator('header a[href="/"]').click();
+    await expect(page.getByTestId(`${ID}-home-detail`)).toContainText('물 3번');
+    await page.route(`**/api/ai-apps/${SLUG}/**`, (route) => route.fulfill({ status: 502, json: { detail: '오류' } }));
+    await page.getByTestId(`${ID}-home-water`).click();
+    await expect(page.getByTestId(`${ID}-home-notice`)).toContainText('물을 주지 못했어요');
+    await expect(page.getByTestId(`${ID}-home-detail`)).toContainText('물 3번');
+  });
+
+  test('메인 화분 카드 자리: 넓은 화면은 챗봇 오른쪽, 챗봇을 접거나 좁은 화면이면 챗봇 아래', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 760 });
+    await page.locator('header a[href="/"]').click();
+    const card = page.getByTestId(`${ID}-home-card`);
+    const chat = page.getByTestId('assistant-chatbot');
+    await expect(card).toBeVisible();
+    // 카드가 챗봇의 '오른쪽'인지 '아래'인지
+    const place = async () => {
+      const [c, b] = [(await card.boundingBox())!, (await chat.boundingBox())!];
+      if (c.x >= b.x + b.width) return 'right';
+      return c.y >= b.y + b.height ? 'below' : 'overlap';
+    };
+    await expect.poll(place).toBe('right');
+    await expect(page.getByTestId(`${ID}-home-title`)).toBeInViewport(); // 스크롤하지 않아도 보인다
+
+    await page.getByTestId('assistant-toggle-btn').click();
+    await expect.poll(place).toBe('below');
+    await page.getByTestId('assistant-toggle-btn').click();
+    await expect.poll(place).toBe('right');
+
+    await page.setViewportSize({ width: 1024, height: 760 });
+    await expect.poll(place).toBe('below');
+  });
+
+  test('메인 화분 카드: 화분을 못 불러오면 카드만 숨고 서비스 목록은 그대로다', async ({ page }) => {
+    await page.route(`**/api/ai-apps/${SLUG}/**`, (route) => route.fulfill({ status: 502, json: { detail: '오류' } }));
+    const failed = page.waitForResponse((r) => r.url().includes(`/api/ai-apps/${SLUG}/run`) && r.status() === 502);
+    await page.goto('/');
+    await failed;
+    await expect(page.getByTestId(`service-icon-${SLUG}`).first()).toBeVisible();
+    await expect(page.getByTestId(`${ID}-home-card`)).toHaveCount(0);
+    // 넓은 화면에서도 오른쪽에 빈 칸을 남기지 않고 챗봇이 전체 폭을 쓴다
+    const widthOf = async (id: string) => (await page.getByTestId(id).boundingBox())!.width;
+    await expect.poll(async () => (await widthOf('assistant-chatbot')) - (await widthOf('all-services-section'))).toBe(0);
+  });
+
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {
     await page.route(`**/api/ai-apps/${SLUG}/**`, (route) =>
       route.fulfill({
@@ -186,6 +734,6 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await page.getByTestId(`${ID}-zodiac-day-1`).click();
     await page.getByTestId(`${ID}-zodiac-submit`).click();
     await expect(page.getByTestId('service-error-fallback')).toBeVisible();
-    await expect(page.getByTestId('back-to-dashboard-btn')).toBeVisible();
+    await expect(page.getByTestId('fallback-back-to-dashboard-btn')).toBeVisible();
   });
 });

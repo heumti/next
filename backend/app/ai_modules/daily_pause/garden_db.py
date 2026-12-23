@@ -16,8 +16,9 @@ from sqlalchemy.orm import Session
 
 from . import garden as g
 from .clock import KST
-from .db import Activity, GardenMission, GardenPot, GardenWater, TarotDraw, service_session
+from .db import Activity, GardenMission, GardenPot, GardenPref, GardenWater, TarotDraw, service_session
 from .portal_usage import PortalService
+from .tarot_cards import TOPICS
 
 Portal = Optional[list[PortalService]]
 
@@ -58,6 +59,20 @@ class CollectionItem:
     count: int
 
 
+@dataclass(frozen=True)
+class BadgeStats:
+    holders: int  # 이 뱃지를 받은 사람 수
+    my_rank: int  # 나는 몇 번째로 받았나 (같은 시각이면 같은 순위)
+    percent: Optional[int]  # 화분을 심어 본 사람 중 몇 %. 심어 본 사람이 적으면 None
+
+
+@dataclass(frozen=True)
+class PotStyleState:
+    style: g.PotStyle
+    unlocked: bool
+    unlock_text: str
+
+
 @dataclass
 class GardenSnapshot:
     pot: Optional[PotState]
@@ -67,6 +82,9 @@ class GardenSnapshot:
     collection: list[CollectionItem]
     badges: list[g.Badge]
     message: str
+    badge_stats: dict[str, BadgeStats] = field(default_factory=dict)
+    pot_style: str = g.DEFAULT_POT_STYLE  # 지금 쓰는 화분 디자인 (§13-13)
+    pot_styles: list[PotStyleState] = field(default_factory=list)
 
 
 @dataclass
@@ -76,6 +94,7 @@ class Outcome:
     snapshot: GardenSnapshot
     stage_up: bool = False
     new_badges: list[g.Badge] = field(default_factory=list)
+    new_pot_styles: list[str] = field(default_factory=list)  # 이번에 새로 열린 화분 (§13-13)
 
 
 def _utc_naive(dt: datetime) -> datetime:
@@ -124,6 +143,75 @@ def _first_bloomed(session: Session, user_id: int) -> dict[str, tuple[date, int]
     return {flower: (_kst_day(first), count) for flower, first, count in rows}
 
 
+# ---------- 화분 꾸미기 (§13-13) ----------
+def _unlocked_ids(badges: list[g.Badge]) -> set[str]:
+    return {st.id for st in g.POT_STYLES if g.pot_style_unlocked(st, badges)}
+
+
+def _current_pot_style(session: Session, user_id: int, badges: list[g.Badge]) -> str:
+    pref = session.get(GardenPref, user_id)
+    # 고른 기록이 없거나(처음), 표에서 빠진 디자인이면 기본 토분. 뱃지는 줄지 않으므로 '열렸다 잠기는' 일은 없지만 한 번 더 확인한다.
+    if pref is None or pref.pot_style not in g.POT_STYLE_BY_ID:
+        return g.DEFAULT_POT_STYLE
+    if not g.pot_style_unlocked(g.POT_STYLE_BY_ID[pref.pot_style], badges):
+        return g.DEFAULT_POT_STYLE
+    return pref.pot_style
+
+
+def set_pot_style(
+    user_id: int, now: datetime, style_id: str, portal: Portal = None, core_database_url: Optional[str] = None
+) -> Outcome:
+    """화분 디자인 고르기. 잠긴 디자인은 서버가 다시 판정해 거절한다(화면 조작으로 열 수 없음)."""
+    with service_session(core_database_url) as session:
+        badges = g.badges_for({f: d for f, (d, _) in _first_bloomed(session, user_id).items()})
+        if not g.pot_style_unlocked(g.POT_STYLE_BY_ID[style_id], badges):
+            return Outcome(False, "pot_locked", _snapshot(session, user_id, now, portal))
+        pref = session.get(GardenPref, user_id)
+        if pref is None:
+            session.add(GardenPref(user_id=user_id, pot_style=style_id, updated_at=_utc_naive(now)))
+        else:
+            pref.pot_style, pref.updated_at = style_id, _utc_naive(now)
+        session.flush()
+        name = g.POT_STYLE_BY_ID[style_id].name
+        return Outcome(True, None, _snapshot(session, user_id, now, portal, f"{name}에 옮겨 심었어요."))
+
+
+# ---------- 뱃지 통계 (§13-12) ----------
+def _badge_stats(session: Session, user_id: int, badges: list[g.Badge]) -> dict[str, BadgeStats]:
+    """내 뱃지마다 받은 사람 수·내 순위·%. 쉼표 전용 DB만 읽고, 다른 사람 정보는 숫자로만 쓴다."""
+    if not badges:
+        return {}
+    # 사용자·꽃별로 처음 도감에 담은 시각 = 그 꽃 뱃지를 받은 시각 (뱃지를 따로 저장하지 않으므로 기록에서 계산)
+    rows = (
+        session.query(GardenPot.user_id, GardenPot.flower, func.min(GardenPot.collected_at))
+        .filter(GardenPot.collected_at.is_not(None))
+        .group_by(GardenPot.user_id, GardenPot.flower)
+        .all()
+    )
+    earned: dict[str, dict[int, datetime]] = {}  # 뱃지 id → {사용자: 받은 시각}
+    per_user: dict[int, dict[str, datetime]] = {}
+    for uid, flower, at in rows:
+        earned.setdefault(f"flower:{flower}", {})[uid] = at
+        per_user.setdefault(uid, {})[flower] = at
+    random_ids = [f.id for f in g.RANDOM_FLOWERS]
+    for uid, firsts in per_user.items():
+        if all(fid in firsts for fid in random_ids):
+            # 큰 뱃지는 마지막 한 종을 담은 순간에 받는다
+            earned.setdefault(g.GRAND_BADGE_ID, {})[uid] = max(firsts[fid] for fid in random_ids)
+
+    gardeners = session.query(func.count(func.distinct(GardenPot.user_id))).scalar() or 0
+    out: dict[str, BadgeStats] = {}
+    for b in badges:
+        holders = earned.get(b.id, {})
+        mine = holders.get(user_id)
+        if mine is None:
+            continue
+        rank = 1 + sum(1 for at in holders.values() if at < mine)
+        percent = round(len(holders) * 100 / gardeners) if gardeners >= g.BADGE_PERCENT_MIN_GARDENERS else None
+        out[b.id] = BadgeStats(holders=len(holders), my_rank=rank, percent=percent)
+    return out
+
+
 # ---------- 미션 판정 ----------
 def _claimed(session: Session, user_id: int, today: date) -> list[GardenMission]:
     return (
@@ -136,9 +224,15 @@ def _claimed(session: Session, user_id: int, today: date) -> list[GardenMission]
 
 def _own_done(session: Session, user_id: int, today: date) -> dict[str, bool]:
     kinds = {k for (k,) in session.query(Activity.kind).filter_by(user_id=user_id, day=today).all()}
-    # 타로는 원래 '오늘 고른 자리'를 저장하므로 그 기록을 그대로 쓴다 (따로 남기지 않음).
-    tarot = session.query(TarotDraw.id).filter_by(user_id=user_id, day=today).first() is not None
-    return {"fortune": "fortune" in kinds, "tarot": tarot, "test": "test" in kinds}
+    # 오늘 타로는 원래 '오늘 고른 자리'를 저장하므로 그 기록을 그대로 쓴다 (따로 남기지 않음).
+    # 주간·월간 기록의 day는 '뽑은 날'이 아니라 기간의 첫날이라 여기서 빼고, 뽑은 날 남긴 활동 표시로 판정한다.
+    tarot = (
+        session.query(TarotDraw.id)
+        .filter(TarotDraw.user_id == user_id, TarotDraw.day == today, TarotDraw.topic.in_(tuple(TOPICS)))
+        .first()
+        is not None
+    )
+    return {"fortune": "fortune" in kinds, "tarot": tarot or "tarot" in kinds, "test": "test" in kinds}
 
 
 def _explore_done(portal: Portal) -> list[PortalService]:
@@ -201,6 +295,8 @@ def _missions(session: Session, user_id: int, today: date, portal: Portal) -> li
 
 
 def _water_left(missions: list[MissionState], today_waters: int) -> int:
+    if g.water_test_mode():
+        return g.TEST_WATER_LEFT
     got = sum(1 for m in missions if m.claimed)
     return max(0, min(g.BASE_WATER + got, g.DAILY_LIMIT) - today_waters)
 
@@ -240,7 +336,7 @@ def _snapshot(
             message = g.pick_message(today, "no_pot")
         elif pot.stage.index == g.BLOOM_STAGE:
             message = g.bloom_message(pot.flower_name or "")
-        elif today_waters >= g.DAILY_LIMIT:
+        elif today_waters >= g.DAILY_LIMIT and not g.water_test_mode():
             message = g.pick_message(today, "daily_limit")
         elif today_waters == 0 and last is not None and (today - _kst_day(last)).days >= g.WELCOME_BACK_DAYS:
             message = g.pick_message(today, "welcome_back")
@@ -251,6 +347,7 @@ def _snapshot(
         else:
             message = g.pick_message(today, "growing")
 
+    badges = g.badges_for({flower: day for flower, (day, _) in bloomed.items()})
     return GardenSnapshot(
         pot=pot,
         today_waters=today_waters,
@@ -260,8 +357,11 @@ def _snapshot(
             CollectionItem(flower, day, count)
             for flower, (day, count) in sorted(bloomed.items(), key=lambda kv: (kv[1][0], kv[0]))
         ],
-        badges=g.badges_for({flower: day for flower, (day, _) in bloomed.items()}),
+        badges=badges,
         message=message,
+        badge_stats=_badge_stats(session, user_id, badges),
+        pot_style=_current_pot_style(session, user_id, badges),
+        pot_styles=[PotStyleState(st, g.pot_style_unlocked(st, badges), g.pot_unlock_text(st, badges)) for st in g.POT_STYLES],
     )
 
 
@@ -309,7 +409,7 @@ def water(user_id: int, now: datetime, portal: Portal = None, core_database_url:
             if before.index == g.BLOOM_STAGE:
                 return Outcome(False, "bloomed", _snapshot(session, user_id, now, portal))
             done_today = _today_waters(session, user_id, today)
-            if done_today >= g.DAILY_LIMIT:
+            if done_today >= g.DAILY_LIMIT and not g.water_test_mode():
                 return Outcome(False, "daily_limit", _snapshot(session, user_id, now, portal))
             if _water_left(_missions(session, user_id, today, portal), done_today) <= 0:
                 return Outcome(False, "no_water", _snapshot(session, user_id, now, portal))
@@ -381,9 +481,13 @@ def collect(user_id: int, now: datetime, portal: Portal = None, core_database_ur
             return Outcome(False, "no_pot", _snapshot(session, user_id, now, portal))
         if _drops(session, pot) < g.BLOOM_DROPS:
             return Outcome(False, "not_bloomed", _snapshot(session, user_id, now, portal))
-        before = {b.id for b in g.badges_for({f: d for f, (d, _) in _first_bloomed(session, user_id).items()})}
+        before_badges = g.badges_for({f: d for f, (d, _) in _first_bloomed(session, user_id).items()})
+        before = {b.id for b in before_badges}
+        before_pots = _unlocked_ids(before_badges)
         name = g.FLOWERS[pot.flower].name
         pot.collected_at = _utc_naive(now)
         session.flush()
         snap = _snapshot(session, user_id, now, portal, f"{g.subject(name)} 도감에 담겼어요. 새 씨앗을 심어 볼까요?")
-        return Outcome(True, None, snap, new_badges=[b for b in snap.badges if b.id not in before])
+        # 새 뱃지와 함께 새로 열린 화분도 알려 준다 (표 순서대로)
+        new_pots = [st.style.id for st in snap.pot_styles if st.unlocked and st.style.id not in before_pots]
+        return Outcome(True, None, snap, new_badges=[b for b in snap.badges if b.id not in before], new_pot_styles=new_pots)

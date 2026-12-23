@@ -1,8 +1,10 @@
 """AI에게 보낼 글. AI는 코드가 정한 점수·키워드를 '문장으로 풀어 쓰는' 일만 한다."""
 
+from datetime import date
 from typing import Optional
 
 from . import saju
+from .period import WEEKDAYS, Period, average, day_label
 from .schema import Lucky, Scores
 from .tarot import Drawn
 from .zodiac import Sign
@@ -37,8 +39,17 @@ def ieyo(word: str) -> str:
     return word + "이에요"
 
 
+def eul_reul(word: str) -> str:
+    """목적격 조사 을/를: '세상을 비추는 태양'을, '큰 나무'를. 따옴표·괄호는 건너뛰고 마지막 한글로 판단한다."""
+    last = next((c for c in reversed(word) if "가" <= c <= "힣"), "")
+    return word + ("을" if last and (ord(last) - 0xAC00) % 28 else "를")
+
+
 def describe_scores(scores: Scores) -> str:
-    return ", ".join(f"{_LABELS[k]} {v}/5" for k, v in scores.model_dump().items())
+    """총운은 '82/100 (좋음)', 나머지는 '4/5'. AI가 단계 이름을 보고 말투를 맞추게 한다."""
+    parts = [f"총운 {scores.overall}/100 ({scores.overall_label})"]
+    parts += [f"{_LABELS[k]} {getattr(scores, k)}/5" for k in ("work", "relation", "rest")]
+    return ", ".join(parts)
 
 
 def build_zodiac_messages(sign: Sign, scores: Scores, lucky: Lucky) -> list[dict[str, str]]:
@@ -79,8 +90,9 @@ def build_saju_messages(
 
 def saju_fallback_message(day: saju.Pillar, rel: saju.Relation, lucky: Lucky) -> str:
     image, _ = saju.STEM_PROFILE[day.stem]
+    quoted = f"'{image}'"
     return (
-        f"{day.hangul} 일주인 당신은 '{image}'를 닮았어요. {rel.description} "
+        f"{day.hangul} 일주인 당신은 {eul_reul(quoted)} 닮았어요. {rel.description} "
         f"오늘의 키워드는 '{lucky.keyword}', 행운의 색은 {ieyo(lucky.color)}."
     )
 
@@ -92,12 +104,117 @@ _FALLBACK_BY_OVERALL = {
     4: "{name}님, 오늘은 차분하게 해 나가면 좋은 결과가 따라오는 날이에요. 작은 성취를 챙겨 보세요.",
     3: "{name}님, 오늘은 무난하게 흘러가는 날이에요. 중간중간 쉬는 시간을 꼭 챙겨 주세요.",
     2: "{name}님, 오늘은 속도를 조금 늦춰도 괜찮은 날이에요. 무리하지 말고 쉬어 가요.",
+    # 가장 낮은 단계도 '나쁜 날'이 아니라 '나를 돌보는 날'로 말한다 (불안을 주지 않는 원칙).
+    1: "{name}님, 오늘은 나를 돌보는 데 마음을 쓰기 좋은 날이에요. 해야 할 일은 줄이고 따뜻한 쉼을 챙겨 보세요.",
 }
 
 
 def fallback_message(sign_name: str, scores: Scores, lucky: Lucky) -> str:
-    base = _FALLBACK_BY_OVERALL.get(scores.overall, _FALLBACK_BY_OVERALL[3]).format(name=sign_name)
+    base = _FALLBACK_BY_OVERALL[scores.overall_grade].format(name=sign_name)
     return f"{base} 오늘의 키워드는 '{lucky.keyword}', 행운의 색은 {ieyo(lucky.color)}."
+
+
+# ---------- 주간·월간 운세 (설계서 §14-4) ----------
+# 일간 규칙을 그대로 쓰고, '오늘'만 '이번 기간'으로 바꾼다. 날짜는 코드가 고른 날만 말하게 해
+# AI가 "목요일이 특히 좋아요"처럼 근거 없는 날을 새로 만들지 못하게 막는다.
+PERIOD_SYSTEM_PROMPT = (
+    SYSTEM_PROMPT.replace("'오늘의 운세' 글쓴이", "'주간·월간 운세' 글쓴이")
+    .replace("오늘의 키워드는", "기간의 키워드는")
+    .replace(
+        "- 결과는",
+        "- 날짜·요일은 주어진 '힘내기 좋은 날'과 '쉬어 가기 좋은 날'만 말하고, 다른 날을 새로 골라 말하지 않습니다.\n"
+        "- 첫 문장에서 기간(이번 주·다음 달 등)을 한 번 말합니다.\n- 결과는",
+    )
+)
+
+_FLOW_BY_OVERALL = {
+    5: "기분 좋은 흐름이 이어져요.",
+    4: "차분히 해 나가면 좋은 결과가 따라와요.",
+    3: "무난하게 흘러가요. 중간중간 쉬는 시간을 꼭 챙겨 주세요.",
+    2: "속도를 조금 늦춰도 괜찮아요. 무리하지 말고 쉬어 가요.",
+    1: "해야 할 일은 줄이고 나를 돌보는 시간을 넉넉히 챙겨 주세요.",
+}
+
+
+def _topic(label: str) -> str:
+    """'이번 주는' / '이번 달은': 주는 받침이 없고 달은 받침(ㄹ)이 있다."""
+    return label + ("는" if label.endswith("주") else "은")
+
+
+def _days(ds: list[date]) -> str:
+    return ", ".join(day_label(d) for d in ds)
+
+
+def _flow_lines(p: Period, overall_by_day: list[tuple[date, int]]) -> str:
+    """주간은 요일별, 월간은 7일 묶음별 총운 흐름 (월간 30일을 다 보내면 길고, AI가 날짜를 집어내기 쉽다)."""
+    if p.kind == "week":
+        return "요일별 총운: " + ", ".join(f"{WEEKDAYS[d.weekday()]} {v}/100" for d, v in overall_by_day)
+    parts = []
+    for i in range(0, len(overall_by_day), 7):
+        chunk = overall_by_day[i : i + 7]
+        parts.append(f"{chunk[0][0].day}~{chunk[-1][0].day}일 평균 {average([v for _, v in chunk])}/100")
+    return "구간별 총운: " + ", ".join(parts)
+
+
+def _period_lines(p: Period, overall_by_day, scores: Scores, lucky: Lucky, best, rest) -> str:
+    return (
+        f"기간: {p.label} ({day_label(p.start)} ~ {day_label(p.end)})\n"
+        f"{_flow_lines(p, overall_by_day)}\n"
+        f"기간 점수: {describe_scores(scores)}\n"
+        f"힘내기 좋은 날: {_days(best)} / 쉬어 가기 좋은 날: {_days(rest)}\n"
+        f"행운의 색: {lucky.color}, 행운의 숫자: {lucky.number}, 기간의 키워드: {lucky.keyword}\n"
+    )
+
+
+def build_zodiac_period_messages(
+    sign: Sign, p: Period, overall_by_day, scores: Scores, lucky: Lucky, best, rest
+) -> list[dict[str, str]]:
+    user = (
+        f"별자리: {sign.name}\n"
+        + _period_lines(p, overall_by_day, scores, lucky, best, rest)
+        + f"호칭: 첫 문장을 '{sign.name}님,'으로 시작해 주세요.\n"
+        f"위 내용으로 {p.label} 운세를 써 주세요."
+    )
+    return [{"role": "system", "content": PERIOD_SYSTEM_PROMPT}, {"role": "user", "content": user}]
+
+
+def build_saju_period_messages(
+    day: saju.Pillar, p: Period, overall_by_day, scores: Scores, lucky: Lucky, best, rest, top: saju.Relation, top_days: int
+) -> list[dict[str, str]]:
+    image, keywords = saju.STEM_PROFILE[day.stem]
+    user = (
+        f"나의 일주: {day.hangul}({day.hanja}), 일간 오행 {saju.ELEMENT_LABEL[day.element]}·{day.yin_yang}\n"
+        f"일간의 이미지: {image}, 성향 키워드: {', '.join(keywords)}\n"
+        f"기간에 가장 많은 날: {top.label} {top_days}일 — {top.description}\n"
+        + _period_lines(p, overall_by_day, scores, lucky, best, rest)
+        + f"호칭: 첫 문장을 '{day.hangul} 일주인 당신은'으로 시작해 주세요.\n"
+        f"이어서 {p.label}의 흐름과 한 줄 조언을 써 주세요."
+    )
+    return [{"role": "system", "content": PERIOD_SYSTEM_PROMPT}, {"role": "user", "content": user}]
+
+
+def _period_tail(p: Period, best, rest, lucky: Lucky) -> str:
+    return (
+        f"{_days(best)}에는 힘을 내 보고, {_days(rest)}에는 쉬어 가 보세요. "
+        f"{p.label}의 키워드는 '{lucky.keyword}', 행운의 색은 {ieyo(lucky.color)}."
+    )
+
+
+def period_fallback_message(sign_name: str, p: Period, scores: Scores, lucky: Lucky, best, rest) -> str:
+    flow = _FLOW_BY_OVERALL[scores.overall_grade]
+    return f"{sign_name}님, {_topic(p.label)} {flow} " + _period_tail(p, best, rest, lucky)
+
+
+def saju_period_fallback_message(
+    day: saju.Pillar, p: Period, lucky: Lucky, best, rest, top: saju.Relation, top_days: int
+) -> str:
+    image, _ = saju.STEM_PROFILE[day.stem]
+    quoted = f"'{image}'"
+    # 관계 이름은 모두 '…날'로 끝나 받침(ㄹ)이 있으므로 '이'를 붙인다.
+    return (
+        f"{day.hangul} 일주인 당신은 {eul_reul(quoted)} 닮았어요. {p.label}에는 '{top.label}'이 {top_days}일로 가장 많아요. "
+        + _period_tail(p, best, rest, lucky)
+    )
 
 
 # ---------- 타로 (설계서 §11-4) ----------
@@ -170,4 +287,54 @@ def tarot_fallback_message(drawn: list[Drawn]) -> str:
         f"오늘 당신에게 온 카드는 지금 {_label(now)}, 조언 {_label(advice)}, 흐름 {ieyo(_label(flow))}. "
         f"지금은 {ieyo(_meaning(now))}. {advice.card.advice_for(advice.reversed)} "
         f"앞으로의 흐름은 {ieyo(_meaning(flow))}."
+    )
+
+
+# ---------- 주간·월간 타로 (설계서 §20) ----------
+# 오늘 타로 규칙을 그대로 쓰고 '오늘'만 기간으로 바꾼다. 타로에는 날짜별 점수가 없으므로 요일·날짜를 지어내지 못하게 막는다.
+TAROT_PERIOD_SYSTEM_PROMPT = (
+    TAROT_SYSTEM_PROMPT.replace("'오늘의 타로' 풀이", "'주간·월간 타로' 풀이")
+    .replace("- 첫 문장은 '오늘 당신에게 온 카드는'으로 시작합니다.", "- 첫 문장은 사용자가 지정한 말로 시작합니다.")
+    .replace("'오늘 어떻게 지내면 좋을지'", "'그 기간을 어떻게 지내면 좋을지'")
+    .replace("- 결과는", "- '오늘'이라는 말을 쓰지 않고, 특정 날짜나 요일을 골라 말하지 않습니다.\n- 결과는")
+)
+
+_TAROT_PERIOD_SHAPE = {
+    1: "정확히 3문장, 150자 안팎으로 써 주세요. (1) 카드 소개 (2) 기간의 흐름 (3) 작은 행동 제안",
+    3: "정확히 5문장, 250자 안팎으로 써 주세요. (1) 세 카드 소개 (2) 초반 (3) 중반 (4) 후반 (5) 한 줄 정리",
+}
+
+
+def _tarot_opening(p: Period) -> str:
+    return f"{p.label}에 당신에게 온 카드는"
+
+
+def build_tarot_period_messages(topic_label: str, p: Period, drawn: list[Drawn]) -> list[dict[str, str]]:
+    user = (
+        f"기간: {p.label}\n주제: {topic_label}\n"
+        f"카드 {len(drawn)}장:\n" + "\n".join(_card_line(d) for d in drawn) + "\n"
+        f"첫 문장을 '{_tarot_opening(p)}'으로 시작해 주세요.\n"
+        f"위 카드로 '{topic_label}' 주제의 {p.label} 타로 풀이를 {_TAROT_PERIOD_SHAPE[len(drawn)]}"
+    )
+    return [{"role": "system", "content": TAROT_PERIOD_SYSTEM_PROMPT}, {"role": "user", "content": user}]
+
+
+def _advice_for_period(d: Drawn, p: Period) -> str:
+    """카드 조언 문구는 '오늘'을 기준으로 써 두었다. 주간·월간에서는 기간 이름으로 바꿔 쓴다."""
+    text = d.card.advice_for(d.reversed)
+    # 순서가 중요하다: 조사가 붙은 말을 먼저 바꾸고, 남은 '오늘 '을 마지막에 바꾼다.
+    for old, new in (("오늘은", "에는"), ("오늘의", "의"), ("오늘만", "만"), ("오늘 일정", " 일정"), ("오늘 ", "에 ")):
+        text = text.replace(old, p.label + new)
+    return text
+
+
+def tarot_period_fallback_message(p: Period, drawn: list[Drawn]) -> str:
+    if len(drawn) == 1:
+        d = drawn[0]
+        return f"{_tarot_opening(p)} {ieyo(_label(d))}. {_topic(p.label)} {ieyo(_meaning(d))}. {_advice_for_period(d, p)}"
+    early, middle, late = drawn
+    return (
+        f"{_tarot_opening(p)} 초반 {_label(early)}, 중반 {_label(middle)}, 후반 {ieyo(_label(late))}. "
+        f"초반은 {ieyo(_meaning(early))}. 중반은 {ieyo(_meaning(middle))}. 후반은 {ieyo(_meaning(late))}. "
+        f"{_advice_for_period(early, p)}"
     )

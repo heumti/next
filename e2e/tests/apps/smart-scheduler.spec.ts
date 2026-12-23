@@ -24,38 +24,46 @@ test.describe('Standalone AI Smart Memo Scheduler Spec (app-05)', () => {
     await loginViaUI(page, { username: user.username, password: user.password });
 
     // Dashboard displays 스마트 일정 스케줄러 on app-05
-    await expect(page.getByTestId('service-icon-app-05')).toContainText('스마트 일정 스케줄러');
+    await expect(page.getByTestId('service-icon-app-05')).toContainText('스케줄러');
     await page.getByTestId('service-icon-app-05').click();
     await expect(page).toHaveURL(/\/apps\/app-05/);
-    await expect(page.getByTestId('scheduler-service-title')).toHaveText('스마트 일정 스케줄러');
+    await expect(page.getByTestId('scheduler-service-title')).toHaveText('스케줄러');
+
+    const fmtDate = (offsetDays: number) => {
+      const d = new Date(Date.now() + 9 * 3600_000 + offsetDays * 86400_000);
+      return d.toISOString().slice(0, 10);
+    };
+    const d1 = fmtDate(2);
+    const d2 = fmtDate(3);
+    const d3 = fmtDate(5);
 
     // 1) Add 4 memos across 2 dates to cover 시작예정, 진행중, 시작전, and 완료
     await page
       .getByTestId('scheduler-memo-input')
-      .fill('2026-12-15 오후 3시 마케팅 킥오프 회의 시작 예정. 발표 자료 사전 공유.');
+      .fill(`${d1} 오후 3시 마케팅 킥오프 회의 시작 예정. 발표 자료 사전 공유.`);
     await page.getByTestId('scheduler-analyze-btn').click();
-    await expect(page.getByTestId('scheduler-notice-banner')).toContainText('2026-12-15 15:00');
+    await expect(page.getByTestId('scheduler-notice-banner')).toContainText(`${d1} 15:00`);
     await expect(page.getByTestId('detail-current-status')).toHaveText('시작예정');
 
     await page
       .getByTestId('scheduler-memo-input')
-      .fill('2026-12-15 오후 6시 분기 실적 보고서 작성 중. 팀장님께 검수 요청.');
+      .fill(`${d1} 오후 6시 분기 실적 보고서 작성 중. 팀장님께 검수 요청.`);
     await page.getByTestId('scheduler-analyze-btn').click();
-    await expect(page.getByTestId('scheduler-notice-banner')).toContainText('2026-12-15 18:00');
+    await expect(page.getByTestId('detail-target-datetime')).toContainText(`${d1} 18:00`);
     await expect(page.getByTestId('detail-current-status')).toHaveText('진행중');
 
     await page
       .getByTestId('scheduler-memo-input')
-      .fill('2026-12-16 오전 10시 30분 고객사 제안서 초안 정리.');
+      .fill(`${d2} 오전 10시 30분 고객사 제안서 초안 정리.`);
     await page.getByTestId('scheduler-analyze-btn').click();
-    await expect(page.getByTestId('scheduler-notice-banner')).toContainText('2026-12-16 10:30');
+    await expect(page.getByTestId('scheduler-notice-banner')).toContainText(`${d2} 10:30`);
     await expect(page.getByTestId('detail-current-status')).toHaveText('시작전');
 
     await page
       .getByTestId('scheduler-memo-input')
-      .fill('2026-12-16 오후 2시 계약서 최종 서명 완료 처리.');
+      .fill(`${d2} 오후 2시 계약서 최종 서명 완료 처리.`);
     await page.getByTestId('scheduler-analyze-btn').click();
-    await expect(page.getByTestId('scheduler-notice-banner')).toContainText('2026-12-16 14:00');
+    await expect(page.getByTestId('scheduler-notice-banner')).toContainText(`${d2} 14:00`);
     // Mark 4th item as 완료
     await page.getByTestId('detail-status-btn-완료').click();
     await expect(page.getByTestId('detail-current-status')).toHaveText('완료');
@@ -90,23 +98,23 @@ test.describe('Standalone AI Smart Memo Scheduler Spec (app-05)', () => {
     }
     expect(new Set(statusBgColors).size).toBe(6);
 
-    // 3) Check date-based tasks on scheduler calendar: click 2026-12-15 -> shows 2 tasks (15:00 & 18:00)
-    await page.getByTestId('calendar-day-2026-12-15').click();
-    await expect(page.getByTestId('agenda-selected-date')).toContainText('2026-12-15');
+    // 3) Check date-based tasks on scheduler calendar: click d1 -> shows 2 tasks (15:00 & 18:00)
+    await page.getByTestId(`calendar-day-${d1}`).click();
+    await expect(page.getByTestId('agenda-selected-date')).toContainText(d1);
     const agendaItems15 = page.locator('[data-testid="scheduler-day-agenda"] [data-testid^="agenda-item-"]');
     await expect(agendaItems15).toHaveCount(2);
     await expect(agendaItems15.nth(0)).toContainText('15:00');
     await expect(agendaItems15.nth(1)).toContainText('18:00');
 
-    // Click first scheduled task on 2026-12-15 -> shows full analyzed details
+    // Click first scheduled task on d1 -> shows full analyzed details
     await agendaItems15.nth(0).click();
-    await expect(page.getByTestId('detail-target-datetime')).toContainText('2026-12-15 15:00');
+    await expect(page.getByTestId('detail-target-datetime')).toContainText(`${d1} 15:00`);
     await expect(page.getByTestId('detail-memo-text')).toContainText('마케팅 킥오프 회의');
     await expect(page.getByTestId('detail-analysis-content')).toContainText('목표 시각 분석');
 
-    // Switch calendar to 2026-12-16 -> shows 2 tasks for 2026-12-16 (10:30 & 14:00)
-    await page.getByTestId('calendar-day-2026-12-16').click();
-    await expect(page.getByTestId('agenda-selected-date')).toContainText('2026-12-16');
+    // Switch calendar to d2 -> shows 2 tasks for d2 (10:30 & 14:00)
+    await page.getByTestId(`calendar-day-${d2}`).click();
+    await expect(page.getByTestId('agenda-selected-date')).toContainText(d2);
     const agendaItems16 = page.locator('[data-testid="scheduler-day-agenda"] [data-testid^="agenda-item-"]');
     await expect(agendaItems16).toHaveCount(2);
     await expect(agendaItems16.nth(0)).toContainText('10:30');
@@ -117,14 +125,14 @@ test.describe('Standalone AI Smart Memo Scheduler Spec (app-05)', () => {
     await page.getByTestId('detail-edit-memo-btn').click();
     await page
       .getByTestId('detail-memo-textarea')
-      .fill('2026-12-20 오후 4시 30분 최종 발표 자료 리허설 진행 중. 슬라이드 점검.');
+      .fill(`${d3} 오후 4시 30분 최종 발표 자료 리허설 진행 중. 슬라이드 점검.`);
     await page.getByTestId('detail-save-memo-btn').click();
 
-    await expect(page.getByTestId('scheduler-notice-banner')).toContainText('2026-12-20 16:30');
-    await expect(page.getByTestId('detail-target-datetime')).toContainText('2026-12-20 16:30');
+    await expect(page.getByTestId('scheduler-notice-banner')).toContainText(`${d3} 16:30`);
+    await expect(page.getByTestId('detail-target-datetime')).toContainText(`${d3} 16:30`);
     await expect(page.getByTestId('detail-current-status')).toHaveText('진행중');
     await expect(page.getByTestId('detail-memo-text')).toContainText('최종 발표 자료 리허설');
-    await expect(page.getByTestId('agenda-selected-date')).toContainText('2026-12-20');
+    await expect(page.getByTestId('agenda-selected-date')).toContainText(d3);
     const agendaItems20 = page.locator('[data-testid="scheduler-day-agenda"] [data-testid^="agenda-item-"]');
     await expect(agendaItems20).toHaveCount(1);
     await expect(agendaItems20.first()).toContainText('16:30');

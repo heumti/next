@@ -72,9 +72,9 @@ async def run_squad_defense(payload: dict[str, Any], user_id: int) -> dict[str, 
             escaped_enemies = max(0, int(payload.get("escaped_enemies") or 0))
             squad_remaining = max(0, int(payload.get("squad_remaining") or 0))
             survived_ratio = escaped_enemies / total_enemies
-            # Stage Clear rule: squad alive AND (all enemies dead OR < 5% survived)
+            # Stage Clear rule: squad survives until all enemies finish descending
             cleared = bool(payload.get("cleared")) if "cleared" in payload else (
-                squad_remaining > 0 and survived_ratio < 0.05
+                squad_remaining > 0
             )
             weapon_id = normalize_weapon_id(payload.get("weapon_id") or "rifleman")
             fire_rate_mult = max(1.0, min(3.0, float(payload.get("fire_rate_mult") or 1.0)))
