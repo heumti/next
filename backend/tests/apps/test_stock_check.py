@@ -1596,6 +1596,16 @@ def test_trade_full_play_hides_then_reveals(client):
     assert [(f["day"], f["side"]) for f in end["fills"]][0] == ("D+1", "buy")
     assert end["fills"][1]["side"] == "sell" and end["fills"][1]["realized"] > 0  # 익절
     assert len(final["equity"]) == 21 and final["base_price"] == 1000
+    # 복기용 지표: 공개 차트의 날짜에 맞고, 진행 중에 본 값과 같음 (가격 지표는 실제 가격 = 가상 가격 ÷ 10)
+    shown = {i["code"]: i["points"] for i in end["indicators"]}
+    seen = {i["code"]: i["points"] for i in step["indicators"]}
+    assert set(shown) == set(seen)
+    times = [c["time"] for c in final["chart"]["series"]["day"]["candles"]]
+    assert all([p["time"] for p in shown[code]] == times for code in ("rsi", "macd", "ma20"))
+    d1 = times[61]  # D-60부터라 D+1은 62번째
+    for code, scale in (("ma20", 10), ("bb_upper", 10), ("macd", 10), ("rsi", 1)):
+        value = next(p["value"] for p in shown[code] if p["time"] == d1)
+        assert value * scale == pytest.approx(seen[code][-1]["value"], abs=0.1), code
     assert final["metrics"]["wins"] == 1 and final["benchmarks"][0]["return_pct"] > final["metrics"]["return_pct"]
     assert _trade_order(client, headers, end, qty=1).status_code == 409  # 끝난 판에는 주문 못 함
     rows = _trade(client, headers, action="trade_history")["rows"]
