@@ -10,9 +10,10 @@
 
 ## 구조
 - `games.py`: 문제 생성(seed로 결정적)과 채점. **점수는 코드가 매기고 AI는 해설만** 합니다.
-- `handler.py`: `mode`(start / submit / history / explain / review / set_start / set_status / set_report / growth 등)별 처리.
+- `handler.py`: `mode`(start / submit / result / history / explain / review / set_start / set_status / set_report / growth 등)별 처리.
 - `sets.py`: 종합 모의 세트(6개 게임 순서·진행·만료), 역량 리포트 재료, 성장 그래프 데이터. 전용 테이블 `app_brain_check_sets`.
 - `review.py`: 틀린 문제 다시 보기(규칙 찾기·도형 회전). 제출한 판만 볼 수 있습니다.
+- `progress.py`: 해 본 게임 목록과, 지난번·내 최고 점수 비교.
 - `standing.py`: 참여자 중 내 위치와, 비교에서 빼는 조건(`exclusion_reason`, 리더보드도 함께 씀).
 - `prompt.py`: AI 해설 프롬프트와 Mock 응답.
 - `db.py`: 서비스 전용 DB. 포털이 PostgreSQL이면 같은 서버(표 이름 `app_brain_check_*`), 아니면 파일 `service_dbs/brain_check.db`. `BRAIN_CHECK_DATABASE_URL`로 따로 지정할 수 있음. `purge_user_data(user_id)`.

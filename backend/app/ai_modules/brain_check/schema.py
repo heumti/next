@@ -95,6 +95,13 @@ class ReviewRequest(BaseModel):
     session_id: SessionId
 
 
+class ResultRequest(BaseModel):
+    """지난 기록 열기(설계서 §20-4). 제출한 판의 결과 화면을 다시 그릴 재료를 돌려줍니다."""
+
+    mode: Literal["result"]
+    session_id: SessionId
+
+
 class SetStartRequest(BaseModel):
     mode: Literal["set_start"]
     nback_level: Optional[int] = Field(default=None, ge=1, le=6)  # 없으면 가장 최근에 한 단계(없으면 2)
@@ -218,6 +225,7 @@ AnyRequest = Annotated[
         LeaderboardRequest,
         NbackBlockRequest,
         ReviewRequest,
+        ResultRequest,
     ],
     Field(discriminator="mode"),
 ]
