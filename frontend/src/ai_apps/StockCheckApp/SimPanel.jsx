@@ -371,9 +371,6 @@ export default function SimPanel({ slug, onFatal }) {
 
   return (
     <div ref={topRef} className="space-y-4">
-      <p data-testid="stock-check-sim-disclaimer" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-        과거 사례로 대응을 연습하는 기능입니다. 가상 자금이며, 현재 종목에 대한 매수·매도 추천이 아닙니다.
-      </p>
       {!play && (
         <>
           <p className="text-sm text-slate-600">

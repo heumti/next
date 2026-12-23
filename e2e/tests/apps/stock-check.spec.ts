@@ -13,12 +13,12 @@ const SLUG = 'stock-check';
 const ID = 'stock-check';
 const user = {
   username: 'stock_check_e2e',
-  name: '주식 정보 30초 체크 E2E',
+  name: '주식 판단 훈련 E2E',
   email: 'stock_check_e2e@example.com',
   password: 'Password!123',
 };
 
-test.describe('주식 정보 30초 체크 (stock-check)', () => {
+test.describe('주식 판단 훈련 (stock-check)', () => {
   test.beforeEach(async ({ page, request }) => {
     resetTestDb();
     await registerUserViaApi(request, user);
@@ -32,6 +32,10 @@ test.describe('주식 정보 30초 체크 (stock-check)', () => {
     await expect(page.getByTestId(`app-workspace-${SLUG}`)).toBeVisible();
     // 원칙 2: 매수·매도 비추천 안내가 입력 화면에 항상 보여야 함
     await expect(page.getByTestId(`${ID}-disclaimer`)).toContainText('매수·매도를 추천하지 않습니다');
+    // 대표 기능인 판단 훈련이 첫 화면이고, 실전 체크는 두 번째 탭 (§20)
+    await expect(page.getByTestId(`${ID}-quiz-next`)).toBeVisible();
+    await expect(page.getByTestId(`${ID}-input`)).toBeHidden();
+    await page.getByTestId(`${ID}-tab-check`).click();
 
     // 가상의 회사 한빛전자: 2025 매출 5,000억(일치), 영업이익 400억(1000억 주장은 불일치)
     await page
@@ -84,6 +88,7 @@ test.describe('주식 정보 30초 체크 (stock-check)', () => {
 
   test('주가 주장을 실제 종가 등락률과 대조한다', async ({ page }) => {
     await page.getByTestId(`service-icon-${SLUG}`).first().click();
+    await page.getByTestId(`${ID}-tab-check`).click();
     // 한빛전자 마지막 5거래일 실제 등락률은 -4.0%
     await page.getByTestId(`${ID}-input`).fill('한빛전자 최근 5일 4% 하락. 한빛전자 5일 만에 35% 급등');
     await page.getByTestId(`${ID}-submit`).click();
@@ -93,6 +98,7 @@ test.describe('주식 정보 30초 체크 (stock-check)', () => {
 
   test('분기 실적 전환과 오래된 공시를 구분한다', async ({ page }) => {
     await page.getByTestId(`service-icon-${SLUG}`).first().click();
+    await page.getByTestId(`${ID}-tab-check`).click();
     // 한빛전자 2026 3분기 영업이익: 전년 동기 -30억 → 120억 (흑자전환), 회사합병결정은 200일 전 공시
     await page.getByTestId(`${ID}-input`).fill('한빛전자 2026년 3분기 영업이익 흑자전환. 한빛전자 합병 공시 나왔다');
     await page.getByTestId(`${ID}-submit`).click();
@@ -110,6 +116,7 @@ test.describe('주식 정보 30초 체크 (stock-check)', () => {
       })
     );
     await page.getByTestId(`service-icon-${SLUG}`).first().click();
+    await page.getByTestId(`${ID}-tab-check`).click();
     await page.getByTestId(`${ID}-input`).fill('오류 주입');
     await page.getByTestId(`${ID}-submit`).click();
     await expect(page.getByTestId('service-error-fallback')).toBeVisible();
@@ -120,6 +127,7 @@ test.describe('주식 정보 30초 체크 (stock-check)', () => {
   test('캡처를 올리면 글자를 옮겨 입력 칸에 채우고, 고친 뒤 체크할 수 있다', async ({ page }) => {
     await page.getByTestId(`service-icon-${SLUG}`).first().click();
     await expect(page.getByTestId(`app-workspace-${SLUG}`)).toBeVisible();
+    await page.getByTestId(`${ID}-tab-check`).click();
 
     // 1x1 PNG. 백엔드 Mock 모드는 이미지를 보지 않고 고정 샘플 글(한빛전자 + 오픈채팅 링크)을 돌려줍니다.
     const png = Buffer.from(
