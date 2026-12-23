@@ -298,7 +298,8 @@ def _history(db, body: HistoryRequest, user_id: int) -> dict[str, Any]:
                 "avg_rt_ms": r.avg_rt_ms,
                 "level": r.details.get("level"),
                 "adaptive_levels": (r.details.get("adaptive") or {}).get("levels"),
-                "created_at": r.created_at.isoformat(),
+                # 시간대(+00:00)를 붙여 보냅니다. 없으면 브라우저가 현지 시각으로 읽어 한국에서 9시간 이르게 보입니다.
+                "created_at": sets._aware(r.created_at).isoformat(),
             }
             for r in rows
         ]

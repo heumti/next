@@ -18,7 +18,8 @@ LESS_WINDOW_DAYS = 14  # 「적게 했어요」를 세는 기간
 def _local_day(dt: datetime, offset: timedelta) -> date:
     # 기록은 UTC로 저장됩니다. 이용자 시간대만큼 옮긴 뒤 날짜를 잘라야 "한국 오전 9시 전 연습이 전날로" 잡히지 않습니다.
     aware = dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-    return (aware + offset).date()
+    # PostgreSQL은 서버 시간대로 바꿔 돌려줄 수 있어, UTC로 맞춘 뒤 옮깁니다(두 번 옮겨지지 않게).
+    return (aware.astimezone(timezone.utc) + offset).date()
 
 
 def _week_start(d: date) -> date:
