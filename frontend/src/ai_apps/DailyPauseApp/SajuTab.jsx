@@ -30,12 +30,18 @@ const SIJIN = [
 
 const selectCls = 'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-violet-500 focus:outline-none';
 
-export default function SajuTab({ run }) {
-  const { saved, remembered, setRemembered, remember } = useRemembered('saju');
-  const [year, setYear] = useState(saved?.year ?? 0);
-  const [month, setMonth] = useState(saved?.month ?? 0);
-  const [day, setDay] = useState(saved?.day ?? 0);
-  const [sijin, setSijin] = useState(saved?.sijin ?? -1); // -1 = 모름
+export default function SajuTab({ run, owner }) {
+  const [year, setYear] = useState(0);
+  const [month, setMonth] = useState(0);
+  const [day, setDay] = useState(0);
+  const [sijin, setSijin] = useState(-1); // -1 = 모름
+  const { remembered, setRemembered, remember } = useRemembered('saju', owner, (saved) => {
+    if (year || month || day) return; // 이미 고르기 시작했으면 덮어쓰지 않는다
+    setYear(saved.year ?? 0);
+    setMonth(saved.month ?? 0);
+    setDay(saved.day ?? 0);
+    setSijin(saved.sijin ?? -1);
+  });
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);

@@ -52,6 +52,15 @@ export default function DailyPauseApp({ service }) {
     [service.slug]
   );
 
+  // 기억한 생일을 계정별로 나누는 데 쓰는 계정 번호. 실패해도 생일 기억만 안 될 뿐 운세는 그대로 볼 수 있다.
+  const [owner, setOwner] = useState(null);
+  useEffect(() => {
+    apiClient
+      .get('/api/auth/me')
+      .then((res) => setOwner(res.data?.id ?? null))
+      .catch(() => {});
+  }, []);
+
   // 화분 상태는 머리말과 「쉼 화분」 탭이 함께 쓰므로 여기서 들고 있는다.
   const [garden, setGarden] = useState(null);
   useEffect(() => {
@@ -107,10 +116,10 @@ export default function DailyPauseApp({ service }) {
 
       {/* 탭을 바꿔도 입력·진행 중인 테스트가 사라지지 않도록, 지우지 않고 숨기기만 합니다. */}
       <div hidden={tab !== 'zodiac'}>
-        <ZodiacTab run={run} />
+        <ZodiacTab run={run} owner={owner} />
       </div>
       <div hidden={tab !== 'saju'}>
-        <SajuTab run={run} />
+        <SajuTab run={run} owner={owner} />
       </div>
       <div hidden={tab !== 'tarot'}>
         <TarotTab run={run} active={tab === 'tarot'} />

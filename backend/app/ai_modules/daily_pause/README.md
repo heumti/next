@@ -42,7 +42,7 @@
 프론트는 `frontend/src/ai_apps/DailyPauseApp/`에 있습니다. 카드 그림은 `tarot/00.jpg`~`21.jpg`입니다. 쉼 화분은 화분(`PotStyles.jsx`)·흙·씨앗·발아를 SVG로 그리고, 새싹~만개 식물은 `garden/<꽃 id>-<단계>.webp`(꽃 20종 × 5단계 100장) 그림을 흙 위에 얹습니다. 그림이 없는 꽃·단계는 SVG로 그립니다.
 
 ## 저장하는 것 (Database-per-Service)
-- 파일: `service_dbs/daily_pause.db` (`DAILY_PAUSE_DATABASE_URL` → `SERVICE_DB_DIR` → 포털 DB 옆 `service_dbs/` 순서로 정함, interview-coach `db.py`와 같은 규칙)
+- 위치: 배포 환경은 포털과 같은 PostgreSQL, 로컬은 파일 `service_dbs/daily_pause.db` (`DAILY_PAUSE_DATABASE_URL` → 포털이 PostgreSQL이면 같은 서버 → `SERVICE_DB_DIR` → 포털 DB 옆 `service_dbs/` 순서로 정함, interview-coach `db.py`와 같은 규칙)
 - 표: `app_daily_pause_tarot_draws(user_id, day, topic, spread, picks)` — (user_id, day, topic, spread) 유일. 생년월일 등 개인정보는 없습니다.
 - 쉼 화분: `app_daily_pause_garden_pots(user_id, pot_no, seed_kind, flower, planted_at, collected_at)` — (user_id, pot_no) 유일, `app_daily_pause_garden_waters(user_id, pot_id, day, seq, watered_at)` — (user_id, day, seq) 유일(같은 순간 두 번 눌러도 한 방울). 단계·도감·뱃지는 저장하지 않고 이 기록으로 계산합니다. 시각은 시간대 없는 UTC로 적습니다.
 - 화분 꾸미기: `app_daily_pause_garden_prefs(user_id PK, pot_style, updated_at)` — 고른 화분 디자인만 저장합니다(사람마다 한 줄). 어떤 화분이 열렸는지는 저장하지 않고 뱃지로 계산합니다.

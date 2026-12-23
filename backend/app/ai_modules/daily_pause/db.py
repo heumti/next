@@ -4,10 +4,13 @@
 옮길 수 있게 파일 자체를 나눈다. 그래서 포털의 Base·engine·get_db를 쓰지 않고 여기서 따로 만든다.
 (interview-coach의 db.py와 같은 방식이다.)
 
-DB 파일 위치 (먼저 있는 것을 씀)
+DB 위치 (먼저 있는 것을 씀)
 1. 환경 변수 DAILY_PAUSE_DATABASE_URL
-2. 환경 변수 SERVICE_DB_DIR / daily_pause.db
-3. 포털 DATABASE_URL이 sqlite 파일이면 그 옆 service_dbs/ 폴더
+2. 포털 DATABASE_URL이 PostgreSQL이면 같은 서버 (배포 환경)
+   - 배포 서버의 파일은 다시 배포할 때 사라질 수 있어, 파일 대신 포털과 같은 외부 DB에 저장한다.
+   - 표 이름이 모두 app_daily_pause_로 시작해 다른 표와 섞이지 않는다.
+3. 환경 변수 SERVICE_DB_DIR / daily_pause.db
+4. 포털 DATABASE_URL이 sqlite 파일이면 그 옆 service_dbs/ 폴더
    - 포털 DB가 app.db(운영·개발)면 daily_pause.db
    - 그 밖(테스트용 test_app.db 등)이면 daily_pause.<이름>.db → 테스트가 개발용 기록을 건드리지 않음
 """
@@ -262,15 +265,29 @@ class GardenDecorPiece(DailyPauseBase):
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
+def _normalize_pg(url: str) -> str:
+    """postgres:// 와 postgresql:// 주소를 설치된 드라이버(psycopg 3)용으로 바꾼다. 그 밖의 주소는 그대로 둔다.
+
+    팀 포털의 normalize_database_url과 같은 규칙이다. 개발 환경 코어에는 그 함수가 없어 여기 따로 둔다.
+    """
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix):]
+    return url
+
+
 def resolve_db_url(core_database_url: Optional[str]) -> str:
-    url = os.getenv("DAILY_PAUSE_DATABASE_URL")
+    url = _normalize_pg(os.getenv("DAILY_PAUSE_DATABASE_URL", "").strip())
     if url:
         return url
+    core_url = _normalize_pg((core_database_url or os.getenv("DATABASE_URL") or "").strip())
+    if core_url.startswith("postgresql"):
+        return core_url
     service_dir = os.getenv("SERVICE_DB_DIR")
     if service_dir:
         return f"sqlite:///{(Path(service_dir) / f'{DB_NAME}.db').as_posix()}"
 
-    core = core_database_url or os.getenv("DATABASE_URL") or "sqlite:///./app.db"
+    core = core_url or "sqlite:///./app.db"
     prefix = "sqlite:///"
     if core.startswith(prefix) and core[len(prefix):] not in ("", ":memory:"):
         core_path = Path(core[len(prefix):])
@@ -294,7 +311,9 @@ def _get_sessionmaker(core_database_url: Optional[str]) -> sessionmaker:
             Path(url[len("sqlite:///"):]).parent.mkdir(parents=True, exist_ok=True)
             _engine = create_engine(url, connect_args={"check_same_thread": False})
         else:
-            _engine = create_engine(url)
+            # pool_pre_ping: 외부 DB는 한동안 안 쓰면 연결을 끊으므로, 쓰기 전에 살아 있는지 확인하고 다시 맺는다.
+            # 연결 수를 작게 두는 이유: 포털과 다른 서비스가 같은 서버의 연결 수 한도를 나눠 쓰기 때문이다.
+            _engine = create_engine(url, pool_pre_ping=True, pool_size=2, max_overflow=3)
         DailyPauseBase.metadata.create_all(bind=_engine)
         _SessionLocal = sessionmaker(bind=_engine, autoflush=False, expire_on_commit=False)
     return _SessionLocal
