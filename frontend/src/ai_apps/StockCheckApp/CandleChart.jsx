@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CandlestickSeries, HistogramSeries, createChart, createSeriesMarkers } from 'lightweight-charts';
+import { CandlestickSeries, HistogramSeries, LineSeries, createChart, createSeriesMarkers } from 'lightweight-charts';
 
 // 캔들 차트. 서버가 준 시세와 표시 지점을 그대로 그립니다 (화면에서 판정하지 않음).
 // 일봉·주봉·월봉은 서버가 미리 묶어 보내고, 화면은 버튼으로 고르기만 합니다.
@@ -38,6 +38,19 @@ const MARKER_STYLE = {
   sim_sell: { color: '#2563eb', shape: 'arrowDown', position: 'aboveBar', text: '매도' },
 };
 
+// 실전 매매(§21)에서 겹쳐 그리는 지표 선 색
+const LINE_COLOR = {
+  ma5: '#16a34a',
+  ma20: '#d97706',
+  ma60: '#7c3aed',
+  bb_upper: '#94a3b8',
+  bb_lower: '#94a3b8',
+  rsi: '#0f766e',
+  macd: '#2563eb',
+  macd_signal: '#ea580c',
+};
+const NONE = []; // 기본값을 매번 새 배열로 만들면 차트가 계속 다시 그려져서 하나를 같이 씁니다
+
 const DEFAULT_NOTE = '시세: 금융위원회 주식시세정보(전일 종가 기준). 차트는 과거 사실 확인용이며 매매 신호가 아닙니다.';
 
 // 라이브러리가 넘겨주는 시간 값(문자열 또는 {year, month, day})을 'YYYY-MM-DD'로 맞춥니다.
@@ -50,7 +63,14 @@ function timeKey(time) {
   return new Date(time * 1000).toISOString().slice(0, 10);
 }
 
-export default function CandleChart({ chart, note = DEFAULT_NOTE, testId = 'stock-check-chart' }) {
+// lines: 지표 선 [{ code, group, points }] (일봉에서만). priceLines: 가로 가격선 [{ price, title, color }]
+export default function CandleChart({
+  chart,
+  note = DEFAULT_NOTE,
+  testId = 'stock-check-chart',
+  lines = NONE,
+  priceLines = NONE,
+}) {
   const containerRef = useRef(null);
   const available = UNITS.filter(([key]) => chart.series[key]?.candles.length);
   const [unit, setUnit] = useState(available[0]?.[0] ?? 'day');
@@ -66,9 +86,12 @@ export default function CandleChart({ chart, note = DEFAULT_NOTE, testId = 'stoc
     // 차트 라이브러리는 React가 아니라 DOM에 직접 그리므로, useEffect에서 만들고 정리(remove)까지 직접 합니다.
     const el = containerRef.current;
     const formatTime = (time) => labels.get(timeKey(time)) ?? '';
+    const shown = unit === 'day' ? lines : NONE; // 지표는 일봉 날짜에 맞춰 계산돼 있음
+    // RSI·MACD는 가격과 단위가 달라 아래쪽 별도 칸(pane)에 그립니다
+    const panes = ['rsi', 'macd'].filter((g) => shown.some((l) => l.group === g));
     const instance = createChart(el, {
       width: el.clientWidth,
-      height: 280,
+      height: 280 + panes.length * 90,
       layout: {
         background: { color: '#ffffff' },
         textColor: '#475569',
@@ -97,6 +120,25 @@ export default function CandleChart({ chart, note = DEFAULT_NOTE, testId = 'stoc
       current.candles.map((c) => ({ time: c.time, value: c.volume, color: c.close >= c.open ? '#fecaca' : '#bfdbfe' }))
     );
 
+    shown.forEach((l) => {
+      const pane = panes.indexOf(l.group) + 1; // 가격 위에 겹치는 선은 0번 칸
+      const series = instance.addSeries(
+        LineSeries,
+        { color: LINE_COLOR[l.code], lineWidth: 1, priceLineVisible: false, lastValueVisible: pane > 0 },
+        pane
+      );
+      series.setData(l.points);
+      if (l.code === 'rsi') {
+        [70, 30].forEach((price) =>
+          series.createPriceLine({ price, color: '#cbd5e1', lineWidth: 1, lineStyle: 2, axisLabelVisible: false })
+        );
+      }
+    });
+    instance.panes().forEach((p, i) => p.setStretchFactor(i === 0 ? 3 : 1));
+    priceLines.forEach(({ price, title, color }) =>
+      candles.createPriceLine({ price, title, color, lineWidth: 1, lineStyle: 2, axisLabelVisible: true })
+    );
+
     createSeriesMarkers(
       candles,
       current.markers.map((m) => ({ time: m.time, ...MARKER_STYLE[m.type] }))
@@ -110,7 +152,7 @@ export default function CandleChart({ chart, note = DEFAULT_NOTE, testId = 'stoc
       observer.disconnect();
       instance.remove();
     };
-  }, [current, labels]);
+  }, [current, labels, unit, lines, priceLines]);
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-3">
