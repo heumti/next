@@ -14,6 +14,7 @@ from app.ai_modules.next_buddytrip.handler import run_next_buddytrip
 from app.ai_modules.next_careermate.handler import run_next_careermate
 from app.ai_modules.next_greenways.handler import run_next_greenways
 from app.ai_modules.next_pickit.handler import run_next_pickit
+from app.ai_modules.penguin_land.handler import run_penguin_land
 from app.ai_modules.spanish_study.handler import run_spanish_study
 from app.ai_modules.smart_scheduler.handler import run_smart_scheduler
 from app.ai_modules.interview_coach.team_entry import run_team as run_interview_coach
@@ -21,7 +22,6 @@ from app.ai_modules.picture_diary.handler import run_picture_diary
 from app.ai_modules.plana.handler import run_plana
 from app.ai_modules.reading_club.handler import run_reading_club
 from app.ai_modules.ssh_terminal.handler import run_ssh_terminal
-from app.ai_modules.squad_defense.handler import run_squad_defense
 from app.ai_modules.stock_check.team_entry import run_team as run_stock_check
 from app.ai_modules.story_tree.handler import run_story_tree
 
@@ -35,7 +35,6 @@ SERVICE_HANDLERS: dict[str, ServiceHandler] = {
     "app-04": run_interview_coach,
     "app-05": run_smart_scheduler,
     "app-06": run_daily_pause,
-    "app-07": run_squad_defense,
     "app-08": run_aqua_quest,
     "app-09": run_picture_diary,
     "app-10": run_reading_club,
@@ -53,4 +52,5 @@ SERVICE_HANDLERS: dict[str, ServiceHandler] = {
     "next-greenways": run_next_greenways,
     "next-careermate": run_next_careermate,
     "next-buddytrip": run_next_buddytrip,
+    "next-penguin-land": run_penguin_land,
 }
