@@ -97,6 +97,9 @@ class InsiderReport:
     role: str  # 예: "대표이사", "10%이상주주"
     change: float  # 소유 증감 주식 수. 음수 = 감소
     url: str
+    # 회사 전체 주식 대비 지분율 증감(%p). DART가 소수 둘째 자리로 반올림해 줘서 작은 매도는 0.00으로 옵니다.
+    # None = 값 없음(이때는 규모로 거르지 않음)
+    rate_change: Optional[float] = None
 
 
 class DataProvider(Protocol):
@@ -202,7 +205,7 @@ FAKE_PRICES = {
 # 임원·주요주주 소유 보고 (최신순). 한빛전자는 급등 시작(2026-11-02) 나흘 뒤 대표이사 지분 감소 → 급등 전후 내부자 매도
 FAKE_INSIDER = {
     "00900001": [
-        InsiderReport("20261106", "대표이사", -50_000, DART_VIEW_URL.format(rcept_no="20261106000009")),
+        InsiderReport("20261106", "대표이사", -50_000, DART_VIEW_URL.format(rcept_no="20261106000009"), -0.25),
         InsiderReport("20260302", "이사", 10_000, DART_VIEW_URL.format(rcept_no="20260302000009")),  # 증가·90일 밖
     ],
 }
@@ -487,8 +490,9 @@ class DartProvider:
     async def insider_reports(self, corp_code: str) -> list[InsiderReport]:
         """임원ㆍ주요주주 소유보고(elestock). 기간 조건이 없어 회사의 전체 이력이 오므로 거르기는 rules.py가 합니다.
 
-        증감 수(sp_stock_lmp_irds_cnt)는 가이드에 부호·형식 설명이 없어(2026-12-10 확인) 쉼표와 '-'를 모두 처리합니다.
-        실제 응답으로 감소가 음수로 오는지 확인해야 합니다 (설계서 §16-9).
+        증감 수(sp_stock_lmp_irds_cnt)는 감소가 '-1,355'처럼 쉼표 붙은 음수 글자로 옵니다
+        (2026-12-14 삼성전자·카카오·에코프로 실제 응답으로 확인, 설계서 §16-9).
+        지분율 증감(sp_stock_lmp_irds_rate)은 회사 전체 대비 %p라, 대기업 임원의 소량 매도를 거르는 데 씁니다.
         """
         data = (await self._get("elestock.json", corp_code=corp_code)).json()
         if data.get("status") != "000":  # 013 = 보고 없음
@@ -503,6 +507,7 @@ class DartProvider:
                 InsiderReport(
                     (row.get("rcept_dt") or "").replace("-", ""), role, change,
                     DART_VIEW_URL.format(rcept_no=row.get("rcept_no", "")),
+                    _to_number(row.get("sp_stock_lmp_irds_rate")),
                 )
             )
         return sorted(out, key=lambda r: r.date, reverse=True)

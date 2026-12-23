@@ -41,6 +41,8 @@ def clean_text(raw: str) -> ExtractTextResponse:
     match = _FENCE_RE.match(raw or "")
     text = (match.group(1) if match else (raw or "")).strip()
     text = re.sub(r"\r\n?", "\n", text)
+    # 줄 끝 공백 제거: 실제 모델(qwen3-vl)이 마크다운 줄바꿈 표시로 줄 끝에 공백 2칸을 붙여 답함 (2026-12-14 확인)
+    text = re.sub(r"[ \t]+\n", "\n", text)
     text = re.sub(r"\n{3,}", "\n\n", text)  # 빈 줄이 여러 개 이어지면 하나로
     truncated = len(text) > MAX_TEXT
     if truncated:
