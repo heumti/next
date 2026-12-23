@@ -37,10 +37,14 @@ const chip = (on) =>
     on ? 'border-violet-500 bg-violet-50 font-semibold text-violet-700' : 'border-slate-200 text-slate-600 hover:border-violet-300'
   }`;
 
-export default function ZodiacTab({ run }) {
-  const { saved, remembered, setRemembered, remember } = useRemembered('zodiac');
-  const [month, setMonth] = useState(saved?.month ?? 0);
-  const [day, setDay] = useState(saved?.day ?? 0);
+export default function ZodiacTab({ run, owner }) {
+  const [month, setMonth] = useState(0);
+  const [day, setDay] = useState(0);
+  const { remembered, setRemembered, remember } = useRemembered('zodiac', owner, (saved) => {
+    if (month || day) return; // 이미 고르기 시작했으면 덮어쓰지 않는다
+    setMonth(saved.month ?? 0);
+    setDay(saved.day ?? 0);
+  });
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
