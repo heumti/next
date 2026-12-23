@@ -53,4 +53,44 @@ test.describe('Standalone Penguin Land Spec (next-penguin-land)', () => {
     await page.getByTestId('penguin-land-pause-btn').click();
     await expect(page.getByTestId('penguin-land-pause-btn')).toContainText('일시정지');
   });
+
+  test('renders 8-stage vertical selector, diagonal dig buttons, and handles Q/E/Shift controls', async ({
+    page,
+    request,
+  }) => {
+    const user = {
+      username: 'penguin_e2e_controls',
+      name: '펭귄조작',
+      email: 'penguin_controls@example.com',
+      password: 'Password!123',
+    };
+    await registerUserViaApi(request, user);
+    await loginViaUI(page, { username: user.username, password: user.password });
+
+    await page.goto('/apps/next-penguin-land');
+    await expect(page.getByTestId('penguin-land-canvas')).toBeVisible();
+
+    // All 8 stage buttons exist in vertical right column
+    for (let i = 1; i <= 8; i += 1) {
+      await expect(page.getByTestId(`penguin-land-stage-${i}`)).toBeVisible();
+    }
+
+    // Start stage 1 and verify diagonal dig buttons are visible & interactive
+    await page.getByTestId('penguin-land-stage-1').click();
+    await page.getByTestId('penguin-land-start-btn').click();
+    const digLeftBtn = page.getByTestId('penguin-land-dig-left-btn');
+    const digRightBtn = page.getByTestId('penguin-land-dig-right-btn');
+    await expect(digLeftBtn).toBeVisible();
+    await expect(digRightBtn).toBeVisible();
+    await digLeftBtn.click();
+    await digRightBtn.click();
+
+    // Keyboard Q/E and Shift+Arrow pull do not trigger error fallback
+    await page.keyboard.press('KeyQ');
+    await page.keyboard.press('KeyE');
+    await page.keyboard.down('ShiftLeft');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.up('ShiftLeft');
+    await expect(page.getByTestId('service-error-fallback')).toHaveCount(0);
+  });
 });

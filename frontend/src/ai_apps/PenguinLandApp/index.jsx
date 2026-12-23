@@ -438,6 +438,7 @@ export default function PenguinLandApp({ service }) {
           <div className="flex w-full max-w-[780px] flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-800/80 px-3 py-1.5 text-[11px] text-slate-300">
             <span>
               <kbd className="rounded bg-slate-700 px-1.5 py-0.5 font-mono text-slate-100">← →</kbd> 이동 ·{' '}
+              <kbd className="rounded bg-slate-700 px-1.5 py-0.5 font-mono text-slate-100">Shift+←/→</kbd> 알 당기기 ·{' '}
               <kbd className="rounded bg-slate-700 px-1.5 py-0.5 font-mono text-slate-100">Space</kbd> 점프 ·{' '}
               <kbd className="rounded bg-slate-700 px-1.5 py-0.5 font-mono text-slate-100">X / ↓</kbd> 파기 ·{' '}
               <kbd className="rounded bg-slate-700 px-1.5 py-0.5 font-mono text-slate-100">Q / E</kbd> ↙/↘ 파기 ·{' '}

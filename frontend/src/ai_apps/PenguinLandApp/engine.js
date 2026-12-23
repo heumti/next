@@ -1,5 +1,5 @@
-import * as C from './constants';
-import { LEVELS } from './levels';
+import * as C from './constants.js';
+import { LEVELS } from './levels.js';
 
 const ASSET_PATHS = {
   penguin: '/penguin-land/penguin.png',
@@ -378,7 +378,7 @@ export class PenguinLandEngine {
         this.jumpQueued = true;
         return true;
       }
-      if ((code === 'KeyX' || code === 'KeyC' || code === 'ShiftLeft' || code === 'ShiftRight') && !prevHeld) {
+      if ((code === 'KeyX' || code === 'KeyC') && !prevHeld) {
         this.digQueued = true;
         return true;
       }
@@ -832,6 +832,40 @@ export class PenguinLandEngine {
     }
   }
 
+  _separatePenguinFromEgg() {
+    const pw = 14;
+    const ph = 15;
+    const ew = 13;
+    const eh = 14;
+    if (!rectOverlap(this.px, this.py, pw, ph, this.ex, this.ey, ew, eh)) {
+      return;
+    }
+    const pCenter = this.px + pw * 0.5;
+    const eCenter = this.ex + ew * 0.5;
+    const targetRight = this.ex + ew;
+    const targetLeft = this.ex - pw;
+
+    if (pCenter >= eCenter) {
+      // Penguin is on the right side of the egg -> push penguin to the right
+      const [rx] = this._moveRectX(this.px, this.py, pw, ph, targetRight - this.px);
+      if (Math.abs(rx - targetRight) < 0.5) {
+        this.px = rx;
+      } else {
+        const [lx] = this._moveRectX(this.px, this.py, pw, ph, targetLeft - this.px);
+        this.px = lx;
+      }
+    } else {
+      // Penguin is on the left side of the egg -> push penguin to the left
+      const [lx] = this._moveRectX(this.px, this.py, pw, ph, targetLeft - this.px);
+      if (Math.abs(lx - targetLeft) < 0.5) {
+        this.px = lx;
+      } else {
+        const [rx] = this._moveRectX(this.px, this.py, pw, ph, targetRight - this.px);
+        this.px = rx;
+      }
+    }
+  }
+
   _updatePenguin(dt) {
     if (this.pDigTimer > 0) this.pDigTimer = Math.max(0, this.pDigTimer - dt);
 
@@ -841,6 +875,8 @@ export class PenguinLandEngine {
       this.keys.has('ArrowRight') || this.keys.has('KeyD') || this.virtualInput.right;
     const holdDown =
       this.keys.has('ArrowDown') || this.keys.has('KeyS') || this.virtualInput.down;
+    const holdShift =
+      this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
 
     let moveDir = 0;
     if (moveLeft) moveDir -= 1;
@@ -861,11 +897,45 @@ export class PenguinLandEngine {
     this.pvx = moveDir * speed;
     this.pPushing = false;
 
+    const prevPx = this.px;
+    const pCenterBefore = this.px + 7;
+    const eCenterBefore = this.ex + 6.5;
+    const verticalClose = this.py < this.ey + 14 && this.py + 15 > this.ey;
+    const adjacentDist =
+      pCenterBefore >= eCenterBefore
+        ? this.px - (this.ex + 13)
+        : this.ex - (this.px + 14);
+    const penguinRightOfEgg = pCenterBefore >= eCenterBefore;
+    const isPulling =
+      holdShift &&
+      moveDir !== 0 &&
+      verticalClose &&
+      adjacentDist >= -2 &&
+      adjacentDist <= 4 &&
+      ((penguinRightOfEgg && moveDir > 0) || (!penguinRightOfEgg && moveDir < 0));
+
     const [nx] = this._moveRectX(this.px, this.py, 14, 15, this.pvx * dt);
     this.px = nx;
 
-    // Push egg gently
-    if (moveDir !== 0 && rectOverlap(this.px, this.py, 14, 15, this.ex, this.ey, 13, 14)) {
+    if (isPulling) {
+      // Shift + moving away from the egg while adjacent pulls the egg along
+      const actualDx = this.px - prevPx;
+      if (Math.abs(actualDx) > 0.01) {
+        const pullDx = clamp(actualDx, -C.PUSH_SPEED * dt, C.PUSH_SPEED * dt);
+        const [nex] = this._moveRectX(this.ex, this.ey, 13, 14, pullDx);
+        const eggMoved = nex - this.ex;
+        this.ex = nex;
+        this.px = prevPx + eggMoved;
+        if (Math.abs(eggMoved) > 0.01) {
+          this.eRollPhase += Math.abs(eggMoved) * 0.45;
+          this.pPushing = true;
+        }
+      }
+    } else if (
+      moveDir !== 0 &&
+      rectOverlap(this.px, this.py, 14, 15, this.ex, this.ey, 13, 14)
+    ) {
+      // Existing push: moving into the egg pushes it in moveDir
       const pushDx = moveDir * C.PUSH_SPEED * dt;
       const [nex] = this._moveRectX(this.ex, this.ey, 13, 14, pushDx);
       if (Math.abs(nex - this.ex) > 0.01) {
@@ -874,6 +944,9 @@ export class PenguinLandEngine {
         this.pPushing = true;
       }
     }
+
+    // Never allow penguin and egg to overlap horizontally
+    this._separatePenguinFromEgg();
 
     // Push resting boulder horizontally if clear
     for (const b of this.boulders) {
@@ -1027,6 +1100,9 @@ export class PenguinLandEngine {
         this._triggerStageClear();
       }
     }
+
+    // Ensure egg and penguin never end a frame overlapping
+    this._separatePenguinFromEgg();
   }
 
   _updateBoulders(dt) {
