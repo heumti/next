@@ -40,6 +40,7 @@ async def run_ai_app(
         }
 
     active_cfg = build_active_ai_config(db, current_user.id, service_key=slug)
+    user_id = current_user.id
     effective_payload = payload
     if slug == "app-10":
         effective_payload = dict(payload or {})
@@ -62,9 +63,13 @@ async def run_ai_app(
         # Account gender (server-trusted): learner voice + opposite-gender date partner
         effective_payload["learner_profile_gender"] = current_user.gender or ""
 
+    # Release the core DB connection before awaiting slow service/AI handlers
+    # to avoid holding pool connections (and triggering TimeoutError on nested reads).
+    db.close()
+
     try:
         with use_active_ai_config(active_cfg):
-            result = await handler(effective_payload, current_user.id)
+            result = await handler(effective_payload, user_id)
         return {"slug": slug, "status": "ok", "result": result}
     except HTTPException:
         raise
