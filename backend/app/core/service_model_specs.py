@@ -51,7 +51,7 @@ SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
     },
     {
         "service_key": "app-03",
-        "service_name": "주식 정보 30초 체크",
+        "service_name": "주식 판단 훈련",
         "description": "주장 분리 및 검증 결과 해설에 사용할 모델을 설정합니다.",
         "slots": [
             {

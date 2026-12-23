@@ -43,7 +43,7 @@ RUN_URL = f"/api/ai-apps/{SLUG}/run"
 def _headers(client) -> dict[str, str]:
     user = {
         "username": "stock_check_user",
-        "name": "주식 정보 30초 체크 테스터",
+        "name": "주식 판단 훈련 테스터",
         "email": "stock_check_user@example.com",
         "password": "Password!123",
     }

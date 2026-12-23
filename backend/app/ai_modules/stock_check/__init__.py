@@ -1,4 +1,4 @@
-"""주식 정보 30초 체크 서비스 패키지. 팀원용 설명: README.md
+"""주식 판단 훈련 서비스 패키지. 팀원용 설명: README.md
 
 이 패키지는 app.core / app.db / app.models / app.ai_modules.base 와 자기 패키지만 참조합니다 (다른 서비스 import 금지).
 """
@@ -16,8 +16,8 @@ MODULE = (
     ServiceModule(
         slot=3,  # 포털의 세 번째 자리(app-03)를 이 서비스로 바꿈
         slug="stock-check",
-        name="주식 정보 30초 체크",
-        description="리딩방·커뮤니티 주식 정보를 주장별로 DART·주가와 대조하고 판단을 훈련합니다",
+        name="주식 판단 훈련",
+        description="과거 공시 사례로 투자 판단을 연습하고, 받은 주식 정보를 DART·주가와 대조합니다",
         icon_key="BarChart",
         badge_color="rose",
         handler=run,
