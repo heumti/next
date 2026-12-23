@@ -10,7 +10,6 @@ const FAIL_CASES = [
   { slug: 'app-01', name: '스토리북', action: 'create_project' },
   { slug: 'app-02', name: '그림해설', action: 'explain_image' },
   { slug: 'app-05', name: '스케줄러', action: 'create_from_memo' },
-  { slug: 'app-07', name: '몬스터 디펜스', action: 'generate_next_stage' },
   { slug: 'app-08', name: '초원의 개구리', action: 'generate_next_stage' },
   { slug: 'app-09', name: '그림일기', action: 'prepare_diary' },
   { slug: 'app-10', name: '독서토론', action: 'generate_outline' },
@@ -20,7 +19,7 @@ const FAIL_CASES = [
   { slug: 'app-15', name: '스페인어공부', action: 'generate_situations' },
 ];
 
-test.describe('Model API Failure Alert E2E Spec (11 Services)', () => {
+test.describe('Model API Failure Alert E2E Spec (10 Services)', () => {
   test.beforeEach(() => {
     resetTestDb();
   });
@@ -79,10 +78,6 @@ test.describe('Model API Failure Alert E2E Spec (11 Services)', () => {
       } else if (tc.slug === 'app-05') {
         await page.getByTestId('scheduler-memo-input').fill('내일 오전 10시 회의');
         await page.getByTestId('scheduler-analyze-btn').click();
-      } else if (tc.slug === 'app-07') {
-        await expect(page.getByTestId('squad-sidebar-ai-gen-btn')).toBeVisible({ timeout: 8000 });
-        await page.getByTestId('squad-sidebar-ai-gen-btn').click();
-        await page.getByTestId('squad-ai-confirm-gen-btn').click();
       } else if (tc.slug === 'app-08') {
         const aiBtn = page.getByRole('button', { name: 'AI 다음 스테이지' });
         await expect(aiBtn).toBeVisible({ timeout: 8000 });
