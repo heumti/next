@@ -272,6 +272,10 @@ test.describe('주식 판단 훈련 (stock-check)', () => {
     await page.getByTestId(`${ID}-trade-cancel`).last().click();
     await expect(page.getByTestId(`${ID}-trade-order`)).toHaveCount(2);
 
+    // 껐던 지표도 이번 판에서 쓴 것으로 기억함 (아래 결과 화면에서 확인)
+    await page.getByTestId(`${ID}-trade-indicator-macd`).click();
+    await expect(page.getByTestId(`${ID}-trade-indicator-macd`)).toHaveAttribute('aria-pressed', 'false');
+
     // 새로고침해도 이어서 진행
     await page.goto('/');
     await open();
@@ -282,6 +286,9 @@ test.describe('주식 판단 훈련 (stock-check)', () => {
     await page.getByTestId(`${ID}-trade-advance-end`).click();
     await expect(page.getByTestId(`${ID}-trade-final`)).toBeVisible();
     await expect(page.getByTestId(`${ID}-trade-reveal`)).toContainText('가온테크');
+    for (const key of ['ma', 'bb', 'rsi', 'macd']) {
+      await expect(page.getByTestId(`${ID}-trade-indicator-${key}`)).toHaveAttribute('aria-pressed', 'true');
+    }
     await expect(page.getByTestId(`${ID}-trade-fill`)).toHaveCount(2); // 매수 + 익절
     const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId(`${ID}-trade-csv`).click()]);
     expect(download.suggestedFilename()).toContain('.csv');

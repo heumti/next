@@ -62,7 +62,7 @@ function downloadCsv(fills) {
   URL.revokeObjectURL(link.href);
 }
 
-export default function TradeFinalView({ play, onNext, loading, children }) {
+export default function TradeFinalView({ play, onNext, loading, lines, indicatorButtons, children }) {
   const { final } = play;
   const m = final.metrics;
   const stats = [
@@ -117,11 +117,16 @@ export default function TradeFinalView({ play, onNext, loading, children }) {
         </a>
       </p>
       {final.reveal.figures?.length > 0 && <FigureTable figures={final.reveal.figures} withAmount testId="stock-check-trade-figure" />}
-      <CandleChart
-        chart={final.chart}
-        note="실제 날짜·가격입니다 (D-60 ~ D+20). 과거 결과이며 현재 종목에 대한 매매 신호가 아닙니다."
-        testId="stock-check-trade-reveal-chart"
-      />
+      <div>
+        <p className="mb-2 text-xs text-slate-500">매매 중에 켰던 지표를 모두 켜 두었습니다. 버튼으로 끄고 켤 수 있습니다 (일봉에서만 표시).</p>
+        {indicatorButtons}
+        <CandleChart
+          chart={final.chart}
+          note="실제 날짜·가격입니다 (D-60 ~ D+20). 녹색 5일선, 주황 20일선, 보라 60일선, 회색 볼린저밴드. 아래 칸은 RSI(점선 70·30)와 MACD(파랑, 시그널 주황)입니다. 과거 결과이며 현재 종목에 대한 매매 신호가 아닙니다."
+          testId="stock-check-trade-reveal-chart"
+          lines={lines}
+        />
+      </div>
       {children}
       <div className="flex flex-wrap justify-end gap-2">
         {play.fills.length > 0 && (

@@ -242,7 +242,10 @@ def _respond(
         account=_account(state, bars[play.day].close), disclaimer=TRADE_DISCLAIMER,
     )
     if play.day >= LAST_DAY:
-        return TradeResponse(**common, final=_final(case, window, j0, bars, events, state))
+        final = _final(case, window, j0, bars, events, state)
+        # 복기용 지표. 진행 중과 같은 첫날부터 계산해야 MACD처럼 과거가 누적되는 값도 그때 본 모양과 같습니다.
+        # 다 끝나 실제 가격을 공개한 뒤라 가상 가격으로 바꾸지 않습니다.
+        return TradeResponse(**common, final=final, indicators=_indicators([p.close for p in window], final.chart))
 
     # 여기부터는 오늘까지의 시세만 씁니다. shown에 미래가 들어가지 않는 것이 가림의 핵심입니다 (원칙 4).
     shown = window[: j0 + play.day + 1]
