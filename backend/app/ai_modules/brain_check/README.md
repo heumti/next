@@ -10,7 +10,9 @@
 
 ## 구조
 - `games.py`: 문제 생성(seed로 결정적)과 채점. **점수는 코드가 매기고 AI는 해설만** 합니다.
-- `handler.py`: `mode`(start / submit / history / explain)별 처리.
+- `handler.py`: `mode`(start / submit / history / explain / review 등)별 처리.
+- `review.py`: 틀린 문제 다시 보기(규칙 찾기·도형 회전). 제출한 판만 볼 수 있습니다.
+- `standing.py`: 참여자 중 내 위치와, 비교에서 빼는 조건(`exclusion_reason`, 리더보드도 함께 씀).
 - `prompt.py`: AI 해설 프롬프트와 Mock 응답.
 - `db.py`: 서비스 전용 파일 DB(`service_dbs/brain_check.db` 또는 `SERVICE_DB_DIR`), `purge_user_data(user_id)`.
 - `team_entry.py`: 팀 라우터 입구 `run_team(payload, user_id)` → 입력 검사 422, 내부 오류는 내용 없는 502.
@@ -24,4 +26,4 @@
 
 ## 테스트
 - 백엔드: `tests/apps/test_brain_check.py`
-- E2E: `e2e/tests/apps/brain-check.spec.ts` (주소에 `?speed=fast`를 붙이면 도형이 0.3초 간격으로 넘어갑니다)
+- E2E: `e2e/tests/apps/brain-check.spec.ts` (주소에 `?speed=fast`를 붙이면 도형이 0.3초 간격으로 넘어갑니다. 개발 서버에서만 동작하고, 그런 판은 비교에서 빠집니다)

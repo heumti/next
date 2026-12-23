@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { GAME_INFO } from './gameInfo';
+import { ReviewSection } from './ReviewViews';
 import { StandingLine } from './StandingViews';
 
 // 결과 화면. 점수는 서버(코드)가 매긴 값을 그대로 보여 주고, AI 해설은 사용자가 원할 때만 부릅니다(호출 비용 절약).
@@ -228,6 +229,8 @@ export default function ResultView({ result, run, onRetry, onHome, footer }) {
           </p>
         )}
       </section>
+
+      <ReviewSection result={result} run={run} />
 
       <section className="rounded-2xl border border-slate-200 p-5">
         {!explanation && (

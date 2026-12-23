@@ -12,6 +12,8 @@ import { HabitCard, TodayNote } from './HabitViews';
 import { LeaderboardPanel, LeaderboardPeek } from './LeaderboardViews';
 import { GrowthPanel, ReportList, SetCard, SetIntro, SetProgress, SetReport, SetResultActions } from './SetViews';
 import StroopGame, { STROOP_COLORS } from './StroopGame';
+import { PendingNotice, SubmitFailed } from './ResendViews';
+import { clearPending, loadPending, savePending } from './pendingSubmit';
 import { GAME_INFO, NBACK_DEFAULT_LEVEL, NBACK_LEVELS, nbackTarget } from './gameInfo';
 import { ShapeMark, Tile } from './Shapes';
 
@@ -24,9 +26,10 @@ import { ShapeMark, Tile } from './Shapes';
 const QUESTION_GAMES = { rule: RuleGame, stroop: StroopGame, rotation: RotationGame, hanoi: HanoiGame };
 
 // 주소에 ?speed=fast 가 있으면 도형을 빨리 넘깁니다. E2E 테스트가 한 판을 몇 초 안에 끝내려고 쓰는 장치이며,
-// 점수 계산은 서버가 하므로 이 값을 바꿔도 채점 방식은 같습니다.
+// 개발 서버에서만 읽습니다. 배포된 화면(빌드 결과)에서는 import.meta.env.DEV가 false라 무시됩니다.
+// 화면 코드는 이용자가 고칠 수 있으므로, 서버도 걸린 시간을 재서 너무 짧은 판을 비교에서 뺍니다(설계서 §18-1).
 function readShowMs(defaultMs) {
-  const fast = new URLSearchParams(window.location.search).get('speed') === 'fast';
+  const fast = import.meta.env.DEV && new URLSearchParams(window.location.search).get('speed') === 'fast';
   return fast ? 300 : defaultMs;
 }
 
@@ -47,6 +50,7 @@ export default function BrainCheckApp({ service }) {
   const [setStatus, setSetStatus] = useState({ current: null, finished: [] }); // 서버의 set_status 응답
   const [activeSet, setActiveSet] = useState(null); // 지금 세트 안에서 게임 중이면 그 세트 상태, 아니면 null
   const [afterSet, setAfterSet] = useState(null); // 세트 게임 제출 직후 다시 읽은 진행 상황
+  const [failed, setFailed] = useState(null); // 보내지 못한 답 { kind: 'submit' | 'block', payload }
   const [setNback, setSetNback] = useState(NBACK_DEFAULT_LEVEL);
   const [reportSetId, setReportSetId] = useState(null);
   // 경쟁 동기를 주려고 홈에 들어오면 리더보드가 먼저 보이게 합니다(탭도 맨 앞).
@@ -59,21 +63,23 @@ export default function BrainCheckApp({ service }) {
   // 모든 기능이 같은 주소(/run)를 mode만 바꿔 부르므로 호출과 오류 처리를 한곳에 모았습니다.
   // 4xx(입력 문제)는 { error }로 돌려 화면 안에 안내하고, 5xx·연결 실패는 던져서 오류 화면으로 넘깁니다.
   const run = useCallback(
-    async (payload) => {
+    // keepScreen: 연결이 끊겨도 오류 화면으로 넘기지 않고 { offline: true }를 돌려줍니다(답을 다시 보낼 수 있게).
+    async (payload, { keepScreen = false } = {}) => {
       try {
         const res = await apiClient.post(`/api/ai-apps/${service.slug}/run`, payload);
         return { result: res.data?.result ?? null };
       } catch (err) {
         const status = err.response?.status;
+        if (!status && keepScreen) return { offline: true };
         if (!status || status >= 500) {
           setFatalError(new Error('서비스 오류'));
           return { result: null };
         }
         const detail = err.response?.data?.detail;
-        if (typeof detail === 'string') return { error: detail };
+        if (typeof detail === 'string') return { error: detail, status };
         // 입력 검사(422)는 [{ msg: 'Value error, …' }] 모양이라, 서버가 쓴 안내 문장만 꺼내 보여 줍니다.
         const msg = Array.isArray(detail) ? detail[0]?.msg?.replace(/^Value error, /, '') : null;
-        return { error: msg || '요청을 처리하지 못했어요. 다시 시도해 주세요.' };
+        return { error: msg || '요청을 처리하지 못했어요. 다시 시도해 주세요.', status };
       }
     },
     [service.slug]
@@ -135,6 +141,11 @@ export default function BrainCheckApp({ service }) {
   };
 
   const start = async () => {
+    // 보관은 한 판만 합니다. 새 판을 제출하면 앞의 답이 지워지므로 시작 전에 알려 줍니다.
+    if (loadPending() && !window.confirm('보내지 못한 판이 있어요. 새 판을 끝내면 그 답은 지워져요. 그래도 시작할까요?')) {
+      setView('home');
+      return;
+    }
     setBusy(true);
     setError('');
     let payload = gameKey === 'nback' ? { mode: 'start', game: gameKey, level, adaptive } : { mode: 'start', game: gameKey };
@@ -212,46 +223,81 @@ export default function BrainCheckApp({ service }) {
     return <Comp key={key} {...props} />;
   };
 
-  const finish = useCallback(
-    async (answers) => {
-      const cfg = game.config;
-      if (cfg.adaptive && cfg.block < cfg.blocks - 1) {
-        // 자동 단계의 중간 구간: 서버가 이 구간을 채점하고 다음 구간 단계와 도형을 정해 줍니다.
-        setView('submitting');
-        const { result: r, error: err } = await run({ mode: 'nback_block', session_id: game.session_id, answers });
-        if (r) {
-          setGame((g) => ({ ...g, config: r.config, items: r.items }));
-          setBlockBreak({ level: r.config.n, block: r.config.block, blocks: r.config.blocks, score: r.block_score });
-          setView('block-break');
-        } else if (err) {
-          setError(err);
-          setView('intro');
-        }
+  // 판 전체 제출. 게임을 막 끝냈을 때, 「다시 보내기」, 홈의 「보내기」가 모두 이 함수를 씁니다.
+  // 서버는 같은 판이 두 번 와도 첫 결과를 돌려주므로, 응답만 끊긴 경우에 다시 보내도 안전합니다.
+  const submitGame = useCallback(
+    async (payload) => {
+      savePending(payload); // 보내기 전에 보관: 5xx·로그인 만료로 화면이 바뀌어도 답이 남게
+      setError('');
+      setView('submitting');
+      const { result: r, error: err, status, offline } = await run(
+        { mode: 'submit', session_id: payload.session_id, answers: payload.answers },
+        { keepScreen: true }
+      );
+      if (offline) {
+        setFailed({ kind: 'submit', payload });
+        setView('submit-failed');
         return;
       }
-      setView('submitting');
-      const { result: r, error: err } = await run({ mode: 'submit', session_id: game.session_id, answers });
       if (r) {
+        clearPending();
         if (r.set_id) {
           // 세트 진행 상황을 다시 읽습니다. 진행 중 세트가 더 이상 이 세트가 아니면 6개를 다 끝낸 것.
           const { result: s } = await run({ mode: 'set_status' });
           const cur = s?.current;
-          setAfterSet(
-            cur && cur.set_id === r.set_id
-              ? { finished: false, done: cur.done, next_game: cur.next_game, status: cur }
-              : { finished: true, set_id: r.set_id }
-          );
+          const done = s?.finished.some((f) => f.set_id === r.set_id);
+          if (cur && cur.set_id === r.set_id) {
+            setAfterSet({ finished: false, done: cur.done, next_game: cur.next_game, status: cur });
+          } else {
+            // 늦게 보내 세트가 이미 만료됐으면 리포트가 없으므로 개별 게임처럼 보여 줍니다.
+            setAfterSet(done ? { finished: true, set_id: r.set_id } : null);
+          }
         } else {
           setAfterSet(null);
         }
         setResult(r);
         setView('result');
       } else if (err) {
+        // 없는 판·끝난 판·잘못된 답은 다시 보내도 같은 답이라 지웁니다. 그 밖(401 로그인 만료 등)은 나중에 보낼 수 있게 남깁니다.
+        const gone = [404, 409, 422].includes(status);
+        if (gone) clearPending();
+        setError(gone ? `${err} 이 판은 기록하지 못했어요.` : err);
+        setView('home');
+      }
+    },
+    [run]
+  );
+
+  // 자동 단계의 중간 구간: 서버가 이 구간을 채점하고 다음 구간 단계와 도형을 정해 줍니다.
+  // block(구간 번호)을 함께 보내야, 다시 보낸 요청을 서버가 알아보고 두 번 채점하지 않습니다.
+  const submitBlock = useCallback(
+    async (payload) => {
+      setView('submitting');
+      const { result: r, error: err, offline } = await run({ mode: 'nback_block', ...payload }, { keepScreen: true });
+      if (offline) {
+        setFailed({ kind: 'block', payload });
+        setView('submit-failed');
+      } else if (r) {
+        setGame((g) => ({ ...g, config: r.config, items: r.items }));
+        setBlockBreak({ level: r.config.n, block: r.config.block, blocks: r.config.blocks, score: r.block_score });
+        setView('block-break');
+      } else if (err) {
         setError(err);
         setView('intro');
       }
     },
-    [game, run]
+    [run]
+  );
+
+  const finish = useCallback(
+    (answers) => {
+      const cfg = game.config;
+      if (cfg.adaptive && cfg.block < cfg.blocks - 1) {
+        return submitBlock({ session_id: game.session_id, block: cfg.block, answers });
+      }
+      return submitGame({ session_id: game.session_id, game: game.game, answers });
+    },
+    [game, submitBlock, submitGame]
   );
 
   return (
@@ -271,6 +317,8 @@ export default function BrainCheckApp({ service }) {
       )}
 
       {view === 'home' && (
+        <>
+        <PendingNotice onSend={submitGame} />
         <Home
           history={history}
           onPick={openIntro}
@@ -282,6 +330,7 @@ export default function BrainCheckApp({ service }) {
           run={run}
           onOpenReport={openReport}
         />
+        </>
       )}
 
       {view === 'set-intro' && (
@@ -332,6 +381,14 @@ export default function BrainCheckApp({ service }) {
         />
       )}
 
+      {view === 'submit-failed' && failed && (
+        <SubmitFailed
+          saved={failed.kind === 'submit'}
+          onRetry={() => (failed.kind === 'submit' ? submitGame(failed.payload) : submitBlock(failed.payload))}
+          onHome={() => setView('home')}
+        />
+      )}
+
       {view === 'submitting' && (
         <p data-testid="brain-check-submitting" className="py-16 text-center text-slate-500">
           채점하는 중…
@@ -348,7 +405,7 @@ export default function BrainCheckApp({ service }) {
           onRetry={() => openIntro(result.game, result.next_level ?? undefined)}
           onHome={() => setView('home')}
           footer={
-            result.set_id ? (
+            result.set_id && afterSet ? (
               <SetResultActions
                 status={afterSet}
                 onNext={() => openSetGame(afterSet.status)}
