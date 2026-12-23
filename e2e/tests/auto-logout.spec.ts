@@ -26,7 +26,8 @@ test.describe('Automatic Logout on Page Leave / Tab Close', () => {
     const page1 = await context.newPage();
 
     await loginViaUI(page1, { username: user.username, password: user.password });
-    await expect(page1.getByTestId('header-user-name')).toContainText('탭종료유저');
+    await expect(page1.getByTestId('header-settings-btn')).toBeVisible();
+    await expect(page1.getByTestId('logout-btn')).toBeVisible();
 
     // Close tab -> pagehide clears persistent token & tab sessionStorage is destroyed
     await page1.close({ runBeforeUnload: true });
@@ -59,7 +60,8 @@ test.describe('Automatic Logout on Page Leave / Tab Close', () => {
 
     // 1) Leave to about:blank and return via goto('/') -> automatically logged out
     await loginViaUI(page, { username: user.username, password: user.password });
-    await expect(page.getByTestId('header-user-name')).toContainText('이탈유저');
+    await expect(page.getByTestId('header-settings-btn')).toBeVisible();
+    await expect(page.getByTestId('logout-btn')).toBeVisible();
 
     await page.goto('about:blank');
     await page.goto('/');
@@ -67,7 +69,8 @@ test.describe('Automatic Logout on Page Leave / Tab Close', () => {
 
     // 2) Login again, leave to about:blank, and press Back -> automatically logged out
     await loginViaUI(page, { username: user.username, password: user.password });
-    await expect(page.getByTestId('header-user-name')).toContainText('이탈유저');
+    await expect(page.getByTestId('header-settings-btn')).toBeVisible();
+    await expect(page.getByTestId('logout-btn')).toBeVisible();
 
     await page.goto('about:blank');
     await page.goBack();

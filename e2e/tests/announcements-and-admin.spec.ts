@@ -39,7 +39,7 @@ test.describe('Announcements, Admin-Only Landing & Login Notice Popup', () => {
     await page.getByTestId('admin-add-password').fill('Password!123');
     await page.getByTestId('admin-add-password-confirm').fill('Password!123');
     await page.getByTestId('admin-add-save-btn').click();
-    await expect(page.getByText('new_member')).toBeVisible();
+    await expect(page.getByRole('rowheader', { name: 'new_member' })).toBeVisible();
 
     await page.getByTestId('logout-btn').click();
 

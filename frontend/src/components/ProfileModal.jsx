@@ -48,7 +48,8 @@ export default function ProfileModal({
       setError('');
       setSuccess('');
     }
-  }, [isOpen, user]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return undefined;

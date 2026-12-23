@@ -117,7 +117,9 @@ export async function loginViaUI(
   await expect(page).toHaveURL(/\/(admin)?$/);
   if (opts?.dismissNotice !== false && !page.url().endsWith('/admin')) {
     const closeBtn = page.getByTestId('login-notice-close-btn');
-    if (await closeBtn.isVisible({ timeout: 800 }).catch(() => false)) {
+    // Wait long enough for dashboard/readiness/announcements + dataDir loading to open LoginNoticeModal
+    await page.getByTestId('header-settings-btn').waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
+    if (await closeBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
       await closeBtn.click();
       await expect(page.getByTestId('login-notice-modal')).toHaveCount(0);
     }
