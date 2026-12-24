@@ -1648,3 +1648,82 @@ def test_trade_rejects_bad_orders_and_other_users(client):
     other = _login(client, "trade_other")
     assert _trade_order(client, other, now, qty=1).status_code == 404
     assert _trade(client, other, action="trade_history")["rows"] == []
+
+
+def test_stock_check_quiz_edge_fallbacks_and_window_guards(monkeypatch):
+    """Cover stock_check/quiz.py fallback, window rejection, figure loading, and AI error guard branches."""
+    import asyncio
+    from datetime import date, timedelta
+    from types import SimpleNamespace
+    from app.ai_modules.stock_check import quiz
+    from app.ai_modules.stock_check.providers import Price
+    from app.ai_modules.stock_check.schema import ModelAnswer
+
+    # _window rejections: no date >= event, >7d gap, insufficient days, zero volume
+    d0 = date(2026, 6, 1)
+    assert quiz._window([], d0) is None
+    assert quiz._window([Price(d0 + timedelta(days=10), 100, 110, 90, 100, 1000)], d0) is None
+    short_prices = [Price(d0 - timedelta(days=5) + timedelta(days=i), 100, 110, 90, 100, 1000) for i in range(10)]
+    assert quiz._window(short_prices, d0) is None
+    zero_vol_prices = [Price(d0 - timedelta(days=300) + timedelta(days=i), 100, 110, 90, 100, 0 if i == 300 else 1000) for i in range(340)]
+    assert quiz._window(zero_vol_prices, d0) is None
+
+    # _needs_figures & _stored_answer
+    assert quiz._needs_figures({"disclosure": {"kind_label": "공급계약 체결"}}) is True
+    assert quiz._needs_figures({"disclosure": {"kind_label": "유상증자", "figures": []}, "figures_v": 1}) is True
+    assert quiz._needs_figures({"disclosure": {"kind_label": "유상증자", "figures": []}, "figures_v": 2}) is False
+    assert quiz._stored_answer(SimpleNamespace(model_answer="{bad")) is None
+    assert quiz._stored_answer(SimpleNamespace(model_answer='{"v": 1, "text": "x", "technical": "y"}')) is None
+
+    # _fallback_text & _fallback_technical
+    fake_case = SimpleNamespace(correct_choice="up", return_pct=12.5, model_answer="")
+    path = {"high_day": 5, "high_pct": 18.0, "low_day": 2, "low_pct": -3.0}
+    assert "+12.5%" in quiz._fallback_text(fake_case, path)
+    assert quiz._fallback_technical(fake_case, [], []) == ""
+    fb_tech = quiz._fallback_technical(
+        fake_case,
+        [{"tone": "up"}, {"tone": "down"}],
+        [{"name": "손절선", "day": 3, "exit_return_pct": -5.0}],
+    )
+    assert "손절선" in fb_tech and "D+3" in fb_tech
+
+    # _fetch_figures edge returns (None text, None major_report, earnings, rights)
+    class _FakeProv:
+        async def disclosure_text(self, rcept_no):
+            return None if rcept_no == "empty" else "매출액 100억 영업이익 20억 당기순이익 10억"
+
+        async def major_report(self, _api, _corp, _dt, rcept_no):
+            return None if rcept_no == "empty" else {"nstk_ostk_cnt": "1,000,000", "bfic_tisstk_ostk": "10,000,000", "fdpp_fclt": "10000000000"}
+
+    d1 = Price(d0, 1000, 1100, 900, 1000, 5000, market_cap=100_000_000_000)
+    assert asyncio.run(quiz._fetch_figures(_FakeProv(), "supply", "c", "empty", "20260601", d1)) is None
+    assert asyncio.run(quiz._fetch_figures(_FakeProv(), "cb", "c", "empty", "20260601", d1)) is None
+    assert asyncio.run(quiz._fetch_figures(_FakeProv(), "rights", "c", "ok", "20260601", d1)) is not None
+
+    # _model_answer exception fallback & hallucinated number fallback
+    data = {
+        "kind_label": "전환사채 발행",
+        "meaning": "자금 조달",
+        "facts": [{"label": "사실1"}],
+        "reveal": {"figures": [{"name": "비율", "value": "5%", "basis": "시총"}]},
+        "path": path,
+        "technical": [{"name": "RSI", "value": "55", "tone": "up", "label": "보통"}],
+        "checkpoints": [{"name": "손절선", "day": 3, "exit_return_pct": -5.0}],
+    }
+
+    class _ErrOpenAI:
+        async def chat_json(self, *_a, **_kw):
+            raise RuntimeError("boom")
+
+    class _BadNumOpenAI:
+        async def chat_json(self, *_a, **_kw):
+            return ModelAnswer(text="주가가 999.9% 올랐습니다.", technical="설명")
+
+    ctx_err = SimpleNamespace(openai=_ErrOpenAI())
+    t1, tech1 = asyncio.run(quiz._model_answer(ctx_err, fake_case, data))
+    assert "+12.5%" in t1 and "손절선" in tech1
+
+    ctx_bad = SimpleNamespace(openai=_BadNumOpenAI())
+    t2, tech2 = asyncio.run(quiz._model_answer(ctx_bad, fake_case, data))
+    assert "+12.5%" in t2 and "손절선" in tech2
+
