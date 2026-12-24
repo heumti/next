@@ -193,6 +193,17 @@ def get_services_readiness(
     }
 
 
+@router.get("/health-check")
+def get_services_dependency_health(
+    force: bool = False,
+    _: User = Depends(get_current_user),
+):
+    """Live connectivity check for DB & non-AI external APIs (cached 60s)."""
+    from app.services.dependency_health import run_dependency_health_checks
+
+    return run_dependency_health_checks(force=force)
+
+
 @router.get("/{slug}", response_model=AIServiceItem)
 def get_service_by_slug(
     slug: str,

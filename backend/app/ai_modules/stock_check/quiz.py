@@ -20,7 +20,7 @@ from . import rules
 from ._compat import ServiceContext, redact
 from .charting import Mask, build_chart
 from .mock import fake_model_answer
-from .models import StockCheckCorp, StockCheckQuizAnswer, StockCheckQuizCase, StockCheckSimPlay
+from .models import StockCheckCorp, StockCheckQuizAnswer, StockCheckQuizCase, StockCheckSimPlay, StockCheckTradePlay
 from .prompt import model_answer_messages
 from .providers import DisclosureHit, Price, get_provider
 from .schema import (
@@ -71,15 +71,17 @@ def _day(yyyymmdd: str) -> date:
 
 # ---------------- quiz_next ----------------
 async def pick_case(ctx: ServiceContext) -> Optional[StockCheckQuizCase]:
-    """이 사람이 아직 보지 않은 사례 하나. 결과 예상(답한 것)과 모의 투자 대응(시작한 것) 어느 쪽에서든 본 사례는 빼는데,
+    """이 사람이 아직 보지 않은 사례 하나. 결과 예상(답한 것), 모의 투자 대응·실전 매매(시작한 것) 어느 쪽에서든 본 사례는 빼는데,
     결과를 이미 알고 있어서입니다. 저장된 사례가 없으면 새로 만듭니다."""
     answered = ctx.db.query(StockCheckQuizAnswer.case_id).filter(StockCheckQuizAnswer.user_id == ctx.user.id)
     played = ctx.db.query(StockCheckSimPlay.case_id).filter(StockCheckSimPlay.user_id == ctx.user.id)
+    traded = ctx.db.query(StockCheckTradePlay.case_id).filter(StockCheckTradePlay.user_id == ctx.user.id)
     stored = (
         ctx.db.query(StockCheckQuizCase)
         .filter(
             StockCheckQuizCase.id.not_in(answered),
             StockCheckQuizCase.id.not_in(played),
+            StockCheckQuizCase.id.not_in(traded),
             StockCheckQuizCase.question_json.not_like(f"%{RETIRED}%"),
         )
         .order_by(StockCheckQuizCase.created_at)

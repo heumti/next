@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useAuth } from './AuthContext';
 import {
   clearRootHandle,
   ensureSubdirectories,
@@ -8,23 +9,51 @@ import {
   pickRootDirectory,
   saveRootHandle,
 } from '../storage/dataDirectory';
+import {
+  exportVirtualDirectoryBackup,
+  importVirtualDirectoryBackup,
+  makeVirtualDirHandle,
+} from '../storage/virtualDirectory';
 
 // status: 'loading' | 'unsupported' | 'unset' | 'needs-permission' | 'ready'
 const DataDirectoryContext = createContext(null);
 
 export function DataDirectoryProvider({ children }) {
+  const { user } = useAuth();
   const supported = useMemo(() => isDirectoryPickerSupported(), []);
+  const userKey = user?.username || (user?.id ? String(user.id) : 'guest');
   const [handle, setHandle] = useState(null);
-  const [status, setStatus] = useState(supported ? 'loading' : 'unsupported');
+  const [isVirtual, setIsVirtual] = useState(false);
+  const [status, setStatus] = useState('loading');
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!supported) return undefined;
     let alive = true;
     (async () => {
+      // Mobile / browsers without showDirectoryPicker: automatically bind a per-user IndexedDB folder
+      if (!supported) {
+        try {
+          const virtualRoot = makeVirtualDirHandle(userKey);
+          await ensureSubdirectories(virtualRoot);
+          if (!alive) return;
+          setHandle(virtualRoot);
+          setIsVirtual(true);
+          setError('');
+          setStatus('ready');
+        } catch (err) {
+          if (!alive) return;
+          setIsVirtual(false);
+          setError(err?.message || '기기 내부 저장소를 초기화하지 못했습니다.');
+          setStatus('unsupported');
+        }
+        return;
+      }
+
+      setIsVirtual(false);
       const saved = await loadRootHandle();
       if (!alive) return;
       if (!saved) {
+        setHandle(null);
         setStatus('unset');
         return;
       }
@@ -36,12 +65,11 @@ export function DataDirectoryProvider({ children }) {
     return () => {
       alive = false;
     };
-  }, [supported]);
+  }, [supported, userKey]);
 
   const pick = useCallback(async () => {
     setError('');
     if (!supported) {
-      setError('이 브라우저는 로컬 폴더 선택을 지원하지 않습니다. Chrome 또는 Edge에서 이용해 주세요.');
       return false;
     }
     try {
@@ -50,6 +78,7 @@ export function DataDirectoryProvider({ children }) {
       await ensureSubdirectories(picked);
       await saveRootHandle(picked);
       setHandle(picked);
+      setIsVirtual(false);
       setStatus('ready');
       return true;
     } catch (err) {
@@ -60,6 +89,7 @@ export function DataDirectoryProvider({ children }) {
 
   const requestPermission = useCallback(async () => {
     setError('');
+    if (isVirtual) return true;
     if (!handle) return false;
     const granted = await hasReadWritePermission(handle, true);
     if (granted) {
@@ -74,19 +104,36 @@ export function DataDirectoryProvider({ children }) {
     }
     setError('폴더 접근 권한이 거부되었습니다. 다시 허용하거나 폴더를 새로 선택해 주세요.');
     return false;
-  }, [handle]);
+  }, [handle, isVirtual]);
 
   const clear = useCallback(async () => {
+    if (isVirtual) return;
     await clearRootHandle();
     setHandle(null);
     setError('');
     setStatus(supported ? 'unset' : 'unsupported');
-  }, [supported]);
+  }, [supported, isVirtual]);
+
+  const exportBackup = useCallback(async () => {
+    if (!isVirtual) return null;
+    return exportVirtualDirectoryBackup(userKey);
+  }, [isVirtual, userKey]);
+
+  const importBackup = useCallback(
+    async (backupObj) => {
+      if (!isVirtual) {
+        throw new Error('가져오기는 기기 내부 저장소 모드에서만 지원됩니다.');
+      }
+      const count = await importVirtualDirectoryBackup(userKey, backupObj);
+      return count;
+    },
+    [isVirtual, userKey]
+  );
 
   /** Directory handle of a sub folder (diary / bookclub); created when missing. Requires status 'ready'. */
   const getSubdir = useCallback(
     async (name) => {
-      if (!handle || status !== 'ready') throw new Error('상단 [폴더 설정]에서 데이터 폴더를 먼저 설정해 주세요.');
+      if (!handle || status !== 'ready') throw new Error('상단 [설정] → [폴더 설정]에서 데이터 폴더를 먼저 설정해 주세요.');
       return handle.getDirectoryHandle(name, { create: true });
     },
     [handle, status]
@@ -95,6 +142,7 @@ export function DataDirectoryProvider({ children }) {
   const value = useMemo(
     () => ({
       supported,
+      isVirtual,
       status,
       isReady: status === 'ready',
       folderName: handle?.name || '',
@@ -104,8 +152,22 @@ export function DataDirectoryProvider({ children }) {
       requestPermission,
       clear,
       getSubdir,
+      exportBackup,
+      importBackup,
     }),
-    [supported, status, handle, error, pick, requestPermission, clear, getSubdir]
+    [
+      supported,
+      isVirtual,
+      status,
+      handle,
+      error,
+      pick,
+      requestPermission,
+      clear,
+      getSubdir,
+      exportBackup,
+      importBackup,
+    ]
   );
 
   return <DataDirectoryContext.Provider value={value}>{children}</DataDirectoryContext.Provider>;

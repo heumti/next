@@ -9,7 +9,6 @@ export const APP_REGISTRY = {
   'app-04': lazy(() => import('./InterviewCoachApp')),
   'app-05': lazy(() => import('./SmartSchedulerApp')),
   'app-06': lazy(() => import('./DailyPauseApp')),
-  'app-07': lazy(() => import('./SquadDefenseApp')),  
   'app-08': lazy(() => import('./AquaQuestApp')),
   'app-09': lazy(() => import('./PictureDiaryApp')),
   'app-10': lazy(() => import('./ReadingClubApp')),
@@ -27,6 +26,7 @@ export const APP_REGISTRY = {
   'next-greenways': lazy(() => import('./GreenWaysApp')),
   'next-careermate': lazy(() => import('./CareerMateApp')),
   'next-buddytrip': lazy(() => import('./BuddyTripApp')),
+  'next-penguin-land': lazy(() => import('./PenguinLandApp')),
 };
 
 // 메인 화면(대시보드)에 카드를 보여 줄 서비스만 등록합니다 (선택 사항, 서비스당 1줄).

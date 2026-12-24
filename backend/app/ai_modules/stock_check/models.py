@@ -148,3 +148,20 @@ class StockCheckSimHabit(Base):
     )
     codes: Mapped[str] = mapped_column(String(100), default="")  # 예: "chase,overtrade" (없으면 빈 글자)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class StockCheckTradePlay(Base):
+    """실전 매매 한 판 (§21). 주문·취소 목록과 진행한 날만 저장하고, 체결·잔고는 매번 처음부터 다시 계산합니다."""
+
+    __tablename__ = "app_stock_check_trade_play"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)  # 추측할 수 없는 임의 값
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    case_id: Mapped[str] = mapped_column(String(32), ForeignKey("app_stock_check_quiz_case.id", ondelete="CASCADE"))
+    day: Mapped[int] = mapped_column(Integer, default=0)  # 지금까지 본 날 D+n (20이면 종료)
+    events_json: Mapped[str] = mapped_column(Text, default="[]")
+    summary_json: Mapped[str] = mapped_column(Text, default="")  # 끝난 판의 요약 (지난 기록 목록용)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

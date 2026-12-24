@@ -12,7 +12,6 @@ ALL_24_SLUGS = [
     "app-04",
     "app-05",
     "app-06",
-    "app-07",
     "app-08",
     "app-09",
     "app-10",
@@ -30,6 +29,7 @@ ALL_24_SLUGS = [
     "next-greenways",
     "next-careermate",
     "next-buddytrip",
+    "next-penguin-land",
 ]
 
 
@@ -82,7 +82,6 @@ def test_all_24_services_are_registered_seeded_and_reject_unauthenticated_calls(
         ("app-04", {"action": "report"}),
         ("app-05", {"action": "list_items"}),
         ("app-06", {"mode": "test_list"}),
-        ("app-07", {"action": "init"}),
         ("app-08", {"action": "init"}),
         ("app-09", {"action": "init"}),
         ("app-10", {"action": "init"}),
@@ -100,6 +99,7 @@ def test_all_24_services_are_registered_seeded_and_reject_unauthenticated_calls(
         ("next-greenways", {"action": "init"}),
         ("next-careermate", {"action": "init"}),
         ("next-buddytrip", {"action": "init"}),
+        ("next-penguin-land", {"action": "init"}),
     ],
 )
 def test_every_active_app_init_endpoint_responds_ok_under_mock_mode(client, slug, payload):

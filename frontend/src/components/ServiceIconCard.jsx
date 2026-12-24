@@ -61,7 +61,6 @@ export const SERVICE_IMAGE_MAP = {
   'app-04': '/service-icons/app-04.svg',
   'app-05': '/service-icons/app-05.svg',
   'app-06': '/service-icons/app-06.svg',
-  'app-07': '/service-icons/app-07.png',
   'app-08': '/service-icons/app-08.png',
   'app-09': '/service-icons/app-09.svg',
   'app-10': '/service-icons/app-10.svg',
@@ -79,6 +78,7 @@ export const SERVICE_IMAGE_MAP = {
   'next-greenways': '/service-icons/next-greenways.svg',
   'next-careermate': '/service-icons/next-careermate.svg',
   'next-buddytrip': '/service-icons/next-buddytrip.svg',
+  'next-penguin-land': '/service-icons/next-penguin-land.svg',
 };
 
 export function getServiceImageUrl(slug) {

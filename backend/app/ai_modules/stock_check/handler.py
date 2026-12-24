@@ -324,7 +324,7 @@ async def _grade_financial_claim(claim, corp, provider, financials, notices, res
 
 async def run(req: StockCheckRequest, ctx: ServiceContext):
     """action 값으로 기능을 나눕니다: check(글 판정) / extract_text(캡처 글자 옮기기) / report(내 습관)
-    / quiz_next·quiz_answer(결과 예상) / sim_start·sim_decide(모의 투자 대응)."""
+    / quiz_next·quiz_answer(결과 예상) / sim_start·sim_decide(모의 투자 대응) / trade_*(실전 매매)."""
     ctx = with_json_chat(ctx)  # AI 호출을 두 환경 공통 경로(_compat.JsonChat)로 통일
     body = req.root
     if body.action == "extract_text":  # 캡처 → 글자 옮기기 (§17). 판정은 하지 않고 글만 돌려줌
@@ -337,6 +337,8 @@ async def run(req: StockCheckRequest, ctx: ServiceContext):
     if body.action in ("sim_start", "sim_decide"):
         sim = _feature("sim")
         return await (sim.sim_start(ctx) if body.action == "sim_start" else sim.sim_decide(body, ctx))
+    if body.action.startswith("trade_"):  # 실전 매매 (§21)
+        return await _feature("trade").dispatch(body, ctx)
     response = await _check(body, ctx)
     try:
         report = importlib.import_module(f"{__package__}.report")

@@ -55,12 +55,12 @@ test.describe('Recommendations & Layout (TC-05)', () => {
       await expect(pageA.getByTestId(`global-rec-item-${i}`)).toBeVisible();
     }
 
-    // User A clicks and stays in app-05 (x2), app-06, app-07
+    // User A clicks and stays in app-05 (x2), app-06, app-08
     for (const [slug, waitMs] of [
       ['app-05', 1500],
       ['app-05', 1500],
       ['app-06', 1200],
-      ['app-07', 1000],
+      ['app-08', 1000],
     ] as const) {
       await pageA.getByTestId(`service-icon-${slug}`).click();
       await expect(pageA).toHaveURL(new RegExp(`/apps/${slug}`));

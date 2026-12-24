@@ -12,16 +12,17 @@ const MAX_LENGTH = 4000; // 서버 스키마(text 최대 4000자)와 같은 값
 // 왜: 팀 포털에는 실전 체크 → 결과 예상 → 모의 투자 대응 순서로 나눠 보내므로, 아직 없는 화면 파일 때문에 빌드가 깨지면 안 됩니다.
 // import.meta.glob은 Vite가 빌드할 때 실제로 있는 파일만 모아 주는 기능입니다 (eager: 따로 나눠 받지 않고 함께 묶음).
 const PANELS = import.meta.glob(
-  ['./QuizPanel.jsx', './SimPanel.jsx', './ReportPanel.jsx', './CaptureUpload.jsx'],
+  ['./QuizPanel.jsx', './SimPanel.jsx', './TradePanel.jsx', './ReportPanel.jsx', './CaptureUpload.jsx'],
   { eager: true }
 );
 // 캡처 업로드(§17)도 같은 이유로 파일이 없으면 입력 폼만 그대로 보여 줍니다.
 const CaptureUpload = PANELS['./CaptureUpload.jsx']?.default ?? (({ children }) => children);
 
-// 판단 훈련 안의 두 방식: 결과만 예상하기 / 가상 자금으로 주문해 보기
+// 판단 훈련 안의 방식: 결과만 예상하기 / 세 번 주문해 보기 / 하루씩 넘기며 매매하기
 const MODES = [
   ['quiz', '결과 예상', PANELS['./QuizPanel.jsx']?.default],
   ['sim', '모의 투자 대응', PANELS['./SimPanel.jsx']?.default],
+  ['trade', '실전 매매', PANELS['./TradePanel.jsx']?.default], // §21
   ['report', '내 습관', PANELS['./ReportPanel.jsx']?.default], // §18: 훈련 기록에서 찾은 습관
 ].filter(([, , Panel]) => Panel);
 
@@ -140,7 +141,7 @@ export default function StockCheckApp({ service }) {
 
       <div hidden={tab !== 'quiz'}>
         {MODES.length > 1 && (
-          <div className="mb-4 inline-flex rounded-lg bg-slate-100 p-1">
+          <div className="mb-4 inline-flex flex-wrap rounded-lg bg-slate-100 p-1">
             {MODES.map(([key, name]) => (
               <button
                 key={key}
