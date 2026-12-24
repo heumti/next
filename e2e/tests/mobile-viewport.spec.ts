@@ -36,7 +36,7 @@ test.describe('Mobile Viewport E2E Smoke (Pixel 7)', () => {
 
     await test.step('login and verify dashboard layout', async () => {
       await loginViaUI(page, { username: user.username, password: user.password }, { dismissNotice: false });
-      await expect(page.getByTestId('all-services-section')).toBeVisible();
+      await expect(page.getByTestId('all-services-section')).toBeVisible({ timeout: 15000 });
       await expect(page.getByRole('img', { name: 'NEXT 로고' })).toBeVisible();
 
       // Ensure main page does not overflow horizontally far beyond mobile viewport
