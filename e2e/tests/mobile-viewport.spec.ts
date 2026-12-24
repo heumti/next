@@ -28,8 +28,6 @@ test.describe('Mobile Viewport E2E Smoke (Pixel 7)', () => {
     };
     await registerUserViaApi(request, user);
 
-    await page.goto('/login');
-    await expect(page.getByTestId('login-username')).toBeVisible();
     await loginViaUI(page, { username: user.username, password: user.password });
 
     await expect(page.getByTestId('all-services-section')).toBeVisible();
@@ -40,6 +38,13 @@ test.describe('Mobile Viewport E2E Smoke (Pixel 7)', () => {
       () => document.documentElement.scrollWidth - window.innerWidth
     );
     expect(overflowPx).toBeLessThanOrEqual(24);
+
+    // Dismiss login notice modal if it rendered late on a slower runner
+    const lateNoticeClose = page.getByTestId('login-notice-close-btn');
+    if (await lateNoticeClose.isVisible().catch(() => false)) {
+      await lateNoticeClose.click();
+      await expect(page.getByTestId('login-notice-modal')).toHaveCount(0);
+    }
 
     // Open unified settings modal -> local folder settings modal on mobile viewport
     const settingsBtn = page.getByTestId('header-settings-btn');
@@ -61,7 +66,9 @@ test.describe('Mobile Viewport E2E Smoke (Pixel 7)', () => {
     }
 
     // Navigate into an AI app and confirm it renders without crashing
-    await page.getByTestId('service-icon-app-01').click();
+    const appIcon = page.getByTestId('service-icon-app-01');
+    await appIcon.scrollIntoViewIfNeeded();
+    await appIcon.click();
     await expect(page).toHaveURL(/\/apps\/app-01/);
   });
 });
