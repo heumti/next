@@ -6,6 +6,9 @@ from pathlib import Path
 from sqlalchemy import Boolean, Column, DateTime, Integer, String, create_engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 
+from app.core.config import get_settings
+from app.db.database import normalize_database_url
+
 BACKEND_DIR = Path(__file__).resolve().parents[3]
 Base = declarative_base()
 
@@ -33,6 +36,7 @@ class SshProfile(Base):
 
 _ENGINE = None
 _SESSION_LOCAL = None
+_CURRENT_DB_URL = None
 
 
 def _get_service_db_dir() -> Path:
@@ -46,14 +50,35 @@ def _get_db_path() -> Path:
     return _get_service_db_dir() / "ssh_terminal.db"
 
 
+def _fallback_postgres_url() -> str:
+    core_url = os.getenv("DATABASE_URL", "").strip() or (get_settings().DATABASE_URL or "").strip()
+    normalized = normalize_database_url(core_url)
+    if normalized.startswith("postgresql"):
+        return normalized
+    return ""
+
+
+def resolve_ssh_db_url() -> str:
+    explicit = os.getenv("SSH_TERMINAL_DATABASE_URL", "").strip()
+    if explicit:
+        return normalize_database_url(explicit)
+
+    pg_url = _fallback_postgres_url()
+    if pg_url:
+        return pg_url
+
+    return f"sqlite:///{_get_db_path().as_posix()}"
+
+
 def get_ssh_session():
-    global _ENGINE, _SESSION_LOCAL
-    if _ENGINE is None:
-        db_path = _get_db_path()
-        _ENGINE = create_engine(
-            f"sqlite:///{db_path.as_posix()}",
-            connect_args={"check_same_thread": False},
-        )
+    global _ENGINE, _SESSION_LOCAL, _CURRENT_DB_URL
+    target_url = resolve_ssh_db_url()
+    if _ENGINE is None or _CURRENT_DB_URL != target_url:
+        if _ENGINE is not None:
+            _ENGINE.dispose()
+        connect_args = {"check_same_thread": False} if target_url.startswith("sqlite") else {}
+        _ENGINE = create_engine(target_url, connect_args=connect_args, pool_pre_ping=True)
         Base.metadata.create_all(bind=_ENGINE)
         _SESSION_LOCAL = sessionmaker(autocommit=False, autoflush=False, bind=_ENGINE)
+        _CURRENT_DB_URL = target_url
     return _SESSION_LOCAL()

@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.security import (
@@ -52,7 +53,19 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
         role="USER",
     )
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if db.query(User).filter(User.email == normalized_email).first() is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="이미 등록된 이메일입니다.",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="이미 사용 중인 사용자 ID입니다.",
+        )
     db.refresh(user)
     return user
 
@@ -71,7 +84,19 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
     now_utc = datetime.now(timezone.utc)
     user.last_login_at = now_utc
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if db.query(User).filter(User.email == normalized_email).first() is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="이미 등록된 이메일입니다.",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="이미 사용 중인 사용자 ID입니다.",
+        )
     db.refresh(user)
 
     record_user_login_event(
@@ -98,7 +123,7 @@ def update_me(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """내 정보 수정: 이름, 영어 이름, 성별 (fields left out of the request stay unchanged)."""
+    """내 정보 수정: 이름, 이메일, 비밀번호, 영어 이름, 성별 (fields left out stay unchanged)."""
     provided = payload.model_fields_set
     if "name" in provided and payload.name is not None:
         cleaned_name = payload.name.strip()
@@ -108,6 +133,12 @@ def update_me(
                 detail="이름은 비워둘 수 없습니다.",
             )
         current_user.name = cleaned_name
+    if "email" in provided and payload.email is not None:
+        current_user.email = validate_email_for_registration(
+            db, payload.email, exclude_user_id=current_user.id
+        )
+    if "password" in provided and payload.password:
+        current_user.password_hash = hash_password(payload.password)
     if "name_en" in provided:
         current_user.name_en = payload.name_en
     if "gender" in provided:

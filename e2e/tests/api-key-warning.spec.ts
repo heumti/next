@@ -107,10 +107,13 @@ test.describe('Missing API Key Warning & Main Screen Block (app-01, app-02, app-
     await loginViaUI(page, { username: user.username, password: user.password });
     await expect(page).toHaveURL(/\/$/);
 
-    const modelBar = page.getByTestId('ai-model-settings-bar');
-    await expect(modelBar.getByTestId('ai-model-settings-toggle')).toBeVisible();
-    await expect(modelBar.getByTestId('header-api-key-error')).toBeVisible();
-    await expect(modelBar.getByTestId('header-api-key-error')).toContainText('API Key 오류');
+    const settingsBtn = page.getByTestId('header-settings-btn');
+    await expect(settingsBtn).toBeVisible();
+    await expect(settingsBtn.getByTestId('header-settings-warning-badge')).toContainText(
+      'API Key 오류'
+    );
+    await settingsBtn.click();
+    await expect(page.getByTestId('ai-model-settings-toggle')).toContainText('API Key 오류');
   });
 
   for (const app of BLOCKED_APPS) {

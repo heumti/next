@@ -71,6 +71,78 @@ const DEFAULT_AI_PARTICIPANTS = [
   { id: 'ai_4', name_en: 'Leo', name_ko: '레오', gender: 'male', color: 'amber', role_ko: '디테일·상징 탐색가' },
 ];
 
+const DEFAULT_PERSONA_PRESETS = [
+  {
+    id: 'atmosphere',
+    role_ko: '감성·분위기 리더',
+    role_en: 'Atmosphere & Prose Reader',
+    description_ko: '문체의 리듬과 장면의 정서, 섬세한 분위기에 주목합니다.',
+  },
+  {
+    id: 'critical',
+    role_ko: '비판적 사고',
+    role_en: 'Critical Thinker',
+    description_ko: '인물의 동기와 전개 방식, 반대 관점을 날카롭게 질문합니다.',
+  },
+  {
+    id: 'empathetic',
+    role_ko: '공감·스토리텔러',
+    role_en: 'Empathetic Storyteller',
+    description_ko: '등장인물의 감정에 공감하며 일상의 인간관계와 연결합니다.',
+  },
+  {
+    id: 'symbol',
+    role_ko: '디테일·상징 탐색가',
+    role_en: 'Symbol & Detail Hunter',
+    description_ko: '반복되는 모티프와 작은 복선, 은유적 표현을 찾아냅니다.',
+  },
+  {
+    id: 'humorous',
+    role_ko: '유머·가벼운 수다',
+    role_en: 'Witty Casual Reader',
+    description_ko: '재치 있고 편안한 말투로 부담 없이 책 이야기를 나눕니다.',
+  },
+  {
+    id: 'historical',
+    role_ko: '역사·배경 해설가',
+    role_en: 'Historical Context Guide',
+    description_ko: '작품이 쓰인 시대적·사회적 배경과 맥락을 짚어 줍니다.',
+  },
+  {
+    id: 'philosophical',
+    role_ko: '철학·주제 탐구자',
+    role_en: 'Philosophical Inquirer',
+    description_ko: '도덕적 딜레마와 삶의 의미 같은 깊은 질문을 던집니다.',
+  },
+  {
+    id: 'pragmatic',
+    role_ko: '현실적·직설적 비평가',
+    role_en: 'Direct & Pragmatic Critic',
+    description_ko: '돌려 말하지 않고 현실적인 시각에서 장단점을 분명하게 평가합니다.',
+  },
+];
+
+const PERSONA_STORAGE_KEY = 'next_reading_club_participant_personas_v1';
+
+function loadSavedParticipantPersonas() {
+  try {
+    const raw = localStorage.getItem(PERSONA_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveParticipantPersonasToStorage(map) {
+  try {
+    localStorage.setItem(PERSONA_STORAGE_KEY, JSON.stringify(map || {}));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 const PARTICIPANT_COUNT_OPTIONS = [2, 3, 4, 5];
 
 const SPEAKER_COLOR_STYLE = {
@@ -231,6 +303,10 @@ export default function ReadingClubApp({ service }) {
   });
   const [selectedLens, setSelectedLens] = useState('');
   const [aiParticipants, setAiParticipants] = useState(DEFAULT_AI_PARTICIPANTS);
+  const [personaPresets, setPersonaPresets] = useState(DEFAULT_PERSONA_PRESETS);
+  const [participantPersonas, setParticipantPersonas] = useState(() => loadSavedParticipantPersonas());
+  const [personaModalOpen, setPersonaModalOpen] = useState(false);
+  const [personaDrafts, setPersonaDrafts] = useState({});
   const [participantCount, setParticipantCount] = useState(2);
   const [selectedParticipantIds, setSelectedParticipantIds] = useState(['ai_1']);
   const [settingsPanelOpen, setSettingsPanelOpen] = useState(false);
@@ -306,6 +382,9 @@ export default function ReadingClubApp({ service }) {
         if (Array.isArray(res.ai_participants) && res.ai_participants.length > 0) {
           setAiParticipants(res.ai_participants);
         }
+        if (Array.isArray(res.persona_presets) && res.persona_presets.length > 0) {
+          setPersonaPresets(res.persona_presets);
+        }
       }
     } catch (err) {
       setErrorMsg(err.response?.data?.detail || '독서 토론 모델 정보를 불러오지 못했습니다.');
@@ -331,15 +410,31 @@ export default function ReadingClubApp({ service }) {
     return next;
   }, []);
 
+  const effectiveAiParticipants = useMemo(() => {
+    const presetMap = new Map(personaPresets.map((pr) => [pr.id, pr]));
+    return aiParticipants.map((p) => {
+      const ov = participantPersonas?.[p.id];
+      if (!ov || typeof ov !== 'object') return p;
+      const preset = ov.preset_id ? presetMap.get(ov.preset_id) : null;
+      return {
+        ...p,
+        preset_id: ov.preset_id || p.preset_id || '',
+        role_ko: ov.role_ko?.trim() || preset?.role_ko || p.role_ko,
+        role_en: preset?.role_en || p.role_en,
+        custom_persona: ov.persona_text?.trim() || '',
+      };
+    });
+  }, [aiParticipants, personaPresets, participantPersonas]);
+
   const activeAiParticipants = useMemo(() => {
     const ids = normalizeSelectedParticipantIds(
       participantCount,
       selectedParticipantIds,
-      aiParticipants
+      effectiveAiParticipants
     );
-    const byId = new Map(aiParticipants.map((p) => [p.id, p]));
+    const byId = new Map(effectiveAiParticipants.map((p) => [p.id, p]));
     return ids.map((id) => byId.get(id)).filter(Boolean);
-  }, [aiParticipants, participantCount, selectedParticipantIds, normalizeSelectedParticipantIds]);
+  }, [effectiveAiParticipants, participantCount, selectedParticipantIds, normalizeSelectedParticipantIds]);
 
   useEffect(() => {
     const savedCount = Number(activeBook?.participant_count);
@@ -349,27 +444,76 @@ export default function ReadingClubApp({ service }) {
       ? activeBook.selected_participant_ids
       : [];
     setSelectedParticipantIds(normalizeSelectedParticipantIds(nextCount, savedIds, aiParticipants));
+    if (activeBook?.participant_personas && typeof activeBook.participant_personas === 'object') {
+      setParticipantPersonas(activeBook.participant_personas);
+    }
   }, [
     activeBook?.book_id,
     activeBook?.participant_count,
     activeBook?.selected_participant_ids,
+    activeBook?.participant_personas,
     aiParticipants,
     normalizeSelectedParticipantIds,
   ]);
 
-  const persistParticipantSettings = async (nextCount, nextSelectedIds) => {
+  const persistParticipantSettings = async (nextCount, nextSelectedIds, nextPersonas = participantPersonas) => {
+    saveParticipantPersonasToStorage(nextPersonas);
     if (activeBook && clientDirHandle) {
       try {
         const updatedBook = await saveBookMetaToLocalDirectory(clientDirHandle, {
           ...activeBook,
           participant_count: nextCount,
           selected_participant_ids: nextSelectedIds,
+          participant_personas: nextPersonas,
         });
         syncBookInList(updatedBook);
       } catch {
         // Keep in-memory state even if local metadata write fails
       }
     }
+  };
+
+  const handleOpenPersonaModal = () => {
+    const drafts = {};
+    for (const p of aiParticipants) {
+      const ov = participantPersonas?.[p.id] || {};
+      drafts[p.id] = {
+        preset_id: ov.preset_id || '',
+        role_ko: ov.role_ko || '',
+        persona_text: ov.persona_text || '',
+      };
+    }
+    setPersonaDrafts(drafts);
+    setPersonaModalOpen(true);
+  };
+
+  const handleSavePersonaModal = async () => {
+    const cleaned = {};
+    for (const p of aiParticipants) {
+      const d = personaDrafts[p.id];
+      if (!d) continue;
+      const presetId = (d.preset_id || '').trim();
+      const roleKo = (d.role_ko || '').trim();
+      const personaText = (d.persona_text || '').trim();
+      if (presetId || roleKo || personaText) {
+        cleaned[p.id] = {
+          preset_id: presetId,
+          role_ko: roleKo,
+          persona_text: personaText,
+        };
+      }
+    }
+    setParticipantPersonas(cleaned);
+    await persistParticipantSettings(participantCount, selectedParticipantIds, cleaned);
+    setPersonaModalOpen(false);
+  };
+
+  const handleResetPersonaModal = () => {
+    const drafts = {};
+    for (const p of aiParticipants) {
+      drafts[p.id] = { preset_id: '', role_ko: '', persona_text: '' };
+    }
+    setPersonaDrafts(drafts);
   };
 
   const handleChangeParticipantCount = async (nextCount) => {
@@ -522,13 +666,6 @@ export default function ReadingClubApp({ service }) {
       setTxtBase64('');
       setTxtFileSize(0);
       if (fileInputRef.current) fileInputRef.current.value = '';
-      const excludedText =
-        createdBook.excluded_sections?.length > 0
-          ? ` · 제외됨: ${createdBook.excluded_sections.join(', ')}`
-          : '';
-      setNoticeMsg(
-        `'${createdBook.title}' 내 PC 로컬 폴더('${clientFolderName}/${createdBook.folder_name}')에 저장 완료 (${sourceModeLabel(createdBook.source_mode)} · 총 ${createdBook.chapter_count}개 챕터${excludedText}).`
-      );
     } catch (err) {
       setErrorMsg(err.response?.data?.detail || err?.message || '도서를 등록하지 못했습니다.');
     } finally {
@@ -627,6 +764,7 @@ export default function ReadingClubApp({ service }) {
         reader_name: readerName || undefined,
         participant_count: participantCount,
         selected_participant_ids: activeAiParticipants.map((p) => p.id),
+        participant_personas: participantPersonas,
         book: {
           title: activeBook.title,
           author: activeBook.author,
@@ -634,6 +772,7 @@ export default function ReadingClubApp({ service }) {
           language_mode: activeBook.language_mode || 'en',
           participant_count: participantCount,
           selected_participant_ids: activeAiParticipants.map((p) => p.id),
+          participant_personas: participantPersonas,
         },
         chapter: {
           chapter_index: targetCh.chapter_index,
@@ -878,6 +1017,7 @@ export default function ReadingClubApp({ service }) {
         reader_name: readerName || undefined,
         participant_count: participantCount,
         selected_participant_ids: activeAiParticipants.map((p) => p.id),
+        participant_personas: participantPersonas,
         book: {
           title: activeBook.title,
           author: activeBook.author,
@@ -885,6 +1025,7 @@ export default function ReadingClubApp({ service }) {
           language_mode: activeBook.language_mode || 'en',
           participant_count: participantCount,
           selected_participant_ids: activeAiParticipants.map((p) => p.id),
+          participant_personas: participantPersonas,
         },
         chapter: {
           chapter_index: targetCh.chapter_index,
@@ -1104,9 +1245,6 @@ export default function ReadingClubApp({ service }) {
               >
                 독서 토론
               </h1>
-              <p className="text-sm text-slate-600 mt-0.5">
-                TXT 목차/챕터 자동 분리 · 스포일러 방지 · 영어/한국어 다인원 독서 토론
-              </p>
             </div>
           </div>
 
@@ -1387,13 +1525,7 @@ export default function ReadingClubApp({ service }) {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <p className="text-sm text-slate-600 leading-relaxed">
-                • <strong>도서명만 입력</strong>: 알고 있는 도서 지식으로 챕터를 구성해 토론합니다.
-                &nbsp;• <strong>TXT 업로드</strong>: AI 호출 없이 순수 도구로 30KB 이내를 스캔해{' '}
-                <strong>① 목차(Contents)</strong> → <strong>② 본문 챕터 기호(Chapter / 제N장)</strong>{' '}
-                → <strong>③ 30KB 이하 문단 단위</strong> 순으로 분리해 내 PC 로컬 폴더에만 저장합니다.
-              </p>
+            <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
               <button
                 type="submit"
                 disabled={creatingBook || (!newTitle.trim() && !txtBase64)}
@@ -1565,6 +1697,15 @@ export default function ReadingClubApp({ service }) {
                 <span className="text-xs text-slate-500">
                   (AI {selectedParticipantIds.length}/{participantCount - 1}명 선택)
                 </span>
+                <button
+                  type="button"
+                  onClick={handleOpenPersonaModal}
+                  data-testid="reading-persona-settings-btn"
+                  className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-bold text-teal-800 hover:bg-teal-100 transition-colors"
+                >
+                  <Settings className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>성향 설정</span>
+                </button>
               </div>
 
               <div
@@ -1574,7 +1715,7 @@ export default function ReadingClubApp({ service }) {
                 <span className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-slate-100 px-2.5 py-1 font-bold text-slate-800">
                   <span>{readerName || '나'} (사용자)</span>
                 </span>
-                {aiParticipants.map((p) => {
+                {effectiveAiParticipants.map((p) => {
                   const isSelected = selectedParticipantIds.includes(p.id);
                   const style = SPEAKER_COLOR_STYLE[p.color] || SPEAKER_COLOR_STYLE.teal;
                   return (
@@ -1604,47 +1745,6 @@ export default function ReadingClubApp({ service }) {
                   );
                 })}
               </div>
-            </div>
-
-            {/* 동일 도서 연관 과거 토론 기억 (로컬 임베딩 유사도 검색 — 컴팩트 폰트) */}
-            <div className="border-t border-slate-100 pt-3 space-y-1.5">
-              <div className="flex items-center justify-between">
-                <h3 className="text-xs sm:text-sm font-bold text-slate-800 inline-flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-teal-600" aria-hidden="true" />
-                  <span>같은 책 연관 토론 기억 (임베딩)</span>
-                </h3>
-                <span className="text-[11px] text-slate-400">동일 도서 전용</span>
-              </div>
-              {relatedDiscussions.length === 0 ? (
-                <p className="text-xs text-slate-500 leading-snug">
-                  다른 챕터에서 토론을 진행하면 유사한 주제가 있을 때 이곳에 자동으로 연결됩니다.
-                </p>
-              ) : (
-                <div
-                  className="grid grid-cols-1 md:grid-cols-3 gap-2"
-                  data-testid="reading-related-memories"
-                >
-                  {relatedDiscussions.map((mem, idx) => (
-                    <div
-                      key={mem.memory_id || idx}
-                      data-testid={`reading-memory-card-${idx}`}
-                      className="rounded-xl border border-teal-100 bg-teal-50/50 p-2.5 space-y-1"
-                    >
-                      <div className="flex items-center justify-between gap-1.5 text-xs">
-                        <span className="font-bold text-teal-900 truncate">
-                          Ch.{mem.chapter_index} · {mem.chapter_title}
-                        </span>
-                        <span className="shrink-0 font-mono text-[11px] font-bold text-teal-700 bg-white px-1.5 py-0.5 rounded border border-teal-200">
-                          {mem.similarity_percent}%
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-600 line-clamp-2 leading-snug">
-                        {mem.summary_text}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              )}
             </div>
           </div>
 
@@ -2176,12 +2276,6 @@ export default function ReadingClubApp({ service }) {
                   <h2 className="text-lg sm:text-xl font-bold text-slate-900">
                     토론할 챕터를 선택하세요
                   </h2>
-                  <span
-                    data-testid="reading-source-mode-badge"
-                    className="shrink-0 rounded-full bg-white border border-teal-200 px-2.5 py-0.5 text-xs font-bold text-teal-800"
-                  >
-                    {sourceModeLabel(activeBook.source_mode)}
-                  </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs sm:text-sm text-teal-900/90 font-medium">
                   <span>{activeBook.title}</span>
@@ -2189,27 +2283,8 @@ export default function ReadingClubApp({ service }) {
                   <span>총 {activeBook.chapter_count}개 챕터</span>
                   <span>·</span>
                   <span>완료 {activeBook.completed_chapters}개</span>
-                  <span>·</span>
-                  <span>로컬 기억 {activeBook.discussion_memory_count || 0}건</span>
-                  {activeBook.total_bytes > 0 && (
-                    <>
-                      <span>·</span>
-                      <span className="text-slate-600">
-                        원문 {formatKb(activeBook.total_bytes)} (초기 목차 스캔{' '}
-                        {formatKb(activeBook.initial_scan_bytes)})
-                      </span>
-                    </>
-                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                  {activeBook.excluded_sections?.length > 0 && (
-                    <span
-                      data-testid="reading-excluded-sections"
-                      className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-0.5"
-                    >
-                      제외된 섹션: {activeBook.excluded_sections.join(', ')}
-                    </span>
-                  )}
                   <span className="text-xs font-mono text-slate-500 truncate">
                     내 PC: {clientFolderName}/{activeBook.folder_name}
                   </span>
@@ -2310,6 +2385,169 @@ export default function ReadingClubApp({ service }) {
               >
                 닫기
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 독서 토론자 성향 설정 모달 */}
+      {personaModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="독서 토론자 성향 설정"
+          data-testid="reading-persona-modal"
+          onClick={() => setPersonaModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-2xl max-h-[85vh] rounded-2xl bg-white shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 px-6 py-4 bg-slate-50 border-b border-slate-200">
+              <div className="flex items-center gap-2.5">
+                <Settings className="w-5 h-5 text-teal-600" aria-hidden="true" />
+                <div>
+                  <h3 className="text-lg font-bold text-slate-900">독서 토론자 성향 설정</h3>
+                  <p className="text-xs text-slate-500">
+                    각 AI 토론자의 말투와 관점을 프리셋으로 고르거나 직접 입력해 변경할 수 있습니다.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPersonaModalOpen(false)}
+                aria-label="닫기"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-4">
+              {aiParticipants.map((p) => {
+                const style = SPEAKER_COLOR_STYLE[p.color] || SPEAKER_COLOR_STYLE.teal;
+                const draft = personaDrafts[p.id] || { preset_id: '', role_ko: '', persona_text: '' };
+                const selectedPreset = personaPresets.find((pr) => pr.id === draft.preset_id);
+                return (
+                  <div
+                    key={p.id}
+                    className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className={`w-2.5 h-2.5 rounded-full ${style.dot}`} aria-hidden="true" />
+                        <span className="text-sm font-bold text-slate-900">
+                          {p.name_ko} ({p.name_en})
+                        </span>
+                        <span className={`rounded-full border px-2 py-0.5 text-xs font-semibold ${style.badge}`}>
+                          기본: {p.role_ko}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <label className="block space-y-1">
+                        <span className="text-xs font-semibold text-slate-700">성향 프리셋</span>
+                        <select
+                          data-testid={`reading-persona-preset-${p.id}`}
+                          value={draft.preset_id}
+                          onChange={(e) => {
+                            const nextId = e.target.value;
+                            const nextPreset = personaPresets.find((pr) => pr.id === nextId);
+                            setPersonaDrafts((prev) => ({
+                              ...prev,
+                              [p.id]: {
+                                ...draft,
+                                preset_id: nextId,
+                                role_ko: nextPreset ? nextPreset.role_ko : '',
+                              },
+                            }));
+                          }}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-200"
+                        >
+                          <option value="">기본 성향 ({p.role_ko})</option>
+                          {personaPresets.map((pr) => (
+                            <option key={pr.id} value={pr.id}>
+                              {pr.role_ko}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <label className="block space-y-1">
+                        <span className="text-xs font-semibold text-slate-700">표시 역할명 (선택)</span>
+                        <input
+                          type="text"
+                          data-testid={`reading-persona-role-${p.id}`}
+                          value={draft.role_ko}
+                          maxLength={40}
+                          onChange={(e) =>
+                            setPersonaDrafts((prev) => ({
+                              ...prev,
+                              [p.id]: { ...draft, role_ko: e.target.value },
+                            }))
+                          }
+                          placeholder={p.role_ko}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-200"
+                        />
+                      </label>
+                    </div>
+
+                    {selectedPreset && (
+                      <p className="text-xs text-teal-700">{selectedPreset.description_ko}</p>
+                    )}
+
+                    <label className="block space-y-1">
+                      <span className="text-xs font-semibold text-slate-700">
+                        직접 성향·말투 지시 (선택)
+                      </span>
+                      <textarea
+                        rows={2}
+                        data-testid={`reading-persona-custom-${p.id}`}
+                        value={draft.persona_text}
+                        maxLength={300}
+                        onChange={(e) =>
+                          setPersonaDrafts((prev) => ({
+                            ...prev,
+                            [p.id]: { ...draft, persona_text: e.target.value },
+                          }))
+                        }
+                        placeholder="예: 부드럽고 따뜻한 말투로 인물의 심리 변화를 중심으로 질문해 주세요."
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-200 resize-none"
+                      />
+                    </label>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                data-testid="reading-persona-reset-btn"
+                onClick={handleResetPersonaModal}
+                className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100"
+              >
+                기본값 복원
+              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPersonaModalOpen(false)}
+                  className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  취소
+                </button>
+                <button
+                  type="button"
+                  data-testid="reading-persona-save-btn"
+                  onClick={handleSavePersonaModal}
+                  className="rounded-xl bg-teal-600 px-5 py-2 text-sm font-bold text-white hover:bg-teal-700"
+                >
+                  저장
+                </button>
+              </div>
             </div>
           </div>
         </div>

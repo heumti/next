@@ -37,10 +37,12 @@ export function AuthProvider({ children }) {
       setUser(res.data);
       setToken(savedToken);
       return res.data;
-    } catch {
-      clearStoredToken();
-      setUser(null);
-      setToken(null);
+    } catch (err) {
+      if (err?.response?.status === 401) {
+        clearStoredToken();
+        setUser(null);
+        setToken(null);
+      }
       return null;
     } finally {
       setLoading(false);

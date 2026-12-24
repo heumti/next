@@ -66,6 +66,7 @@ export function resetTestDb() {
         'conn.execute("DELETE FROM user_service_stats")',
         'conn.execute("DELETE FROM user_ai_settings")',
         'conn.execute("DELETE FROM blocked_emails")',
+        'conn.execute("DELETE FROM announcements")',
         'conn.execute("DELETE FROM users WHERE role != \'ADMIN\'")',
         'conn.commit()',
         'conn.close()',
@@ -106,14 +107,26 @@ export async function registerUserViaApi(
 
 export async function loginViaUI(
   page: Page,
-  creds: { username: string; password: string }
+  creds: { username: string; password: string },
+  opts?: { dismissNotice?: boolean }
 ) {
   await page.goto('/login');
   await expect(page.getByTestId('login-form')).toBeVisible();
   await page.getByTestId('login-username').fill(creds.username);
   await page.getByTestId('login-password').fill(creds.password);
   await page.getByTestId('login-submit').click();
-  await expect(page).toHaveURL('/');
+  await expect(page).toHaveURL(/\/(admin)?$/);
+  if (opts?.dismissNotice !== false && !page.url().endsWith('/admin')) {
+    const closeBtn = page.getByTestId('login-notice-close-btn');
+    // Note: locator.isVisible({ timeout }) returns immediately in Playwright; use waitFor() to actually wait.
+    try {
+      await closeBtn.waitFor({ state: 'visible', timeout: 10000 });
+      await closeBtn.click();
+      await expect(page.getByTestId('login-notice-modal')).toHaveCount(0);
+    } catch {
+      // No login notice modal appeared (no active announcements and no restricted apps)
+    }
+  }
 }
 
 export async function registerViaUI(
@@ -123,6 +136,7 @@ export async function registerViaUI(
     name: string;
     email: string;
     password: string;
+    passwordConfirm?: string;
     nameEn?: string;
     gender?: 'male' | 'female';
   }
@@ -134,5 +148,8 @@ export async function registerViaUI(
   await page.getByTestId(`register-gender-${user.gender || 'male'}`).check();
   await page.getByTestId('register-email').fill(user.email);
   await page.getByTestId('register-password').fill(user.password);
+  await page
+    .getByTestId('register-password-confirm')
+    .fill(user.passwordConfirm ?? user.password);
   await page.getByTestId('register-submit').click();
 }

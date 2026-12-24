@@ -66,6 +66,7 @@ test.describe('Standalone AI Picture & Masterpiece Docent Spec (app-02)', () => 
     const backendEnv = readBackendEnv();
     const expectedNvidiaVision =
       backendEnv.NVIDIA_VISION_MODEL || 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning';
+    await page.getByTestId('header-settings-btn').click();
     await page.getByTestId('ai-model-settings-toggle').click();
     await page.getByTestId('ai-provider-nvidia').click();
     await page.getByTestId('ai-settings-save-btn').click();
@@ -79,6 +80,7 @@ test.describe('Standalone AI Picture & Masterpiece Docent Spec (app-02)', () => 
     );
 
     // 3) Switch AI provider to Custom via top Header Model 설정 -> uses qwen3-vl-32b
+    await page.getByTestId('header-settings-btn').click();
     await page.getByTestId('ai-model-settings-toggle').click();
     await page.getByTestId('ai-provider-custom').click();
     await page.getByTestId('ai-settings-save-btn').click();

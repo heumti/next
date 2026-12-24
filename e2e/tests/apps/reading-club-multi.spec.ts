@@ -26,6 +26,7 @@ test.describe('Reading Club 3+ Participants E2E Spec (app-10)', () => {
     await registerUserViaApi(request, user);
     await loginViaUI(page, { username: user.username, password: user.password });
 
+    await page.getByTestId('header-settings-btn').click();
     await page.getByTestId('data-directory-toggle').click();
     await pickMainDataFolder(page, 'MultiReadingFolder');
     await page.getByRole('button', { name: '폴더 설정 닫기' }).click();
@@ -44,6 +45,19 @@ test.describe('Reading Club 3+ Participants E2E Spec (app-10)', () => {
     await expect(page.getByTestId('reading-participant-count-selector')).toBeVisible({ timeout: 8000 });
     await page.getByTestId('reading-participant-count-3').click();
     await expect(page.getByTestId('reading-participants-bar')).toBeVisible({ timeout: 8000 });
+
+    // Customize discussant personality (preset + custom role label + free text)
+    await page.getByTestId('reading-persona-settings-btn').click();
+    await expect(page.getByTestId('reading-persona-modal')).toBeVisible();
+    await page.getByTestId('reading-persona-preset-ai_1').selectOption('humorous');
+    await page.getByTestId('reading-persona-role-ai_1').fill('유쾌한 수다쟁이');
+    await page
+      .getByTestId('reading-persona-custom-ai_1')
+      .fill('가벼운 농담과 재치 있는 비유로 부담 없이 대화한다.');
+    await page.getByTestId('reading-persona-save-btn').click();
+    await expect(page.getByTestId('reading-persona-modal')).toBeHidden();
+    await expect(page.getByTestId('reading-select-participant-ai_1')).toContainText('유쾌한 수다쟁이');
+
     await expect(page.getByTestId('reading-messages-list')).toBeVisible();
 
     // Send a discussion message and verify response renders

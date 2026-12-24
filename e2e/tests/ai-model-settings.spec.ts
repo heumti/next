@@ -23,21 +23,22 @@ test.describe('Header AI Model Settings & Per-Service Multi-Model Config', () =>
     await registerUserViaApi(request, user);
     await loginViaUI(page, { username: user.username, password: user.password });
 
-    // "Model 설정" button is placed in the top <header> right next to "로그아웃"
+    // "설정" button is placed in the top <header> right next to "로그아웃"
     const header = page.locator('header');
-    const modelBtn = header.getByTestId('ai-model-settings-toggle');
+    const settingsBtn = header.getByTestId('header-settings-btn');
     const logoutBtn = header.getByTestId('logout-btn');
-    await expect(modelBtn).toBeVisible();
-    await expect(modelBtn).toContainText('Model 설정');
+    await expect(settingsBtn).toBeVisible();
+    await expect(settingsBtn).toContainText('설정');
     await expect(logoutBtn).toBeVisible();
-    const modelBox = await modelBtn.boundingBox();
+    const settingsBox = await settingsBtn.boundingBox();
     const logoutBox = await logoutBtn.boundingBox();
-    expect(modelBox!.x).toBeLessThan(logoutBox!.x);
-    expect(Math.abs(modelBox!.y - logoutBox!.y)).toBeLessThan(12);
+    expect(settingsBox!.x).toBeLessThan(logoutBox!.x);
+    expect(Math.abs(settingsBox!.y - logoutBox!.y)).toBeLessThan(12);
 
-    await expect(page.getByTestId('active-ai-provider-badge')).toHaveText('OPENAI API');
-
-    // Open Model 설정 modal
+    // Open 설정 -> Model 설정 modal
+    await settingsBtn.click();
+    const modelBtn = page.getByTestId('ai-model-settings-toggle');
+    await expect(modelBtn).toContainText('OPENAI API');
     await modelBtn.click();
     await expect(page.getByTestId('ai-model-settings-panel')).toBeVisible();
     await expect(page.getByTestId('ai-provider-openai')).toBeVisible();
@@ -57,12 +58,12 @@ test.describe('Header AI Model Settings & Per-Service Multi-Model Config', () =>
     await page.getByTestId('ai-model-preset-meta/llama-3.3-70b-instruct').click();
     await page.getByTestId('ai-settings-save-btn').click();
     await expect(page.getByTestId('ai-settings-saved-msg')).toContainText('NVIDIA API');
-    await expect(page.getByTestId('active-ai-provider-badge')).toHaveText('NVIDIA API');
     await page.getByTestId('ai-settings-close-btn').click();
 
-    // Reload page and confirm persisted
+    // Reload page and confirm persisted via 설정 -> Model 설정
     await page.reload();
-    await expect(page.getByTestId('active-ai-provider-badge')).toHaveText('NVIDIA API');
+    await page.getByTestId('header-settings-btn').click();
+    await expect(page.getByTestId('ai-model-settings-toggle')).toContainText('NVIDIA API');
 
     // 2) Configure per-service multi-model settings for app-01 (2 independent models!) and app-02
     await page.getByTestId('ai-model-settings-toggle').click();
@@ -92,7 +93,8 @@ test.describe('Header AI Model Settings & Per-Service Multi-Model Config', () =>
     await page.getByTestId('service-icon-app-01').click();
     await expect(page).toHaveURL(/\/apps\/app-01/);
 
-    // Change app-01 image model directly from Header "Model 설정" while INSIDE app-01 -> persists cleanly!
+    // Change app-01 image model directly from Header "설정 -> Model 설정" while INSIDE app-01 -> persists cleanly!
+    await page.getByTestId('header-settings-btn').click();
     await page.getByTestId('ai-model-settings-toggle').click();
     await expect(page.getByTestId('slot-effective-app-01-text')).toContainText(
       'CUSTOM · solar-open-100b'

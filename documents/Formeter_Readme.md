@@ -30,11 +30,11 @@ frontend/src/ai_apps/FormeterApp/
 
 ### 필수 / 선택 환경변수 (`backend/.env`)
 
-| 변수명 | 설명 | 기본값 / 비고 |
-| :--- | :--- | :--- |
-| `OPENAI_API_KEY` | AI 프롬프트 생성 및 파일 변환용 API 키 | 필수 (NVIDIA/Custom 선택 시 해당 공급자 키 사용) |
-| `FORMETER_DATABASE_URL` | 전용 DB URL 개별 지정 | 미지정 시 `SERVICE_DB_DIR/formeter.db` |
-| `OPENAI_MOCK_MODE` | 모의 모드 여부 | `true` 시 외부 API 호출 없이 결정적 Mock 변환 동작 |
+| 변수명                    | 설명                                   | 기본값 / 비고                                        |
+| :------------------------ | :------------------------------------- | :--------------------------------------------------- |
+| `OPENAI_API_KEY`        | AI 프롬프트 생성 및 파일 변환용 API 키 | 필수 (NVIDIA/Custom 선택 시 해당 공급자 키 사용)     |
+| `FORMETER_DATABASE_URL` | 전용 DB URL 개별 지정                  | 미지정 시 `SERVICE_DB_DIR/formeter.db`             |
+| `OPENAI_MOCK_MODE`      | 모의 모드 여부                         | `true` 시 외부 API 호출 없이 결정적 Mock 변환 동작 |
 
 ---
 
@@ -50,6 +50,7 @@ frontend/src/ai_apps/FormeterApp/
 ## 5. 실행 방법 및 실행시에 주의할점
 
 ### 실행 방법
+
 ```powershell
 # 백엔드·프론트엔드 실행 후 포털 로그인 → [일상생활] 또는 [역량강화] → [Formeter]
 Set-Location backend
@@ -57,5 +58,6 @@ Set-Location backend
 ```
 
 ### 실행 시 주의할 점
+
 - 파일 변환 시 업로드된 파일(및 6,000자 초과 시 분할 청크)마다 선택된 AI 텍스트 모델 API가 호출됩니다.
 - 예시를 **2줄 이상** 입력하면 순번(`id="1"`, `id="2"` 등)과 구조 패턴을 AI가 훨씬 정확하게 프롬프트에 반영합니다.

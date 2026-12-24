@@ -16,15 +16,18 @@ function nbackRules(n) {
   ];
 }
 
+// hint: 본 게임 직전 준비 화면에 보이는 한 줄(답하는 방법).
 export const GAME_INFO = {
   nback: {
     title: '기억 짝 찾기',
+    hint: (n) => `${nbackTarget(n)} 도형과 같으면 「같아요」 또는 스페이스`,
     skill: '작업기억',
     summary: '도형이 하나씩 나타나요. 지금 도형이 N칸 전 도형과 같으면 버튼을 누르세요. 1~6단계까지 있어요.',
     rules: nbackRules,
   },
   rule: {
     title: '규칙 찾기',
+    hint: () => '다음 칸에 올 그림을 고르세요 · 문항마다 40초',
     skill: '규칙 추론',
     summary: '도형 그림 네 칸의 규칙을 찾아 다음 칸에 올 그림을 고르세요.',
     rules: () => [
@@ -36,6 +39,7 @@ export const GAME_INFO = {
   },
   stroop: {
     title: '색 글자 집중',
+    hint: () => '글자 뜻 말고 잉크 색을 고르세요 · 키보드 1~4',
     skill: '주의력',
     summary: '색 이름 글자가 다른 색 잉크로 나와요. 글자 뜻에 끌리지 말고 잉크 색을 고르세요.',
     rules: () => [
@@ -47,6 +51,7 @@ export const GAME_INFO = {
   },
   rotation: {
     title: '도형 회전 판단',
+    hint: () => '돌리기만 한 모양이면 같아요(F), 거울 모양이면 뒤집혔어요(J)',
     skill: '공간지각',
     summary: '두 도형이 돌리기만 한 같은 모양인지, 거울로 뒤집힌 모양인지 판단하세요.',
     rules: () => [
@@ -58,6 +63,7 @@ export const GAME_INFO = {
   },
   hanoi: {
     title: '원판 옮기기',
+    hint: () => '적은 이동으로 목표 모양 만들기 · 막대를 누르거나 키보드 1·2·3',
     skill: '계획',
     summary: '크기가 다른 원판을 옮겨 목표 모양을 만드세요. 적은 이동으로 풀수록 점수가 높아요.',
     rules: () => [
@@ -69,6 +75,7 @@ export const GAME_INFO = {
   },
   digits: {
     title: '숫자 순서 기억',
+    hint: () => '숫자가 다 나온 뒤에 입력하세요 · 뒤 단계는 거꾸로',
     skill: '기억폭',
     summary: '숫자가 하나씩 나와요. 다 나오면 나온 순서대로, 다음 단계에서는 거꾸로 입력하세요.',
     rules: () => [

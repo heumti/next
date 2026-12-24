@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from . import adaptive, games, habit, leaderboard, sets, standing
+from . import adaptive, games, habit, leaderboard, progress, review, sets, standing
 from ._compat import ServiceContext, with_json_chat
 from .db import GameResult, GameSession, GameSet, service_session, utcnow
 from .prompt import build_facts, build_messages, build_set_messages, mock_explanation, mock_set_report
@@ -21,6 +21,8 @@ from .schema import (
     LeaderboardRequest,
     NbackBlockRequest,
     ProfileRequest,
+    ResultRequest,
+    ReviewRequest,
     SetGoalRequest,
     SetProfileRequest,
     SetReportRequest,
@@ -86,7 +88,13 @@ async def run(req: BrainCheckRequest, ctx: ServiceContext) -> dict[str, Any]:
             session = _get_session(db, body.session_id, user_id)  # 남의 판은 404
             if not session.config.get("adaptive") or session.submitted:
                 raise HTTPException(status_code=409, detail="자동 단계로 진행 중인 판이 아닙니다.")
-            return adaptive.next_block(session, [a.model_dump(exclude_none=True) for a in body.answers])
+            return adaptive.next_block(session, [a.model_dump(exclude_none=True) for a in body.answers], body.block)
+        if isinstance(body, ReviewRequest):
+            session = _get_session(db, body.session_id, user_id)  # 남의 판은 404
+            row = db.query(GameResult).filter(GameResult.session_id == session.id).one_or_none()
+            return review.build(session, row)
+        if isinstance(body, ResultRequest):
+            return _saved_result(db, body.session_id, user_id)
         if isinstance(body, HistoryRequest):
             return _history(db, body, user_id)
         if isinstance(body, ProfileRequest):
@@ -145,8 +153,12 @@ def _start(db, body: StartRequest, user_id: int) -> dict[str, Any]:
         "config": config,
         "items": games.public_items(body.game, items),
         # 연습 문항은 채점하지 않으므로 정답을 포함해 보냅니다(본 문제와 다른 seed라 본 문제 정답은 새지 않음).
-        # 세트 안에서는 연습을 건너뜁니다(설계서 §11-1).
-        "practice": [] if game_set is not None else games.make_practice(body.game, seed, level),
+        # 세트 안에서는 해 본 게임의 연습을 건너뜁니다. 처음 하는 게임은 규칙을 모른 채 채점되지 않게 연습을 줍니다(§20-6).
+        "practice": (
+            []
+            if game_set is not None and body.game in progress.played_games(db, user_id)
+            else games.make_practice(body.game, seed, level)
+        ),
     }
 
 
@@ -167,7 +179,7 @@ def _submit(db, body: SubmitRequest, user_id: int) -> dict[str, Any]:
     existing = db.query(GameResult).filter(GameResult.session_id == session.id).one_or_none()
     if existing is not None:
         # 두 번째 제출은 다시 채점하지 않고 첫 결과를 돌려줍니다(다시 내서 점수를 고치지 못하게).
-        return _result_payload(existing, session)
+        return _result_payload(db, existing, session)
     if session.config.get("adaptive"):
         return _submit_adaptive(db, body, session, user_id)
 
@@ -179,6 +191,12 @@ def _submit(db, body: SubmitRequest, user_id: int) -> dict[str, Any]:
     # exclude_none: 게임마다 쓰는 칸만 남깁니다(보기형 게임은 choice, 원판은 moves 등).
     answers = {a.index: a.model_dump(exclude_none=True) for a in body.answers}
     scored = games.score_game(session.game, session.items, answers)
+    # 화면의 시계는 이용자가 바꿀 수 있어, 서버가 잰 시작~제출 시간으로 제시 속도를 확인합니다(설계서 §18-1).
+    now = utcnow()
+    elapsed_ms = (now - sets._aware(session.created_at)).total_seconds() * 1000
+    too_short = games.is_too_short(
+        elapsed_ms, games.min_show_ms(session.game, session.config, session.items, set(answers))
+    )
     result = GameResult(
         session_id=session.id,
         user_id=user_id,
@@ -194,14 +212,16 @@ def _submit(db, body: SubmitRequest, user_id: int) -> dict[str, Any]:
             "extra": scored.get("extra", {}),
             # 단계 정보는 컬럼을 늘리지 않고 details(JSON)에 둡니다. 기록·해설·추천이 함께 씁니다.
             **_level_info(session, scored["score"]),
+            # flags에 넣지 않는 이유: 화면이 flags 개수를 「0.15초 미만 응답 수」로 보여 주기 때문입니다.
+            **({"compare_excluded": "too_short"} if too_short else {}),
         },
         flags=scored["flags"],
     )
     db.add(result)
     session.submitted = True
-    session.submitted_at = utcnow()
+    session.submitted_at = now
     sets.on_submit(db, session)
-    return _result_payload(result, session)
+    return _result_payload(db, result, session)
 
 
 def _submit_adaptive(db, body: SubmitRequest, session: GameSession, user_id: int) -> dict[str, Any]:
@@ -229,7 +249,7 @@ def _submit_adaptive(db, body: SubmitRequest, session: GameSession, user_id: int
     db.add(result)
     session.submitted = True
     session.submitted_at = utcnow()
-    return _result_payload(result, session)
+    return _result_payload(db, result, session)
 
 
 def _fits_game(game: str, a) -> bool:
@@ -244,7 +264,21 @@ def _fits_game(game: str, a) -> bool:
     return True
 
 
-def _result_payload(row: GameResult, session: GameSession) -> dict[str, Any]:
+def _saved_result(db, session_id: str, user_id: int) -> dict[str, Any]:
+    session = _get_session(db, session_id, user_id)  # 남의 판은 404
+    row = db.query(GameResult).filter(GameResult.session_id == session.id).one_or_none()
+    if row is None:
+        raise HTTPException(status_code=409, detail="아직 제출하지 않은 판입니다.")
+    return {
+        **_result_payload(db, row, session),
+        "created_at": sets._aware(row.created_at).isoformat(),
+        # 저장된 해설을 함께 보내, 지난 기록을 열 때 AI를 다시 부르지 않게 합니다.
+        "explanation": {**row.explanation, "cached": True, "source": "ai"} if row.explanation else None,
+    }
+
+
+def _result_payload(db, row: GameResult, session: GameSession) -> dict[str, Any]:
+    db.flush()  # 방금 만든 판에 번호(id)가 매겨져야 「이 판보다 먼저 한 판」을 가릴 수 있습니다
     return {
         "set_id": session.config.get("set_id"),
         "session_id": row.session_id,
@@ -260,6 +294,7 @@ def _result_payload(row: GameResult, session: GameSession) -> dict[str, Any]:
         "level": row.details.get("level"),
         "next_level": row.details.get("next_level"),
         "adaptive": row.details.get("adaptive"),
+        "compare": progress.compare(db, row),
     }
 
 
@@ -285,7 +320,8 @@ def _history(db, body: HistoryRequest, user_id: int) -> dict[str, Any]:
                 "avg_rt_ms": r.avg_rt_ms,
                 "level": r.details.get("level"),
                 "adaptive_levels": (r.details.get("adaptive") or {}).get("levels"),
-                "created_at": r.created_at.isoformat(),
+                # 시간대(+00:00)를 붙여 보냅니다. 없으면 브라우저가 현지 시각으로 읽어 한국에서 9시간 이르게 보입니다.
+                "created_at": sets._aware(r.created_at).isoformat(),
             }
             for r in rows
         ]

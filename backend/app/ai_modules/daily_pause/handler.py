@@ -1,8 +1,10 @@
 """요청 흐름: 라우터 검증(schema) → 코드 판정(zodiac·saju, fortune_seed) → AI 문장(prompt) → 응답."""
 
 import logging
+from calendar import monthrange
+from datetime import date, timedelta
 
-from . import db, decor, decor_db, garden, garden_db, message_cache, portal_usage, saju, showcase_db, tarot, work_style
+from . import db, decor, decor_db, garden, garden_db, history_db, message_cache, portal_usage, saju, showcase_db, tarot, work_style
 from ._compat import ServiceContext, with_json_chat
 from . import tarot_cards as tc
 from . import work_style_questions as wq
@@ -18,10 +20,12 @@ from .prompt import (
     period_fallback_message,
     saju_period_fallback_message,
     build_tarot_messages,
+    build_tarot_period_messages,
     build_zodiac_messages,
     fallback_message,
     saju_fallback_message,
     tarot_fallback_message,
+    tarot_period_fallback_message,
 )
 from .schema import (
     AxisOut,
@@ -36,6 +40,7 @@ from .schema import (
     GardenDecorPoseRequest,
     FlowerInfo,
     GardenCollectRequest,
+    GardenKeepRequest,
     GardenPlantRequest,
     GardenPotStyleRequest,
     GardenHeartRequest,
@@ -45,6 +50,17 @@ from .schema import (
     GardenShowcaseSetRequest,
     GardenState,
     HeartResult,
+    HistoryCell,
+    HistoryDayRequest,
+    HistoryDayResult,
+    HistoryDeleteRequest,
+    HistoryDeleteResult,
+    HistoryRequest,
+    HistoryResult,
+    HistoryScore,
+    HistorySetRequest,
+    HistorySetResult,
+    HistoryTarot,
     MyShowcaseOut,
     ShowcaseCardOut,
     ShowcaseListResult,
@@ -94,10 +110,12 @@ async def run(req: DailyPauseRequest, ctx: ServiceContext):
     if isinstance(body, ZodiacRequest):
         result = await _zodiac(body, ctx)
         _mark(ctx, "fortune")
+        _keep_scores(ctx, result)
         return result
     if isinstance(body, SajuRequest):
         result = await _saju(body, ctx)
         _mark(ctx, "fortune")
+        _keep_scores(ctx, result)
         return result
     # 성향테스트는 AI를 쓰지 않는다: 결과 글을 미리 써 두어 빠르고 비용이 없다.
     if isinstance(body, TestListRequest):
@@ -110,6 +128,16 @@ async def run(req: DailyPauseRequest, ctx: ServiceContext):
         return await _tarot_today(body, ctx)
     if isinstance(body, TarotRequest):
         return await _tarot(body, ctx)
+    # 지난 운세는 남겨 둔 결과를 보여 줄 뿐, AI를 다시 부르지 않는다 (§22).
+    if isinstance(body, HistoryRequest):
+        return _history(body, ctx)
+    if isinstance(body, HistoryDayRequest):
+        return _history_day(body, ctx)
+    if isinstance(body, HistorySetRequest):
+        history_db.set_on(ctx.user.id, body.is_on, _core_db_url(ctx))
+        return HistorySetResult(is_on=body.is_on)
+    if isinstance(body, HistoryDeleteRequest):
+        return HistoryDeleteResult(removed=history_db.delete(ctx.user.id, body.day, _core_db_url(ctx)))
     # 쉼 화분도 AI를 쓰지 않는다: 단계·꽃·뱃지는 모두 코드가 정한다.
     if isinstance(body, GardenShowcaseListRequest):
         return _showcase_list(body, ctx)
@@ -118,7 +146,7 @@ async def run(req: DailyPauseRequest, ctx: ServiceContext):
     if isinstance(
         body,
         (
-            GardenRequest, GardenPlantRequest, GardenWaterRequest, GardenCollectRequest, GardenClaimRequest,
+            GardenRequest, GardenPlantRequest, GardenWaterRequest, GardenCollectRequest, GardenKeepRequest, GardenClaimRequest,
             GardenPotStyleRequest, GardenShowcaseSetRequest, GardenDecorBuyRequest, GardenDecorPlaceRequest,
             GardenDecorMoveRequest, GardenDecorPoseRequest,
         ),
@@ -137,6 +165,83 @@ def _mark(ctx: ServiceContext, kind: str) -> None:
         db.mark_activity(ctx.user.id, now_kst().date(), kind, _core_db_url(ctx))
     except Exception as exc:  # noqa: BLE001
         logger.warning("daily-pause: 미션 기록 실패 (%s)", type(exc).__name__)
+
+
+# ---------- 지난 운세 남기기 (§22) ----------
+def _keep_scores(ctx: ServiceContext, result: ZodiacResult | SajuResult) -> None:
+    """오늘 운세의 점수 네 개만 남긴다. 별자리·일주와, 그 이름이 들어 있는 AI 글은 남기지 않는다."""
+    if result.period != "day":
+        return
+    s = result.scores
+    data = {"overall": s.overall, "work": s.work, "relation": s.relation, "rest": s.rest}
+    try:
+        history_db.save_first(ctx.user.id, date.fromisoformat(result.date), result.mode, "", data, _core_db_url(ctx))
+    except Exception as exc:  # noqa: BLE001 - 기록에 실패해도 이미 나온 운세는 보여 준다 (_mark와 같은 원칙)
+        logger.warning("daily-pause: 지난 운세 기록 실패 (%s)", type(exc).__name__)
+
+
+def _keep_tarot(ctx: ServiceContext, result: TarotResult, new: bool) -> None:
+    """오늘 타로의 카드와 글을 남긴다.
+
+    new=False(이미 뽑은 카드를 다시 볼 때)에는 새로 만들지 않고 기본 문장만 AI 글로 바꾼다.
+    타로 탭은 열기만 해도 오늘 카드를 다시 불러오므로, 이때도 만들면 방금 지운 기록이 되살아난다.
+    """
+    if result.period != "day":
+        return
+    day, slot, url = date.fromisoformat(result.date), f"{result.topic}:{result.spread}", _core_db_url(ctx)
+    try:
+        if new:
+            data = {
+                # 고른 자리가 아니라 나온 카드를 적는다: 나중에 섞는 규칙이 바뀌어도 지난 카드는 그대로다.
+                "cards": [{"number": c.number, "reversed": c.reversed} for c in result.cards],
+                "message": result.message,
+                "source": result.message_source,
+            }
+            history_db.save_first(ctx.user.id, day, "tarot", slot, data, url)
+        elif result.message_source == "ai":
+            history_db.upgrade_message(ctx.user.id, day, slot, result.message, url)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("daily-pause: 지난 운세 기록 실패 (%s)", type(exc).__name__)
+
+
+def _history(req: HistoryRequest, ctx: ServiceContext) -> HistoryResult:
+    today, uid, url = today_kst(), ctx.user.id, _core_db_url(ctx)
+    year, month = map(int, req.month.split("-"))
+    cells: dict[str, HistoryCell] = {}
+    for it in history_db.list_items(uid, date(year, month, 1), date(year, month, monthrange(year, month)[1]), url):
+        cell = cells.setdefault(it.day.isoformat(), HistoryCell(date=it.day.isoformat()))
+        if it.kind == "tarot":
+            cell.tarot_count += 1
+        else:
+            setattr(cell, it.kind, HistoryScore(overall=it.data["overall"]))
+    return HistoryResult(
+        is_on=history_db.is_on(uid, url),
+        total=history_db.count(uid, url),
+        month=req.month,
+        today=today.isoformat(),
+        first_month=(today - timedelta(days=history_db.KEEP_DAYS)).strftime("%Y-%m"),
+        days=list(cells.values()),
+    )
+
+
+def _history_day(req: HistoryDayRequest, ctx: ServiceContext) -> HistoryDayResult:
+    out = HistoryDayResult(date=req.day.isoformat())
+    for it in history_db.list_items(ctx.user.id, req.day, req.day, _core_db_url(ctx)):
+        if it.kind == "tarot":
+            topic, spread = it.slot.split(":")
+            out.tarot.append(
+                HistoryTarot(
+                    spread=spread,
+                    topic=topic,
+                    topic_label=tarot.topic_label(topic, "day"),
+                    cards=[_card_out(d) for d in tarot.restore(it.data["cards"])],
+                    message=it.data["message"],
+                    message_source=it.data["source"],
+                )
+            )
+        else:
+            setattr(out, it.kind, Scores(**it.data))
+    return out
 
 
 async def _write_message(
@@ -171,6 +276,14 @@ async def _write_message(
         # 예외 메시지(str(exc))에는 키·주소가 섞일 수 있어 종류만 남긴다.
         logger.warning("daily-pause: AI 문장 생성 실패 (%s)", type(exc).__name__)
     return fallback_text, "fallback"
+
+
+def _period_text_key(p: Period, mode: str, target: str) -> tuple[str, str, str]:
+    """주간·월간 글을 저장할 때 쓰는 이름표.
+
+    offset(0 이번, 1 다음)도 넣는다: '다음 주'로 쓴 글이 그 주가 되었을 때 '이번 주' 화면에 그대로 나오면 안 된다.
+    """
+    return p.start.isoformat(), f"{mode}:{p.kind}:{p.offset}", target
 
 
 def _period_scores(daily: list[tuple]) -> Scores:
@@ -240,7 +353,7 @@ async def _zodiac_period(p: Period, today, sign, ctx: ServiceContext) -> ZodiacR
         ctx,
         build_zodiac_period_messages(sign, p, overall_by_day, scores, lucky, best, rest),
         period_fallback_message(sign.name, p, scores, lucky, best, rest),
-        (p.start.isoformat(), f"zodiac:{p.kind}", sign.key),
+        _period_text_key(p, "zodiac", sign.key),
         period=p,
         today=today,
     )
@@ -386,7 +499,7 @@ async def _saju_period(p: Period, today, mine, hour, today_p, rel, ctx: ServiceC
         ctx,
         build_saju_period_messages(mine, p, overall_by_day, scores, lucky, best, rest, top, counts[top.key]),
         saju_period_fallback_message(mine, p, lucky, best, rest, top, counts[top.key]),
-        (p.start.isoformat(), f"saju:{p.kind}", f"{key}-{hour.index if hour else 'none'}"),
+        _period_text_key(p, "saju", f"{key}-{hour.index if hour else 'none'}"),
         period=p,
         today=today,
     )
@@ -432,17 +545,29 @@ def _core_db_url(ctx: ServiceContext):
     return getattr(ctx.settings, "DATABASE_URL", None)
 
 
-async def _tarot_result(ctx: ServiceContext, today, topic: str, spread: str, picks: list[int], locked: bool) -> TarotResult:
+async def _tarot_result(
+    ctx: ServiceContext, today, p: Period, topic: str, spread: str, picks: list[int], locked: bool
+) -> TarotResult:
     # 사용자 번호를 씨앗에 넣어 '나만의 덱'이 되게 한다. 이 번호는 AI에게 보내지 않는다.
-    drawn = tarot.draw(today, ctx.user.id, topic, spread, picks)
-    topic_label = tc.TOPICS[topic]
+    drawn = tarot.draw(p, ctx.user.id, topic, spread, picks)
+    topic_label = tarot.topic_label(topic, p.kind)
+    cards_key = tarot.cache_key(topic, spread, drawn)
 
-    message, source = await _write_message(
-        ctx,
-        build_tarot_messages(topic_label, drawn),
-        tarot_fallback_message(drawn),
-        (today.isoformat(), "tarot", tarot.cache_key(topic, spread, drawn)),
-    )
+    if p.kind == "day":
+        message, source = await _write_message(
+            ctx, build_tarot_messages(topic_label, drawn), tarot_fallback_message(drawn), (p.start.isoformat(), "tarot", cards_key)
+        )
+        extra = {}
+    else:
+        message, source = await _write_message(
+            ctx,
+            build_tarot_period_messages(topic_label, p, drawn),
+            tarot_period_fallback_message(p, drawn),
+            _period_text_key(p, "tarot", cards_key),
+            period=p,
+            today=today,
+        )
+        extra = {"range_start": p.start.isoformat(), "range_end": p.end.isoformat()}
     return TarotResult(
         date=today.isoformat(),
         spread=spread,
@@ -452,26 +577,38 @@ async def _tarot_result(ctx: ServiceContext, today, topic: str, spread: str, pic
         message=message,
         message_source=source,
         notice=tc.NOTICE,
+        period=p.kind,
+        offset=p.offset,
+        period_label=p.label,
         locked=locked,
         attribution=tc.ATTRIBUTION,
+        **extra,
     )
 
 
 async def _tarot_today(req: TarotTodayRequest, ctx: ServiceContext) -> TarotTodayResult:
     today = today_kst()
-    picks = db.get_picks(ctx.user.id, today, req.topic, req.spread, _core_db_url(ctx))
+    p = period_of(req.period, today, req.offset)
+    picks = db.get_picks(ctx.user.id, p.start, tarot.lock_topic(req.topic, p.kind), req.spread, _core_db_url(ctx))
     if picks is None:
         return TarotTodayResult(drawn=False, result=None)
-    return TarotTodayResult(
-        drawn=True, result=await _tarot_result(ctx, today, req.topic, req.spread, picks, locked=True)
-    )
+    result = await _tarot_result(ctx, today, p, req.topic, req.spread, picks, locked=True)
+    _keep_tarot(ctx, result, new=False)
+    return TarotTodayResult(drawn=True, result=result)
 
 
 async def _tarot(req: TarotRequest, ctx: ServiceContext) -> TarotResult:
     today = today_kst()
-    # 오늘 처음 고른 자리만 인정한다. 이미 골랐으면 새 picks는 버리고 저장된 자리로 결과를 만든다.
-    picks, locked = db.lock_picks(ctx.user.id, today, req.topic, req.spread, req.picks, _core_db_url(ctx))
-    return await _tarot_result(ctx, today, req.topic, req.spread, picks, locked)
+    p = period_of(req.period, today, req.offset)
+    # 그 기간에 처음 고른 자리만 인정한다. 이미 골랐으면 새 picks는 버리고 저장된 자리로 결과를 만든다.
+    picks, locked = db.lock_picks(
+        ctx.user.id, p.start, tarot.lock_topic(req.topic, p.kind), req.spread, req.picks, _core_db_url(ctx), today=today
+    )
+    result = await _tarot_result(ctx, today, p, req.topic, req.spread, picks, locked)
+    _keep_tarot(ctx, result, new=not locked)
+    if p.kind != "day" and not locked:
+        _mark(ctx, "tarot")  # 주간·월간 카드도 '뽑은 날'의 쉼 화분 미션으로 쳐 준다 (운세 미션과 같은 원칙, §20)
+    return result
 
 
 # ---------- 쉼 화분 (§13) ----------
@@ -508,6 +645,9 @@ def _garden_state(snap: garden_db.GardenSnapshot, mine: showcase_db.MyShowcase, 
             cheer=p.cheer,
             meaning=p.meaning,
             meaning_line=p.meaning_line,
+            kept=p.kept,
+            kept_days=p.kept_days,
+            extra_waters=p.extra_waters,
         )
     return GardenState(
         pot=pot,
@@ -564,9 +704,9 @@ def _garden(req, ctx: ServiceContext) -> GardenResult:
     now, url, uid = now_kst(), _core_db_url(ctx), ctx.user.id
     # 포털 미션 판정용 이용 기록. 못 읽으면 None → 포털 미션만 '확인할 수 없음', 나머지는 그대로 동작한다.
     portal = portal_usage.read_services(uid, now.date(), ctx.slug)
-    # 물 주기·도감 담기는 포인트를 늘릴 수 있어(단계 오름·새 뱃지), 전후 차이로 「+10 포인트」를 알린다.
+    # 물 주기는 포인트를 늘릴 수 있어(단계 오름·만개 때 새 뱃지), 전후 차이로 「+10 포인트」를 알린다.
     # 받은 포인트는 기록에서 계산하므로 따로 '지급'하지 않는다 (§17-1).
-    gains = isinstance(req, (GardenWaterRequest, GardenCollectRequest))
+    gains = isinstance(req, GardenWaterRequest)
     before = decor_db.get_decor(uid, url, now).points.earned if gains else 0
     if isinstance(req, GardenPlantRequest):
         out = garden_db.plant(uid, now, req.seed, req.flower, portal, url)
@@ -574,6 +714,8 @@ def _garden(req, ctx: ServiceContext) -> GardenResult:
         out = garden_db.water(uid, now, portal, url)
     elif isinstance(req, GardenCollectRequest):
         out = garden_db.collect(uid, now, portal, url)
+    elif isinstance(req, GardenKeepRequest):
+        out = garden_db.keep(uid, now, portal, url)
     elif isinstance(req, GardenClaimRequest):
         out = garden_db.claim(uid, now, req.mission_id, req.target, portal, url)
     elif isinstance(req, GardenPotStyleRequest):

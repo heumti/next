@@ -39,9 +39,11 @@ class RegisterRequest(EnglishProfileFields):
 
 
 class ProfileUpdateRequest(EnglishProfileFields):
-    """Self-service update (내 정보): name, English name and gender."""
+    """Self-service update (설정 / 내 정보): name, email, password, English name and gender."""
 
     name: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    email: Optional[EmailStr] = None
+    password: Optional[str] = Field(default=None, min_length=4, max_length=128)
 
 
 class LoginRequest(BaseModel):

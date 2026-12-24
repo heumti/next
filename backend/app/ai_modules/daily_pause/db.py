@@ -4,10 +4,13 @@
 옮길 수 있게 파일 자체를 나눈다. 그래서 포털의 Base·engine·get_db를 쓰지 않고 여기서 따로 만든다.
 (interview-coach의 db.py와 같은 방식이다.)
 
-DB 파일 위치 (먼저 있는 것을 씀)
+DB 위치 (먼저 있는 것을 씀)
 1. 환경 변수 DAILY_PAUSE_DATABASE_URL
-2. 환경 변수 SERVICE_DB_DIR / daily_pause.db
-3. 포털 DATABASE_URL이 sqlite 파일이면 그 옆 service_dbs/ 폴더
+2. 포털 DATABASE_URL이 PostgreSQL이면 같은 서버 (배포 환경)
+   - 배포 서버의 파일은 다시 배포할 때 사라질 수 있어, 파일 대신 포털과 같은 외부 DB에 저장한다.
+   - 표 이름이 모두 app_daily_pause_로 시작해 다른 표와 섞이지 않는다.
+3. 환경 변수 SERVICE_DB_DIR / daily_pause.db
+4. 포털 DATABASE_URL이 sqlite 파일이면 그 옆 service_dbs/ 폴더
    - 포털 DB가 app.db(운영·개발)면 daily_pause.db
    - 그 밖(테스트용 test_app.db 등)이면 daily_pause.<이름>.db → 테스트가 개발용 기록을 건드리지 않음
 """
@@ -64,7 +67,20 @@ class GardenPot(DailyPauseBase):
     flower: Mapped[str] = mapped_column(String(32), nullable=False)
     # SQLite는 시간대를 저장하지 않아, 시각은 모두 '시간대 없는 UTC'로 통일해 적는다.
     planted_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
-    collected_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)  # 비어 있으면 지금 키우는 화분
+    collected_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)  # 도감에 담긴 시각 = 만개한 시각 (§23). 비어 있으면 자라는 중
+
+
+class GardenKept(DailyPauseBase):
+    """만개한 뒤에도 화분에 남아 있는 꽃 (§23). 사람마다 한 줄, 새 씨앗을 심으려고 화분을 비우면 지운다.
+
+    화분 표에 칸을 더하지 않고 따로 둔 이유: create_all은 이미 만들어진 표를 바꾸지 못한다.
+    """
+
+    __tablename__ = "app_daily_pause_garden_kept"
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    pot_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    chosen_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)  # 「계속 키우기」를 고른 시각. 비면 아직 안 고름
 
 
 class GardenWater(DailyPauseBase):
@@ -124,7 +140,7 @@ class Activity(DailyPauseBase):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
     day: Mapped[date] = mapped_column(Date, nullable=False)
-    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # "fortune" / "test"
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # "fortune" / "test" / "tarot"(주간·월간 카드)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
@@ -262,15 +278,54 @@ class GardenDecorPiece(DailyPauseBase):
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
+class HistoryPref(DailyPauseBase):
+    """지난 운세를 남길지 (§22). 줄이 없으면 꺼짐: 본인이 켜야만 저장한다."""
+
+    __tablename__ = "app_daily_pause_history_pref"
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    is_on: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)  # 시간대 없는 UTC
+
+
+class History(DailyPauseBase):
+    """그날 본 결과 한 개 = 한 줄 (§22). 점수나 카드만 적고 생년월일·별자리 이름·일주는 적지 않는다."""
+
+    __tablename__ = "app_daily_pause_history"
+    __table_args__ = (UniqueConstraint("user_id", "day", "kind", "slot"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    day: Mapped[date] = mapped_column(Date, nullable=False)  # 한국 날짜
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)  # "zodiac" / "saju" / "tarot"
+    slot: Mapped[str] = mapped_column(String(24), nullable=False, default="")  # 타로만 "주제:방식"
+    data: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+def _normalize_pg(url: str) -> str:
+    """postgres:// 와 postgresql:// 주소를 설치된 드라이버(psycopg 3)용으로 바꾼다. 그 밖의 주소는 그대로 둔다.
+
+    팀 포털의 normalize_database_url과 같은 규칙이다. 개발 환경 코어에는 그 함수가 없어 여기 따로 둔다.
+    """
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix):]
+    return url
+
+
 def resolve_db_url(core_database_url: Optional[str]) -> str:
-    url = os.getenv("DAILY_PAUSE_DATABASE_URL")
+    url = _normalize_pg(os.getenv("DAILY_PAUSE_DATABASE_URL", "").strip())
     if url:
         return url
+    core_url = _normalize_pg((core_database_url or os.getenv("DATABASE_URL") or "").strip())
+    if core_url.startswith("postgresql"):
+        return core_url
     service_dir = os.getenv("SERVICE_DB_DIR")
     if service_dir:
         return f"sqlite:///{(Path(service_dir) / f'{DB_NAME}.db').as_posix()}"
 
-    core = core_database_url or os.getenv("DATABASE_URL") or "sqlite:///./app.db"
+    core = core_url or "sqlite:///./app.db"
     prefix = "sqlite:///"
     if core.startswith(prefix) and core[len(prefix):] not in ("", ":memory:"):
         core_path = Path(core[len(prefix):])
@@ -294,7 +349,9 @@ def _get_sessionmaker(core_database_url: Optional[str]) -> sessionmaker:
             Path(url[len("sqlite:///"):]).parent.mkdir(parents=True, exist_ok=True)
             _engine = create_engine(url, connect_args={"check_same_thread": False})
         else:
-            _engine = create_engine(url)
+            # pool_pre_ping: 외부 DB는 한동안 안 쓰면 연결을 끊으므로, 쓰기 전에 살아 있는지 확인하고 다시 맺는다.
+            # 연결 수를 작게 두는 이유: 포털과 다른 서비스가 같은 서버의 연결 수 한도를 나눠 쓰기 때문이다.
+            _engine = create_engine(url, pool_pre_ping=True, pool_size=2, max_overflow=3)
         DailyPauseBase.metadata.create_all(bind=_engine)
         _SessionLocal = sessionmaker(bind=_engine, autoflush=False, expire_on_commit=False)
     return _SessionLocal
@@ -338,11 +395,19 @@ def get_picks(user_id: int, day: date, topic: str, spread: str, core_database_ur
 
 
 def lock_picks(
-    user_id: int, day: date, topic: str, spread: str, picks: list[int], core_database_url: Optional[str] = None
+    user_id: int,
+    day: date,
+    topic: str,
+    spread: str,
+    picks: list[int],
+    core_database_url: Optional[str] = None,
+    today: Optional[date] = None,
 ) -> tuple[list[int], bool]:
     """처음 고른 자리를 저장하고 (실제로 쓸 자리, 이미 잠겨 있었는지)를 돌려준다.
 
     이미 오늘 고른 기록이 있으면 새 picks는 무시하고 저장된 것을 돌려준다 → '원하는 카드가 나올 때까지 다시 고르기'를 막는다.
+    주간·월간은 day가 기간의 첫날이라 오늘과 다르다. 오래된 기록 정리는 반드시 진짜 오늘(today)을 기준으로 한다:
+    다음 달 1일을 기준으로 지우면 아직 쓰는 이번 달 기록까지 지워진다.
     """
     try:
         with service_session(core_database_url) as session:
@@ -350,7 +415,7 @@ def lock_picks(
             if row:
                 return list(row.picks), True
             # 요청마다 오래된 기록을 같이 정리한다. 하루 몇 줄뿐이라 따로 예약 작업을 둘 필요가 없다.
-            session.query(TarotDraw).filter(TarotDraw.day < day - timedelta(days=KEEP_DAYS)).delete()
+            session.query(TarotDraw).filter(TarotDraw.day < (today or day) - timedelta(days=KEEP_DAYS)).delete()
             session.add(TarotDraw(user_id=user_id, day=day, topic=topic, spread=spread, picks=list(picks)))
     except IntegrityError:
         # 두 요청이 거의 동시에 들어와 다른 쪽이 먼저 저장한 경우: 먼저 저장된 자리를 따른다.
@@ -371,6 +436,7 @@ def purge_user_data(user_id: int, core_database_url: Optional[str] = None) -> in
         # 물 기록이 화분을 가리키므로 물을 먼저 지운다.
         removed += session.query(GardenWater).filter(GardenWater.user_id == user_id).delete()
         removed += session.query(GardenPot).filter(GardenPot.user_id == user_id).delete()
+        removed += session.query(GardenKept).filter(GardenKept.user_id == user_id).delete()
         removed += session.query(GardenMission).filter(GardenMission.user_id == user_id).delete()
         removed += session.query(Activity).filter(Activity.user_id == user_id).delete()
         removed += session.query(GardenPref).filter(GardenPref.user_id == user_id).delete()
@@ -387,6 +453,9 @@ def purge_user_data(user_id: int, core_database_url: Optional[str] = None) -> in
         removed += session.query(GardenDecorPos).filter(GardenDecorPos.user_id == user_id).delete()
         removed += session.query(GardenDecorPose).filter(GardenDecorPose.user_id == user_id).delete()
         removed += session.query(GardenDecorPiece).filter(GardenDecorPiece.user_id == user_id).delete()
+        # 지난 운세 기록과 켜기 설정 (§22)
+        removed += session.query(History).filter(History.user_id == user_id).delete()
+        removed += session.query(HistoryPref).filter(HistoryPref.user_id == user_id).delete()
         return removed
 
 

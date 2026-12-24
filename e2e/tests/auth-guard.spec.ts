@@ -42,7 +42,8 @@ test.describe('Auth Guard & Registration (TC-01, TC-02)', () => {
       username: user1.username,
       password: user1.password,
     });
-    await expect(page.getByTestId('header-user-name')).toContainText('홍길동');
+    await expect(page.getByTestId('header-settings-btn')).toBeVisible();
+    await expect(page.getByTestId('logout-btn')).toBeVisible();
 
     await page.getByTestId('logout-btn').click();
     await expect(page).toHaveURL(/\/login$/);

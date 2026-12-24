@@ -17,21 +17,20 @@ test.describe('English name & gender on the account (language study apps)', () =
     await registerViaUI(page, { ...user, nameEn: 'Younghee Kim', gender: 'female' });
     await expect(page).toHaveURL(/\/login$/);
     await loginViaUI(page, user);
-    await expect(page.getByTestId('header-user-name')).toContainText('김영희');
-    await expect(page.getByTestId('header-profile-missing')).toHaveCount(0);
+    await expect(page.getByTestId('header-settings-btn')).toBeVisible();
 
-    await page.getByTestId('header-profile-btn').click();
+    await page.getByTestId('header-settings-btn').click();
     await expect(page.getByTestId('profile-name-en')).toHaveValue('Younghee Kim');
     await expect(page.getByTestId('profile-gender-female')).toBeChecked();
   });
 
-  test('an older account without them can add English name and gender from 내 정보', async ({ page, request }) => {
+  test('an older account without them can add English name and gender from 설정', async ({ page, request }) => {
     const user = { username: 'old_account', name: '박철수', email: 'cheolsu@example.com', password: 'Password!123' };
     await registerUserViaApi(request, user);
     await loginViaUI(page, user);
 
-    await expect(page.getByTestId('header-profile-missing')).toBeVisible();
-    await page.getByTestId('header-profile-btn').click();
+    await expect(page.getByTestId('header-settings-warning-badge')).toBeVisible();
+    await page.getByTestId('header-settings-btn').click();
     await expect(page.getByTestId('profile-modal')).toBeVisible();
     await page.getByTestId('profile-name-en').fill('Cheolsu Park');
     await page.getByTestId('profile-gender-male').check();
@@ -41,7 +40,6 @@ test.describe('English name & gender on the account (language study apps)', () =
     ]);
     expect(res.status()).toBe(200);
     expect(await res.json()).toMatchObject({ name_en: 'Cheolsu Park', gender: 'male' });
-    await expect(page.getByTestId('profile-modal')).toHaveCount(0);
-    await expect(page.getByTestId('header-profile-missing')).toHaveCount(0);
+    await expect(page.getByTestId('profile-success')).toBeVisible();
   });
 });

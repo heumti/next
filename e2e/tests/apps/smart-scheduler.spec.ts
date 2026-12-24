@@ -110,7 +110,7 @@ test.describe('Standalone AI Smart Memo Scheduler Spec (app-05)', () => {
     await agendaItems15.nth(0).click();
     await expect(page.getByTestId('detail-target-datetime')).toContainText(`${d1} 15:00`);
     await expect(page.getByTestId('detail-memo-text')).toContainText('마케팅 킥오프 회의');
-    await expect(page.getByTestId('detail-analysis-content')).toContainText('목표 시각 분석');
+    await expect(page.getByTestId('detail-analysis-content')).toHaveCount(0);
 
     // Switch calendar to d2 -> shows 2 tasks for d2 (10:30 & 14:00)
     await page.getByTestId(`calendar-day-${d2}`).click();

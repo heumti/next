@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { AlertTriangle, FolderCog, KeyRound, Sliders, X } from 'lucide-react';
 import apiClient from '../api/client';
@@ -7,6 +7,7 @@ import { useDataDirectory } from '../context/DataDirectoryContext';
 import AssistantChatbot from '../components/AssistantChatbot';
 import Header from '../components/Header';
 import HomeWidgets from '../components/HomeWidgets';
+import LoginNoticeModal from '../components/LoginNoticeModal';
 import RecommendBanner from '../components/RecommendBanner';
 import ServiceIconCard from '../components/ServiceIconCard';
 import { markServiceVisitedForSession } from '../utils/assistantChatStorage';
@@ -82,6 +83,14 @@ export default function DashboardPage() {
     category_order: DEFAULT_CATEGORIES,
   });
   const [readinessMap, setReadinessMap] = useState({});
+  const [readinessLoaded, setReadinessLoaded] = useState(false);
+  const [healthIssuesMap, setHealthIssuesMap] = useState({});
+  const [healthChecks, setHealthChecks] = useState([]);
+  const [healthLoaded, setHealthLoaded] = useState(false);
+  const [announcements, setAnnouncements] = useState([]);
+  const [announcementsLoaded, setAnnouncementsLoaded] = useState(false);
+  const [loginNoticeOpen, setLoginNoticeOpen] = useState(false);
+  const loginNoticeShownRef = useRef(false);
   const [prereqWarning, setPrereqWarning] = useState(null);
   // 비서 챗봇이 펼쳐져 있을 때만 그 오른쪽에 카드 칸을 둔다. 접으면 옆이 비므로 카드를 챗봇 아래로 내린다.
   const [assistantOpen, setAssistantOpen] = useState(true);
@@ -95,6 +104,32 @@ export default function DashboardPage() {
       setReadinessMap(res.data?.services || {});
     } catch {
       // Do not block dashboard rendering if readiness check fails
+    } finally {
+      setReadinessLoaded(true);
+    }
+  }, []);
+
+  const fetchHealthCheck = useCallback(async () => {
+    try {
+      const res = await apiClient.get('/api/services/health-check');
+      setHealthIssuesMap(res.data?.issues_by_service || {});
+      setHealthChecks(Array.isArray(res.data?.checks) ? res.data.checks : []);
+    } catch {
+      setHealthIssuesMap({});
+      setHealthChecks([]);
+    } finally {
+      setHealthLoaded(true);
+    }
+  }, []);
+
+  const fetchAnnouncements = useCallback(async () => {
+    try {
+      const res = await apiClient.get('/api/announcements/active');
+      setAnnouncements(Array.isArray(res.data) ? res.data : []);
+    } catch {
+      setAnnouncements([]);
+    } finally {
+      setAnnouncementsLoaded(true);
     }
   }, []);
 
@@ -115,7 +150,81 @@ export default function DashboardPage() {
   useEffect(() => {
     fetchDashboard();
     fetchReadiness();
-  }, [fetchDashboard, fetchReadiness]);
+    fetchHealthCheck();
+    fetchAnnouncements();
+  }, [fetchDashboard, fetchReadiness, fetchHealthCheck, fetchAnnouncements]);
+
+  const restrictedApps = useMemo(() => {
+    const services = dashboard.all_services || [];
+    const list = [];
+    const dbCheck = healthChecks.find((c) => c.id === 'database');
+    if (dbCheck && dbCheck.status === 'error') {
+      list.push({
+        slug: 'portal-database',
+        name: dbCheck.name,
+        reasons: [dbCheck.message],
+        hints: ['env_config'],
+      });
+    }
+    for (const svc of services) {
+      const reasons = [];
+      const hints = [];
+      for (const issue of readinessMap[svc.slug] || []) {
+        reasons.push(issue.title);
+        if (issue.action_hint) hints.push(issue.action_hint);
+      }
+      for (const issue of healthIssuesMap[svc.slug] || []) {
+        reasons.push(issue.title);
+        if (issue.action_hint) hints.push(issue.action_hint);
+      }
+      if (LOCAL_FOLDER_REQUIRED_SLUGS.has(svc.slug)) {
+        if (dataDir.status === 'unset') {
+          reasons.push('내 PC 데이터 폴더 미설정 (상단 [설정] → [폴더 설정] 필요)');
+          hints.push('folder_settings');
+        } else if (dataDir.status === 'needs-permission') {
+          reasons.push('내 PC 데이터 폴더 접근 권한 재허용 필요');
+          hints.push('folder_settings');
+        } else if (dataDir.status === 'unsupported') {
+          reasons.push('현재 브라우저에서 로컬 폴더 저장 미지원');
+          hints.push('folder_settings');
+        }
+      }
+      if (reasons.length > 0) {
+        list.push({ slug: svc.slug, name: svc.name, reasons, hints });
+      }
+    }
+    return list;
+  }, [dashboard.all_services, readinessMap, healthIssuesMap, healthChecks, dataDir.status]);
+
+  useEffect(() => {
+    if (!justLoggedIn || loginNoticeShownRef.current) return;
+    if (
+      loading ||
+      !readinessLoaded ||
+      !healthLoaded ||
+      !announcementsLoaded ||
+      dataDir.status === 'loading'
+    ) {
+      return;
+    }
+    loginNoticeShownRef.current = true;
+    // Clear justLoggedIn from history state so browser reload does not re-open the login popup
+    navigate(location.pathname, { replace: true, state: null });
+    if (announcements.length > 0 || restrictedApps.length > 0) {
+      setLoginNoticeOpen(true);
+    }
+  }, [
+    justLoggedIn,
+    loading,
+    readinessLoaded,
+    healthLoaded,
+    announcementsLoaded,
+    dataDir.status,
+    announcements.length,
+    restrictedApps.length,
+    navigate,
+    location.pathname,
+  ]);
 
   useEffect(() => {
     const onSettingsUpdated = () => {
@@ -492,6 +601,13 @@ export default function DashboardPage() {
           </div>
         </div>
       )}
+
+      <LoginNoticeModal
+        isOpen={loginNoticeOpen}
+        onClose={() => setLoginNoticeOpen(false)}
+        announcements={announcements}
+        restrictedApps={restrictedApps}
+      />
     </div>
   );
 }

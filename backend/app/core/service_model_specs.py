@@ -51,7 +51,7 @@ SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
     },
     {
         "service_key": "app-03",
-        "service_name": "주식 정보 30초 체크",
+        "service_name": "주식 판단 훈련",
         "description": "주장 분리 및 검증 결과 해설에 사용할 모델을 설정합니다.",
         "slots": [
             {
@@ -101,19 +101,6 @@ SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
             },
         ],
     },
-    {
-        "service_key": "app-07",
-        "service_name": "몬스터 디펜스",
-        "description": "다음 스테이지에 등장할 괴물(방어력·수), 장애물, 무기·아군 아이템 구성을 설계하는 모델을 설정합니다.",
-        "slots": [
-            {
-                "slot_key": "text",
-                "label": "AI 전투 스테이지 구성 모델",
-                "kind": "text",
-                "description": "전투 결과와 아군 전력에 맞춰 다음 스테이지 괴물·아이템 웨이브를 생성합니다.",
-            },
-        ],
-    },              
     {
         "service_key": "app-08",
         "service_name": "초원의 개구리",
@@ -469,7 +456,6 @@ def resolve_openai_service_default(service_key: Optional[str], slot_key: str) ->
         "app-03": settings.OPENAI_STOCK_MODEL,
         "app-04": settings.OPENAI_INTERVIEW_MODEL,
         "app-05": settings.OPENAI_SCHEDULER_MODEL,
-        "app-07": settings.OPENAI_BATTLE_MODEL,
         "app-08": settings.OPENAI_GAME_MODEL,
         "assistant": settings.OPENAI_ASSISTANT_MODEL,
     }

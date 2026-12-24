@@ -14,17 +14,26 @@ export default function RegisterPage() {
   const [gender, setGender] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [passwordConfirm, setPasswordConfirm] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showPasswordConfirm, setShowPasswordConfirm] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   if (user) {
-    return <Navigate to="/" replace />;
+    return <Navigate to={user.role === 'ADMIN' ? '/admin' : '/'} replace />;
   }
+
+  const passwordsMismatch =
+    passwordConfirm.length > 0 && password !== passwordConfirm;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    if (password !== passwordConfirm) {
+      setError('비밀번호와 비밀번호 확인이 일치하지 않습니다.');
+      return;
+    }
     setSubmitting(true);
     try {
       await register({ username, name, nameEn, gender, email, password });
@@ -170,7 +179,7 @@ export default function RegisterPage() {
                 required
                 minLength={4}
                 autoComplete="new-password"
-                enterKeyHint="done"
+                enterKeyHint="next"
                 aria-describedby="register-pw-hint"
                 data-testid="register-password"
                 value={password}
@@ -194,9 +203,59 @@ export default function RegisterPage() {
             </div>
           </div>
 
+          <div>
+            <label
+              htmlFor="register-password-confirm"
+              className="block text-sm font-medium text-slate-700 mb-1"
+            >
+              비밀번호 확인 <span aria-hidden="true" className="text-red-500">*</span>
+            </label>
+            <div className="relative">
+              <input
+                id="register-password-confirm"
+                name="passwordConfirm"
+                type={showPasswordConfirm ? 'text' : 'password'}
+                required
+                minLength={4}
+                autoComplete="new-password"
+                enterKeyHint="done"
+                data-testid="register-password-confirm"
+                value={passwordConfirm}
+                onChange={(e) => setPasswordConfirm(e.target.value)}
+                className={`w-full min-h-[44px] rounded-lg border px-3.5 py-2.5 pr-11 text-slate-900 focus:outline-none focus:ring-2 ${
+                  passwordsMismatch
+                    ? 'border-red-400 focus:ring-red-400'
+                    : 'border-slate-300 focus:ring-indigo-500'
+                }`}
+                placeholder="비밀번호를 한 번 더 입력"
+              />
+              <button
+                type="button"
+                aria-pressed={showPasswordConfirm}
+                aria-label={showPasswordConfirm ? '비밀번호 확인 숨기기' : '비밀번호 확인 표시'}
+                onClick={() => setShowPasswordConfirm((prev) => !prev)}
+                className="absolute inset-y-0 right-0 px-3 flex items-center text-slate-500 hover:text-slate-700"
+              >
+                {showPasswordConfirm ? (
+                  <EyeOff className="w-4 h-4" aria-hidden="true" />
+                ) : (
+                  <Eye className="w-4 h-4" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+            {passwordsMismatch && (
+              <p
+                data-testid="register-password-mismatch"
+                className="mt-1 text-xs text-red-600"
+              >
+                비밀번호가 일치하지 않습니다.
+              </p>
+            )}
+          </div>
+
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || passwordsMismatch}
             data-testid="register-submit"
             className="w-full min-h-[44px] rounded-lg bg-emerald-600 text-white font-semibold py-2.5 px-4 hover:bg-emerald-700 disabled:opacity-60 transition-colors"
           >

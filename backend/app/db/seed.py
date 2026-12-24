@@ -21,7 +21,6 @@ SERVICE_CATEGORY_MAP: dict[str, list[str]] = {
     "app-04": ["역량강화"],
     "app-05": ["일상생활", "Tools"],
     "app-06": ["일상생활"],
-    "app-07": ["게임"],
     "app-08": ["게임"],
     "app-09": ["그림", "일상생활"],
     "app-10": ["역량강화"],
@@ -39,6 +38,7 @@ SERVICE_CATEGORY_MAP: dict[str, list[str]] = {
     "next-greenways": ["일상생활"],
     "next-careermate": ["역량강화"],
     "next-buddytrip": ["일상생활"],
+    "next-penguin-land": ["게임"],
 }
 
 
@@ -94,8 +94,8 @@ DEFAULT_SERVICES = [
     },
     {
         "slug": "app-03",
-        "name": "주식 정보 30초 체크",
-        "description": "리딩방·커뮤니티 주식 정보를 주장별로 DART·주가와 대조하고 판단을 훈련합니다",
+        "name": "주식 판단 훈련",
+        "description": "과거 공시 사례로 투자 판단을 연습하고, 받은 주식 정보를 DART·주가와 대조합니다",
         "icon_key": "BarChart",
         "badge_color": "rose",
         "route_path": "/apps/app-03",
@@ -131,16 +131,6 @@ DEFAULT_SERVICES = [
         "route_path": "/apps/app-06",
         "is_active": True,
         "default_order": 6,
-    },
-    {
-        "slug": "app-07",
-        "name": "몬스터 디펜스",
-        "description": "총병·경화병·중화병·포병 스쿼드로 진격하는 몬스터 군단과 장애물을 막아내고 다음 웨이브를 설계하는 전투 디펜스 게임",
-        "icon_key": "Layers",
-        "badge_color": "rose",
-        "route_path": "/apps/app-07",
-        "is_active": True,
-        "default_order": 7,
     },
     {
         "slug": "app-08",
@@ -312,6 +302,16 @@ DEFAULT_SERVICES = [
         "is_active": True,
         "default_order": 24,
     },
+    {
+        "slug": "next-penguin-land",
+        "name": "펭귄 랜드",
+        "description": "얼음 동굴 속 황금 알을 깨뜨리지 않고 둥지까지 옮기는 8스테이지 HD 레트로 퍼즐 액션 게임입니다",
+        "icon_key": "Sparkles",
+        "badge_color": "cyan",
+        "route_path": "/apps/next-penguin-land",
+        "is_active": True,
+        "default_order": 25,
+    },
 ]
 
 
@@ -385,9 +385,9 @@ def seed_initial_data(db: Session) -> None:
             db.add(existing)
         elif svc_data["slug"] == "app-03" and (
             existing.icon_key == "FileText"
-            or existing.name in ("AI Service 03", "AI Service 03 · 주식 정보 30초 체크")
+            or existing.name in ("AI Service 03", "AI Service 03 · 주식 정보 30초 체크", "주식 정보 30초 체크")
         ):
-            # Upgrade previously seeded placeholder slot 03 to 주식 정보 30초 체크 (stock-check)
+            # Upgrade previously seeded placeholder slot 03 to 주식 판단 훈련 (stock-check)
             existing.name = svc_data["name"]
             existing.description = svc_data["description"]
             existing.icon_key = svc_data["icon_key"]
@@ -433,21 +433,6 @@ def seed_initial_data(db: Session) -> None:
             existing.icon_key = svc_data["icon_key"]
             existing.badge_color = svc_data["badge_color"]
             db.add(existing)
-        elif svc_data["slug"] == "app-07" and (
-            existing.icon_key == "Image"
-            or existing.name in (
-                "AI Service 07",
-                "AI Service 07 · 스쿼드 방어전",
-                "스쿼드 방어전",
-                "몬스터 러시 디펜스",
-            )
-        ):
-            # Upgrade placeholder or previous title on slot 07 to 몬스터 디펜스 (squad-defense)
-            existing.name = svc_data["name"]
-            existing.description = svc_data["description"]
-            existing.icon_key = svc_data["icon_key"]
-            existing.badge_color = svc_data["badge_color"]
-            db.add(existing)            
         elif svc_data["slug"] == "app-08" and (
             existing.icon_key == "BarChart"
             or existing.name in (
@@ -481,9 +466,10 @@ def seed_initial_data(db: Session) -> None:
                 existing.name = cleaned_name
                 db.add(existing)
 
-    # Remove deprecated standalone story-tree slot if it existed in a prior local DB
-    old_story_slot = db.query(AIService).filter(AIService.slug == "story-tree").first()
-    if old_story_slot is not None:
-        db.delete(old_story_slot)
+    # Remove deprecated standalone slots if they existed in a prior local DB
+    for deprecated_slug in ("story-tree", "app-07"):
+        old_slot = db.query(AIService).filter(AIService.slug == deprecated_slug).first()
+        if old_slot is not None:
+            db.delete(old_slot)
 
     db.commit()

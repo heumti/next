@@ -28,8 +28,12 @@ SCAM_PHRASES = (
     "몰빵",
 )
 
-_UNIT = {"조": 10**12, "억": 10**8, "만": 10**4}
-_AMOUNT_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(조|억|만)?")
+# "5천억"처럼 한글 자릿수가 붙은 표기도 읽습니다. 빠뜨리면 5천억을 5원으로 읽어 맞는 주장도 '불일치'가 됩니다.
+_UNIT = {
+    "조": 10**12, "천억": 10**11, "백억": 10**10, "십억": 10**9, "억": 10**8,
+    "천만": 10**7, "백만": 10**6, "만": 10**4,
+}
+_AMOUNT_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(조|천억|백억|십억|억|천만|백만|만)?")
 
 
 def parse_amount_krw(text: Optional[str]) -> Optional[float]:
@@ -74,6 +78,51 @@ def grade_financial(claimed: float, actual: float, year_stated: bool) -> Grade:
 
 
 # ---------- 분기·반기 실적 ----------
+# 글 속의 실적 숫자 찾기 (연도·분기 숫자와 헷갈리지 않게 단위가 붙은 것만)
+_MONEY_RE = re.compile(r"\d[\d,]*(?:\.\d+)?\s*(?:조|[천백십]?억)(?:\s*\d[\d,]*(?:\.\d+)?\s*[천백십]?억)?")
+_RATE_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(%|퍼센트|배(?!당))")
+_METRIC_RES = (
+    ("매출액", re.compile(r"매출(?!총이익|원가|채권)")),
+    ("영업이익", re.compile(r"영업이익(?!률)")),
+    ("당기순이익", re.compile(r"순이익(?!률)")),
+)
+
+
+def unchecked_parts(claim, claims: list) -> list[str]:
+    """실적 주장 문장에 적혀 있지만 어떤 주장에서도 대조하지 않은 지표·숫자를 돌려줍니다.
+
+    왜 필요한가: AI가 "매출 300조, 영업이익 50조"를 주장 하나로 묶으면 코드는 매출만 대조합니다. 그대로 '일치'를 주면
+    확인하지 않은 영업이익까지 맞다고 보이므로(2026-12-23 배포본에서 발견), 남은 것이 있는지 코드가 직접 셉니다.
+    같은 문장을 나눈 다른 주장이 대조한 숫자는 거기서 따로 판정되므로 남은 것으로 보지 않습니다.
+    """
+    metrics, turnarounds, amounts, rates = set(), set(), [], []
+    for c in claims:
+        if c.kind == "실적":
+            metrics.add(c.metric)
+            # 판정 코드(handler)는 전환 → 증감률 → 금액 순서로 하나만 대조하므로, 실제로 대조한 값만 셉니다.
+            if c.turnaround:
+                turnarounds.add(c.turnaround)
+            elif c.growth_pct is not None:
+                rates.append(abs(c.growth_pct))
+            elif (amount := parse_amount_krw(c.amount_text)) is not None:
+                amounts.append(amount)
+        elif c.kind == "주가" and c.change_pct is not None:
+            rates.append(abs(c.change_pct))
+
+    def seen(value: float, known: list[float]) -> bool:
+        return any(math.isclose(value, k, rel_tol=1e-6) for k in known)
+
+    left = [name for name, pattern in _METRIC_RES if pattern.search(claim.text) and name not in metrics]
+    left += [m.group(0).strip() for m in _MONEY_RE.finditer(claim.text) if not seen(parse_amount_krw(m.group(0)), amounts)]
+    for m in _RATE_RE.finditer(claim.text):
+        number = float(m.group(1).replace(",", ""))
+        if not seen(abs(number - 1) * 100 if m.group(2) == "배" else number, rates):  # "2배" = +100%
+            left.append(m.group(0))
+    squashed = claim.text.replace(" ", "")
+    left += [t for t in ("흑자전환", "적자전환") if t in squashed and t not in turnarounds]
+    return left
+
+
 GROWTH_TOLERANCE_PCT = 5.0  # 증감률 주장 허용 오차: 5%p
 
 # 보고서가 확실히 나와 있는 날 = 법정 제출 기한 다음 날 (사업보고서 90일, 분기·반기 45일).
@@ -165,6 +214,24 @@ def price_change_pct(closes: list[float], period_days: int) -> Optional[float]:
     return (closes[-1] / closes[-1 - period_days] - 1) * 100
 
 
+# 미래 주가 주장을 알아보는 말. AI가 "이번 주 안에 30% 오릅니다"를 '주가'로 분류한 일이 있어(2026-12-14 실제 모드),
+# 과거 등락률과 비교해 '불일치'가 나오지 않게 코드가 한 번 더 거릅니다. 판정은 코드가 한다는 원칙 1의 안전장치입니다.
+FUTURE_PRICE_WORDS = (
+    "오릅니다", "오를", "오른다", "갑니다", "간다", "갈 것", "갈거", "될 것", "됩니다", "터집니다", "터진다",
+    "내립니다", "내릴", "빠질", "떨어질", "보장", "예정", "예상", "전망", "목표", "임박",
+    "안에", "이내", "내일", "다음 주", "다음주", "곧", "앞으로",
+)
+# 이미 일어난 일을 말하는 표현이 있으면 과거 주장으로 봅니다 (예: "이번 주 안에 30% 올랐다")
+PAST_PRICE_WORDS = ("올랐", "내렸", "빠졌", "떨어졌", "급등했", "급락했", "했다", "했습니다", "였", "됐")
+
+
+def is_future_price_claim(text: str) -> bool:
+    """주가 주장이 앞으로의 예측인지. 과거 표현이 하나라도 있으면 과거 주장으로 봅니다."""
+    if any(w in text for w in PAST_PRICE_WORDS):
+        return False
+    return any(w in text for w in FUTURE_PRICE_WORDS)
+
+
 def grade_price(claimed_pct: float, actual_pct: float, period_stated: bool) -> Grade:
     """주가 주장 판정: 3%p 이내 + 기간 명시 → 일치, 기간 없음 → 맥락 누락, 그 밖 → 불일치."""
     if abs(claimed_pct - actual_pct) > PRICE_TOLERANCE_PCT:
@@ -240,16 +307,25 @@ def unlisted_offer(text: str, stock_found: bool) -> Optional[str]:
 # ---------- 내부자 매도 · 최대주주 변경 (§16-5) ----------
 INSIDER_DAYS = 90  # 이 기간 안의 임원·주요주주 지분 감소 보고를 봅니다
 INSIDER_NEAR_DAYS = 30  # 급등 시작일 앞뒤 이 기간 안이면 '급등 전후'로 표시
+# 회사 전체 주식의 0.01%p 이상 줄어든 보고만 셉니다.
+# 왜: 삼성전자처럼 큰 회사는 임원 수십 명이 수백~수천 주씩 파는 보고가 90일에 십여 건씩 있어(2026-12-14 실제 확인),
+# 주식 수로 세면 늘 경고가 떠서 의미가 없어집니다. 작은 회사의 1만 주 매도는 0.01%p를 쉽게 넘어 그대로 잡힙니다.
+INSIDER_MIN_RATE_PCT = 0.01
+# 지분율 증감이 이보다 크면 입력 오류로 보고 셈에서 뺍니다 (삼성전자 부사장 1,618주 매도가 -100.0%p로 온 실제 사례)
+INSIDER_MAX_RATE_PCT = 50.0
 OWNER_CHANGE_WORDS = ("최대주주변경",)
 
 
 def recent_insider_sells(reports: list, today: date) -> list:
-    """최근 90일 안의 지분 감소 보고 (최신순). reports는 providers.InsiderReport 목록."""
+    """최근 90일 안의 '의미 있는 규모'(지분율 0.01%p 이상) 지분 감소 보고 (최신순). reports는 providers.InsiderReport 목록."""
     out = []
     for r in reports:
         try:
             day = date(int(r.date[:4]), int(r.date[4:6]), int(r.date[6:8]))
         except (ValueError, IndexError):
+            continue
+        # 지분율은 크기만 봅니다: 총 주식 수가 함께 바뀐 보고는 주식 수가 줄어도 지분율 부호가 +로 오는 일이 있어서(카카오 실제 사례)
+        if r.rate_change is not None and not (INSIDER_MIN_RATE_PCT <= abs(r.rate_change) <= INSIDER_MAX_RATE_PCT):
             continue
         if r.change < 0 and 0 <= (today - day).days <= INSIDER_DAYS:
             out.append(r)

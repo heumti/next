@@ -10,10 +10,13 @@
 
 ## 구조
 - `games.py`: 문제 생성(seed로 결정적)과 채점. **점수는 코드가 매기고 AI는 해설만** 합니다.
-- `handler.py`: `mode`(start / submit / history / explain / set_start / set_status / set_report / growth)별 처리.
+- `handler.py`: `mode`(start / submit / result / history / explain / review / set_start / set_status / set_report / growth 등)별 처리.
 - `sets.py`: 종합 모의 세트(6개 게임 순서·진행·만료), 역량 리포트 재료, 성장 그래프 데이터. 전용 테이블 `app_brain_check_sets`.
+- `review.py`: 틀린 문제 다시 보기(규칙 찾기·도형 회전). 제출한 판만 볼 수 있습니다. 화면의 「틀린 문제 다시 풀기」도 이 응답으로 화면에서 채점하며, 결과를 저장하지 않습니다.
+- `progress.py`: 해 본 게임 목록과, 지난번·내 최고 점수 비교.
+- `standing.py`: 참여자 중 내 위치와, 비교에서 빼는 조건(`exclusion_reason`, 리더보드도 함께 씀).
 - `prompt.py`: AI 해설 프롬프트와 Mock 응답.
-- `db.py`: 서비스 전용 파일 DB(`service_dbs/brain_check.db` 또는 `SERVICE_DB_DIR`), `purge_user_data(user_id)`.
+- `db.py`: 서비스 전용 DB. 포털이 PostgreSQL이면 같은 서버(표 이름 `app_brain_check_*`), 아니면 파일 `service_dbs/brain_check.db`. `BRAIN_CHECK_DATABASE_URL`로 따로 지정할 수 있음. `purge_user_data(user_id)`.
 - `team_entry.py`: 팀 라우터 입구 `run_team(payload, user_id)` → 입력 검사 422, 내부 오류는 내용 없는 502.
 - `_compat.py`: 개발 환경과 팀 포털의 차이(ServiceContext, JSON 응답 처리, 설정)를 한 곳에 모은 파일.
 
@@ -25,4 +28,4 @@
 
 ## 테스트
 - 백엔드: `tests/apps/test_brain_check.py`
-- E2E: `e2e/tests/apps/brain-check.spec.ts` (주소에 `?speed=fast`를 붙이면 도형이 0.3초 간격으로 넘어갑니다)
+- E2E: `e2e/tests/apps/brain-check.spec.ts` (주소에 `?speed=fast`를 붙이면 도형이 0.3초 간격으로 넘어갑니다. 개발 서버에서만 동작하고, 그런 판은 비교에서 빠집니다)

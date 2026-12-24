@@ -288,3 +288,53 @@ def tarot_fallback_message(drawn: list[Drawn]) -> str:
         f"지금은 {ieyo(_meaning(now))}. {advice.card.advice_for(advice.reversed)} "
         f"앞으로의 흐름은 {ieyo(_meaning(flow))}."
     )
+
+
+# ---------- 주간·월간 타로 (설계서 §20) ----------
+# 오늘 타로 규칙을 그대로 쓰고 '오늘'만 기간으로 바꾼다. 타로에는 날짜별 점수가 없으므로 요일·날짜를 지어내지 못하게 막는다.
+TAROT_PERIOD_SYSTEM_PROMPT = (
+    TAROT_SYSTEM_PROMPT.replace("'오늘의 타로' 풀이", "'주간·월간 타로' 풀이")
+    .replace("- 첫 문장은 '오늘 당신에게 온 카드는'으로 시작합니다.", "- 첫 문장은 사용자가 지정한 말로 시작합니다.")
+    .replace("'오늘 어떻게 지내면 좋을지'", "'그 기간을 어떻게 지내면 좋을지'")
+    .replace("- 결과는", "- '오늘'이라는 말을 쓰지 않고, 특정 날짜나 요일을 골라 말하지 않습니다.\n- 결과는")
+)
+
+_TAROT_PERIOD_SHAPE = {
+    1: "정확히 3문장, 150자 안팎으로 써 주세요. (1) 카드 소개 (2) 기간의 흐름 (3) 작은 행동 제안",
+    3: "정확히 5문장, 250자 안팎으로 써 주세요. (1) 세 카드 소개 (2) 초반 (3) 중반 (4) 후반 (5) 한 줄 정리",
+}
+
+
+def _tarot_opening(p: Period) -> str:
+    return f"{p.label}에 당신에게 온 카드는"
+
+
+def build_tarot_period_messages(topic_label: str, p: Period, drawn: list[Drawn]) -> list[dict[str, str]]:
+    user = (
+        f"기간: {p.label}\n주제: {topic_label}\n"
+        f"카드 {len(drawn)}장:\n" + "\n".join(_card_line(d) for d in drawn) + "\n"
+        f"첫 문장을 '{_tarot_opening(p)}'으로 시작해 주세요.\n"
+        f"위 카드로 '{topic_label}' 주제의 {p.label} 타로 풀이를 {_TAROT_PERIOD_SHAPE[len(drawn)]}"
+    )
+    return [{"role": "system", "content": TAROT_PERIOD_SYSTEM_PROMPT}, {"role": "user", "content": user}]
+
+
+def _advice_for_period(d: Drawn, p: Period) -> str:
+    """카드 조언 문구는 '오늘'을 기준으로 써 두었다. 주간·월간에서는 기간 이름으로 바꿔 쓴다."""
+    text = d.card.advice_for(d.reversed)
+    # 순서가 중요하다: 조사가 붙은 말을 먼저 바꾸고, 남은 '오늘 '을 마지막에 바꾼다.
+    for old, new in (("오늘은", "에는"), ("오늘의", "의"), ("오늘만", "만"), ("오늘 일정", " 일정"), ("오늘 ", "에 ")):
+        text = text.replace(old, p.label + new)
+    return text
+
+
+def tarot_period_fallback_message(p: Period, drawn: list[Drawn]) -> str:
+    if len(drawn) == 1:
+        d = drawn[0]
+        return f"{_tarot_opening(p)} {ieyo(_label(d))}. {_topic(p.label)} {ieyo(_meaning(d))}. {_advice_for_period(d, p)}"
+    early, middle, late = drawn
+    return (
+        f"{_tarot_opening(p)} 초반 {_label(early)}, 중반 {_label(middle)}, 후반 {ieyo(_label(late))}. "
+        f"초반은 {ieyo(_meaning(early))}. 중반은 {ieyo(_meaning(middle))}. 후반은 {ieyo(_meaning(late))}. "
+        f"{_advice_for_period(early, p)}"
+    )

@@ -10,7 +10,7 @@
 화면에는 구간 안 번호(0부터)로 보내고 받습니다. 그래서 게임 화면 부품은 단계 고정과 똑같이 씁니다.
 """
 
-from typing import Any
+from typing import Any, Optional
 
 from fastapi import HTTPException
 
@@ -75,11 +75,29 @@ def _block_items(items: list[dict[str, Any]], block: int) -> list[dict[str, Any]
     return [it for it in items if it["block"] == block]
 
 
-def next_block(session, answers: list[dict[str, Any]]) -> dict[str, Any]:
-    """구간 하나를 채점하고 다음 구간을 만듭니다. 마지막 구간은 submit으로 끝내야 합니다."""
+def _block_payload(session, config: dict[str, Any], block_score: int) -> dict[str, Any]:
+    cur = config["blocks"][-1]
+    return {
+        "session_id": session.id,
+        "block_score": block_score,
+        "config": client_config(config),
+        "items": _public(_block_items(session.items, len(config["blocks"]) - 1), cur["start"]),
+    }
+
+
+def next_block(session, answers: list[dict[str, Any]], block: Optional[int] = None) -> dict[str, Any]:
+    """구간 하나를 채점하고 다음 구간을 만듭니다. 마지막 구간은 submit으로 끝내야 합니다.
+
+    block: 이 답이 몇 번째 구간 것인지(0부터). 서버는 처리했는데 응답만 끊기면 화면이 같은 답을 다시 보내는데,
+    번호가 없으면 그 답으로 다음 구간을 채점해 버립니다. 이미 끝난 바로 앞 구간이면 채점하지 않고 만들어 둔 구간을 돌려줍니다.
+    """
     config = dict(session.config)
     blocks = [dict(b) for b in config["blocks"]]
     done = len(blocks) - 1
+    if block is not None and block == done - 1:
+        return _block_payload(session, config, blocks[block]["score"])
+    if block is not None and block != done:
+        raise HTTPException(status_code=409, detail="지금 진행 중인 구간이 아닙니다.")
     if done >= BLOCKS - 1:
         raise HTTPException(status_code=409, detail="마지막 구간입니다. 제출로 끝내 주세요.")
     given = _take_answers({**config, "blocks": blocks}, answers)
@@ -95,12 +113,7 @@ def next_block(session, answers: list[dict[str, Any]]) -> dict[str, Any]:
     # JSON 칸은 안쪽 값만 바꾸면 SQLAlchemy가 바뀐 줄 모릅니다. 새 객체를 통째로 넣어 저장되게 합니다.
     session.config = config
     session.items = [*session.items, *new_items]
-    return {
-        "session_id": session.id,
-        "block_score": scored["score"],
-        "config": client_config(config),
-        "items": _public(new_items, start_at),
-    }
+    return _block_payload(session, config, scored["score"])
 
 
 def finish(session, answers: list[dict[str, Any]]) -> dict[str, Any]:

@@ -704,6 +704,103 @@ def test_tarot_rejects_invalid_payload(client, payload):
     assert client.post(RUN_URL, headers=_headers(client), json=payload).status_code == 422
 
 
+# ---------- 타로 주간·월간 (설계서 §20) ----------
+def _tarot_p(client, h, period, offset=0, spread="one", topic="today", picks=(3,)):
+    body = {"mode": "tarot", "spread": spread, "topic": topic, "picks": list(picks), "period": period, "offset": offset}
+    r = client.post(RUN_URL, headers=h, json=body)
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+def test_tarot_day_deck_is_unchanged_by_periods():
+    from app.ai_modules.daily_pause.period import period_of
+
+    # 기간을 더해도 이미 오늘 카드를 뽑아 둔 사람의 카드가 바뀌면 안 된다
+    assert tarot.shuffled_deck(period_of("day", _DAY), 7, "work") == tarot.shuffled_deck(_DAY, 7, "work")
+    decks = [tarot.shuffled_deck(period_of(k, _DAY, o), 7, "work") for k, o in (("day", 0), ("week", 0), ("week", 1), ("month", 0), ("month", 1))]
+    assert all(decks[i] != decks[j] for i in range(5) for j in range(i))
+
+
+def test_tarot_period_result_fields(client, fixed_today):
+    h = _headers(client)
+    week = _tarot_p(client, h, "week", spread="three", picks=(5, 0, 17))
+    assert (week["period"], week["period_label"], week["range_start"], week["range_end"]) == ("week", "이번 주", "2026-12-07", "2026-12-13")
+    assert week["topic_label"] == "한 주 전체"
+    assert [x["position_label"] for x in week["cards"]] == ["초반", "중반", "후반"]
+    assert week["message"].startswith("(예시 문장) 이번 주에 당신에게 온 카드는") and "오늘" not in week["message"]
+    month = _tarot_p(client, h, "month", offset=1)
+    assert (month["period_label"], month["range_start"], month["range_end"]) == ("다음 달", "2027-01-01", "2027-01-31")
+    assert month["topic_label"] == "한 달 전체" and month["cards"][0]["position_label"] == "다음 달의 카드"
+
+
+def test_tarot_period_lock_lasts_whole_period_and_next_becomes_this(client, monkeypatch):
+    h = _headers(client)
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: date(2026, 12, 7))  # 월요일 = 주간의 첫날
+    day = _tarot(client, h, spread="one", topic="work", picks=(1,))
+    week = _tarot_p(client, h, "week", topic="work", picks=(2,))
+    assert day["locked"] is False and week["locked"] is False  # 같은 날짜로 저장돼도 서로 잠그지 않는다
+    coming = _tarot_p(client, h, "week", offset=1, topic="work", picks=(4,))
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: date(2026, 12, 13))  # 일요일: 아직 같은 주
+    again = _tarot_p(client, h, "week", topic="work", picks=(9,))
+    assert again["locked"] is True and _keys(again) == _keys(week)
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: date(2026, 12, 14))  # 다음 주가 되면 미리 뽑은 카드가 '이번 주'가 된다
+    now = _tarot_p(client, h, "week", topic="work", picks=(9,))
+    assert now["locked"] is True and _keys(now) == _keys(coming)
+    assert now["message"].startswith("(예시 문장) 이번 주에")
+    body = {"mode": "tarot_today", "spread": "one", "topic": "work", "period": "week", "offset": 1}
+    assert client.post(RUN_URL, headers=h, json=body).json()["result"]["drawn"] is False
+
+
+def test_tarot_next_month_draw_keeps_this_month(client, monkeypatch):
+    """다음 달 1일 기준으로 오래된 기록을 지우면 이번 달 기록까지 사라진다 → 진짜 오늘을 기준으로 지워야 한다."""
+    h = _headers(client)
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: date(2026, 12, 31))
+    first = _tarot_p(client, h, "month", picks=(2,))
+    _tarot_p(client, h, "month", offset=1, picks=(5,))
+    again = _tarot_p(client, h, "month", picks=(8,))
+    assert again["locked"] is True and _keys(again) == _keys(first)
+
+
+def test_tarot_period_counts_for_mission_only_on_the_day_drawn(client, monkeypatch):
+    h = _headers(client)
+    at = {"now": datetime(2026, 12, 8, 10, 0, tzinfo=KST)}
+    monkeypatch.setattr(daily_handler, "now_kst", lambda: at["now"])
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: at["now"].date())
+
+    def done():
+        g = client.post(RUN_URL, headers=h, json={"mode": "garden"}).json()["result"]["garden"]
+        return next(m["done"] for m in g["missions"] if m["id"] == "tarot")
+
+    assert done() is False
+    _tarot_p(client, h, "week", offset=1)
+    assert done() is True
+    at["now"] = datetime(2026, 12, 14, 10, 0, tzinfo=KST)  # 미리 뽑아 둔 주의 첫날: 이날 뽑은 것은 아니다
+    assert done() is False
+    _tarot_p(client, h, "week")  # 잠긴 카드를 다시 보는 것도 새로 뽑은 것이 아니다
+    assert done() is False
+
+
+def test_tarot_period_prompt_and_fallback_text():
+    from app.ai_modules.daily_pause import prompt as pr
+    from app.ai_modules.daily_pause.period import period_of
+    from app.ai_modules.daily_pause.tarot import Drawn
+
+    p = period_of("week", _DAY)
+    msgs = pr.build_tarot_period_messages("일", p, tarot.draw(p, 987654, "work", "three", [0, 1, 2]))
+    assert "987654" not in msgs[1]["content"] and "오늘" not in msgs[1]["content"]
+    assert "정확히 5문장" in msgs[1]["content"] and "(2) 초반" in msgs[1]["content"]
+    assert "특정 날짜나 요일" in msgs[0]["content"] and "오늘 당신에게" not in msgs[0]["content"]
+    for card in tc.CARDS:
+        for rev in (False, True):
+            assert "오늘" not in pr.tarot_period_fallback_message(p, [Drawn(card, rev, "period", "이번 주의 카드")])
+
+
+@pytest.mark.parametrize("extra", [{"period": "year"}, {"period": "week", "offset": 2}, {"period": "week", "offset": -1}, {"period": "day", "offset": 1}])
+def test_tarot_rejects_invalid_period(client, extra):
+    for body in ({"mode": "tarot", "spread": "one", "topic": "today", "picks": [1]}, {"mode": "tarot_today", "spread": "one", "topic": "today"}):
+        assert client.post(RUN_URL, headers=_headers(client), json={**body, **extra}).status_code == 422
+
+
 # ---------- 팀 포털 입구(team_entry) ----------
 def test_team_entry_hides_internal_error(monkeypatch):
     """팀 라우터는 일반 예외 내용을 응답에 싣기 때문에, 입구가 내용 없는 502로 바꿔야 한다."""
@@ -916,7 +1013,7 @@ def test_garden_grows_through_stages_and_stops_at_bloom(client, clock):
     res = _grow(client, h, clock, 26)
     pot = res["garden"]["pot"]
     assert pot["drops"] == 30 and pot["stage"] == 6 and pot["next_stage_at"] is None
-    assert res["garden"]["message"] == "해바라기가 활짝 피었어요! 도감에 담아 주세요."
+    assert res["garden"]["message"] == "해바라기가 활짝 피었어요! 도감에 담아 두었어요."
     more = _garden(client, h, "garden_water")
     assert more["ok"] is False and more["reason"] == "bloomed" and more["garden"]["pot"]["drops"] == 30
 
@@ -924,21 +1021,100 @@ def test_garden_grows_through_stages_and_stops_at_bloom(client, clock):
 def test_garden_collect_gives_badge_once_per_flower(client, clock):
     h = _headers(client)
     _garden(client, h, "garden_plant", seed="chosen", flower="tulip")
-    _grow(client, h, clock, 30)
-    got = _garden(client, h, "garden_collect")
-    assert got["ok"] and got["garden"]["pot"] is None
+    got = _grow(client, h, clock, 30)  # 보상은 만개하는 순간 바로 준다 (§23)
+    assert got["garden"]["pot"]["flower"] == "tulip" and got["garden"]["pot"]["kept"] is False
     assert [b["id"] for b in got["new_badges"]] == ["flower:tulip"]
     assert got["garden"]["collection"][0] | {"first_bloomed_on": None} == {
         "flower": "tulip", "name": "분홍 튤립", "group": "chosen", "first_bloomed_on": None, "count": 1,
         "meaning": "배려, 애정", "meaning_line": "오늘도 누군가를 배려한 당신, 수고했어요.",
     }
+    left = _garden(client, h, "garden_collect")
+    assert left["ok"] and left["garden"]["pot"] is None and left["new_badges"] == []
     # 같은 꽃을 한 번 더 피우면 횟수만 늘고 뱃지는 새로 생기지 않는다
     second = _garden(client, h, "garden_plant", seed="chosen", flower="tulip")
     assert second["garden"]["pot"]["pot_no"] == 2
-    _grow(client, h, clock, 30)
-    again = _garden(client, h, "garden_collect")
+    again = _grow(client, h, clock, 30)
     assert again["new_badges"] == [] and again["garden"]["collection"][0]["count"] == 2
+    assert _garden(client, h, "garden_collect")["garden"]["collection"][0]["count"] == 2  # 비울 때 또 세지 않는다
     assert _garden(client, h, "garden_collect")["reason"] == "no_pot"
+    assert _garden(client, h, "garden_keep")["reason"] == "no_pot"
+
+
+def _seed_pot(uid, flower, waters, pot_no=1):
+    """물을 waters번 준, 아직 담지 않은 화분을 지난달 기록으로 직접 적는다 (오늘 물 한도와 겹치지 않게)."""
+    from app.ai_modules.daily_pause.db import GardenPot, GardenWater, service_session
+
+    with service_session() as s:
+        pot = GardenPot(user_id=uid, pot_no=pot_no, seed_kind="chosen", flower=flower, planted_at=datetime(2026, 11, 1))
+        s.add(pot)
+        s.flush()
+        for n in range(waters):
+            at = datetime(2026, 11, 1 + n // 10, 3)
+            s.add(GardenWater(user_id=uid, pot_id=pot.id, day=at.date(), seq=n % 10 + 1, watered_at=at))
+
+
+def test_keep_flower_after_bloom(client, clock):
+    """계속 키우기: 고르기 전에는 물을 받지 않고, 고른 뒤에는 하루 한도 안에서 계속 준다. 포인트는 늘지 않는다."""
+    h = _headers(client)
+    _seed_pot(_user_id(), "tulip", 29)
+    assert _garden(client, h, "garden_keep")["reason"] == "not_bloomed"
+    bloom = _garden(client, h, "garden_water")
+    assert bloom["points_gained"] == 30 + 20 and bloom["new_pot_styles"] == ["flower:tulip"]
+    assert _garden(client, h, "garden_water")["reason"] == "bloomed"
+
+    kept = _garden(client, h, "garden_keep")
+    pot = kept["garden"]["pot"]
+    assert kept["ok"] and pot["kept"] is True and pot["kept_days"] == 1 and pot["extra_waters"] == 0
+    assert _garden(client, h, "garden_keep")["ok"]  # 두 번 눌러도 그대로
+    assert _garden(client, h, "garden_plant", seed="random")["reason"] == "pot_exists"
+    for n in (1, 2):
+        res = _garden(client, h, "garden_water")
+        assert res["ok"] and res["points_gained"] == 0 and res["stage_up"] is False and res["new_badges"] == []
+        assert res["garden"]["pot"]["extra_waters"] == n and res["garden"]["pot"]["drops"] == gd.BLOOM_DROPS
+    assert _garden(client, h, "garden_water")["reason"] == "no_water"  # 오늘 물 3번을 다 썼다
+
+    clock.advance(days=2)
+    later = _garden(client, h)["garden"]
+    assert later["pot"]["kept_days"] == 3 and later["pot"]["stage"] == gd.BLOOM_STAGE
+    assert later["points"]["earned"] == 60 + 20
+
+    left = _garden(client, h, "garden_collect")
+    assert left["ok"] and left["garden"]["pot"] is None
+    assert [(c["flower"], c["count"]) for c in left["garden"]["collection"]] == [("tulip", 1)]
+    new = _garden(client, h, "garden_plant", seed="chosen", flower="daisy")["garden"]["pot"]
+    assert new["flower"] == "daisy" and new["kept"] is False and new["kept_days"] is None
+
+
+def test_kept_flower_shows_in_showcase(client, clock):
+    h = _headers(client)
+    _seed_pot(_user_id(), "tulip", 29)
+    _garden(client, h, "garden_water")
+    _garden(client, h, "garden_keep")
+    _garden(client, h, "garden_showcase_set", is_on=True, nickname="계속키움", flowers=["tulip"])
+    card = _garden(client, h, "garden_showcase_list")["items"][0]
+    assert card["pot"]["stage"] == gd.BLOOM_STAGE and card["pot"]["flower"] == "tulip"
+
+
+def test_old_uncollected_bloom_gets_rewards_when_opened(client, clock):
+    """§23 이전에 만개해 두고 담지 않은 화분: 화면을 여는 것만으로 도감·뱃지를 받고 꽃은 남는다."""
+    h = _headers(client)
+    _seed_pot(_user_id(), "daisy", 30)
+    for _ in range(2):  # 다시 열어도 한 번만 센다
+        g = _garden(client, h)["garden"]
+        assert g["pot"]["flower"] == "daisy" and g["pot"]["kept"] is False
+        assert [(c["flower"], c["count"]) for c in g["collection"]] == [("daisy", 1)]
+        assert [b["id"] for b in g["badges"]] == ["flower:daisy"]
+
+
+def test_purge_removes_kept_flower(client, clock):
+    from app.ai_modules.daily_pause import db as service_db
+
+    h = _headers(client)
+    uid = _user_id()
+    _seed_pot(uid, "tulip", 30)
+    _garden(client, h, "garden_keep")
+    assert service_db.purge_user_data(uid) == 30 + 1 + 1  # 물 30 + 화분 1 + 계속 키우기 1
+    assert _garden(client, h)["garden"]["pot"] is None
 
 
 def test_garden_grand_badge_after_all_random_flowers(client, clock):
@@ -955,8 +1131,7 @@ def test_garden_grand_badge_after_all_random_flowers(client, clock):
                             planted_at=datetime(2026, 11, 1), collected_at=datetime(2026, 11, 1 + i)))
     pot = _garden(client, h, "garden_plant", seed="random")["garden"]["pot"]
     assert pot["pot_no"] == 10
-    _grow(client, h, clock, 30)
-    done = _garden(client, h, "garden_collect")
+    done = _grow(client, h, clock, 30)
     new_ids = [b["id"] for b in done["new_badges"]]
     assert new_ids == [f"flower:{gd.RANDOM_FLOWERS[0].id}", gd.GRAND_BADGE_ID]
     assert len(done["garden"]["badges"]) == 11
@@ -1076,8 +1251,7 @@ def test_collect_reports_new_pot_styles(client, clock):
     _bloomed(me, "daisy", datetime(2026, 11, 1, 3), pot_no=1)
     _bloomed(me, "sunflower", datetime(2026, 11, 2, 3), pot_no=2)
     _garden(client, h, "garden_plant", seed="chosen", flower="tulip")
-    _grow(client, h, clock, 30)
-    done = _garden(client, h, "garden_collect")
+    done = _grow(client, h, clock, 30)
     # 튤립 전용 화분 + 꽃 뱃지 3개째로 하늘색 유약 화분 (표 순서: 단계 화분 먼저)
     assert done["new_pot_styles"] == ["glaze", "flower:tulip"]
     assert _garden(client, h)["new_pot_styles"] == []
@@ -1489,9 +1663,28 @@ def test_period_message_is_kept_for_the_whole_week(client, fixed_today, monkeypa
     # 다른 일간 글을 저장할 때 화요일 글은 지워지고, 주간 글은 남는다
     message_cache.put("2026-12-10", "zodiac", "leo", "목요일 글")
     assert message_cache.get("2026-12-08", "zodiac", "cancer") is None
-    assert message_cache.get("2026-12-07", "zodiac:week", "cancer") == first
+    assert message_cache.get("2026-12-07", "zodiac:week:0", "cancer") == first
     message_cache.put("2026-12-14", "zodiac", "leo", "다음 주 월요일 글")
-    assert message_cache.get("2026-12-07", "zodiac:week", "cancer") is None  # 주가 끝나면 지운다
+    assert message_cache.get("2026-12-07", "zodiac:week:0", "cancer") is None  # 주가 끝나면 지운다
+
+
+@pytest.mark.parametrize("person", [{"mode": "zodiac", "birth_month": 7, "birth_day": 1}, {"mode": "saju", "birth_date": "1995-05-05"}])
+@pytest.mark.parametrize(
+    ("period", "later", "before", "after"),
+    [("week", date(2026, 12, 14), "다음 주", "이번 주"), ("month", date(2027, 1, 1), "다음 달", "이번 달")],
+)
+def test_next_period_text_is_not_reused_when_it_becomes_current(
+    client, fixed_today, monkeypatch, person, period, later, before, after
+):
+    """미리 본 '다음 주' 글이, 그 주가 되었을 때 '이번 주' 화면에 그대로 나오면 안 된다."""
+    h = _headers(client)
+    preview = _fortune(client, h, **person, period=period, offset=1)
+    assert before in preview["message"]
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: later)
+    current = _fortune(client, h, **person, period=period)
+    assert current["range_start"] == preview["range_start"]  # 같은 기간이라 점수는 그대로
+    assert current["scores"] == preview["scores"]
+    assert after in current["message"] and before not in current["message"]
 
 
 def test_period_fallback_when_ai_fails(client, fixed_today, monkeypatch):
@@ -1852,11 +2045,11 @@ def test_collecting_new_flower_gives_badge_points_once(client, clock, monkeypatc
     for round_ in (1, 2):
         _garden(client, h, "garden_plant", seed="chosen", flower="tulip")
         for _ in range(gd.BLOOM_DROPS):
-            _garden(client, h, "garden_water")
+            last = _garden(client, h, "garden_water")
+        # 만개 30 + 첫 튤립은 새 뱃지 20, 두 번째 튤립은 뱃지가 없어 만개 30만
+        assert last["points_gained"] == (50 if round_ == 1 else 30)
         done = _garden(client, h, "garden_collect")
-        assert done["ok"]
-        # 첫 튤립은 새 뱃지 +20, 두 번째 튤립은 뱃지가 없어 0
-        assert done["points_gained"] == (20 if round_ == 1 else 0)
+        assert done["ok"] and done["points_gained"] == 0
     assert done["garden"]["points"]["earned"] == 60 * 2 + 20
 
 
@@ -2289,3 +2482,203 @@ def test_showcase_card_shows_pose_and_position(client, clock):
     _show(client, h)
     (piece,) = _gallery(client, _second_user_headers(client))["items"][0]["decor_pieces"]
     assert (piece["decor_id"], piece["x"], piece["y"], piece["flip"], piece["angle"]) == ("bee", 90, 40, True, 330)
+
+
+# ---------- 배포 DB(PostgreSQL) ----------
+
+
+@pytest.mark.parametrize("scheme", ["postgres", "postgresql", "postgresql+psycopg"])
+def test_db_url_uses_portal_postgres(monkeypatch, scheme):
+    from app.ai_modules.daily_pause import db as service_db
+
+    monkeypatch.delenv("DAILY_PAUSE_DATABASE_URL", raising=False)
+    # 배포 서버에 SERVICE_DB_DIR이 있어도 사라질 수 있는 파일보다 외부 DB를 먼저 씁니다.
+    monkeypatch.setenv("SERVICE_DB_DIR", "D:/x/service_dbs")
+    url = service_db.resolve_db_url(f"{scheme}://u:p@db.test/portal?sslmode=require")
+    assert url == "postgresql+psycopg://u:p@db.test/portal?sslmode=require"
+
+
+def test_db_url_explicit_wins_and_is_normalized(monkeypatch):
+    from app.ai_modules.daily_pause import db as service_db
+
+    monkeypatch.setenv("DAILY_PAUSE_DATABASE_URL", "postgres://u:p@db.test/own")
+    assert service_db.resolve_db_url("postgresql://u:p@db.test/portal") == "postgresql+psycopg://u:p@db.test/own"
+
+
+# ---------- 지난 운세 다시 보기 (§22) ----------
+def _hist(client, h, **payload):
+    res = client.post(RUN_URL, json=payload, headers=h)
+    assert res.status_code == 200, res.text
+    return res.json()["result"]
+
+
+def _hist_on(client, h):
+    assert _hist(client, h, mode="history_set", is_on=True)["is_on"] is True
+
+
+def _hist_day(client, h, day=date(2026, 12, 8)):
+    return _hist(client, h, mode="history_day", day=day.isoformat())
+
+
+_ZODIAC = dict(mode="zodiac", birth_month=7, birth_day=1)
+_SAJU = dict(mode="saju", birth_date="1995-05-05", birth_hour=11)
+
+
+def _draw_one(client, h, topic="work", pick=3, **extra):
+    return _hist(client, h, mode="tarot", spread="one", topic=topic, picks=[pick], **extra)
+
+
+def test_history_is_off_until_user_turns_it_on(client, fixed_today):
+    h = _headers(client)
+    _hist(client, h, **_ZODIAC)
+    _draw_one(client, h)
+    month = _hist(client, h, mode="history", month="2026-12")
+    assert (month["is_on"], month["total"], month["days"]) == (False, 0, [])
+    assert (month["today"], month["first_month"]) == ("2026-12-08", "2025-12")
+
+
+def test_history_keeps_scores_and_cards_of_the_day(client, fixed_today):
+    h = _headers(client)
+    _hist_on(client, h)
+    zodiac, saju_res = _hist(client, h, **_ZODIAC), _hist(client, h, **_SAJU)
+    drawn = _draw_one(client, h)
+    three = _hist(client, h, mode="tarot", spread="three", topic="today", picks=[1, 2, 5])
+
+    (cell,) = _hist(client, h, mode="history", month="2026-12")["days"]
+    assert cell["zodiac"] == {
+        "overall": zodiac["scores"]["overall"],
+        "grade": zodiac["scores"]["overall_grade"],
+        "label": zodiac["scores"]["overall_label"],
+    }
+    assert cell["saju"]["overall"] == saju_res["scores"]["overall"] and cell["tarot_count"] == 2
+    day = _hist_day(client, h)
+    assert day["zodiac"] == zodiac["scores"] and day["saju"] == saju_res["scores"]
+    # 카드 이름·뜻·자리까지 뽑았을 때와 똑같이 되살아난다
+    assert [t["cards"] for t in day["tarot"]] == [drawn["cards"], three["cards"]]
+    assert day["tarot"][0]["message"] == drawn["message"] and day["tarot"][0]["topic_label"] == "일"
+    assert _hist(client, h, mode="history", month="2026-11")["days"] == []
+
+
+def test_history_keeps_first_result_of_the_day(client, fixed_today):
+    """내 운세를 본 뒤 친구 생일을 넣어 봐도 내 기록은 바뀌지 않는다."""
+    h = _headers(client)
+    _hist_on(client, h)
+    mine = _hist(client, h, **_ZODIAC)["scores"]
+    friend = _hist(client, h, mode="zodiac", birth_month=1, birth_day=1)["scores"]
+    assert friend != mine
+    assert _hist_day(client, h)["zodiac"] == mine
+
+
+def test_history_stores_no_birth_sign_or_pillar(client, fixed_today):
+    from app.ai_modules.daily_pause.db import History, service_session
+
+    h = _headers(client)
+    _hist_on(client, h)
+    _hist(client, h, **_ZODIAC)
+    _hist(client, h, **_SAJU)
+    with service_session() as s:
+        rows = s.query(History).all()
+        assert {r.kind for r in rows} == {"zodiac", "saju"}
+        assert all(set(r.data) == {"overall", "work", "relation", "rest"} and r.slot == "" for r in rows)
+
+
+def test_history_skips_week_and_month(client, fixed_today):
+    h = _headers(client)
+    _hist_on(client, h)
+    _hist(client, h, **_ZODIAC, period="week")
+    _hist(client, h, **_SAJU, period="month")
+    _draw_one(client, h, period="week")
+    assert _hist(client, h, mode="history", month="2026-12")["total"] == 0
+
+
+def test_history_turning_off_keeps_old_records(client, fixed_today, monkeypatch):
+    h = _headers(client)
+    _hist_on(client, h)
+    _hist(client, h, **_ZODIAC)
+    _hist(client, h, mode="history_set", is_on=False)
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: date(2026, 12, 9))
+    _hist(client, h, **_ZODIAC)
+    month = _hist(client, h, mode="history", month="2026-12")
+    assert month["is_on"] is False and [d["date"] for d in month["days"]] == ["2026-12-08"]
+
+
+def test_history_deleted_tarot_does_not_come_back(client, fixed_today, monkeypatch):
+    """타로 탭은 열기만 해도 오늘 카드를 다시 불러온다. 그때 지운 기록이 되살아나면 안 된다."""
+    h = _headers(client)
+    _hist_on(client, h)
+    _hist(client, h, **_ZODIAC)
+    _draw_one(client, h)
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: date(2026, 12, 9))
+    _hist(client, h, **_ZODIAC)
+    monkeypatch.setattr(daily_handler, "today_kst", lambda: date(2026, 12, 8))
+    assert _hist(client, h, mode="history_delete", day="2026-12-08")["removed"] == 2
+    assert _hist(client, h, mode="tarot_today", spread="one", topic="work")["drawn"] is True
+    assert _hist_day(client, h)["tarot"] == []
+    assert [d["date"] for d in _hist(client, h, mode="history", month="2026-12")["days"]] == ["2026-12-09"]
+    assert _hist(client, h, mode="history_delete", all=True)["removed"] == 1
+    assert _hist(client, h, mode="history", month="2026-12")["total"] == 0
+
+
+def test_history_replaces_fallback_text_with_ai_text(client, fixed_today, monkeypatch):
+    h = _headers(client)
+    _hist_on(client, h)
+    with monkeypatch.context() as m:
+
+        async def broken(self, *a, **k):
+            raise RuntimeError("AI 꺼짐")
+
+        m.setattr(JsonChat, "chat_json", broken)
+        _draw_one(client, h)
+    assert _hist_day(client, h)["tarot"][0]["message_source"] == "fallback"
+    again = _hist(client, h, mode="tarot_today", spread="one", topic="work")["result"]
+    saved = _hist_day(client, h)["tarot"][0]
+    assert saved["message_source"] == "ai" and saved["message"] == again["message"]
+
+
+def test_history_is_private_and_cleanup_touches_only_own_rows():
+    from app.ai_modules.daily_pause import history_db
+
+    old, today = date(2025, 12, 1), date(2026, 12, 8)
+    for uid in (1, 2):
+        history_db.set_on(uid, True)
+        assert history_db.save_first(uid, old, "zodiac", "", {"overall": 50})
+    history_db.save_first(1, today, "zodiac", "", {"overall": 60})  # 1번의 1년 지난 기록만 지워진다
+    assert [i.day for i in history_db.list_items(1, old, today)] == [today]
+    assert [i.day for i in history_db.list_items(2, old, today)] == [old]
+    assert history_db.delete(1) == 1 and history_db.count(2) == 1
+
+
+def test_history_purged_with_user():
+    from app.ai_modules.daily_pause import db as service_db
+    from app.ai_modules.daily_pause import history_db
+
+    history_db.set_on(1, True)
+    history_db.save_first(1, date(2026, 12, 8), "zodiac", "", {"overall": 60})
+    assert service_db.purge_user_data(1) == 2  # 기록 1줄 + 설정 1줄
+    assert history_db.is_on(1) is False
+
+
+def test_fortune_survives_history_failure(client, fixed_today, monkeypatch):
+    from app.ai_modules.daily_pause import history_db
+
+    def broken(*a, **k):
+        raise RuntimeError("DB 꺼짐")
+
+    h = _headers(client)
+    monkeypatch.setattr(history_db, "save_first", broken)
+    assert _hist(client, h, **_ZODIAC)["scores"]["overall"] >= 30
+    assert _draw_one(client, h)["cards"]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"mode": "history", "month": "2026-13"},
+        {"mode": "history", "month": "2026-1"},
+        {"mode": "history_day", "day": "2026-02-30"},
+        {"mode": "history_delete"},  # 대상을 빠뜨린 요청이 전부 지우기가 되면 안 된다
+        {"mode": "history_delete", "day": "2026-12-08", "all": True},
+    ],
+)
+def test_history_rejects_bad_requests(client, payload):
+    assert client.post(RUN_URL, json=payload, headers=_headers(client)).status_code == 422

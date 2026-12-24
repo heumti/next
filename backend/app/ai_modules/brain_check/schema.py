@@ -52,6 +52,8 @@ class NbackBlockRequest(BaseModel):
 
     mode: Literal["nback_block"]
     session_id: SessionId
+    # 몇 번째 구간의 답인지(0부터). 응답이 끊겨 다시 보낸 요청을 알아보는 데 씁니다(설계서 §18-2).
+    block: Optional[int] = Field(default=None, ge=0, le=2)
     answers: list[Answer] = Field(max_length=30)
 
     @model_validator(mode="after")
@@ -83,6 +85,20 @@ class HistoryRequest(BaseModel):
 
 class ExplainRequest(BaseModel):
     mode: Literal["explain"]
+    session_id: SessionId
+
+
+class ReviewRequest(BaseModel):
+    """틀린 문제 다시 보기(설계서 §18-3). 제출한 판만 볼 수 있습니다."""
+
+    mode: Literal["review"]
+    session_id: SessionId
+
+
+class ResultRequest(BaseModel):
+    """지난 기록 열기(설계서 §20-4). 제출한 판의 결과 화면을 다시 그릴 재료를 돌려줍니다."""
+
+    mode: Literal["result"]
     session_id: SessionId
 
 
@@ -208,6 +224,8 @@ AnyRequest = Annotated[
         SetProfileRequest,
         LeaderboardRequest,
         NbackBlockRequest,
+        ReviewRequest,
+        ResultRequest,
     ],
     Field(discriminator="mode"),
 ]
