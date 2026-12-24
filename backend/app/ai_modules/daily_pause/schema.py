@@ -129,6 +129,12 @@ class GardenWaterRequest(BaseModel):
     mode: Literal["garden_water"]
 
 
+class GardenKeepRequest(BaseModel):
+    """만개한 꽃 계속 키우기 (§23). 화분을 비우고 새 씨앗을 심으려면 garden_collect."""
+
+    mode: Literal["garden_keep"]
+
+
 class GardenCollectRequest(BaseModel):
     mode: Literal["garden_collect"]
 
@@ -270,6 +276,7 @@ AnyRequest = Annotated[
         GardenPlantRequest,
         GardenWaterRequest,
         GardenCollectRequest,
+        GardenKeepRequest,
         GardenClaimRequest,
         GardenPotStyleRequest,
         GardenShowcaseSetRequest,
@@ -597,6 +604,9 @@ class PotOut(BaseModel):
     cheer: str  # 화분 아래 응원 글귀 (물 줄 때마다 바뀜)
     meaning: Optional[str]  # 꽃말: 만개했을 때만
     meaning_line: Optional[str]
+    kept: bool  # 만개 뒤 「계속 키우기」를 골랐는지 (§23)
+    kept_days: Optional[int]  # 만개한 날을 1일째로 센 날수
+    extra_waters: int  # 만개 뒤에 준 물
 
 
 class CollectionOut(BaseModel):
@@ -712,15 +722,15 @@ class GardenResult(BaseModel):
     """화분 요청의 공통 응답. 막힌 요청도 오류가 아니라 ok=false와 이유로 돌려준다."""
 
     mode: Literal[
-        "garden", "garden_plant", "garden_water", "garden_collect", "garden_claim", "garden_pot_style", "garden_showcase_set",
+        "garden", "garden_plant", "garden_water", "garden_collect", "garden_keep", "garden_claim", "garden_pot_style", "garden_showcase_set",
         "garden_decor_buy", "garden_decor_place", "garden_decor_move", "garden_decor_pose",
     ]
     ok: bool
     reason: Optional[GardenReason]
     stage_up: bool
     new_badges: list[BadgeOut]
-    new_pot_styles: list[str]  # 이번에 새로 열린 화분 id (도감에 담을 때)
-    points_gained: int  # 이번 요청으로 늘어난 포인트 (물 주기로 단계가 오르거나, 도감에 담아 새 뱃지를 받을 때)
+    new_pot_styles: list[str]  # 이번에 새로 열린 화분 id (만개할 때)
+    points_gained: int  # 이번 요청으로 늘어난 포인트 (물 주기로 단계가 오르거나, 만개해 새 뱃지를 받을 때)
     garden: GardenState
 
 

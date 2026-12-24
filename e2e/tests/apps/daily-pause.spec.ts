@@ -31,7 +31,7 @@ function resetServiceDb() {
 import sqlite3, sys
 conn = sqlite3.connect(sys.argv[1])
 # 물 기록이 화분을 가리키므로 물 → 화분 순서로 비운다.
-for table in ("app_daily_pause_tarot_draws", "app_daily_pause_garden_waters", "app_daily_pause_garden_pots",
+for table in ("app_daily_pause_tarot_draws", "app_daily_pause_garden_kept", "app_daily_pause_garden_waters", "app_daily_pause_garden_pots",
               "app_daily_pause_garden_missions", "app_daily_pause_activity", "app_daily_pause_garden_prefs",
               "app_daily_pause_garden_showcase", "app_daily_pause_garden_hearts",
               "app_daily_pause_garden_decor_owned", "app_daily_pause_garden_decor_layout",
@@ -70,6 +70,30 @@ for n in range(30):
                  (uid, pot_id, f"2026-11-0{1 + n // 10}", n % 10 + 1))
 conn.execute("INSERT INTO app_daily_pause_garden_pots (user_id, pot_no, seed_kind, flower, planted_at, collected_at) "
              "VALUES (?, 2, 'random', 'iris', '2026-11-06 00:00:00', NULL)", (uid,))
+conn.commit()
+conn.close()
+`;
+  execFileSync(
+    path.join(backendDir, '.venv', 'Scripts', 'python.exe'),
+    ['-c', script, path.join(backendDir, 'test_app.db'), path.join(backendDir, 'service_dbs', 'daily_pause.test_app.db'), username],
+    { cwd: backendDir },
+  );
+}
+
+// 만개 직전(29방울) 튤립 화분을 지난달 기록으로 적는다 (§23). 마지막 한 방울은 화면에서 실제로 준다.
+function seedAlmostBloomed(username: string) {
+  const backendDir = path.resolve(__dirname, '../../../backend');
+  const script = `
+import sqlite3, sys
+core = sqlite3.connect(sys.argv[1])
+uid = core.execute("SELECT id FROM users WHERE username=?", (sys.argv[3],)).fetchone()[0]
+core.close()
+conn = sqlite3.connect(sys.argv[2])
+pot_id = conn.execute("INSERT INTO app_daily_pause_garden_pots (user_id, pot_no, seed_kind, flower, planted_at) "
+                      "VALUES (?, 1, 'chosen', 'tulip', '2026-11-01 00:00:00')", (uid,)).lastrowid
+for n in range(29):
+    conn.execute("INSERT INTO app_daily_pause_garden_waters (user_id, pot_id, day, seq, watered_at) VALUES (?, ?, ?, ?, '2026-11-01 00:00:00')",
+                 (uid, pot_id, f"2026-11-0{1 + n // 10}", n % 10 + 1))
 conn.commit()
 conn.close()
 `;
@@ -352,6 +376,46 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await expect(id('history-month')).toHaveText(month);
     await id('history-off').click();
     await expect(id('history-intro')).toBeVisible();
+  });
+
+  test('쉼 화분: 만개하면 바로 보상을 받고, 계속 키우거나 새 씨앗을 고른다', async ({ page }) => {
+    const g = (s: string) => page.getByTestId(`${ID}-garden-${s}`);
+    // 서비스 표는 처음 쓸 때 만들어지므로, 화분 탭을 한 번 연 뒤에 기록을 적는다.
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await expect(g('message')).toBeVisible();
+    seedAlmostBloomed(user.username);
+    await page.reload();
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await g('water').click();
+
+    // 고르기 전에 이미 뱃지·화분·포인트를 받았다
+    await expect(g('stage')).toHaveText('만개');
+    await expect(g('new-badges')).toBeVisible();
+    await expect(g('new-pots')).toBeVisible();
+    await expect(g('notice')).toContainText('+50 포인트');
+    await expect(g('after-bloom')).toBeVisible();
+    await expect(g('water')).toHaveCount(0);
+
+    // 새 씨앗은 한 번 더 묻고, 취소하면 그대로다
+    await g('leave').click();
+    await expect(g('leave-confirm')).toContainText('분홍 튤립을 화분에서 빼고');
+    await g('leave-no').click();
+    await g('keep').click();
+    await expect(g('kept')).toHaveText('함께한 지 1일 · 만개 뒤 물 0번');
+    await expect(g('after-bloom')).toHaveCount(0);
+    await g('water').click();
+    await expect(g('kept')).toHaveText('함께한 지 1일 · 만개 뒤 물 1번');
+
+    // 새로고침해도 꽃과 선택이 남는다
+    await page.reload();
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await expect(g('kept')).toHaveText('함께한 지 1일 · 만개 뒤 물 1번');
+    await expect(g('stage')).toHaveText('만개');
+
+    await g('leave').click();
+    await g('leave-yes').click();
+    await expect(g('message')).toContainText('도감에 남아 있어요');
+    await expect(g('pot')).toHaveCount(0);
   });
 
   test('쉼 화분: 씨앗 심기 → 기본 물 3번 → 미션(운세)으로 물 받기, 머리말 화분과 새로고침 뒤에도 유지', async ({ page }) => {
