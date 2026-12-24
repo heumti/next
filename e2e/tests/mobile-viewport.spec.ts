@@ -54,10 +54,9 @@ test.describe('Mobile Viewport E2E Smoke (Pixel 7)', () => {
       await expect(folderBtn).toBeVisible();
       await folderBtn.click();
       await expect(page.getByTestId('data-directory-settings')).toBeVisible();
-      await page
-        .getByTestId('data-directory-settings')
-        .getByRole('button', { name: '닫기', exact: true })
-        .click();
+      await expect(page.getByTestId('data-directory-status')).toBeVisible();
+      // Close via header X button (same as desktop flow) after status settles to avoid mobile layout shift
+      await page.getByRole('button', { name: '폴더 설정 닫기' }).click();
       await expect(page.getByTestId('data-directory-settings')).toHaveCount(0);
       if (await page.getByTestId('profile-save-btn').isVisible().catch(() => false)) {
         await page.keyboard.press('Escape');

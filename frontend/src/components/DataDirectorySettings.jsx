@@ -81,7 +81,7 @@ export default function DataDirectorySettings({ isOpen, onClose }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 px-4"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/40 px-4 py-6"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -91,7 +91,7 @@ export default function DataDirectorySettings({ isOpen, onClose }) {
         aria-modal="true"
         aria-labelledby="data-directory-heading"
         data-testid="data-directory-settings"
-        className="w-full max-w-lg rounded-2xl bg-white shadow-xl border border-slate-200 p-6"
+        className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white shadow-xl border border-slate-200 p-6"
       >
         <div className="flex items-start justify-between gap-3 mb-4">
           <div className="flex items-center gap-3 min-w-0">
