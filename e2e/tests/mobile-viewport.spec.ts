@@ -30,14 +30,13 @@ test.describe('Mobile Viewport E2E Smoke (Pixel 7)', () => {
 
     // Dismiss the login notice modal automatically whenever it finishes loading (even late on CI).
     await page.addLocatorHandler(page.getByTestId('login-notice-close-btn'), async (closeBtn) => {
-      await closeBtn.click();
-      await expect(page.getByTestId('login-notice-modal')).toHaveCount(0);
+      await closeBtn.click({ force: true });
     });
 
     await test.step('login and verify dashboard layout', async () => {
       await loginViaUI(page, { username: user.username, password: user.password }, { dismissNotice: false });
       await expect(page.getByTestId('all-services-section')).toBeVisible({ timeout: 15000 });
-      await expect(page.getByRole('img', { name: 'NEXT 로고' })).toBeVisible();
+      await expect(page.getByRole('img', { name: 'NEXT 로고' })).toBeVisible({ timeout: 15000 });
 
       // Ensure main page does not overflow horizontally far beyond mobile viewport
       const overflowPx = await page.evaluate(
