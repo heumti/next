@@ -28,8 +28,14 @@ test.describe('Mobile Viewport E2E Smoke (Pixel 7)', () => {
     };
     await registerUserViaApi(request, user);
 
+    // Dismiss the login notice modal automatically whenever it finishes loading (even late on CI).
+    await page.addLocatorHandler(page.getByTestId('login-notice-close-btn'), async (closeBtn) => {
+      await closeBtn.click();
+      await expect(page.getByTestId('login-notice-modal')).toHaveCount(0);
+    });
+
     await test.step('login and verify dashboard layout', async () => {
-      await loginViaUI(page, { username: user.username, password: user.password });
+      await loginViaUI(page, { username: user.username, password: user.password }, { dismissNotice: false });
       await expect(page.getByTestId('all-services-section')).toBeVisible();
       await expect(page.getByRole('img', { name: 'NEXT 로고' })).toBeVisible();
 
@@ -41,13 +47,6 @@ test.describe('Mobile Viewport E2E Smoke (Pixel 7)', () => {
     });
 
     await test.step('open and close settings and folder modals', async () => {
-      // Dismiss login notice modal if it rendered late on a slower runner
-      const lateNoticeClose = page.getByTestId('login-notice-close-btn');
-      if (await lateNoticeClose.isVisible().catch(() => false)) {
-        await lateNoticeClose.click();
-        await expect(page.getByTestId('login-notice-modal')).toHaveCount(0);
-      }
-
       const settingsBtn = page.getByTestId('header-settings-btn');
       await expect(settingsBtn).toBeVisible();
       await settingsBtn.click();
