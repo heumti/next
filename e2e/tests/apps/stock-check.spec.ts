@@ -237,6 +237,63 @@ test.describe('주식 판단 훈련 (stock-check)', () => {
     await expect(page.getByTestId(`${ID}-quiz-reveal`)).toContainText('누리소재');
   });
 
+  // 실전 매매 (§21). 체결 규칙은 pytest에서 하나씩 확인하고, 여기서는 화면 흐름을 봅니다.
+  test('실전 매매: 손절·익절을 걸어 사고, 하루씩 넘기고, 이어서 끝까지 진행하면 결과를 공개한다', async ({ page }) => {
+    const open = async () => {
+      await page.getByTestId(`service-icon-${SLUG}`).first().click();
+      await page.getByTestId(`${ID}-mode-trade`).click();
+      await page.getByTestId(`${ID}-trade-start`).click();
+    };
+    await open();
+    await expect(page.getByTestId(`${ID}-trade-day`)).toHaveText('D0');
+    await expect(page.getByTestId(`${ID}-trade-side-sell`)).toBeDisabled();
+    for (const key of ['bb', 'rsi', 'macd']) await page.getByTestId(`${ID}-trade-indicator-${key}`).click();
+    await expect(page.getByTestId(`${ID}-trade-chart`).locator('canvas').first()).toBeVisible();
+
+    // 손실 한도 1%, 손절 5% → 10만 원 ÷ (10,010원 × 5%) = 199주
+    await page.getByTestId(`${ID}-trade-bracket`).check();
+    await page.getByTestId(`${ID}-trade-risk-apply`).click();
+    await expect(page.getByTestId(`${ID}-trade-qty`)).toHaveValue('199');
+    await page.getByTestId(`${ID}-trade-memo`).fill('계약 규모가 커서');
+    await page.getByTestId(`${ID}-trade-submit`).click();
+    await expect(page.getByTestId(`${ID}-trade-order`)).toHaveCount(1);
+
+    await page.getByTestId(`${ID}-trade-advance`).click();
+    await expect(page.getByTestId(`${ID}-trade-day`)).toHaveText('D+1');
+    await expect(page.getByTestId(`${ID}-trade-holding`)).toContainText('199주');
+    await expect(page.getByTestId(`${ID}-trade-order`)).toHaveCount(2); // 손절 + 익절
+    await expect(page.getByTestId(`${ID}-trade-fill`)).toContainText('계약 규모가 커서');
+
+    // 걸어 두고 취소: 지정가 매수
+    await page.getByTestId(`${ID}-trade-kind-limit`).click();
+    await page.getByTestId(`${ID}-trade-quick-10`).click();
+    await page.getByTestId(`${ID}-trade-submit`).click();
+    await expect(page.getByTestId(`${ID}-trade-order`)).toHaveCount(3);
+    await page.getByTestId(`${ID}-trade-cancel`).last().click();
+    await expect(page.getByTestId(`${ID}-trade-order`)).toHaveCount(2);
+
+    // 껐던 지표도 이번 판에서 쓴 것으로 기억함 (아래 결과 화면에서 확인)
+    await page.getByTestId(`${ID}-trade-indicator-macd`).click();
+    await expect(page.getByTestId(`${ID}-trade-indicator-macd`)).toHaveAttribute('aria-pressed', 'false');
+
+    // 새로고침해도 이어서 진행
+    await page.goto('/');
+    await open();
+    await expect(page.getByTestId(`${ID}-trade-day`)).toHaveText('D+1');
+
+    await page.getByTestId(`${ID}-trade-advance-end`).click();
+    await expect(page.getByTestId(`${ID}-trade-final`)).toHaveCount(0); // 한 번 더 눌러야 끝남
+    await page.getByTestId(`${ID}-trade-advance-end`).click();
+    await expect(page.getByTestId(`${ID}-trade-final`)).toBeVisible();
+    await expect(page.getByTestId(`${ID}-trade-reveal`)).toContainText('가온테크');
+    for (const key of ['ma', 'bb', 'rsi', 'macd']) {
+      await expect(page.getByTestId(`${ID}-trade-indicator-${key}`)).toHaveAttribute('aria-pressed', 'true');
+    }
+    await expect(page.getByTestId(`${ID}-trade-fill`)).toHaveCount(2); // 매수 + 익절
+    const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId(`${ID}-trade-csv`).click()]);
+    expect(download.suggestedFilename()).toContain('.csv');
+  });
+
   // 판단 습관 리포트 (§18). 약점 판정·실전 개인 경고는 같은 종류 3문제 이상이 필요해 pytest에서 확인합니다.
   test('내 습관: 처음엔 기록이 더 필요하다고 안내하고, 문제를 풀면 바로 반영된다', async ({ page }) => {
     await page.getByTestId(`service-icon-${SLUG}`).first().click();

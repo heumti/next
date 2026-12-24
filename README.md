@@ -17,7 +17,7 @@
 | **취업희망자 · 역량강화**         | 면접·진로 준비, 인지 역량 훈련 및 외국어 실전 회화 연습                              | 기술 면접 모의 코치 (`app-04`), CareerMate (`next-careermate`), 역량 게임 연습장 (`app-12`), 영어·프랑스어·일본어·스페인어 공부 (`app-11`, `app-13`, `app-14`, `app-15`), 독서 토론 (`app-10`) |
 | **AI를 통한 편의가 필요한 사용자** | 일상 서류 정리, 일정 관리, 기록·감상·창작 및 여행·야외 활동 지원                   | 생활서류 비서 (`app-17`), 스케줄러 (`app-05`), 그림일기 (`app-09`), 그림해설 (`app-02`), 스토리북 (`app-01`), BuddyTrip (`next-buddytrip`), GreenWays (`next-greenways`)                            |
 | **AI를 이용한 특별 서비스 사용자** | 문서·텍스트 일괄 포맷팅, 원격 서버 로그 필터링, 대용량 데이터 탐색 등 전문 도구 활용 | Formeter (`app-18`), SSH 터미널 (`app-19`), EDA Tool (`app-20`), PLANA (`app-16`)                                                                                                                         |
-| **심심풀이 / 가벼운 여가 사용자**  | 부담 없이 즐길 수 있는 캐주얼 미니게임·취향 테스트·운세                             | 몬스터 디펜스 (`app-07`), 초원의 개구리 (`app-08`), 오늘의 쉼표 (`app-06`), Pickit 취향 월드컵 (`next-pickit`)                                                                                            |
+| **심심풀이 / 가벼운 여가 사용자**  | 부담 없이 즐길 수 있는 캐주얼 미니게임·취향 테스트·운세                             | 펭귄 랜드 (`next-penguin-land`), 초원의 개구리 (`app-08`), 오늘의 쉼표 (`app-06`), Pickit 취향 월드컵 (`next-pickit`)                                                                                     |
 
 ---
 
@@ -29,7 +29,7 @@
 
 | :----------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **그림**     | 스토리북 (`app-01`), 그림해설 (`app-02`), 그림일기 (`app-09`)                                                                                                                               |
-| **게임**     | 몬스터 디펜스 (`app-07`), 초원의 개구리 (`app-08`), 역량 게임 연습장 (`app-12`), Pickit 취향 월드컵 (`next-pickit`)                                                                       |
+| **게임**     | 펭귄 랜드 (`next-penguin-land`), 초원의 개구리 (`app-08`), 역량 게임 연습장 (`app-12`), Pickit 취향 월드컵 (`next-pickit`)                                                                  |
 | **주식**     | 주식 정보 30초 체크 (`app-03`)                                                                                                                                                                  |
 | **일상생활** | 스케줄러 (`app-05`), 오늘의 쉼표 (`app-06`), 그림일기 (`app-09`), GreenWays 둘레길·자전거길 (`next-greenways`), BuddyTrip 반려동물 동반 여행 (`next-buddytrip`) |
 | **역량강화** | 기술 면접 모의 코치 (`app-04`), 독서 토론 (`app-10`), 영어 공부 (`app-11`), 역량 게임 연습장 (`app-12`), 프랑스어 공부 (`app-13`), 일본어 공부 (`app-14`), 스페인어 공부 (`app-15`) |
@@ -45,7 +45,7 @@
 |     `app-04`     | **기술 면접 모의 코치**          | 기타           |   `interview_coach.db`   | 직무별 기술 면접 질문에 답변하면 채점표 기준으로 점수·빠진 핵심 포인트를 분석하고 심화 꼬리질문 생성                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 |     `app-05`     | **스마트 일정 스케줄러**         | 일상생활       |   `smart_scheduler.db`   | 자연어 일정 메모를 LLM으로 분석해 **목표 시각·진행 상태(시작전/진행 중/시작 예정/완료/지연/미완료 종료)·할일**을 자동 추출해 날짜별 스케줄러에 등록하며, 메모 수정 시 스케줄도 자동 업데이트                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 |     `app-06`     | **오늘의 쉼표**                  | 일상생활, 기타 |     `daily_pause.db`     | 별자리·사주 기반 오늘의 운세 및 가벼운 성향테스트로 일상 속 휴식 제공                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-|     `app-07`     | **몬스터 디펜스**                | 게임           |    `squad_defense.db`    | 총병·경화병·중화병·포병 삼각 대형 스쿼드로 진격하는 몬스터 군단과 파괴 가능한 장애물(바위·통나무)·물웅덩이·보물 상자를 상대하는 웨이브 전투 게임. 보물 상자 타격으로 아군 수 증감 변환 및 무기 즉시 적용 지원, AI 다음 스테이지 생성 시 적 수·레벨·아이템 옵션과 Comment 커스터마이징 가능                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `next-penguin-land` | **펭귄 랜드**                          | 게임           |   `next_penguin_land.db`   | 얼음 동굴 속 황금 알을 깨뜨리지 않고 둥지(`GOAL`)까지 옮기는 8스테이지 HD 레트로 퍼즐 액션 게임. HiDPI 캔버스 렌더링, 우측 세로 스테이지 선택, **실패(Fail) 시 더 쉬운 스테이지 / 빠른 클리어 시 더 복잡한 스테이지**를 제안하는 AI 맞춤 스테이지 생성 지원 (폴백 포함)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 |     `app-08`     | **초원의 개구리**                | 게임           |     `aqua_quest.db`     | 20×20 이상 초원 맵에서 개구리가 물길과 3초 유지 임시 물 흔적(최대 10칸 이동 제한)을 활용해 고속 순찰 코브라를 피해 제한시간 내 모든 먹이를 사냥하는 게임. 오프라인 11개 난이도 프리셋 및 AI 다음 스테이지 생성(적 수·장애물 수/크기·먹이 수·Comment 커스터마이징) 지원                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 |     `app-09`     | **그림일기**                     | 그림, 일상생활 | 없음 (접속자 PC 로컬 전용) | 오늘 날짜·실시간 날씨 자동 입력, **메인 화면 데이터 폴더의 `diary/` 하위 폴더**에 브라우저가 직접 저장(폴더 미설정 시 저장 차단, 서버는 임베딩·그림 생성만 담당). **일기별 개별 사용자 암호**(SHA-256 해시 대칭키 + HMAC-SHA256, 브라우저에서 암·복호화)로 `diary/YYYY/MM/*.diary.enc` 암호화 저장 및 **동일 암호 일기만 열람·연관 검색 격리**. 문단별 임베딩 벡터 평문 저장(`*.embeddings.json`)과 작성 중 실시간 코사인 유사도 연관 일기 추천, 저장 시 그림 동시 생성, 오늘 일기 자동 수정 모드, 연관/저장 일기 클릭 시 전용 풀스크린 뷰어, `Test 일기 작성`(5건 시드) 지원                                                                                                                                                                                                                                                                             |
 |     `app-10`     | **독서 토론**                    | 일상생활, 기타 | 없음 (접속자 PC 로컬 전용) | **호스트 서버 미저장 · 접속자 PC 로컬 전용**(메인 화면에서 설정한 내 PC 데이터 폴더의 `bookclub/` 하위 폴더에 `book_meta.json`, `chapters/*.txt`, 토론 내역·임베딩 `discussions.json`을 직접 읽기/쓰기). 도서명만 입력 시 AI 지식 기반 토론, `.txt` 업로드 시 파일명 자동 제목 등록 및 순수 Python 파서로 **① 목차(Contents) → ② 본문 챕터 기호(Chapter I./CHAPTER II./제N장/Part 등) → ③ 30KB 이하 문단 단위** 3단계 자동 분리(목차·서문·삽화목록·Gutenberg 라이선스 제외). 챗봇이 4대 토론 관점을 한 번에 1가지씩 대화형으로 질문 후 추가 토론 여부 확인·자동 완료 처리. **스포일러 방지**, 이전 챕터 요약 + 필요 시 내 PC 로컬 원문 발췌 참조로 토큰 절약, **영어 기본 토론**(한국어 자동 영문 번역 전달 + `한국어 번역` 버튼) 및 **동일 도서 내 다른 챕터 토론 임베딩 기억 참조** 지원                                         |
@@ -73,7 +73,7 @@
 - `app-04` [기술 면접 모의 코치_Readme.md](<./documents/기술%20면접%20모의%20코치_Readme.md>)
 - `app-05` [스마트 일정 스케줄러_Readme.md](<./documents/스마트%20일정%20스케줄러_Readme.md>)
 - `app-06` [오늘의 쉼표_Readme.md](<./documents/오늘의%20쉼표_Readme.md>)
-- `app-07` [몬스터 디펜스_Readme.md](<./documents/몬스터%20디펜스_Readme.md>)
+- `next-penguin-land` [펭귄 랜드_Readme.md](<./documents/펭귄%20랜드_Readme.md>)
 - `app-08` [초원의 개구리_Readme.md](<./documents/초원의%20개구리_Readme.md>)
 - `app-09` [그림일기_Readme.md](./documents/그림일기_Readme.md)
 - `app-10` [독서 토론_Readme.md](<./documents/독서%20토론_Readme.md>)
@@ -147,8 +147,8 @@ next/
 │   │   │   ├── interview_coach/     # app-04 기술 면접 모의 코치
 │   │   │   ├── smart_scheduler/     # app-05 스케줄러
 │   │   │   ├── daily_pause/         # app-06 오늘의 쉼표
-│   │   │   ├── squad_defense/       # app-07 몬스터 디펜스
 │   │   │   ├── aqua_quest/          # app-08 초원의 개구리
+│   │   │   ├── penguin_land/        # next-penguin-land 펭귄 랜드
 │   │   │   ├── picture_diary/       # app-09 그림일기 (임베딩·그림 생성, 저장은 브라우저)
 │   │   │   ├── reading_club/        # app-10 독서 토론 (목차/챕터/30KB 분리·접속자 PC 로컬 전용)
 │   │   │   ├── english_study/       # app-11 영어 공부
@@ -182,8 +182,8 @@ next/
 │       │   ├── InterviewCoachApp/   # app-04 기술 면접 모의 코치
 │       │   ├── SmartSchedulerApp/   # app-05 스케줄러
 │       │   ├── DailyPauseApp/       # app-06 오늘의 쉼표
-│       │   ├── SquadDefenseApp/     # app-07 몬스터 디펜스
 │       │   ├── AquaQuestApp/        # app-08 초원의 개구리
+│       │   ├── PenguinLandApp/      # next-penguin-land 펭귄 랜드
 │       │   ├── PictureDiaryApp/     # app-09 그림일기
 │       │   ├── ReadingClubApp/      # app-10 독서 토론
 │       │   ├── EnglishStudyApp/     # app-11 영어 공부
@@ -271,8 +271,8 @@ Copy-Item backend\.env-example backend\.env
 > | 구분 | 대상 서비스 / 데이터 | Local (개발·테스트) | Render 배포 |
 > | :--- | :--- | :--- | :--- |
 > | **메인 DB** | 회원가입·로그인(`users`), 차단 이메일, AI 모델 설정, 이용·추천 기록(`service_usage_logs`), 비서 챗봇 이력 | SQLite (`app.db`, `NullPool`) | **Neon PostgreSQL** (영구 유지) |
-> | **개별 앱 (Neon 자동 전환, 8종)** | `app-05` 스케줄러(`schedule_memos`), `app-11`·`13`·`14`·`15` 어학공부 4종(`english/french/japanese/spanish_review_notes`), `app-19` SSH 터미널(`ssh_terminal_profiles`), `app-07` 몬스터 디펜스, `app-08` 초원의 개구리 | SQLite (`service_dbs/*.db`) | **Neon PostgreSQL** (영구 유지 · 언어별 개별 테이블 격리) |
-> | **개별 앱 (SQLite 유지)** | 스토리북(`app-01`), 주식체크(`app-03`), 기술면접(`app-04`), 오늘의 쉼표(`app-06`), 역량게임(`app-12`), PLANA(`app-16`), 생활서류(`app-17`), Formeter(`app-18`), `next-pickit`/`greenways`/`careermate`/`buddytrip` 및 임시 캐시(`user_cache.db`) | SQLite (`service_dbs/*.db`) | SQLite (재배포 시 초기화) |
+> | **개별 앱 (Neon 자동 전환, 7종)** | `app-05` 스케줄러(`schedule_memos`), `app-11`·`13`·`14`·`15` 어학공부 4종(`english/french/japanese/spanish_review_notes`), `app-19` SSH 터미널(`ssh_terminal_profiles`), `app-08` 초원의 개구리 | SQLite (`service_dbs/*.db`) | **Neon PostgreSQL** (영구 유지 · 언어별 개별 테이블 격리) |
+> | **개별 앱 (SQLite 유지)** | 스토리북(`app-01`), 주식체크(`app-03`), 기술면접(`app-04`), 오늘의 쉼표(`app-06`), 역량게임(`app-12`), PLANA(`app-16`), 생활서류(`app-17`), Formeter(`app-18`), `next-pickit`/`greenways`/`careermate`/`buddytrip`/`penguin-land` 및 임시 캐시(`user_cache.db`) | SQLite (`service_dbs/*.db`) | SQLite (재배포 시 초기화) |
 > | **사용자 PC 로컬 / 무상태** | 그림일기(`app-09`, `diary/`), 독서토론(`app-10`, `bookclub/`) / 그림해설(`app-02`), EDA Tool(`app-20`) | PC 로컬 폴더 / DB 미사용 | PC 로컬 폴더 / DB 미사용 (영향 없음) |
 
 ### 4.3 Frontend 환경변수 (`frontend/.env`)
@@ -377,7 +377,7 @@ npm run dev
 |     `app-04`     | 기술 면접 모의 코치          | 텍스트 (`OPENAI_INTERVIEW_MODEL`)                      | -                                                          | -                                                                        |
 |     `app-05`     | 스케줄러                     | 텍스트 (`OPENAI_SCHEDULER_MODEL`)                      | `KAKAO_REST_API_KEY` (선택, 매장 전화·지도 조회)        | 카카오 디벨로퍼스 `[카카오맵/로컬]` 활성화                             |
 |     `app-06`     | 오늘의 쉼표                  | 텍스트 (`OPENAI_DEFAULT_MODEL`)                        | -                                                          | -                                                                        |
-|     `app-07`     | 몬스터 디펜스                | 텍스트 (`OPENAI_BATTLE_MODEL`)                         | -                                                          | -                                                                        |
+| `next-penguin-land` | 펭귄 랜드                     | 텍스트 (AI 맞춤 스테이지 생성, 폴백 가능)                | -                                                          | 8스테이지 기본 맵은 오프라인 동작                                        |
 |     `app-08`     | 초원의 개구리                | 텍스트 (`OPENAI_GAME_MODEL`)                           | -                                                          | 프리셋 11개는 오프라인 동작                                              |
 |     `app-09`     | 그림일기                     | 임베딩(`EMBEDDING`) + 이미지(`IMAGE`)                | -                                                          | **로컬 폴더 설정 필수** (`diary/` 하위 암호화 저장, Chrome/Edge) |
 |     `app-10`     | 독서 토론                    | 텍스트 + 임베딩(`EMBEDDING`)                           | -                                                          | **로컬 폴더 설정 필수** (`bookclub/`), Kokoro TTS 모델(선택)     |
@@ -440,4 +440,4 @@ npx playwright test
 | :--- | :--- | :--- |
 | **9. 화면 와이어프레임 (UI 구성)** | [documents/README_WIREFRAMES.md](./documents/README_WIREFRAMES.md) | 공통 헤더·대시보드·워크스페이스 및 24개 서비스 화면 와이어프레임 |
 | **10. UML 다이어그램** | [documents/README_UML.md](./documents/README_UML.md) | 시스템 아키텍처, 클래스/시퀀스/상태/ER 다이어그램 및 앱별 UML |
-| **11. 테스트 케이스 현황 및 커버리지** | [documents/README_TEST_CASES.md](./documents/README_TEST_CASES.md) | `pytest` **857개** · Playwright E2E **138개** (총 **995개**) 및 커버리지 현황 |
+| **11. 테스트 케이스 현황 및 커버리지** | [documents/README_TEST_CASES.md](./documents/README_TEST_CASES.md) | `pytest` **893개** · Playwright E2E **137개** (총 **1,030개**) 및 커버리지 현황 |

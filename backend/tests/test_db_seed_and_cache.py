@@ -34,7 +34,6 @@ def test_seed_upgrades_legacy_service_slots_and_repairs_admin():
             "app-04": ("AI Service 04", "Code"),
             "app-05": ("AI Service 05", "Sparkles"),
             "app-06": ("AI Service 06", "Languages"),
-            "app-07": ("AI Service 07", "Image"),
             "app-08": ("AI Service 08", "BarChart"),
             "app-09": ("AI Service 09", "Palette"),
         }

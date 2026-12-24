@@ -1454,3 +1454,197 @@ def test_sim_finish_saves_habits_and_report_backfills_old_plays(client):
     assert result["counts"]["sim"] == 1  # 리포트 첫 요청 때 다시 계산해 채움
     with SessionLocal() as db:
         assert db.get(StockCheckSimHabit, sim_id) is not None
+
+
+# === 실전 매매 (§21) ===
+# 가짜 사례 A의 가상 가격: D0 종가 10,000 → 하루 125원씩 올라 D+20 종가 12,500. 시가 = 전날 종가, 고가·저가는 ±1%.
+
+
+def _bars(*rows):
+    """(시가, 고가, 저가, 종가[, 거래량]) 목록 앞에 D0(10,000 보합)을 붙임."""
+    from app.ai_modules.stock_check.trade_engine import Bar
+
+    return [Bar(10_000, 10_000, 10_000, 10_000, 1e6)] + [Bar(*r, *(() if len(r) == 5 else (1e6,))) for r in rows]
+
+
+def _o(oid, side, kind, qty, day=0, **extra):
+    return {"id": oid, "day": day, "side": side, "kind": kind, "qty": qty, **extra}
+
+
+def _play(events, bars, day=None):
+    from app.ai_modules.stock_check import trade_engine
+
+    return trade_engine.replay(events, bars, len(bars) - 1 if day is None else day)
+
+
+def _prices(state):
+    return [(f["day"], f["side"], f["qty"], f["price"]) for f in state.fills]
+
+
+def test_trade_engine_order_prices():
+    flat = (10_000, 10_200, 9_800, 10_000)
+    # 시장가: 시가에서 1호가 불리하게 / 다음 거래일 하루만
+    assert _prices(_play([_o("a", "buy", "market", 10)], _bars(flat, flat))) == [(1, "buy", 10, 10_010)]
+    # 지정가: 닿으면 지정가, 시가가 더 유리하면 시가, 안 닿으면 하루 뒤 만료 (gtc면 계속 유효)
+    assert _prices(_play([_o("a", "buy", "limit", 10, price=9_900)], _bars(flat))) == [(1, "buy", 10, 9_900)]
+    assert _prices(_play([_o("a", "buy", "limit", 10, price=10_100)], _bars(flat))) == [(1, "buy", 10, 10_000)]
+    dip = (10_000, 10_100, 9_500, 9_700)
+    day_only = _play([_o("a", "buy", "limit", 10, price=9_600)], _bars(flat, dip))
+    assert day_only.fills == [] and day_only.orders[0].status == "expired"
+    assert _prices(_play([_o("a", "buy", "limit", 10, price=9_600, gtc=True)], _bars(flat, dip))) == [(2, "buy", 10, 9_600)]
+    # 돌파 매수
+    assert _prices(_play([_o("a", "buy", "stop", 10, price=10_150)], _bars(flat))) == [(1, "buy", 10, 10_160)]
+    # 손절: 시가가 이미 아래로 뛰어 출발하면 손절 가격이 아니라 시가에 팔림
+    buy = _o("a", "buy", "market", 10)
+    stop = _o("b", "sell", "stop", 10, day=1, price=9_700, gtc=True)
+    assert _prices(_play([buy, stop], _bars(flat, dip)))[-1] == (2, "sell", 10, 9_690)
+    gap = (9_000, 9_100, 8_900, 9_000)
+    assert _prices(_play([buy, stop], _bars(flat, gap)))[-1] == (2, "sell", 10, 8_990)
+
+
+def test_trade_engine_trailing_uses_previous_high_only():
+    buy = _o("a", "buy", "market", 10)
+    trail = _o("b", "sell", "trailing", 10, day=1, trail_pct=5, gtc=True)
+    bars = _bars((10_000, 10_000, 10_000, 10_000), (10_000, 12_000, 10_000, 11_800), (11_800, 11_900, 11_300, 11_300))
+    # D+2: 고가 12,000이지만 고점은 전날까지(10,000) 기준이라 11,400에 걸리지 않음 → D+3에 11,400에서 발동
+    assert _prices(_play([buy, trail], bars))[-1] == (3, "sell", 10, 11_390)
+
+
+def test_trade_engine_bracket_is_conservative_and_one_cancels_other():
+    buy = _o("a", "buy", "market", 10, stop_pct=5, take_pct=5)
+    wide = (10_000, 11_000, 9_000, 10_000)
+    # 첫날 크게 움직여도 함께 건 주문은 다음 거래일부터. 다음 날 둘 다 닿으면 손절로 봄
+    state = _play([buy], _bars(wide, wide))
+    assert _prices(state) == [(1, "buy", 10, 10_010), (2, "sell", 10, 9_490)]
+    assert {o.label: o.status for o in state.orders if o.group} == {
+        "손절(함께 건 주문)": "filled", "익절(함께 건 주문)": "cancelled"}
+    assert state.shares == 0 and state.realized == pytest.approx(state.cash - rules.SIM_CASH)
+
+
+def test_trade_engine_split_volume_limit_and_price_lock():
+    flat = (10_000, 10_000, 10_000, 10_000)
+    split = _play([_o("a", "buy", "market", 10, splits=3)], _bars(flat, flat, flat, flat))
+    assert [(d, q) for d, _s, q, _p in _prices(split)] == [(1, 4), (2, 3), (3, 3)]
+    thin = _play([_o("a", "buy", "market", 100)], _bars((*flat, 500)))
+    assert _prices(thin) == [(1, "buy", 50, 10_000)] and "거래량" in thin.orders[0].note
+    # 상한가에 하루 종일 잠기면 살 수 없고, 하한가에 잠기면 팔 수 없음
+    up = _play([_o("a", "buy", "market", 10)], _bars((13_000,) * 4))
+    assert up.fills == [] and "상한가" in up.orders[0].note
+    down = _play([_o("a", "buy", "market", 10), _o("b", "sell", "market", 10, day=1)], _bars(flat, (7_000,) * 4))
+    assert down.shares == 10 and "하한가" in down.orders[1].note
+    # 시가가 뛰어 현금이 모자라면 살 수 있는 만큼만
+    rich = _play([_o("a", "buy", "market", 998)], _bars((12_000, 12_000, 12_000, 12_000)))
+    assert rich.shares == 833 and rich.cash >= 0
+
+
+def test_trade_engine_review_and_metrics():
+    from app.ai_modules.stock_check import trade_engine
+
+    flat = (10_000, 10_000, 10_000, 10_000)
+    bars = _bars(flat, *[(10_000, 10_000, 9_400, 9_400)], *[(9_400, 9_400, 9_400, 9_400)] * 5)
+    events = [_o("a", "buy", "market", 10), _o("b", "sell", "stop", 10, day=1, price=9_500, gtc=True, memo="손절선"),
+              {"cancel": "b", "day": 1}, _o("c", "sell", "market", 10, day=6)]
+    events = [{"memo": "", **e} if "cancel" not in e else e for e in events]
+    state = _play(events, bars)
+    m = trade_engine.metrics(state)
+    assert (m["sells"], m["wins"], m["win_rate"]) == (1, 0, 0.0) and m["avg_loss"] < 0
+    codes = [r["code"] for r in trade_engine.review(state, events, bars, m)]
+    assert codes == ["no_stop", "stop_removed", "no_memo"]
+
+
+def _trade(client, headers, **body) -> dict:
+    return _quiz(client, headers, **body)
+
+
+def _trade_order(client, headers, play, **body):
+    base = {"action": "trade_order", "trade_id": play["trade_id"], "day": play["day"], "side": "buy", "kind": "market"}
+    return client.post(RUN_URL, headers=headers, json={**base, **body})
+
+
+def test_trade_full_play_hides_then_reveals(client):
+    headers = _headers(client)
+    raw = client.post(RUN_URL, headers=headers, json={"action": "trade_start"}).text
+    play = json.loads(raw)["result"]
+    assert play["day_label"] == "D0" and play["quote"]["close"] == 10_000 and play["account"]["cash"] == 10_000_000
+    candles = play["chart"]["series"]["day"]["candles"]
+    assert candles[-1]["label"] == "D0" and candles[-1]["close"] == 10_000
+
+    r = _trade_order(client, headers, play, qty=500, stop_pct=5, take_pct=10, memo="계약 규모가 커서")
+    raw += r.text
+    assert r.json()["result"]["account"]["available_cash"] < 5_000_000  # 걸어 둔 만큼 묶임
+    r = client.post(RUN_URL, headers=headers,
+                    json={"action": "trade_advance", "trade_id": play["trade_id"], "day": 0, "until_fill": True, "days": 20})
+    raw += r.text
+    step = r.json()["result"]
+    assert step["day"] == 1 and step["chart"]["series"]["day"]["candles"][-1]["label"] == "D+1"
+    assert step["account"]["qty"] == 500 and step["account"]["sellable_qty"] == 0  # 손절·익절이 묶음 (한 번만 셈)
+    assert {i["code"] for i in step["indicators"]} == {
+        "ma5", "ma20", "ma60", "bb_upper", "bb_lower", "rsi", "macd", "macd_signal"}
+    # 같은 넘기기를 두 번 보내도 하루만 넘어감
+    again = _trade(client, headers, action="trade_advance", trade_id=play["trade_id"], day=0)
+    assert again["day"] == 1
+    # 나갔다 와도 이어서
+    resumed = _trade(client, headers, action="trade_start")
+    assert resumed["resumed"] and resumed["trade_id"] == play["trade_id"] and resumed["day"] == 1
+    # 진행 중 응답에는 회사명·실제 날짜·종료 정보가 없음 (가림)
+    for secret in ("가온테크", "900101", "2023-03", "20230315", "reveal"):
+        assert secret not in raw
+
+    end = _trade(client, headers, action="trade_advance", trade_id=play["trade_id"], day=1, days=20)
+    final = end["final"]
+    assert end["day"] == 20 and end["chart"] is None and final["reveal"]["stock"]["name"] == "가온테크"
+    assert [(f["day"], f["side"]) for f in end["fills"]][0] == ("D+1", "buy")
+    assert end["fills"][1]["side"] == "sell" and end["fills"][1]["realized"] > 0  # 익절
+    assert len(final["equity"]) == 21 and final["base_price"] == 1000
+    # 복기용 지표: 공개 차트의 날짜에 맞고, 진행 중에 본 값과 같음 (가격 지표는 실제 가격 = 가상 가격 ÷ 10)
+    shown = {i["code"]: i["points"] for i in end["indicators"]}
+    seen = {i["code"]: i["points"] for i in step["indicators"]}
+    assert set(shown) == set(seen)
+    times = [c["time"] for c in final["chart"]["series"]["day"]["candles"]]
+    assert all([p["time"] for p in shown[code]] == times for code in ("rsi", "macd", "ma20"))
+    d1 = times[61]  # D-60부터라 D+1은 62번째
+    for code, scale in (("ma20", 10), ("bb_upper", 10), ("macd", 10), ("rsi", 1)):
+        value = next(p["value"] for p in shown[code] if p["time"] == d1)
+        assert value * scale == pytest.approx(seen[code][-1]["value"], abs=0.1), code
+    assert final["metrics"]["wins"] == 1 and final["benchmarks"][0]["return_pct"] > final["metrics"]["return_pct"]
+    assert _trade_order(client, headers, end, qty=1).status_code == 409  # 끝난 판에는 주문 못 함
+    rows = _trade(client, headers, action="trade_history")["rows"]
+    assert [(r["company"], r["sells"]) for r in rows] == [("가온테크", 1)]
+    # 본 사례는 다른 훈련에도 다시 나오지 않음
+    quiz_id = _quiz(client, headers, action="quiz_next")["question"]["quiz_id"]
+    db = SessionLocal()
+    try:
+        assert db.get(StockCheckQuizCase, quiz_id).corp_name == "누리소재"
+    finally:
+        db.close()
+
+
+def test_trade_rejects_bad_orders_and_other_users(client):
+    headers = _headers(client)
+    play = _trade(client, headers, action="trade_start")
+    bad = [
+        {"qty": 0}, {"qty": 1, "kind": "limit"}, {"qty": 1, "price": 9_000}, {"qty": 1, "kind": "limit", "price": 9_005},
+        {"qty": 1, "kind": "trailing", "trail_pct": 5}, {"qty": 1, "splits": 3}, {"qty": 5, "side": "sell", "stop_pct": 5},
+        {"qty": 1000}, {"qty": 1, "side": "sell"}, {"qty": 1, "kind": "stop", "price": 9_000},
+    ]
+    for body in bad:
+        assert _trade_order(client, headers, play, **body).status_code == 422, body
+    # 걸어 둔 매수만큼 현금이 묶이고, 취소하면 풀림
+    play = _trade_order(client, headers, play, qty=900, kind="limit", price=9_000, gtc=True).json()["result"]
+    assert _trade_order(client, headers, play, qty=300).status_code == 422
+    order_id = play["orders"][0]["id"]
+    cancel = {"action": "trade_cancel", "trade_id": play["trade_id"], "day": 0, "order_id": order_id}
+    assert _trade(client, headers, **cancel)["orders"][0]["status"] == "cancelled"
+    assert client.post(RUN_URL, headers=headers, json=cancel).status_code == 422
+    assert _trade_order(client, headers, play, qty=300, stop_pct=5).status_code == 200
+    # 지난 날짜 화면에서 낸 주문은 거절
+    now = _trade(client, headers, action="trade_advance", trade_id=play["trade_id"], day=0)
+    assert _trade_order(client, headers, play, qty=1).status_code == 409
+    # 손절이 묶은 수량은 바로 못 팔지만, 매도 예약을 취소하고 내면 됨
+    assert _trade_order(client, headers, now, side="sell", qty=300).status_code == 422
+    r = _trade_order(client, headers, now, side="sell", qty=300, cancel_sells=True)
+    assert r.status_code == 200 and [o["status"] for o in r.json()["result"]["orders"]].count("open") == 1
+
+    other = _login(client, "trade_other")
+    assert _trade_order(client, other, now, qty=1).status_code == 404
+    assert _trade(client, other, action="trade_history")["rows"] == []

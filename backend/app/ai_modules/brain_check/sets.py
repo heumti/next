@@ -10,7 +10,7 @@ from typing import Any, Optional
 
 from fastapi import HTTPException
 
-from . import games
+from . import games, progress
 from .db import GameResult, GameSession, GameSet, utcnow
 
 SET_ORDER = ["nback", "rule", "stroop", "rotation", "hanoi", "digits"]
@@ -148,6 +148,8 @@ def status(db, user_id: int) -> dict[str, Any]:
                 }
     return {
         "current": current,
+        # 화면이 「바로 시작」을 보여 줄지, 연습부터 하게 할지 정하는 데 씁니다(설계서 §20-2).
+        "played_games": progress.played_games(db, user_id),
         "last_expired": last_expired,
         "finished": [
             {"set_id": s.id, "nback_level": s.nback_level, "completed_at": _aware(s.completed_at).isoformat()}

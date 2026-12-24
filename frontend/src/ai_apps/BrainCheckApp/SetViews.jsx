@@ -150,7 +150,7 @@ export function SetIntro({ level, onLevel, busy, onStart, onBack }) {
         </div>
       </div>
       <ul className="space-y-1.5 rounded-2xl bg-slate-50 p-5 text-sm text-slate-700">
-        <li>• 세트 안에서는 연습 라운드가 없어요. 처음 하는 게임이면 개별 게임에서 연습해 보고 오세요.</li>
+        <li>• 처음 하는 게임만 연습을 먼저 해요. 해 본 게임은 바로 시작해요.</li>
         <li>• 게임 사이에 「잠깐 쉬기」로 나갔다가 홈에서 이어 할 수 있어요. 시작 후 24시간이 지나면 세트가 끝나요.</li>
         <li>• 끝낸 게임은 세트 안에서 다시 할 수 없어요.</li>
       </ul>

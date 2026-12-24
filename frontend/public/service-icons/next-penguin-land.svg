@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0b193f"/>
+      <stop offset="55%" stop-color="#1d4d9a"/>
+      <stop offset="100%" stop-color="#4ba0dc"/>
+    </linearGradient>
+    <linearGradient id="ice" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e0f7ff"/>
+      <stop offset="100%" stop-color="#5ec2f0"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="22" fill="url(#sky)"/>
+  <!-- distant glacier peaks -->
+  <polygon points="0,98 28,50 62,98" fill="#2e74c4"/>
+  <polygon points="40,98 82,36 124,98" fill="#3f8fd6"/>
+  <polygon points="82,36 96,56 82,61 68,56" fill="#bde8ff"/>
+  <!-- drifting snow -->
+  <circle cx="20" cy="24" r="3" fill="#ffffff" opacity="0.9"/>
+  <circle cx="104" cy="20" r="2.5" fill="#ffffff" opacity="0.85"/>
+  <circle cx="62" cy="18" r="2" fill="#ffffff" opacity="0.8"/>
+  <circle cx="112" cy="48" r="2" fill="#ffffff" opacity="0.7"/>
+  <circle cx="14" cy="54" r="1.8" fill="#ffffff" opacity="0.75"/>
+  <!-- ice floor -->
+  <rect x="0" y="96" width="128" height="32" rx="0" fill="url(#ice)"/>
+  <rect x="0" y="110" width="128" height="18" fill="#3376a8" opacity="0.45"/>
+  <line x1="0" y1="96" x2="128" y2="96" stroke="#ffffff" stroke-width="2" opacity="0.8"/>
+  <!-- golden egg -->
+  <ellipse cx="86" cy="83" rx="13" ry="16" fill="#ffd94a" stroke="#7d4f0a" stroke-width="2.5"/>
+  <ellipse cx="82" cy="76" rx="4.5" ry="6" fill="#fff6c2" opacity="0.85"/>
+  <!-- penguin sprite -->
+  <image href="/penguin-land/penguin.png" x="18" y="42" width="58" height="58" preserveAspectRatio="xMidYMid meet"/>
+</svg>

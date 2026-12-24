@@ -352,6 +352,40 @@ def test_resolve_db_url_follows_core_test_db(monkeypatch, tmp_path):
     assert url == f"sqlite:///{expected}"
 
 
+# ---------- 배포 DB(PostgreSQL) (설계서 §19) ----------
+
+
+@pytest.mark.parametrize("scheme", ["postgres", "postgresql", "postgresql+psycopg"])
+def test_resolve_db_url_uses_portal_postgres(monkeypatch, scheme):
+    monkeypatch.delenv("BRAIN_CHECK_DATABASE_URL", raising=False)
+    # 배포 서버에 SERVICE_DB_DIR이 있어도 사라질 수 있는 파일보다 외부 DB를 먼저 씁니다.
+    monkeypatch.setenv("SERVICE_DB_DIR", "D:/x/service_dbs")
+    url = bc_db.resolve_db_url(f"{scheme}://u:p@db.test/portal?sslmode=require")
+    assert url == "postgresql+psycopg://u:p@db.test/portal?sslmode=require"
+
+
+def test_resolve_db_url_explicit_wins_and_is_normalized(monkeypatch):
+    monkeypatch.setenv("BRAIN_CHECK_DATABASE_URL", "postgres://u:p@db.test/own")
+    assert bc_db.resolve_db_url("postgresql://u:p@db.test/portal") == "postgresql+psycopg://u:p@db.test/own"
+
+
+def test_local_day_ignores_db_server_timezone():
+    # 같은 순간을 DB가 어떤 시간대로 돌려줘도 이용자 날짜는 같아야 합니다.
+    kst = timezone(timedelta(hours=9))
+    moment = datetime(2026, 12, 23, 16, 0, tzinfo=timezone.utc)  # 한국 시각으로 24일 01시
+    days = {habit._local_day(dt, timedelta(hours=9)).isoformat()
+            for dt in (moment, moment.astimezone(kst), moment.replace(tzinfo=None))}
+    assert days == {"2026-12-24"}
+
+
+def test_history_time_has_timezone(client):
+    headers = _headers(client)
+    started = _post(client, headers, {"mode": "start", "game": "rule"}).json()["result"]
+    _post(client, headers, {"mode": "submit", "session_id": started["session_id"], "answers": []})
+    item = _post(client, headers, {"mode": "history"}).json()["result"]["items"][0]
+    assert datetime.fromisoformat(item["created_at"]).utcoffset() == timedelta(0)
+
+
 # ---------- 2차: 색 글자 집중 · 도형 회전 판단 · 연습 라운드 (설계서 §9) ----------
 def test_stroop_generation_rules():
     for seed in range(100):
@@ -649,9 +683,9 @@ def test_set_flow_report_and_cache(client):
     assert st["order"] == sets.SET_ORDER and st["next_game"] == "nback" and st["nback_level"] == 3
     sid = st["set_id"]
 
-    # 세트 안에서는 연습이 없고, 기억 짝 찾기 단계는 세트 값(3)을 씁니다.
+    # 처음 하는 게임이라 연습이 있고, 기억 짝 찾기 단계는 세트 값(3)을 씁니다.
     body, res = _play(client, h, "nback", sid)
-    assert body["practice"] == [] and body["config"]["n"] == 3 and res["set_id"] == sid
+    assert body["practice"] and body["config"]["n"] == 3 and res["set_id"] == sid
     # 리포트는 6개를 다 끝내야 볼 수 있습니다.
     assert _post(client, h, {"mode": "set_report", "set_id": sid}).status_code == 409
     for game in sets.SET_ORDER[1:]:
@@ -1496,3 +1530,70 @@ def test_review_is_empty_when_all_correct_and_rejects_other_games(client):
     assert _post(client, h, {"mode": "review", "session_id": body["session_id"]}).json()["result"]["items"] == []
     body, _ = _play(client, h, "stroop")
     assert _post(client, h, {"mode": "review", "session_id": body["session_id"]}).status_code == 422
+
+
+# ---------- 11차: 지난 기록 열기 · 내 변화 · 세트의 첫 연습 (설계서 §20) ----------
+def test_result_mode_reopens_submitted_game(client):
+    h = _headers(client, "bc_reopen")
+    body, sub = _play(client, h, "rule")
+    req = {"mode": "result", "session_id": body["session_id"]}
+    opened = _post(client, h, req).json()["result"]
+    assert {k: opened[k] for k in sub} == sub  # 제출 직후 본 결과와 같은 내용
+    assert opened["explanation"] is None and opened["created_at"].endswith("+00:00")
+
+    ex = _post(client, h, {"mode": "explain", "session_id": body["session_id"]}).json()["result"]
+    opened = _post(client, h, req).json()["result"]
+    assert opened["explanation"]["summary"] == ex["summary"] and opened["explanation"]["source"] == "ai"
+
+    # 남의 판은 없는 판과 똑같이 404, 제출하지 않은 판은 409
+    assert _post(client, _headers(client, "bc_reopen2"), req).status_code == 404
+    started = _post(client, h, {"mode": "start", "game": "rule"}).json()["result"]
+    assert _post(client, h, {"mode": "result", "session_id": started["session_id"]}).status_code == 409
+
+
+def test_compare_uses_only_earlier_comparable_games(client):
+    h = _headers(client, "bc_compare")
+    _play(client, _headers(client, "bc_compare_other"), "rule")  # 다른 사람 판은 세지 않음
+    first, r1 = _play(client, h, "rule", wrong=True)
+    assert r1["score"] == 0 and r1["compare"] == {"previous": None, "best_before": None}
+    _, r2 = _play(client, h, "rule")
+    assert r2["compare"] == {"previous": 0, "best_before": 0}
+    _, r3 = _play(client, h, "rule", wrong=True)
+    assert r3["compare"] == {"previous": 100, "best_before": 100}
+    _, r4 = _play(client, h, "rule", wrong=True)
+    assert r4["compare"] == {"previous": 0, "best_before": 100}
+    # 첫 판을 나중에 열거나 다시 제출해도 그때 기준 그대로입니다.
+    again = _post(client, h, {"mode": "submit", "session_id": first["session_id"], "answers": []}).json()["result"]
+    opened = _post(client, h, {"mode": "result", "session_id": first["session_id"]}).json()["result"]
+    assert again["compare"] == opened["compare"] == {"previous": None, "best_before": None}
+
+
+def test_compare_separates_levels_and_skips_excluded_games():
+    from app.ai_modules.brain_check import progress
+
+    _result(1, 90, "nback", level=3)
+    _result(1, 95, "nback", level=2, too_fast=3)  # 대충 누른 판은 기준이 되지 못함
+    _result(1, 70, "nback", level=2)
+    with bc_db.service_session(None) as s:
+        rows = s.query(bc_db.GameResult).order_by(bc_db.GameResult.id).all()
+        assert progress.compare(s, rows[1]) is None
+        assert progress.compare(s, rows[2]) == {"previous": None, "best_before": None}
+    _result(1, 60, "nback", level=2)
+    with bc_db.service_session(None) as s:
+        last = s.query(bc_db.GameResult).order_by(bc_db.GameResult.id.desc()).first()
+        assert progress.compare(s, last) == {"previous": 70, "best_before": 70}
+
+
+def test_played_games_and_set_practice_only_for_new_games(client):
+    h = _headers(client, "bc_played")
+    played = lambda: _post(client, h, {"mode": "set_status"}).json()["result"]["played_games"]  # noqa: E731
+    _post(client, h, {"mode": "start", "game": "rule"})  # 시작만 한 게임은 해 본 게임이 아님
+    assert played() == []
+    _play(client, h, "nback")
+    assert played() == ["nback"]
+
+    sid = _post(client, h, {"mode": "set_start"}).json()["result"]["set_id"]
+    known, _ = _play(client, h, "nback", sid)
+    new, _ = _play(client, h, "rule", sid)
+    assert known["practice"] == [] and new["practice"]
+    assert played() == ["nback", "rule"]

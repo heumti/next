@@ -1,12 +1,15 @@
 """서비스 전용 DB (설계서 §5, 팀 restriction.md §2 Database-per-Service).
 
-왜 포털 DB(app.db)를 안 쓰나: 회원 정보 테이블과 섞이지 않게, 그리고 이 서비스 DB만 따로 지우거나
-옮길 수 있게 파일 자체를 나눕니다. 그래서 포털의 Base·engine·get_db를 쓰지 않고 여기서 따로 만듭니다.
+왜 포털의 Base·engine·get_db를 안 쓰나: 회원 정보 테이블과 섞이지 않게, 그리고 이 서비스 기록만 따로
+지우거나 옮길 수 있게 여기서 따로 만듭니다. 로컬·테스트에서는 DB 파일 자체도 나뉩니다.
 
-DB 파일 위치 (먼저 있는 것을 씀)
+DB 위치 (먼저 있는 것을 씀)
 1. 환경 변수 BRAIN_CHECK_DATABASE_URL
-2. 환경 변수 SERVICE_DB_DIR / brain_check.db
-3. 포털 DATABASE_URL이 sqlite 파일이면 그 옆 service_dbs/ 폴더
+2. 포털 DATABASE_URL이 PostgreSQL이면 같은 서버 (배포 환경, 설계서 §19)
+   - 배포 서버의 파일은 다시 배포할 때 사라질 수 있어, 파일 대신 포털과 같은 외부 DB에 저장합니다.
+   - 표 이름이 모두 app_brain_check_로 시작해 다른 표와 섞이지 않습니다.
+3. 환경 변수 SERVICE_DB_DIR / brain_check.db
+4. 포털 DATABASE_URL이 sqlite 파일이면 그 옆 service_dbs/ 폴더
    - 포털 DB가 app.db(운영·개발)면 brain_check.db
    - 그 밖(테스트용 test_app.db 등)이면 brain_check.<이름>.db → 테스트가 개발용 기록을 건드리지 않음
 """
@@ -112,14 +115,28 @@ class Profile(BrainCheckBase):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
+def _normalize_pg(url: str) -> str:
+    """postgres:// 와 postgresql:// 주소를 설치된 드라이버(psycopg 3)용으로 바꿉니다. 그 밖의 주소는 그대로 둡니다.
+
+    팀 포털의 normalize_database_url과 같은 규칙입니다. 개발 환경 코어에는 그 함수가 없어 여기 따로 둡니다.
+    """
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix):]
+    return url
+
+
 def resolve_db_url(core_database_url: Optional[str]) -> str:
-    url = os.getenv("BRAIN_CHECK_DATABASE_URL")
+    url = _normalize_pg(os.getenv("BRAIN_CHECK_DATABASE_URL", "").strip())
     if url:
         return url
+    core_url = _normalize_pg((core_database_url or "").strip())
+    if core_url.startswith("postgresql"):
+        return core_url
     service_dir = os.getenv("SERVICE_DB_DIR")
     if service_dir:
         return f"sqlite:///{(Path(service_dir) / f'{DB_NAME}.db').as_posix()}"
-    core = core_database_url or "sqlite:///./app.db"
+    core = core_url or "sqlite:///./app.db"
     prefix = "sqlite:///"
     if core.startswith(prefix) and core[len(prefix):] not in ("", ":memory:"):
         core_path = Path(core[len(prefix):])
@@ -143,7 +160,9 @@ def _get_sessionmaker(core_database_url: Optional[str]) -> sessionmaker:
             Path(url[len("sqlite:///"):]).parent.mkdir(parents=True, exist_ok=True)
             _engine = create_engine(url, connect_args={"check_same_thread": False})
         else:
-            _engine = create_engine(url)
+            # pool_pre_ping: 외부 DB는 한동안 안 쓰면 연결을 끊으므로, 쓰기 전에 살아 있는지 확인하고 다시 맺습니다.
+            # 연결 수를 작게 두는 이유: 포털과 다른 서비스가 같은 서버의 연결 수 한도를 나눠 쓰기 때문입니다.
+            _engine = create_engine(url, pool_pre_ping=True, pool_size=2, max_overflow=3)
         BrainCheckBase.metadata.create_all(bind=_engine)
         _SessionLocal = sessionmaker(bind=_engine, autoflush=False, expire_on_commit=False)
     return _SessionLocal

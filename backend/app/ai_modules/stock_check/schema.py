@@ -82,11 +82,71 @@ class SimDecideRequest(BaseModel):
         return self
 
 
+class TradeStartRequest(BaseModel):
+    action: Literal["trade_start"]
+
+
+class TradeHistoryRequest(BaseModel):
+    action: Literal["trade_history"]
+
+
+TradeKind = Literal["market", "limit", "stop", "trailing"]  # 시장가 / 지정가 / 조건부(손절·돌파) / 추적 손절
+
+
+class TradeOrderRequest(BaseModel):
+    """실전 매매 주문 (§21). 가격은 모두 가상 가격(공시 전날 종가 = 10,000원)이고 10원 단위입니다."""
+
+    action: Literal["trade_order"]
+    trade_id: str = Field(min_length=8, max_length=64)
+    day: int = Field(ge=0, le=20)  # 화면이 보고 있던 날. 서버와 다르면 409 (오래된 화면에서 낸 주문 막기)
+    side: Literal["buy", "sell"]
+    kind: TradeKind
+    qty: int = Field(gt=0, le=1_000_000)
+    price: Optional[int] = Field(default=None, gt=0, le=1_000_000, multiple_of=10)
+    trail_pct: Optional[float] = Field(default=None, ge=1, le=30)
+    splits: int = Field(default=1, ge=1, le=5)  # 며칠에 나눠 체결할지 (시장가만)
+    gtc: bool = False  # True: 체결되거나 취소할 때까지 유효, False: 다음 거래일 하루만
+    stop_pct: Optional[float] = Field(default=None, ge=1, le=30)  # 매수에 함께 거는 손절 (체결가 대비 -%)
+    take_pct: Optional[float] = Field(default=None, ge=1, le=100)  # 매수에 함께 거는 익절 (체결가 대비 +%)
+    cancel_sells: bool = False  # 걸어 둔 매도 주문을 모두 취소하고 이 매도를 냄
+    memo: str = Field(default="", max_length=100)
+
+    @model_validator(mode="after")
+    def _shape(self):
+        if (self.kind in ("limit", "stop")) != (self.price is not None):
+            raise ValueError("지정가·조건부 주문에만 가격(price)이 필요합니다.")
+        if (self.kind == "trailing") != (self.trail_pct is not None):
+            raise ValueError("추적 손절에만 하락 폭(trail_pct)이 필요합니다.")
+        if self.kind == "trailing" and self.side == "buy":
+            raise ValueError("추적 손절은 매도에만 쓸 수 있습니다.")
+        if self.splits > 1 and (self.kind != "market" or self.qty < self.splits):
+            raise ValueError("분할은 시장가에서만, 나누는 날 수 이상의 수량으로 쓸 수 있습니다.")
+        if self.side == "sell" and (self.stop_pct is not None or self.take_pct is not None):
+            raise ValueError("함께 거는 손절·익절은 매수에만 쓸 수 있습니다.")
+        return self
+
+
+class TradeCancelRequest(BaseModel):
+    action: Literal["trade_cancel"]
+    trade_id: str = Field(min_length=8, max_length=64)
+    day: int = Field(ge=0, le=20)
+    order_id: str = Field(min_length=1, max_length=40)
+
+
+class TradeAdvanceRequest(BaseModel):
+    action: Literal["trade_advance"]
+    trade_id: str = Field(min_length=8, max_length=64)
+    day: int = Field(ge=0, le=20)
+    days: int = Field(default=1, ge=1, le=20)
+    until_fill: bool = False  # 체결이 생긴 날에 멈춤
+
+
 class StockCheckRequest(
     RootModel[
         Union[
             CheckRequest, ExtractTextRequest, ReportRequest, QuizNextRequest, QuizAnswerRequest,
             SimStartRequest, SimDecideRequest,
+            TradeStartRequest, TradeOrderRequest, TradeCancelRequest, TradeAdvanceRequest, TradeHistoryRequest,
         ]
     ]
 ):
@@ -481,3 +541,139 @@ class SimResponse(BaseModel):
 # AI 출력: 모의 투자 대응 해설. 필수 필드 (기본값 없음). ModelAnswer와 같은 이유로 docstring을 쓰지 않습니다.
 class SimExplanation(BaseModel):
     text: str
+
+
+# ---------- 6. 실전 매매 (§21) ----------
+# 가격은 모두 가상 가격입니다. 실제 회사명·날짜·가격은 TradeFinal에만 있습니다 (원칙 4).
+class TradeQuote(BaseModel):
+    open: int
+    high: int
+    low: int
+    close: int
+    change_pct: float  # 전일 종가 대비
+    volume_ratio: float  # 최근 20일 평균 거래량 대비 배수
+
+
+class TradeAccount(BaseModel):
+    cash: int
+    available_cash: int  # 걸어 둔 매수 주문만큼을 뺀 주문 가능 현금
+    qty: int
+    sellable_qty: int  # 걸어 둔 매도 주문만큼을 뺀 주문 가능 수량
+    avg_price: Optional[int]  # 매수 수수료를 포함한 평균 단가
+    stock_value: int
+    total: int
+    weight_pct: float
+    pnl: int
+    pnl_pct: float
+    unrealized: int
+    unrealized_pct: Optional[float]
+    realized: int
+    fees: int
+
+
+class TradeOrderView(BaseModel):
+    id: str
+    day: str  # 주문을 낸 날
+    side: Literal["buy", "sell"]
+    kind: TradeKind
+    label: str  # 예: "지정가 매수", "손절(함께 건 주문)"
+    qty: int
+    remaining: int
+    price: Optional[int]  # 지정가·조건 가격. 추적 손절은 지금 기준의 발동 가격
+    trail_pct: Optional[float] = None
+    splits_left: int = 1
+    gtc: bool
+    status: Literal["open", "filled", "cancelled", "expired"]
+    note: str = ""
+    memo: str = ""
+
+
+class TradeFill(BaseModel):
+    day: str
+    side: Literal["buy", "sell"]
+    label: str
+    qty: int
+    price: int
+    gross: int
+    fee: int
+    realized: Optional[int]  # 매도일 때만: 비용까지 뺀 실현 손익
+    note: str = ""
+    memo: str = ""
+
+
+class IndicatorPoint(BaseModel):
+    time: str  # 차트 일봉의 time과 같은 값
+    value: float
+
+
+class IndicatorLine(BaseModel):
+    code: str  # ma5, ma20, ma60, bb_upper, bb_lower, rsi, macd, macd_signal
+    group: Literal["ma", "bb", "rsi", "macd"]
+    name: str
+    points: list[IndicatorPoint]
+
+
+class TradeEquityPoint(BaseModel):
+    day: str
+    total: int
+    keep: int  # 첫날 전액 매수 뒤 보유했다면
+
+
+class TradeMetrics(BaseModel):
+    final_total: int
+    return_pct: float
+    max_drawdown_pct: float
+    turnover_pct: float
+    fees: int
+    sells: int  # 매도 체결 수
+    wins: int
+    win_rate: Optional[float]
+    avg_win: Optional[int]
+    avg_loss: Optional[int]
+
+
+class TradeReviewItem(BaseModel):
+    code: str
+    text: str
+
+
+class TradeFinal(BaseModel):
+    metrics: TradeMetrics
+    benchmarks: list[SimBenchmark]
+    equity: list[TradeEquityPoint]
+    review: list[TradeReviewItem]
+    base_price: float  # 가상 10,000원에 해당하는 실제 가격 (공시 전날 종가)
+    reveal: QuizReveal
+    chart: Chart  # 실제 날짜·가격
+
+
+class TradeResponse(BaseModel):
+    trade_id: Optional[str] = None
+    day: int = 0
+    last_day: int = 20
+    day_label: str = ""
+    resumed: bool = False
+    disclosure: Optional[QuizDisclosure] = None
+    chart: Optional[Chart] = None
+    indicators: list[IndicatorLine] = []
+    quote: Optional[TradeQuote] = None
+    account: Optional[TradeAccount] = None
+    orders: list[TradeOrderView] = []
+    fills: list[TradeFill] = []
+    message: Optional[str] = None
+    final: Optional[TradeFinal] = None
+    disclaimer: str = ""
+
+
+class TradeHistoryRow(BaseModel):
+    company: str
+    kind_label: str
+    finished_at: str
+    return_pct: float
+    keep_pct: float
+    max_drawdown_pct: float
+    sells: int
+
+
+class TradeHistoryResponse(BaseModel):
+    rows: list[TradeHistoryRow]
