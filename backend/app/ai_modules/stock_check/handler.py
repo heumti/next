@@ -68,7 +68,7 @@ def _as_utc(dt: datetime) -> datetime:
 
 
 # 응답 형식이나 판정 규칙이 바뀌면 올립니다. 해시에 섞여 있어서 예전 형식의 저장 결과를 재사용하지 않게 됩니다.
-RESULT_VERSION = "7"  # 2: 차트·주가 대조·급등/시장경보, 3: 분기 실적·공시 1년·자금 조달, 4: 일·주·월봉, 5: 종목 인식(단어 경계·줄임말), 6: 요약 카드·수법/내부자/거래 이상 신호, 7: 미래 주가 주장은 전망, 내부자 매도 규모 기준
+RESULT_VERSION = "8"  # 2: 차트·주가 대조·급등/시장경보, 3: 분기 실적·공시 1년·자금 조달, 4: 일·주·월봉, 5: 종목 인식(단어 경계·줄임말), 6: 요약 카드·수법/내부자/거래 이상 신호, 7: 미래 주가 주장은 전망, 내부자 매도 규모 기준, 8: 한 문장에 묶인 실적 숫자·"5천억" 표기
 
 
 def _input_hash(text: str) -> str:
@@ -322,6 +322,17 @@ async def _grade_financial_claim(claim, corp, provider, financials, notices, res
     return result(grade, evidence(f"{picked[0]} {rules.format_krw(picked[1])}"))
 
 
+def _flag_unchecked(claim: SplitClaim, claims: list[SplitClaim], graded: ClaimResult) -> ClaimResult:
+    """대조하지 못한 숫자가 같은 문장에 남아 있으면 '일치'를 주지 않고, 무엇이 남았는지 근거에 적습니다."""
+    if claim.kind != "실적" or graded.grade not in ("일치", "맥락 누락"):
+        return graded
+    left = rules.unchecked_parts(claim, claims)
+    if left:
+        graded.grade = "맥락 누락"
+        graded.evidence.source += f" · 같은 문장의 다른 내용({', '.join(left)})은 대조하지 못했습니다"
+    return graded
+
+
 async def run(req: StockCheckRequest, ctx: ServiceContext):
     """action 값으로 기능을 나눕니다: check(글 판정) / extract_text(캡처 글자 옮기기) / report(내 습관)
     / quiz_next·quiz_answer(결과 예상) / sim_start·sim_decide(모의 투자 대응) / trade_*(실전 매매)."""
@@ -401,7 +412,10 @@ async def _check(req: CheckRequest, ctx: ServiceContext) -> StockCheckResponse:
     # 3) [코드] 주장별 대조·등급
     financials: dict = {}
     claims = [
-        await _grade_claim(c, corp, provider, disclosures, financials, prices, notices) for c in split.claims
+        _flag_unchecked(
+            c, split.claims, await _grade_claim(c, corp, provider, disclosures, financials, prices, notices)
+        )
+        for c in split.claims
     ]
 
     # 4) [AI] 설명. AI가 돌려준 것은 explanation 글자만 쓰고, 등급·근거는 위에서 정한 값을 그대로 둡니다.
