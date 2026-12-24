@@ -1013,7 +1013,7 @@ def test_garden_grows_through_stages_and_stops_at_bloom(client, clock):
     res = _grow(client, h, clock, 26)
     pot = res["garden"]["pot"]
     assert pot["drops"] == 30 and pot["stage"] == 6 and pot["next_stage_at"] is None
-    assert res["garden"]["message"] == "해바라기가 활짝 피었어요! 도감에 담아 주세요."
+    assert res["garden"]["message"] == "해바라기가 활짝 피었어요! 도감에 담아 두었어요."
     more = _garden(client, h, "garden_water")
     assert more["ok"] is False and more["reason"] == "bloomed" and more["garden"]["pot"]["drops"] == 30
 
@@ -1021,21 +1021,100 @@ def test_garden_grows_through_stages_and_stops_at_bloom(client, clock):
 def test_garden_collect_gives_badge_once_per_flower(client, clock):
     h = _headers(client)
     _garden(client, h, "garden_plant", seed="chosen", flower="tulip")
-    _grow(client, h, clock, 30)
-    got = _garden(client, h, "garden_collect")
-    assert got["ok"] and got["garden"]["pot"] is None
+    got = _grow(client, h, clock, 30)  # 보상은 만개하는 순간 바로 준다 (§23)
+    assert got["garden"]["pot"]["flower"] == "tulip" and got["garden"]["pot"]["kept"] is False
     assert [b["id"] for b in got["new_badges"]] == ["flower:tulip"]
     assert got["garden"]["collection"][0] | {"first_bloomed_on": None} == {
         "flower": "tulip", "name": "분홍 튤립", "group": "chosen", "first_bloomed_on": None, "count": 1,
         "meaning": "배려, 애정", "meaning_line": "오늘도 누군가를 배려한 당신, 수고했어요.",
     }
+    left = _garden(client, h, "garden_collect")
+    assert left["ok"] and left["garden"]["pot"] is None and left["new_badges"] == []
     # 같은 꽃을 한 번 더 피우면 횟수만 늘고 뱃지는 새로 생기지 않는다
     second = _garden(client, h, "garden_plant", seed="chosen", flower="tulip")
     assert second["garden"]["pot"]["pot_no"] == 2
-    _grow(client, h, clock, 30)
-    again = _garden(client, h, "garden_collect")
+    again = _grow(client, h, clock, 30)
     assert again["new_badges"] == [] and again["garden"]["collection"][0]["count"] == 2
+    assert _garden(client, h, "garden_collect")["garden"]["collection"][0]["count"] == 2  # 비울 때 또 세지 않는다
     assert _garden(client, h, "garden_collect")["reason"] == "no_pot"
+    assert _garden(client, h, "garden_keep")["reason"] == "no_pot"
+
+
+def _seed_pot(uid, flower, waters, pot_no=1):
+    """물을 waters번 준, 아직 담지 않은 화분을 지난달 기록으로 직접 적는다 (오늘 물 한도와 겹치지 않게)."""
+    from app.ai_modules.daily_pause.db import GardenPot, GardenWater, service_session
+
+    with service_session() as s:
+        pot = GardenPot(user_id=uid, pot_no=pot_no, seed_kind="chosen", flower=flower, planted_at=datetime(2026, 11, 1))
+        s.add(pot)
+        s.flush()
+        for n in range(waters):
+            at = datetime(2026, 11, 1 + n // 10, 3)
+            s.add(GardenWater(user_id=uid, pot_id=pot.id, day=at.date(), seq=n % 10 + 1, watered_at=at))
+
+
+def test_keep_flower_after_bloom(client, clock):
+    """계속 키우기: 고르기 전에는 물을 받지 않고, 고른 뒤에는 하루 한도 안에서 계속 준다. 포인트는 늘지 않는다."""
+    h = _headers(client)
+    _seed_pot(_user_id(), "tulip", 29)
+    assert _garden(client, h, "garden_keep")["reason"] == "not_bloomed"
+    bloom = _garden(client, h, "garden_water")
+    assert bloom["points_gained"] == 30 + 20 and bloom["new_pot_styles"] == ["flower:tulip"]
+    assert _garden(client, h, "garden_water")["reason"] == "bloomed"
+
+    kept = _garden(client, h, "garden_keep")
+    pot = kept["garden"]["pot"]
+    assert kept["ok"] and pot["kept"] is True and pot["kept_days"] == 1 and pot["extra_waters"] == 0
+    assert _garden(client, h, "garden_keep")["ok"]  # 두 번 눌러도 그대로
+    assert _garden(client, h, "garden_plant", seed="random")["reason"] == "pot_exists"
+    for n in (1, 2):
+        res = _garden(client, h, "garden_water")
+        assert res["ok"] and res["points_gained"] == 0 and res["stage_up"] is False and res["new_badges"] == []
+        assert res["garden"]["pot"]["extra_waters"] == n and res["garden"]["pot"]["drops"] == gd.BLOOM_DROPS
+    assert _garden(client, h, "garden_water")["reason"] == "no_water"  # 오늘 물 3번을 다 썼다
+
+    clock.advance(days=2)
+    later = _garden(client, h)["garden"]
+    assert later["pot"]["kept_days"] == 3 and later["pot"]["stage"] == gd.BLOOM_STAGE
+    assert later["points"]["earned"] == 60 + 20
+
+    left = _garden(client, h, "garden_collect")
+    assert left["ok"] and left["garden"]["pot"] is None
+    assert [(c["flower"], c["count"]) for c in left["garden"]["collection"]] == [("tulip", 1)]
+    new = _garden(client, h, "garden_plant", seed="chosen", flower="daisy")["garden"]["pot"]
+    assert new["flower"] == "daisy" and new["kept"] is False and new["kept_days"] is None
+
+
+def test_kept_flower_shows_in_showcase(client, clock):
+    h = _headers(client)
+    _seed_pot(_user_id(), "tulip", 29)
+    _garden(client, h, "garden_water")
+    _garden(client, h, "garden_keep")
+    _garden(client, h, "garden_showcase_set", is_on=True, nickname="계속키움", flowers=["tulip"])
+    card = _garden(client, h, "garden_showcase_list")["items"][0]
+    assert card["pot"]["stage"] == gd.BLOOM_STAGE and card["pot"]["flower"] == "tulip"
+
+
+def test_old_uncollected_bloom_gets_rewards_when_opened(client, clock):
+    """§23 이전에 만개해 두고 담지 않은 화분: 화면을 여는 것만으로 도감·뱃지를 받고 꽃은 남는다."""
+    h = _headers(client)
+    _seed_pot(_user_id(), "daisy", 30)
+    for _ in range(2):  # 다시 열어도 한 번만 센다
+        g = _garden(client, h)["garden"]
+        assert g["pot"]["flower"] == "daisy" and g["pot"]["kept"] is False
+        assert [(c["flower"], c["count"]) for c in g["collection"]] == [("daisy", 1)]
+        assert [b["id"] for b in g["badges"]] == ["flower:daisy"]
+
+
+def test_purge_removes_kept_flower(client, clock):
+    from app.ai_modules.daily_pause import db as service_db
+
+    h = _headers(client)
+    uid = _user_id()
+    _seed_pot(uid, "tulip", 30)
+    _garden(client, h, "garden_keep")
+    assert service_db.purge_user_data(uid) == 30 + 1 + 1  # 물 30 + 화분 1 + 계속 키우기 1
+    assert _garden(client, h)["garden"]["pot"] is None
 
 
 def test_garden_grand_badge_after_all_random_flowers(client, clock):
@@ -1052,8 +1131,7 @@ def test_garden_grand_badge_after_all_random_flowers(client, clock):
                             planted_at=datetime(2026, 11, 1), collected_at=datetime(2026, 11, 1 + i)))
     pot = _garden(client, h, "garden_plant", seed="random")["garden"]["pot"]
     assert pot["pot_no"] == 10
-    _grow(client, h, clock, 30)
-    done = _garden(client, h, "garden_collect")
+    done = _grow(client, h, clock, 30)
     new_ids = [b["id"] for b in done["new_badges"]]
     assert new_ids == [f"flower:{gd.RANDOM_FLOWERS[0].id}", gd.GRAND_BADGE_ID]
     assert len(done["garden"]["badges"]) == 11
@@ -1173,8 +1251,7 @@ def test_collect_reports_new_pot_styles(client, clock):
     _bloomed(me, "daisy", datetime(2026, 11, 1, 3), pot_no=1)
     _bloomed(me, "sunflower", datetime(2026, 11, 2, 3), pot_no=2)
     _garden(client, h, "garden_plant", seed="chosen", flower="tulip")
-    _grow(client, h, clock, 30)
-    done = _garden(client, h, "garden_collect")
+    done = _grow(client, h, clock, 30)
     # 튤립 전용 화분 + 꽃 뱃지 3개째로 하늘색 유약 화분 (표 순서: 단계 화분 먼저)
     assert done["new_pot_styles"] == ["glaze", "flower:tulip"]
     assert _garden(client, h)["new_pot_styles"] == []
@@ -1968,11 +2045,11 @@ def test_collecting_new_flower_gives_badge_points_once(client, clock, monkeypatc
     for round_ in (1, 2):
         _garden(client, h, "garden_plant", seed="chosen", flower="tulip")
         for _ in range(gd.BLOOM_DROPS):
-            _garden(client, h, "garden_water")
+            last = _garden(client, h, "garden_water")
+        # 만개 30 + 첫 튤립은 새 뱃지 20, 두 번째 튤립은 뱃지가 없어 만개 30만
+        assert last["points_gained"] == (50 if round_ == 1 else 30)
         done = _garden(client, h, "garden_collect")
-        assert done["ok"]
-        # 첫 튤립은 새 뱃지 +20, 두 번째 튤립은 뱃지가 없어 0
-        assert done["points_gained"] == (20 if round_ == 1 else 0)
+        assert done["ok"] and done["points_gained"] == 0
     assert done["garden"]["points"]["earned"] == 60 * 2 + 20
 
 
