@@ -100,6 +100,7 @@ export default function EdaToolApp({ service }) {
   const [providerInfo, setProviderInfo] = useState({ provider: 'openai', model: '' });
 
   const [datasets, setDatasets] = useState([]);
+  const [sampleFiles, setSampleFiles] = useState([]);
   const [selectedId, setSelectedId] = useState('');
   const [preview, setPreview] = useState(null);
   const [activeTab, setActiveTab] = useState('preview'); // 'preview' | 'analysis' | 'split'
@@ -176,6 +177,9 @@ export default function EdaToolApp({ service }) {
       const res = await callEdaTool(slug, 'init');
       const list = res?.datasets || [];
       setDatasets(list);
+      if (Array.isArray(res?.sample_files)) {
+        setSampleFiles(res.sample_files);
+      }
       if (res?.provider || res?.model) {
         setProviderInfo({ provider: res.provider || 'openai', model: res.model || '' });
       }
@@ -240,6 +244,44 @@ export default function EdaToolApp({ service }) {
     };
   }, [slug, selectedId, mainColumn]);
 
+  const handleLoadSample = async (filename) => {
+    setErrorMsg('');
+    setNoticeMsg('');
+    setBusy(true);
+    try {
+      const res = await callEdaTool(slug, 'load_sample', filename ? { filename } : {});
+      const list = res?.datasets || [];
+      setDatasets(list);
+      if (Array.isArray(res?.sample_files)) {
+        setSampleFiles(res.sample_files);
+      }
+      if (res?.preview) {
+        setPreview(res.preview);
+        setSelectedId(res.preview.id);
+        setMainColumn(res.preview.columns?.[0] || '');
+        setSubColumn(res.preview.columns?.[1] || res.preview.columns?.[0] || '');
+        setSubSelectedElement('__ALL__');
+        setValueColumn('');
+        const tc = res.preview.time_config || null;
+        setTimeColumn(tc?.column || '');
+        setTimeUnit(tc?.unit || 's');
+        setAnalysis(null);
+      }
+      const loadedCount = res?.loaded?.length || 0;
+      const errCount = res?.errors?.length || 0;
+      setNoticeMsg(
+        `예시 파일 ${loadedCount}개(${filename || 'eda*.csv'})를 불러왔습니다.${errCount ? ` (일부 오류 ${errCount}건)` : ''}`
+      );
+      if (res?.errors?.length) {
+        setErrorMsg(res.errors.slice(0, 3).join(' / '));
+      }
+    } catch (err) {
+      setErrorMsg(err.response?.data?.detail || '예시 파일을 불러오지 못했습니다.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleUploadFiles = async (fileList) => {
     setErrorMsg('');
     setNoticeMsg('');
@@ -261,6 +303,9 @@ export default function EdaToolApp({ service }) {
       const res = await callEdaTool(slug, 'load_files', { files: encoded });
       const list = res?.datasets || [];
       setDatasets(list);
+      if (Array.isArray(res?.sample_files)) {
+        setSampleFiles(res.sample_files);
+      }
       if (res?.preview) {
         setPreview(res.preview);
         setSelectedId(res.preview.id);
@@ -652,6 +697,19 @@ export default function EdaToolApp({ service }) {
             <FolderOpen className="w-3.5 h-3.5" />
             <span>폴더(Directory) 불러오기</span>
           </button>
+          {sampleFiles.map((sf) => (
+            <button
+              key={sf.filename}
+              type="button"
+              disabled={busy}
+              onClick={() => handleLoadSample(sf.filename)}
+              data-testid={`eda-load-sample-btn-${sf.filename}`}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 px-3.5 py-2 text-xs font-bold text-emerald-800 disabled:opacity-50"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>예시: {sf.filename}</span>
+            </button>
+          ))}
           {datasets.length > 0 && (
             <button
               type="button"

@@ -1,9 +1,13 @@
 """FastAPI service handler for EDA Tool (app-20)."""
+import base64
 import threading
 import uuid
+from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException, status
+
+from app.core.config import BACKEND_DIR
 
 from app.ai_modules.eda_tool.analyzer import analyze_columns
 from app.ai_modules.eda_tool.parser import (
@@ -54,6 +58,27 @@ def _list_summaries(user_id: int) -> list[dict[str, Any]]:
         return [_summarize_dataset(ds) for ds in store.values()]
 
 
+def _resolve_sample_dir() -> Path:
+    return BACKEND_DIR.parent
+
+
+def _list_sample_csv_files() -> list[dict[str, Any]]:
+    """Return allow-listed eda*.csv sample files in the project root."""
+    sample_dir = _resolve_sample_dir()
+    if not sample_dir.exists():
+        return []
+    found: list[dict[str, Any]] = []
+    for p in sorted(sample_dir.iterdir(), key=lambda x: x.name.lower()):
+        if p.is_file() and p.name.lower().startswith("eda") and p.suffix.lower() == ".csv":
+            found.append(
+                {
+                    "filename": p.name,
+                    "size_bytes": p.stat().st_size,
+                }
+            )
+    return found
+
+
 async def run_eda_tool(payload: dict[str, Any], user_id: int) -> dict[str, Any]:
     """Entrypoint for EDA Tool (app-20)."""
     action = str(payload.get("action") or "init").strip()
@@ -63,9 +88,100 @@ async def run_eda_tool(payload: dict[str, Any], user_id: int) -> dict[str, Any]:
     if action == "init":
         return {
             "datasets": _list_summaries(user_id),
+            "sample_files": _list_sample_csv_files(),
             "provider": ai_client.provider,
             "model": ai_client.default_model,
             "time_unit_options": TIME_UNIT_OPTIONS,
+        }
+
+    if action == "load_sample":
+        available = {item["filename"]: item for item in _list_sample_csv_files()}
+        if not available:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="프로젝트 루트에 eda*.csv 예시 파일이 없습니다.",
+            )
+        req_name = str(payload.get("filename") or "").strip()
+        if req_name:
+            if req_name not in available:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"허용되지 않거나 찾을 수 없는 예시 파일입니다: {req_name}",
+                )
+            targets = [req_name]
+        else:
+            targets = list(available.keys())
+
+        sample_dir = _resolve_sample_dir()
+        loaded_items: list[dict[str, Any]] = []
+        errors: list[str] = []
+        for fname in targets:
+            fpath = sample_dir / fname
+            try:
+                raw_bytes = fpath.read_bytes()
+                content_b64 = base64.b64encode(raw_bytes).decode("ascii")
+                columns, rows = parse_tabular_file(fname, content_b64)
+            except Exception as exc:
+                errors.append(f"{fname}: {exc}")
+                continue
+            if not columns:
+                errors.append(f"{fname}: 유효한 헤더/데이터가 없습니다.")
+                continue
+
+            detected = await detect_time_column_with_ai(
+                filename=fname,
+                columns=columns,
+                rows=rows,
+                ai_client=ai_client,
+            )
+            time_config = apply_time_seconds(
+                columns,
+                rows,
+                time_column=detected.get("column") if detected.get("has_time") else None,
+                time_unit=str(detected.get("unit") or "s"),
+                detected_by=str(detected.get("detected_by") or "none"),
+                reason=str(detected.get("reason") or ""),
+            )
+            ds_id = uuid.uuid4().hex[:12]
+            ds = {
+                "id": ds_id,
+                "filename": fname,
+                "columns": columns,
+                "rows": rows,
+                "source": "sample",
+                "parent_filename": None,
+                "column_value_cache": {},
+                "time_config": time_config,
+            }
+            with _STORE_LOCK:
+                if len(store) >= MAX_DATASETS_PER_USER:
+                    oldest_key = next(iter(store))
+                    del store[oldest_key]
+                store[ds_id] = ds
+            loaded_items.append(_summarize_dataset(ds))
+
+        if not loaded_items and errors:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="예시 파일을 불러오지 못했습니다: " + " / ".join(errors[:3]),
+            )
+
+        first_preview = None
+        if loaded_items:
+            first_ds = store.get(loaded_items[0]["id"])
+            if first_ds:
+                first_preview = {
+                    **_summarize_dataset(first_ds),
+                    "preview_rows": first_ds["rows"][:MAX_PREVIEW_LINES],
+                    "preview_limit": MAX_PREVIEW_LINES,
+                }
+
+        return {
+            "loaded": loaded_items,
+            "errors": errors,
+            "datasets": _list_summaries(user_id),
+            "sample_files": _list_sample_csv_files(),
+            "preview": first_preview,
         }
 
     if action == "load_files":
