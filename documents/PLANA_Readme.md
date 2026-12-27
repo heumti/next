@@ -11,6 +11,12 @@
 
 ---
 
+## 실제 화면
+
+![PLANA 실제 화면](./screenshots/app-16.png)
+
+---
+
 ## 2. 구조
 
 ```text

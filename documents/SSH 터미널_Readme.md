@@ -3,6 +3,12 @@
 ## 1. 서비스 개요
 외부 리눅스/원격 서버에 웹에서 직접 SSH 접속하고 명령을 실행하며, **IP·Port·ID·비밀번호 정보로 AI 모델이 자동 접속 스크립트를 생성**해 주고, **Logging Enable 시 원격 수신 데이터를 출력 전에 실시간 필터링해 일치 항목만 화면에 표시하고 나머지는 별도 로그 파일로 저장**하는 도구입니다.
 
+## 실제 화면
+
+![SSH 터미널 실제 화면](./screenshots/app-19.png)
+
+---
+
 ## 2. 구조
 - **Backend**: `backend/app/ai_modules/ssh_terminal/`
   - `db.py`: 독립 SQLite DB (`service_dbs/ssh_terminal.db`) 및 사용자별 로그 디렉터리 (`service_dbs/ssh_terminal_logs/user_{id}/`)
