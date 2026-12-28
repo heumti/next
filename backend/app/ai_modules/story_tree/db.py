@@ -220,14 +220,27 @@ _cached_engine = None
 _cached_session_factory = None
 
 
+def _normalize_pg_url(url: str) -> str:
+    url = (url or "").strip()
+    if url.startswith("postgres://"):
+        return "postgresql+psycopg://" + url[len("postgres://") :]
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + url[len("postgresql://") :]
+    return url
+
+
 def resolve_story_tree_db_url() -> str:
-    explicit_url = os.getenv("STORY_TREE_DATABASE_URL", "").strip()
+    explicit_url = _normalize_pg_url(os.getenv("STORY_TREE_DATABASE_URL", ""))
     if explicit_url:
         if explicit_url.startswith("sqlite:///"):
             file_part = explicit_url.replace("sqlite:///", "", 1)
             if file_part and file_part != ":memory:":
                 Path(file_part).parent.mkdir(parents=True, exist_ok=True)
         return explicit_url
+
+    core_url = _normalize_pg_url(os.getenv("DATABASE_URL", ""))
+    if core_url.startswith("postgresql"):
+        return core_url
 
     db_dir = Path(os.getenv("SERVICE_DB_DIR", str(BACKEND_DIR / "service_dbs")))
     db_dir.mkdir(parents=True, exist_ok=True)
@@ -243,9 +256,18 @@ def _ensure_engine():
     if _cached_engine is not None:
         _cached_engine.dispose()
 
-    connect_args = {"check_same_thread": False} if target_url.startswith("sqlite") else {}
-    eng = create_engine(target_url, connect_args=connect_args)
-    if target_url.startswith("sqlite"):
+    is_sqlite = target_url.startswith("sqlite")
+    connect_args = {"check_same_thread": False} if is_sqlite else {}
+    engine_kwargs = {"connect_args": connect_args}
+    if not is_sqlite:
+        engine_kwargs.update(
+            pool_pre_ping=True,
+            pool_size=3,
+            max_overflow=5,
+            pool_recycle=300,
+        )
+    eng = create_engine(target_url, **engine_kwargs)
+    if is_sqlite:
         @event.listens_for(eng, "connect")
         def _set_sqlite_pragma(dbapi_connection, _connection_record):
             cursor = dbapi_connection.cursor()
@@ -253,7 +275,7 @@ def _ensure_engine():
             cursor.close()
 
     StoryTreeBase.metadata.create_all(bind=eng)
-    if target_url.startswith("sqlite"):
+    if is_sqlite:
         with eng.begin() as conn:
             cols = {
                 row[1]
