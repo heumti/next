@@ -70,7 +70,7 @@ function isApiKeyBlockedWarning(warning) {
 }
 
 export default function DashboardPage() {
-  const { token } = useAuth();
+  const { token, user } = useAuth();
   const dataDir = useDataDirectory();
   const navigate = useNavigate();
   const location = useLocation();
@@ -90,7 +90,14 @@ export default function DashboardPage() {
   const loginNoticeShownRef = useRef(false);
   const [prereqWarning, setPrereqWarning] = useState(null);
   // 비서 챗봇이 펼쳐져 있을 때만 그 오른쪽에 카드 칸을 둔다. 접으면 옆이 비므로 카드를 챗봇 아래로 내린다.
-  const [assistantOpen, setAssistantOpen] = useState(true);
+  const [assistantOpen, setAssistantOpen] = useState(() => {
+    try {
+      const key = user?.username || (user?.id ? String(user.id) : 'guest');
+      return localStorage.getItem(`next_assistant_chatbot_open_v1:${key}`) !== 'false';
+    } catch {
+      return true;
+    }
+  });
   const [selectedCategory, setSelectedCategory] = useState('전체');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -418,12 +425,12 @@ export default function DashboardPage() {
                 })}
               </div>
 
-              {/* 카테고리별 서비스 그룹 (한 줄에 최대 4개 아이콘, 2/3 좌우 여백) */}
+              {/* 카테고리별 서비스 그룹: >=980px 2열(980~1279px 3개, >=1280px 최대 4개) / <980px 1열(화면 폭 최대치) */}
               <div
                 className={
                   renderedSections.length === 1
                     ? 'max-w-[600px]'
-                    : 'grid grid-cols-1 xl:grid-cols-2 gap-4'
+                    : 'grid grid-cols-1 min-[980px]:grid-cols-2 gap-4'
                 }
               >
                 {renderedSections.map(({ category, items }) => {
@@ -453,7 +460,7 @@ export default function DashboardPage() {
                           해당 카테고리에 등록된 서비스가 없습니다.
                         </div>
                       ) : (
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-3 sm:gap-x-4 gap-y-4 w-fit max-w-full">
+                        <div className="flex flex-wrap gap-x-3 sm:gap-x-4 gap-y-4 w-full min-[980px]:grid min-[980px]:grid-cols-3 xl:grid-cols-4 min-[980px]:w-fit max-w-full">
                           {items.map(({ service, testId }) => (
                             <ServiceIconCard
                               key={`${category}-${service.id}`}
