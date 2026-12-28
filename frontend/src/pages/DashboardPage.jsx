@@ -203,20 +203,15 @@ export default function DashboardPage() {
   }, [fetchReadiness]);
 
   // query: 메인 카드가 서비스 안의 특정 화면을 바로 열고 싶을 때 주소에 붙일 값 (예: { tab: 'garden' })
-  const proceedOpenService = async (service, query = {}) => {
+  // usage/start는 AppWorkspacePage의 useUsageTracker가 백그라운드에서 시작하므로 클릭 즉시 이동하고,
+  // 이미 가진 service 객체를 router state로 넘겨 GET /api/services/{slug} 왕복을 생략한다.
+  const proceedOpenService = (service, query = {}) => {
     markServiceVisitedForSession(token);
     const params = new URLSearchParams(query);
-    try {
-      const res = await apiClient.post('/api/usage/start', {
-        service_id: service.id,
-      });
-      const sessionId = res.data?.session_id;
-      if (sessionId) params.set('session', sessionId);
-    } catch {
-      // 이용 기록을 시작하지 못해도 서비스는 열어 준다
-    }
     const search = params.toString();
-    navigate(search ? `${service.route_path}?${search}` : service.route_path);
+    navigate(search ? `${service.route_path}?${search}` : service.route_path, {
+      state: { service },
+    });
   };
 
   const handleSelectService = async (service, query = {}) => {
