@@ -99,15 +99,12 @@ test.describe('Usage Tracking (TC-04)', () => {
         const app03After = dashAfter.personal_top3.find(
           (s: any) => s.slug === 'app-03'
         );
-        return {
-          clicks: app03After?.my_clicks ?? 0,
-          duration: app03After?.my_duration_seconds ?? 0,
-        };
+        return (
+          app03After?.my_clicks === 2 &&
+          (app03After?.my_duration_seconds ?? 0) >= 5
+        );
       })
-      .toEqual({
-        clicks: 2,
-        duration: expect.any(Number),
-      });
+      .toBe(true);
 
     const dashResAfterClose = await request.get(
       `${BACKEND_URL}/api/services/dashboard`,
