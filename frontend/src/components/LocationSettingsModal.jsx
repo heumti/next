@@ -3,8 +3,16 @@ import { Crosshair, Loader2, MapPin, Search, X } from 'lucide-react';
 import apiClient from '../api/client';
 
 export const WEATHER_CITY_STORAGE_KEY = 'ai_portal_weather_city';
+const WEATHER_COORDS_SESSION_KEY = 'ai_portal_weather_coords';
 const DEFAULT_CITY = '수원';
 const QUICK_CITIES = ['수원', '서울', '부산', '제주'];
+
+const SOURCE_LABELS = {
+  browser: '브라우저 위치',
+  manual: '수동 설정',
+  ip: 'IP 기반',
+  default_fallback: '기본값',
+};
 
 export function getSavedWeatherCity() {
   try {
@@ -27,9 +35,113 @@ export function setSavedWeatherCity(city) {
   }
 }
 
+function getCachedBrowserCoords() {
+  try {
+    const raw = sessionStorage.getItem(WEATHER_COORDS_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      typeof parsed?.lat === 'number' &&
+      typeof parsed?.lon === 'number' &&
+      Date.now() - (parsed.ts || 0) < 5 * 60 * 1000
+    ) {
+      return { lat: parsed.lat, lon: parsed.lon };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+function setCachedBrowserCoords(coords) {
+  try {
+    if (coords && typeof coords.lat === 'number' && typeof coords.lon === 'number') {
+      sessionStorage.setItem(
+        WEATHER_COORDS_SESSION_KEY,
+        JSON.stringify({ lat: coords.lat, lon: coords.lon, ts: Date.now() })
+      );
+    } else {
+      sessionStorage.removeItem(WEATHER_COORDS_SESSION_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function requestBrowserPosition(timeoutMs = 5000, useCache = true) {
+  if (useCache) {
+    const cached = getCachedBrowserCoords();
+    if (cached) return Promise.resolve(cached);
+  }
+  if (typeof navigator === 'undefined' || !navigator.geolocation) {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    try {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const lat = pos?.coords?.latitude;
+          const lon = pos?.coords?.longitude;
+          if (typeof lat === 'number' && typeof lon === 'number') {
+            const coords = { lat, lon };
+            setCachedBrowserCoords(coords);
+            resolve(coords);
+          } else {
+            resolve(null);
+          }
+        },
+        () => resolve(null),
+        { enableHighAccuracy: false, timeout: timeoutMs, maximumAge: 5 * 60 * 1000 }
+      );
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function fetchWeatherWithPriority({ forceRefresh = false } = {}) {
+  // 1) Browser geolocation (highest priority when user consents)
+  const coords = await requestBrowserPosition(5000, !forceRefresh);
+  if (coords) {
+    const params = { lat: coords.lat, lon: coords.lon };
+    if (forceRefresh) params.refresh = true;
+    const res = await apiClient.get('/api/weather/today', { params });
+    return {
+      res,
+      source: res.data?.location_source || 'browser',
+      usedManualCity: null,
+    };
+  }
+
+  // 2) Manual city (when browser geolocation is denied / unavailable / timed out)
+  const saved = getSavedWeatherCity();
+  if (saved) {
+    const params = { city: saved };
+    if (forceRefresh) params.refresh = true;
+    const res = await apiClient.get('/api/weather/today', { params });
+    return {
+      res,
+      source: res.data?.location_source || 'manual',
+      usedManualCity: saved,
+    };
+  }
+
+  // 3) IP-based fallback (when neither browser consent nor manual city is set)
+  const params = forceRefresh ? { refresh: true } : undefined;
+  const res = await apiClient.get('/api/weather/today', { params });
+  return {
+    res,
+    source: res.data?.location_source || 'ip',
+    usedManualCity: null,
+  };
+}
+
 export default function LocationSettingsModal({ isOpen, onClose, onLocationLoaded }) {
   const [manualCity, setManualCity] = useState(() => getSavedWeatherCity());
   const [activeCity, setActiveCity] = useState(() => getSavedWeatherCity() || DEFAULT_CITY);
+  const [locationSource, setLocationSource] = useState(() =>
+    getSavedWeatherCity() ? 'manual' : 'ip'
+  );
   const [cityInput, setCityInput] = useState(() => getSavedWeatherCity() || DEFAULT_CITY);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -40,21 +152,35 @@ export default function LocationSettingsModal({ isOpen, onClose, onLocationLoade
       setSaving(true);
       setErrorMsg('');
       try {
-        const params = {};
-        if (explicitCity) params.city = explicitCity;
-        if (forceRefresh) params.refresh = true;
-        const res = await apiClient.get('/api/weather/today', {
-          params: Object.keys(params).length > 0 ? params : undefined,
-        });
-        const resolvedCity = res.data?.resolved_location || res.data?.city || explicitCity || DEFAULT_CITY;
-        setManualCity(explicitCity);
-        setSavedWeatherCity(explicitCity);
+        let resolvedCity;
+        let nextSource;
+        let nextManual = explicitCity;
+
+        if (explicitCity) {
+          const params = { city: explicitCity };
+          if (forceRefresh) params.refresh = true;
+          const res = await apiClient.get('/api/weather/today', { params });
+          resolvedCity = res.data?.resolved_location || res.data?.city || explicitCity;
+          nextSource = res.data?.location_source || 'manual';
+          setSavedWeatherCity(explicitCity);
+        } else {
+          // Restore auto location: clear manual override, try browser first -> IP fallback
+          setSavedWeatherCity(null);
+          setCachedBrowserCoords(null);
+          const { res, source } = await fetchWeatherWithPriority({ forceRefresh });
+          resolvedCity = res.data?.resolved_location || res.data?.city || DEFAULT_CITY;
+          nextSource = source;
+          nextManual = null;
+        }
+
+        setManualCity(nextManual);
+        setLocationSource(nextSource);
         setActiveCity(resolvedCity);
         setCityInput(resolvedCity);
-        onLocationLoaded?.({ city: resolvedCity, manualCity: explicitCity });
+        onLocationLoaded?.({ city: resolvedCity, manualCity: nextManual, source: nextSource });
         window.dispatchEvent(
           new CustomEvent('weather-location-changed', {
-            detail: { city: resolvedCity, manualCity: explicitCity },
+            detail: { city: resolvedCity, manualCity: nextManual, source: nextSource },
           })
         );
         if (closeAfter) onClose();
@@ -70,33 +196,32 @@ export default function LocationSettingsModal({ isOpen, onClose, onLocationLoade
     [onClose, onLocationLoaded]
   );
 
-  // Sync initial resolved city on mount so the header badge shows current location
+  // Sync initial resolved city on mount using priority:
+  // 1) Browser geolocation -> 2) Manual saved city -> 3) IP-based fallback
   useEffect(() => {
-    const saved = getSavedWeatherCity();
-    if (saved) {
-      onLocationLoaded?.({ city: saved, manualCity: saved });
-      return;
-    }
     let alive = true;
     // Share a single in-flight request across React StrictMode double mounts / rapid navigations
     if (!window.__NEXT_INFLIGHT_WEATHER_PROMISE__) {
-      window.__NEXT_INFLIGHT_WEATHER_PROMISE__ = apiClient
-        .get('/api/weather/today')
-        .finally(() => {
-          window.__NEXT_INFLIGHT_WEATHER_PROMISE__ = null;
-        });
+      window.__NEXT_INFLIGHT_WEATHER_PROMISE__ = fetchWeatherWithPriority().finally(() => {
+        window.__NEXT_INFLIGHT_WEATHER_PROMISE__ = null;
+      });
     }
     window.__NEXT_INFLIGHT_WEATHER_PROMISE__
-      .then((res) => {
+      .then(({ res, source, usedManualCity }) => {
         if (!alive) return;
         const resolved = res.data?.resolved_location || res.data?.city || DEFAULT_CITY;
         setActiveCity(resolved);
+        setLocationSource(source);
         setCityInput(resolved);
-        onLocationLoaded?.({ city: resolved, manualCity: null });
+        onLocationLoaded?.({ city: resolved, manualCity: usedManualCity, source });
       })
       .catch(() => {
         if (!alive) return;
-        onLocationLoaded?.({ city: DEFAULT_CITY, manualCity: null });
+        const fallback = getSavedWeatherCity() || DEFAULT_CITY;
+        const src = getSavedWeatherCity() ? 'manual' : 'default_fallback';
+        setActiveCity(fallback);
+        setLocationSource(src);
+        onLocationLoaded?.({ city: fallback, manualCity: getSavedWeatherCity(), source: src });
       });
     return () => {
       alive = false;
@@ -160,8 +285,13 @@ export default function LocationSettingsModal({ isOpen, onClose, onLocationLoade
           현재 설정된 위치:{' '}
           <strong className="text-slate-900" data-testid="weather-city-label">
             {activeCity}
-          </strong>
-          {manualCity ? ' (수동 설정)' : ' (자동 감지)'}
+          </strong>{' '}
+          <span data-testid="weather-location-source">
+            ({SOURCE_LABELS[locationSource] || (manualCity ? '수동 설정' : 'IP 기반')})
+          </span>
+        </p>
+        <p className="text-[11px] text-slate-500 -mt-2">
+          우선순위: 브라우저 위치(동의 시) → 수동 지정 → IP 기반
         </p>
 
         <div className="flex flex-wrap gap-1.5">

@@ -525,8 +525,90 @@ async def _fetch_from_wttr(
     )
 
 
+async def _reverse_geocode_coords(
+    client: httpx.AsyncClient,
+    lat: float,
+    lon: float,
+) -> Optional[str]:
+    """Convert browser GPS/Wi-Fi coordinates into a readable Korean region name.
+
+    1) Uses Kakao Local coord2regioncode API when KAKAO_REST_API_KEY is configured.
+    2) Falls back to OpenStreetMap Nominatim (free, no key required).
+    """
+    settings = get_settings()
+    kakao_key = (settings.KAKAO_REST_API_KEY or "").strip()
+    if kakao_key:
+        try:
+            resp = await client.get(
+                "https://dapi.kakao.com/v2/local/geo/coord2regioncode.json",
+                params={"x": lon, "y": lat},
+                headers={"Authorization": f"KakaoAK {kakao_key}"},
+            )
+            if resp.status_code == 200:
+                docs = (resp.json() or {}).get("documents") or []
+                # Prefer 행정동 ("H"), fall back to 법정동 ("B")
+                chosen = next((d for d in docs if d.get("region_type") == "H"), None) or (
+                    docs[0] if docs else None
+                )
+                if chosen:
+                    r1 = (chosen.get("region_1depth_name") or "").strip()
+                    r2 = (chosen.get("region_2depth_name") or "").strip()
+                    r3 = (chosen.get("region_3depth_name") or "").strip()
+                    parts = [p for p in (r2 or r1, r3) if p]
+                    if parts:
+                        return " ".join(parts)
+        except Exception:
+            pass
+
+    try:
+        resp = await client.get(
+            "https://nominatim.openstreetmap.org/reverse",
+            params={
+                "format": "jsonv2",
+                "lat": lat,
+                "lon": lon,
+                "accept-language": "ko",
+            },
+            headers={
+                "User-Agent": DEFAULT_HEADERS.get(
+                    "User-Agent", "NEXT-App-Portal/1.0"
+                )
+            },
+        )
+        if resp.status_code == 200:
+            data = resp.json() or {}
+            addr = data.get("address") or {}
+            city_part = (
+                addr.get("city")
+                or addr.get("county")
+                or addr.get("town")
+                or addr.get("state")
+                or ""
+            ).strip()
+            sub_part = (
+                addr.get("borough")
+                or addr.get("city_district")
+                or addr.get("suburb")
+                or addr.get("quarter")
+                or addr.get("neighbourhood")
+                or ""
+            ).strip()
+            parts = [p for p in (city_part, sub_part) if p]
+            if parts:
+                return " ".join(dict.fromkeys(parts))
+            name = (data.get("name") or "").strip()
+            if name:
+                return name
+    except Exception:
+        pass
+
+    return None
+
+
 async def fetch_today_weather(
     city: Optional[str] = None,
+    lat: Optional[float] = None,
+    lon: Optional[float] = None,
     client_ip: Optional[str] = None,
     force_refresh: bool = False,
     user_id: Optional[int] = None,
@@ -536,17 +618,26 @@ async def fetch_today_weather(
     - When `user_id` is provided, stores & reuses fetched data in `user_{user_id}.db`
       keyed by KST hour slot (`YYYY-MM-DD HH`). Repeated login/logout within the same hour
       returns the stored local DB result without accessing the internet again.
+    - Explicit `lat` & `lon` -> browser geolocation (`location_source="browser"`).
     - Explicit `city` -> uses that city (`location_source="manual"`).
-    - No `city` -> detects location from `client_ip` (`location_source="ip"`).
+    - No `lat`/`lon`/`city` -> detects location from `client_ip` (`location_source="ip"`).
     - If IP geolocation fails or is unavailable -> automatically falls back to `수원`
       (`location_source="default_fallback"`).
     """
     explicit_city = (city or "").strip()
-    db_cache_key = f"weather:city:{explicit_city.lower()}" if explicit_city else "weather:auto"
+    has_browser_coords = lat is not None and lon is not None
+    if has_browser_coords:
+        db_cache_key = f"weather:coords:{round(float(lat), 2):.2f},{round(float(lon), 2):.2f}"
+    elif explicit_city:
+        db_cache_key = f"weather:city:{explicit_city.lower()}"
+    else:
+        db_cache_key = "weather:auto"
     if user_id is not None:
         async with get_user_cache_lock(user_id, db_cache_key):
             return await _fetch_today_weather_impl(
                 explicit_city=explicit_city,
+                browser_lat=float(lat) if has_browser_coords else None,
+                browser_lon=float(lon) if has_browser_coords else None,
                 db_cache_key=db_cache_key,
                 client_ip=client_ip,
                 force_refresh=force_refresh,
@@ -554,6 +645,8 @@ async def fetch_today_weather(
             )
     return await _fetch_today_weather_impl(
         explicit_city=explicit_city,
+        browser_lat=float(lat) if has_browser_coords else None,
+        browser_lon=float(lon) if has_browser_coords else None,
         db_cache_key=db_cache_key,
         client_ip=client_ip,
         force_refresh=force_refresh,
@@ -563,6 +656,8 @@ async def fetch_today_weather(
 
 async def _fetch_today_weather_impl(
     explicit_city: str,
+    browser_lat: Optional[float],
+    browser_lon: Optional[float],
     db_cache_key: str,
     client_ip: Optional[str],
     force_refresh: bool,
@@ -604,7 +699,13 @@ async def _fetch_today_weather_impl(
             follow_redirects=True,
             headers=DEFAULT_HEADERS,
         ) as client:
-            if not explicit_city:
+            if browser_lat is not None and browser_lon is not None:
+                rev_name = await _reverse_geocode_coords(client, browser_lat, browser_lon)
+                display_name = rev_name or f"{browser_lat:.2f}, {browser_lon:.2f}"
+                target_city = display_name
+                resolved_coords = (browser_lat, browser_lon, display_name)
+                location_source = "browser"
+            elif not explicit_city:
                 ip_loc = await _resolve_location_from_ip(
                     client,
                     client_ip=client_ip,

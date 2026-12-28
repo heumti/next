@@ -14,6 +14,8 @@ router = APIRouter(prefix="/api/weather", tags=["Weather"])
 async def get_today_weather(
     request: Request,
     city: Optional[str] = Query(default=None, max_length=60),
+    lat: Optional[float] = Query(default=None, ge=-90.0, le=90.0),
+    lon: Optional[float] = Query(default=None, ge=-180.0, le=180.0),
     refresh: bool = Query(default=False),
     current_user: User = Depends(get_current_user),
 ):
@@ -24,6 +26,8 @@ async def get_today_weather(
     )
     return await fetch_today_weather(
         city=city,
+        lat=lat,
+        lon=lon,
         client_ip=client_ip,
         force_refresh=refresh,
         user_id=current_user.id,

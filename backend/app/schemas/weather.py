@@ -19,7 +19,7 @@ class TodayWeatherResponse(BaseModel):
     advice: str = ""
     summary: str = ""
     source: str = "Open-Meteo"
-    # "ip" | "default_fallback" | "manual"
+    # "browser" | "manual" | "ip" | "default_fallback"
     location_source: str = "default_fallback"
     cached: bool = False
     hour_slot: Optional[str] = None
