@@ -704,10 +704,9 @@ def _garden(req, ctx: ServiceContext) -> GardenResult:
     now, url, uid = now_kst(), _core_db_url(ctx), ctx.user.id
     # 포털 미션 판정용 이용 기록. 못 읽으면 None → 포털 미션만 '확인할 수 없음', 나머지는 그대로 동작한다.
     portal = portal_usage.read_services(uid, now.date(), ctx.slug)
-    # 물 주기는 포인트를 늘릴 수 있어(단계 오름·만개 때 새 뱃지), 전후 차이로 「+10 포인트」를 알린다.
-    # 받은 포인트는 기록에서 계산하므로 따로 '지급'하지 않는다 (§17-1).
+    # 물 주기는 단계가 오르거나 새 뱃지를 받을 때만 포인트가 늘어난다 (§17-1).
+    # 이전 포인트를 구하기 위해 decor_db.get_decor()를 한 번 더 호출하지 않고 변화량만 직접 계산한다.
     gains = isinstance(req, GardenWaterRequest)
-    before = decor_db.get_decor(uid, url, now).points.earned if gains else 0
     if isinstance(req, GardenPlantRequest):
         out = garden_db.plant(uid, now, req.seed, req.flower, portal, url)
     elif isinstance(req, GardenWaterRequest):
@@ -738,6 +737,12 @@ def _garden(req, ctx: ServiceContext) -> GardenResult:
         out = garden_db.Outcome(res.ok, res.reason, garden_db.get_garden(uid, now, portal, url))
     else:
         out = garden_db.Outcome(True, None, garden_db.get_garden(uid, now, portal, url))
+    points_gained = 0
+    if gains and out.ok and out.stage_up and out.snapshot.pot is not None:
+        stage_idx = out.snapshot.pot.stage.index
+        points_gained = (
+            decor.stage_points(stage_idx) - decor.stage_points(stage_idx - 1) + decor.badge_points(out.new_badges)
+        )
     deco = decor_db.get_decor(uid, url, now)
     return GardenResult(
         mode=req.mode,
@@ -746,7 +751,7 @@ def _garden(req, ctx: ServiceContext) -> GardenResult:
         stage_up=out.stage_up,
         new_badges=[_badge_out(b, out.snapshot.badge_stats) for b in out.new_badges],
         new_pot_styles=out.new_pot_styles,
-        points_gained=max(0, deco.points.earned - before) if gains else 0,
+        points_gained=max(0, points_gained),
         garden=_garden_state(out.snapshot, showcase_db.get_mine(uid, now.date(), url), deco),
     )
 

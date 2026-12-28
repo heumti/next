@@ -469,12 +469,12 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
   const water = async () => {
     // 애니메이션과 요청을 함께 시작한다. 막힌 요청이어도 판정은 서버가 했으므로 방울은 늘지 않는다.
     const motion = !reducedMotion();
-    if (motion) setPouring(true);
-    const result = await act({ mode: 'garden_water' });
     if (motion) {
+      setPouring(true);
       clearTimeout(timer.current);
       timer.current = setTimeout(() => setPouring(false), POUR_MS);
     }
+    const result = await act({ mode: 'garden_water' });
     if (!result?.ok) return;
     // 뱃지와 새 화분은 만개하는 물 한 방울에서 바로 받는다 (§23)
     setNewBadges(result.new_badges);
