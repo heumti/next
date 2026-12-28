@@ -9,8 +9,10 @@
 
 import logging
 import re
+import threading
+import time
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time as dt_time, timedelta
 from typing import Optional
 
 from app.core.usage_summary import get_user_service_usage
@@ -18,6 +20,16 @@ from app.core.usage_summary import get_user_service_usage
 from .clock import KST
 
 logger = logging.getLogger(__name__)
+
+_CACHE_TTL_SECONDS = 30.0
+_CACHE_LOCK = threading.Lock()
+_CACHE: dict[tuple[int, date, str], tuple[float, list["PortalService"]]] = {}
+
+
+def clear_cache() -> None:
+    """Clear in-memory portal usage cache (mainly for tests)."""
+    with _CACHE_LOCK:
+        _CACHE.clear()
 
 # 아직 서비스가 연결되지 않은 빈 자리("AI Service 03")는 '써 볼 서비스'로 권하지 않는다.
 # 팀 포털은 실제 서비스도 주소가 app-0N이라 주소가 아니라 이름으로 구분한다.
@@ -35,17 +47,34 @@ class PortalService:
     used_today: bool
 
 
-def read_services(user_id: int, today: date, own_slug: str) -> Optional[list[PortalService]]:
-    """쉼표를 뺀 포털 서비스 목록과 이 사용자의 오늘 이용 현황. 읽지 못하면 None."""
+def read_services(
+    user_id: int,
+    today: date,
+    own_slug: str,
+    *,
+    use_cache: bool = False,
+) -> Optional[list[PortalService]]:
+    """쉼표를 뺀 포털 서비스 목록과 이 사용자의 오늘 이용 현황. 읽지 못하면 None.
+
+    use_cache=True(예: 물 주기 등 이용 기록을 바꾸지 않는 작업)일 때만 짧은 TTL 캐시를 재사용한다.
+    """
+    cache_key = (user_id, today, own_slug)
+    if use_cache:
+        now_mono = time.monotonic()
+        with _CACHE_LOCK:
+            cached = _CACHE.get(cache_key)
+            if cached and (now_mono - cached[0]) < _CACHE_TTL_SECONDS:
+                return cached[1]
+
     # '오늘'은 한국 날짜 기준: 한국 자정부터 다음 자정까지를 코어에 기간으로 넘긴다.
-    start = datetime.combine(today, time.min, tzinfo=KST)
+    start = datetime.combine(today, dt_time.min, tzinfo=KST)
     try:
         items = get_user_service_usage(user_id, start, start + timedelta(days=1))
     except Exception as exc:  # noqa: BLE001 - 포털 기록을 못 읽어도 쉼표는 계속 동작해야 한다
         logger.warning("daily-pause: 포털 이용 기록을 읽지 못함 (%s)", type(exc).__name__)
         return None
 
-    return [
+    result = [
         PortalService(
             slug=u.slug,
             name=u.name,
@@ -57,3 +86,6 @@ def read_services(user_id: int, today: date, own_slug: str) -> Optional[list[Por
         for u in items
         if u.slug != own_slug and not u.slug.startswith(_TEST_ONLY_PREFIX) and not _PLACEHOLDER_NAME.match(u.name)
     ]
+    with _CACHE_LOCK:
+        _CACHE[cache_key] = (time.monotonic(), result)
+    return result

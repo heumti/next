@@ -83,9 +83,7 @@ export default function LocationSettingsModal({ isOpen, onClose, onLocationLoade
       window.__NEXT_INFLIGHT_WEATHER_PROMISE__ = apiClient
         .get('/api/weather/today')
         .finally(() => {
-          setTimeout(() => {
-            window.__NEXT_INFLIGHT_WEATHER_PROMISE__ = null;
-          }, 1500);
+          window.__NEXT_INFLIGHT_WEATHER_PROMISE__ = null;
         });
     }
     window.__NEXT_INFLIGHT_WEATHER_PROMISE__

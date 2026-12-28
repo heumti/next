@@ -703,10 +703,11 @@ def _garden_state(snap: garden_db.GardenSnapshot, mine: showcase_db.MyShowcase, 
 def _garden(req, ctx: ServiceContext) -> GardenResult:
     now, url, uid = now_kst(), _core_db_url(ctx), ctx.user.id
     # 포털 미션 판정용 이용 기록. 못 읽으면 None → 포털 미션만 '확인할 수 없음', 나머지는 그대로 동작한다.
-    portal = portal_usage.read_services(uid, now.date(), ctx.slug)
+    # 물 주기 등 이용 기록을 바꾸지 않는 작업은 짧은 TTL 캐시를 재사용해 원격 DB 왕복을 줄인다.
+    gains = isinstance(req, GardenWaterRequest)
+    portal = portal_usage.read_services(uid, now.date(), ctx.slug, use_cache=gains)
     # 물 주기는 단계가 오르거나 새 뱃지를 받을 때만 포인트가 늘어난다 (§17-1).
     # 이전 포인트를 구하기 위해 decor_db.get_decor()를 한 번 더 호출하지 않고 변화량만 직접 계산한다.
-    gains = isinstance(req, GardenWaterRequest)
     if isinstance(req, GardenPlantRequest):
         out = garden_db.plant(uid, now, req.seed, req.flower, portal, url)
     elif isinstance(req, GardenWaterRequest):
@@ -743,7 +744,10 @@ def _garden(req, ctx: ServiceContext) -> GardenResult:
         points_gained = (
             decor.stage_points(stage_idx) - decor.stage_points(stage_idx - 1) + decor.badge_points(out.new_badges)
         )
-    deco = decor_db.get_decor(uid, url, now)
+    # 장식 상태와 내 전시 설정을 단일 DB 세션으로 조회 (Neon 원격 왕복 최소화)
+    with db.service_session(url) as session:
+        deco = decor_db.get_decor_in_session(session, uid, now)
+        mine = showcase_db.get_mine_in_session(session, uid, now.date())
     return GardenResult(
         mode=req.mode,
         ok=out.ok,
@@ -752,7 +756,7 @@ def _garden(req, ctx: ServiceContext) -> GardenResult:
         new_badges=[_badge_out(b, out.snapshot.badge_stats) for b in out.new_badges],
         new_pot_styles=out.new_pot_styles,
         points_gained=max(0, points_gained),
-        garden=_garden_state(out.snapshot, showcase_db.get_mine(uid, now.date(), url), deco),
+        garden=_garden_state(out.snapshot, mine, deco),
     )
 
 

@@ -178,6 +178,15 @@ def _state(session: Session, user_id: int) -> DecorState:
     return DecorState(Points(earned(session, user_id), _spent(session, user_id)), pieces_of(session, user_id))
 
 
+def get_decor_in_session(session: Session, user_id: int, now: Optional[datetime] = None) -> DecorState:
+    """이미 열린 DB 세션을 재사용해 장식 상태를 읽는다 (원격 DB 왕복 최소화)."""
+    try:
+        _migrate(session, user_id, now or datetime.now(timezone.utc))
+    except IntegrityError:
+        session.rollback()
+    return _state(session, user_id)
+
+
 def get_decor(user_id: int, core_database_url: Optional[str] = None, now: Optional[datetime] = None) -> DecorState:
     """장식 상태. 먼저 옛 기록을 옮겨 두어, 화면이 받는 장식 번호로 바로 옮기기·돌리기를 할 수 있게 한다."""
     try:
