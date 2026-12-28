@@ -255,7 +255,6 @@ export default function AutoStoryStageView({
 
   const handleCompleteAndReset = async () => {
     if (!autoExpansion) return;
-    handleDownloadStorybookHtml();
     const saved = await onApplyToBase(autoExpansion.expansion_id);
     if (saved !== false && onCompleteAndReset) {
       onCompleteAndReset(project.title);
@@ -519,7 +518,7 @@ export default function AutoStoryStageView({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 transition-colors shadow-xs"
               >
                 <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>완료 (저장 후 초기화)</span>
+                <span>글과 그림을 DB에 저장하기</span>
               </button>
             </div>
           </div>

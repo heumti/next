@@ -133,15 +133,14 @@ test.describe('Standalone AI Storybook Studio Spec (app-01)', () => {
       'CUSTOM · Qwen-Image'
     );
 
-    // Clicking "완료 (저장 후 초기화)" saves the storybook (.html + DB base) and resets to a fresh blank draft screen
-    const [completeDl] = await Promise.all([
-      page.waitForEvent('download'),
-      page.getByTestId('complete-and-reset-btn').click(),
-    ]);
-    expect(completeDl.suggestedFilename()).toMatch(/\.html$/);
+    // Clicking "글과 그림을 DB에 저장하기" saves to DB and closes/resets to a fresh blank draft screen
+    await expect(page.getByTestId('complete-and-reset-btn')).toContainText(
+      '글과 그림을 DB에 저장하기'
+    );
+    await page.getByTestId('complete-and-reset-btn').click();
     await expect(page.getByTestId('story-completed-banner')).toBeVisible();
-    await expect(page.getByTestId('story-completed-banner')).toContainText('저장');
-    await expect(page.getByTestId('story-completed-banner')).toContainText('초기화');
+    await expect(page.getByTestId('story-completed-banner')).toContainText('DB에 저장');
+    await expect(page.getByTestId('story-completed-banner')).toContainText('종료');
 
     await expect(page.getByTestId('story-draft-step')).toBeVisible();
     await expect(page.getByTestId('story-title-input')).toHaveValue('');
@@ -150,7 +149,15 @@ test.describe('Standalone AI Storybook Studio Spec (app-01)', () => {
     await expect(page.getByTestId('draft-time-input')).toHaveValue('');
     await expect(page.getByTestId('draft-related-info-textarea')).toHaveValue('');
 
-    // Previously saved project remains available in the project dropdown and can be reopened
+    // Previously saved project can be viewed via "저장된 내용 보기" modal and reopened
+    await page.getByTestId('story-view-saved-btn').click();
+    await expect(page.getByTestId('story-saved-modal')).toBeVisible();
+    await expect(page.getByTestId('story-saved-modal')).toContainText('toy-box-story');
+    await page.locator('[data-testid^="story-saved-open-"]').first().click();
+    await expect(page.getByTestId('story-saved-modal')).toBeHidden();
+    await expect(page.getByTestId('auto-story-stage-view')).toBeVisible();
+
+    // Previously saved project also remains available in the project dropdown
     const projectSelect = page.getByTestId('story-project-select');
     await expect(projectSelect).toBeVisible();
     await expect(projectSelect).toContainText('toy-box-story');
