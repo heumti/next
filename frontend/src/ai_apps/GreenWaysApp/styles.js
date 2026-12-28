@@ -55,6 +55,10 @@ export const GW_CSS = `
 .gw-search { display: flex; align-items: center; gap: 10px; height: 50px; padding: 0 16px; background: #fff; border: 1px solid var(--gw-line); border-radius: 16px; color: var(--gw-mute); }
 .gw-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: 15px; color: var(--gw-ink); }
 .gw-search-x { color: var(--gw-mute); }
+.gw-info { display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; padding: 11px 14px; background: #FFF8E6; border: 1px solid #F3DDA5; border-radius: 14px; color: #6B4E00; }
+.gw-info p { margin: 0; font-size: 13.5px; line-height: 1.6; }
+.gw-info b { color: #4A3600; }
+.gw-info-ic { flex: none; line-height: 1.6; }
 .gw-seg { display: flex; gap: 8px; margin-top: 12px; }
 .gw-seg button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 7px; height: 48px; border-radius: 14px; background: #fff; border: 1px solid var(--gw-line); font-size: 15px; font-weight: 800; color: var(--gw-mute); }
 .gw-seg button.on { background: var(--gw-soft); border-color: #BDEBD9; color: var(--gw-deep); }
