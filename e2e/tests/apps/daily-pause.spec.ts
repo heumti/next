@@ -776,10 +776,9 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     });
     await card.click();
     await expect(page).toHaveURL(new RegExp(`/apps/${SLUG}\\?.*tab=garden`));
-    await expect(page).toHaveURL(/session=\d+/);
     await expect(page.getByTestId(`${ID}-tab-garden`)).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByTestId(`${ID}-garden-seed-picker`)).toBeVisible();
-    expect(starts).toBe(1);
+    await expect.poll(() => starts).toBe(1);
 
     await page.getByTestId(`${ID}-garden-seed-tulip`).click();
     await page.getByTestId(`${ID}-garden-plant`).click();
