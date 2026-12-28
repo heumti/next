@@ -84,9 +84,6 @@ export default function DashboardPage() {
   });
   const [readinessMap, setReadinessMap] = useState({});
   const [readinessLoaded, setReadinessLoaded] = useState(false);
-  const [healthIssuesMap, setHealthIssuesMap] = useState({});
-  const [healthChecks, setHealthChecks] = useState([]);
-  const [healthLoaded, setHealthLoaded] = useState(false);
   const [announcements, setAnnouncements] = useState([]);
   const [announcementsLoaded, setAnnouncementsLoaded] = useState(false);
   const [loginNoticeOpen, setLoginNoticeOpen] = useState(false);
@@ -106,19 +103,6 @@ export default function DashboardPage() {
       // Do not block dashboard rendering if readiness check fails
     } finally {
       setReadinessLoaded(true);
-    }
-  }, []);
-
-  const fetchHealthCheck = useCallback(async () => {
-    try {
-      const res = await apiClient.get('/api/services/health-check');
-      setHealthIssuesMap(res.data?.issues_by_service || {});
-      setHealthChecks(Array.isArray(res.data?.checks) ? res.data.checks : []);
-    } catch {
-      setHealthIssuesMap({});
-      setHealthChecks([]);
-    } finally {
-      setHealthLoaded(true);
     }
   }, []);
 
@@ -150,30 +134,16 @@ export default function DashboardPage() {
   useEffect(() => {
     fetchDashboard();
     fetchReadiness();
-    fetchHealthCheck();
     fetchAnnouncements();
-  }, [fetchDashboard, fetchReadiness, fetchHealthCheck, fetchAnnouncements]);
+  }, [fetchDashboard, fetchReadiness, fetchAnnouncements]);
 
   const restrictedApps = useMemo(() => {
     const services = dashboard.all_services || [];
     const list = [];
-    const dbCheck = healthChecks.find((c) => c.id === 'database');
-    if (dbCheck && dbCheck.status === 'error') {
-      list.push({
-        slug: 'portal-database',
-        name: dbCheck.name,
-        reasons: [dbCheck.message],
-        hints: ['env_config'],
-      });
-    }
     for (const svc of services) {
       const reasons = [];
       const hints = [];
       for (const issue of readinessMap[svc.slug] || []) {
-        reasons.push(issue.title);
-        if (issue.action_hint) hints.push(issue.action_hint);
-      }
-      for (const issue of healthIssuesMap[svc.slug] || []) {
         reasons.push(issue.title);
         if (issue.action_hint) hints.push(issue.action_hint);
       }
@@ -194,14 +164,13 @@ export default function DashboardPage() {
       }
     }
     return list;
-  }, [dashboard.all_services, readinessMap, healthIssuesMap, healthChecks, dataDir.status]);
+  }, [dashboard.all_services, readinessMap, dataDir.status]);
 
   useEffect(() => {
     if (!justLoggedIn || loginNoticeShownRef.current) return;
     if (
       loading ||
       !readinessLoaded ||
-      !healthLoaded ||
       !announcementsLoaded ||
       dataDir.status === 'loading'
     ) {
@@ -217,7 +186,6 @@ export default function DashboardPage() {
     justLoggedIn,
     loading,
     readinessLoaded,
-    healthLoaded,
     announcementsLoaded,
     dataDir.status,
     announcements.length,

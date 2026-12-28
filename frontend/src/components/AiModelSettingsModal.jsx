@@ -136,8 +136,16 @@ export default function AiModelSettingsModal({ isOpen, onClose, onSettingsLoaded
   const fetchSettings = useCallback(() => {
     setLoading(true);
     setErrorMsg('');
-    return apiClient
-      .get('/api/ai-settings/me')
+    if (!window.__NEXT_INFLIGHT_AI_SETTINGS_PROMISE__) {
+      window.__NEXT_INFLIGHT_AI_SETTINGS_PROMISE__ = apiClient
+        .get('/api/ai-settings/me')
+        .finally(() => {
+          setTimeout(() => {
+            window.__NEXT_INFLIGHT_AI_SETTINGS_PROMISE__ = null;
+          }, 1500);
+        });
+    }
+    return window.__NEXT_INFLIGHT_AI_SETTINGS_PROMISE__
       .then((res) => {
         syncFormFromData(res.data);
       })

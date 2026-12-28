@@ -78,8 +78,17 @@ export default function LocationSettingsModal({ isOpen, onClose, onLocationLoade
       return;
     }
     let alive = true;
-    apiClient
-      .get('/api/weather/today')
+    // Share a single in-flight request across React StrictMode double mounts / rapid navigations
+    if (!window.__NEXT_INFLIGHT_WEATHER_PROMISE__) {
+      window.__NEXT_INFLIGHT_WEATHER_PROMISE__ = apiClient
+        .get('/api/weather/today')
+        .finally(() => {
+          setTimeout(() => {
+            window.__NEXT_INFLIGHT_WEATHER_PROMISE__ = null;
+          }, 1500);
+        });
+    }
+    window.__NEXT_INFLIGHT_WEATHER_PROMISE__
       .then((res) => {
         if (!alive) return;
         const resolved = res.data?.resolved_location || res.data?.city || DEFAULT_CITY;
