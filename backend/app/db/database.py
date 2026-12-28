@@ -39,6 +39,7 @@ def _build_engine(database_url: str):
     elif not is_sqlite:
         engine_kwargs["pool_size"] = 10
         engine_kwargs["max_overflow"] = 20
+        engine_kwargs["pool_recycle"] = 300
 
     eng = create_engine(normalized_url, **engine_kwargs)
     if is_sqlite:
