@@ -317,6 +317,30 @@ npm run dev
 
 - 웹 포털 접속 주소: `http://localhost:5173`
 
+### 5.3 Docker로 한 번에 실행 (회원 정보 유지)
+
+Python·Node 설치 없이 Docker Desktop만으로 화면과 서버를 함께 실행합니다. `backend/.env`를 먼저 준비하세요(4.2 참고).
+
+```powershell
+# 저장소 루트에서 실행. 처음 한 번은 이미지를 만드느라 몇 분 걸립니다.
+docker compose up -d --build
+```
+
+- 접속 주소: `http://localhost:8000` (8000번을 쓰고 있으면 `$env:PORTAL_PORT=8080`을 먼저 실행)
+- 최신 코드 반영: `git pull` 후 `docker compose up -d --build`
+- 상태 / 로그: `docker compose ps` / `docker compose logs -f portal`
+
+| 명령 | 컨테이너 | 회원 정보·서비스 기록 |
+| :--- | :--- | :--- |
+| `docker compose stop` | 멈춤 | 유지 |
+| `docker compose down` | 삭제 | **유지** |
+| `docker compose down -v` | 삭제 | **함께 삭제 (복구 불가)** |
+
+- 기록은 `next-portal-data` 볼륨의 SQLite 파일에 저장되며, `backend/.env`의 `DATABASE_URL` 대신 이 볼륨을 사용합니다.
+- 비밀번호나 키에 `$`가 들어 있으면 값을 작은따옴표로 감싸세요. 예: `ADMIN_PASSWORD='pa$$word'`
+- 이 PC의 Ollama 등에 연결할 때는 `CUSTOM_AI_BASE_URL`의 `localhost`를 `host.docker.internal`로 바꾸세요.
+- Kokoro 음성은 이미지에 없어 브라우저 기본 음성으로 읽습니다.
+
 ---
 
 ## 6. 기본 사용 흐름
