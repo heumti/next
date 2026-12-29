@@ -1,6 +1,8 @@
 # 내 PC에서 포털 전체를 도커로 실행하는 설정입니다. (배포는 Render가 Dockerfile만 읽으므로 이 파일의 영향을 받지 않습니다)
 #
-#   시작:            docker compose up -d --build   →  http://localhost:8000
+#   시작:            docker compose up -d           →  http://localhost:8000
+#   새 이미지 받기:  docker compose pull            (받은 뒤 다시 시작)
+#   직접 만들기:     docker compose up -d --build   (이 폴더의 코드로 이미지를 만듦)
 #   컨테이너 삭제:   docker compose down            (회원 정보와 기록은 남습니다)
 #   기록까지 삭제:   docker compose down -v         (되돌릴 수 없습니다)
 
@@ -9,8 +11,10 @@ name: next-portal
 
 services:
   portal:
+    # Docker Hub에 올려 둔 이미지를 씁니다. 버전을 고르려면 PORTAL_TAG=2026.12.29 처럼 지정합니다.
+    # --build를 붙이면 내려받지 않고 지금 폴더의 코드로 새로 만듭니다.
+    image: yakti/next:${PORTAL_TAG:-latest}
     build: .
-    image: next-portal:local
     # 127.0.0.1을 붙여 이 PC에서만 접속되게 합니다. 8000번을 이미 쓰고 있으면 PORTAL_PORT로 바꿉니다.
     ports:
       - "127.0.0.1:${PORTAL_PORT:-8000}:8000"

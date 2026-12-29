@@ -322,12 +322,14 @@ npm run dev
 Python·Node 설치 없이 Docker Desktop만으로 화면과 서버를 함께 실행합니다. `backend/.env`를 먼저 준비하세요(4.2 참고).
 
 ```powershell
-# 저장소 루트에서 실행. 처음 한 번은 이미지를 만드느라 몇 분 걸립니다.
-docker compose up -d --build
+# 저장소 루트에서 실행. Docker Hub의 yakti/next 이미지를 받아 켭니다.
+docker compose up -d
 ```
 
 - 접속 주소: `http://localhost:8000` (8000번을 쓰고 있으면 `$env:PORTAL_PORT=8080`을 먼저 실행)
-- 최신 코드 반영: `git pull` 후 `docker compose up -d --build`
+- 새 이미지 받기: `docker compose pull` 후 `docker compose up -d`
+- 특정 버전으로 실행: `$env:PORTAL_TAG="2026.12.29"`를 먼저 실행 (기본은 `latest`)
+- 내 코드로 직접 만들기: `git pull` 후 `docker compose up -d --build`
 - 상태 / 로그: `docker compose ps` / `docker compose logs -f portal`
 
 | 명령 | 컨테이너 | 회원 정보·서비스 기록 |
