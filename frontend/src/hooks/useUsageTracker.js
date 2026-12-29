@@ -40,11 +40,10 @@ export function useUsageTracker({ slug, initialSessionId }) {
     if (!slug || startedSlugRef.current === slug) return;
     startedSlugRef.current = slug;
 
-    let cancelled = false;
     apiClient
       .post('/api/usage/start', { slug })
       .then((res) => {
-        if (!cancelled && res.data?.session_id) {
+        if (res.data?.session_id) {
           setSessionId(res.data.session_id);
           sessionIdRef.current = res.data.session_id;
         }
@@ -53,9 +52,7 @@ export function useUsageTracker({ slug, initialSessionId }) {
         // Session start errors should not break workspace rendering
       });
 
-    return () => {
-      cancelled = true;
-    };
+    return undefined;
   }, [slug, initialSessionId]);
 
   // 1-second local elapsed timer

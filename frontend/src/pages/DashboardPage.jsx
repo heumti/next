@@ -70,7 +70,7 @@ function isApiKeyBlockedWarning(warning) {
 }
 
 export default function DashboardPage() {
-  const { token } = useAuth();
+  const { token, user } = useAuth();
   const dataDir = useDataDirectory();
   const navigate = useNavigate();
   const location = useLocation();
@@ -84,16 +84,20 @@ export default function DashboardPage() {
   });
   const [readinessMap, setReadinessMap] = useState({});
   const [readinessLoaded, setReadinessLoaded] = useState(false);
-  const [healthIssuesMap, setHealthIssuesMap] = useState({});
-  const [healthChecks, setHealthChecks] = useState([]);
-  const [healthLoaded, setHealthLoaded] = useState(false);
   const [announcements, setAnnouncements] = useState([]);
   const [announcementsLoaded, setAnnouncementsLoaded] = useState(false);
   const [loginNoticeOpen, setLoginNoticeOpen] = useState(false);
   const loginNoticeShownRef = useRef(false);
   const [prereqWarning, setPrereqWarning] = useState(null);
   // 비서 챗봇이 펼쳐져 있을 때만 그 오른쪽에 카드 칸을 둔다. 접으면 옆이 비므로 카드를 챗봇 아래로 내린다.
-  const [assistantOpen, setAssistantOpen] = useState(true);
+  const [assistantOpen, setAssistantOpen] = useState(() => {
+    try {
+      const key = user?.username || (user?.id ? String(user.id) : 'guest');
+      return localStorage.getItem(`next_assistant_chatbot_open_v1:${key}`) !== 'false';
+    } catch {
+      return true;
+    }
+  });
   const [selectedCategory, setSelectedCategory] = useState('전체');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -106,19 +110,6 @@ export default function DashboardPage() {
       // Do not block dashboard rendering if readiness check fails
     } finally {
       setReadinessLoaded(true);
-    }
-  }, []);
-
-  const fetchHealthCheck = useCallback(async () => {
-    try {
-      const res = await apiClient.get('/api/services/health-check');
-      setHealthIssuesMap(res.data?.issues_by_service || {});
-      setHealthChecks(Array.isArray(res.data?.checks) ? res.data.checks : []);
-    } catch {
-      setHealthIssuesMap({});
-      setHealthChecks([]);
-    } finally {
-      setHealthLoaded(true);
     }
   }, []);
 
@@ -150,30 +141,16 @@ export default function DashboardPage() {
   useEffect(() => {
     fetchDashboard();
     fetchReadiness();
-    fetchHealthCheck();
     fetchAnnouncements();
-  }, [fetchDashboard, fetchReadiness, fetchHealthCheck, fetchAnnouncements]);
+  }, [fetchDashboard, fetchReadiness, fetchAnnouncements]);
 
   const restrictedApps = useMemo(() => {
     const services = dashboard.all_services || [];
     const list = [];
-    const dbCheck = healthChecks.find((c) => c.id === 'database');
-    if (dbCheck && dbCheck.status === 'error') {
-      list.push({
-        slug: 'portal-database',
-        name: dbCheck.name,
-        reasons: [dbCheck.message],
-        hints: ['env_config'],
-      });
-    }
     for (const svc of services) {
       const reasons = [];
       const hints = [];
       for (const issue of readinessMap[svc.slug] || []) {
-        reasons.push(issue.title);
-        if (issue.action_hint) hints.push(issue.action_hint);
-      }
-      for (const issue of healthIssuesMap[svc.slug] || []) {
         reasons.push(issue.title);
         if (issue.action_hint) hints.push(issue.action_hint);
       }
@@ -194,14 +171,13 @@ export default function DashboardPage() {
       }
     }
     return list;
-  }, [dashboard.all_services, readinessMap, healthIssuesMap, healthChecks, dataDir.status]);
+  }, [dashboard.all_services, readinessMap, dataDir.status]);
 
   useEffect(() => {
     if (!justLoggedIn || loginNoticeShownRef.current) return;
     if (
       loading ||
       !readinessLoaded ||
-      !healthLoaded ||
       !announcementsLoaded ||
       dataDir.status === 'loading'
     ) {
@@ -217,7 +193,6 @@ export default function DashboardPage() {
     justLoggedIn,
     loading,
     readinessLoaded,
-    healthLoaded,
     announcementsLoaded,
     dataDir.status,
     announcements.length,
@@ -235,20 +210,15 @@ export default function DashboardPage() {
   }, [fetchReadiness]);
 
   // query: 메인 카드가 서비스 안의 특정 화면을 바로 열고 싶을 때 주소에 붙일 값 (예: { tab: 'garden' })
-  const proceedOpenService = async (service, query = {}) => {
+  // usage/start는 AppWorkspacePage의 useUsageTracker가 백그라운드에서 시작하므로 클릭 즉시 이동하고,
+  // 이미 가진 service 객체를 router state로 넘겨 GET /api/services/{slug} 왕복을 생략한다.
+  const proceedOpenService = (service, query = {}) => {
     markServiceVisitedForSession(token);
     const params = new URLSearchParams(query);
-    try {
-      const res = await apiClient.post('/api/usage/start', {
-        service_id: service.id,
-      });
-      const sessionId = res.data?.session_id;
-      if (sessionId) params.set('session', sessionId);
-    } catch {
-      // 이용 기록을 시작하지 못해도 서비스는 열어 준다
-    }
     const search = params.toString();
-    navigate(search ? `${service.route_path}?${search}` : service.route_path);
+    navigate(search ? `${service.route_path}?${search}` : service.route_path, {
+      state: { service },
+    });
   };
 
   const handleSelectService = async (service, query = {}) => {
@@ -455,12 +425,12 @@ export default function DashboardPage() {
                 })}
               </div>
 
-              {/* 카테고리별 서비스 그룹 (한 줄에 최대 4개 아이콘, 2/3 좌우 여백) */}
+              {/* 카테고리별 서비스 그룹: >=980px 2열(980~1279px 3개, >=1280px 최대 4개) / <980px 1열(화면 폭 최대치) */}
               <div
                 className={
                   renderedSections.length === 1
                     ? 'max-w-[600px]'
-                    : 'grid grid-cols-1 xl:grid-cols-2 gap-4'
+                    : 'grid grid-cols-1 min-[980px]:grid-cols-2 gap-4'
                 }
               >
                 {renderedSections.map(({ category, items }) => {
@@ -490,7 +460,7 @@ export default function DashboardPage() {
                           해당 카테고리에 등록된 서비스가 없습니다.
                         </div>
                       ) : (
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-3 sm:gap-x-4 gap-y-4 w-fit max-w-full">
+                        <div className="flex flex-wrap gap-x-3 sm:gap-x-4 gap-y-4 w-full min-[980px]:grid min-[980px]:grid-cols-3 xl:grid-cols-4 min-[980px]:w-fit max-w-full">
                           {items.map(({ service, testId }) => (
                             <ServiceIconCard
                               key={`${category}-${service.id}`}

@@ -1,4 +1,6 @@
 import json
+import threading
+import time
 from typing import Any, Optional
 
 from sqlalchemy.orm import Session
@@ -538,6 +540,20 @@ def resolve_default_slot_model(
     return global_model.strip()
 
 
+_USER_AI_CFG_CACHE_TTL = 30.0
+_USER_AI_CFG_LOCK = threading.Lock()
+_USER_AI_CFG_CACHE: dict[int, tuple[float, tuple[str, str, Optional[str], float, dict[str, Any]]]] = {}
+
+
+def invalidate_user_ai_config_cache(user_id: Optional[int] = None) -> None:
+    """Invalidate cached user_ai_settings (called on PUT /api/ai-settings/me)."""
+    with _USER_AI_CFG_LOCK:
+        if user_id is None:
+            _USER_AI_CFG_CACHE.clear()
+        else:
+            _USER_AI_CFG_CACHE.pop(user_id, None)
+
+
 def build_active_ai_config(
     db: Session,
     user_id: int,
@@ -545,6 +561,24 @@ def build_active_ai_config(
 ) -> ActiveAIConfig:
     """Build ActiveAIConfig for a user + service_key including all per-service slot overrides."""
     settings = get_settings()
+    bind = db.get_bind()
+    use_cache = bind is not None and bind.dialect.name != "sqlite"
+
+    if use_cache:
+        now_mono = time.monotonic()
+        with _USER_AI_CFG_LOCK:
+            cached = _USER_AI_CFG_CACHE.get(user_id)
+            if cached and (now_mono - cached[0]) < _USER_AI_CFG_CACHE_TTL:
+                prov, mdl, base_url, temp, all_svc = cached[1]
+                return ActiveAIConfig(
+                    provider=prov,
+                    model=mdl,
+                    custom_base_url=base_url,
+                    temperature=temp,
+                    service_key=service_key,
+                    slot_overrides=all_svc.get(service_key, {}) if service_key else {},
+                )
+
     record = (
         db.query(UserAISetting)
         .filter(UserAISetting.user_id == user_id)
@@ -552,9 +586,16 @@ def build_active_ai_config(
     )
 
     if record is None:
+        default_model = settings.OPENAI_DEFAULT_MODEL.strip()
+        if use_cache:
+            with _USER_AI_CFG_LOCK:
+                _USER_AI_CFG_CACHE[user_id] = (
+                    time.monotonic(),
+                    ("openai", default_model, None, 0.7, {}),
+                )
         return ActiveAIConfig(
             provider="openai",
-            model=settings.OPENAI_DEFAULT_MODEL.strip(),
+            model=default_model,
             custom_base_url=None,
             temperature=0.7,
             service_key=service_key,
@@ -562,6 +603,18 @@ def build_active_ai_config(
         )
 
     all_service_models = parse_service_models_json(getattr(record, "service_models_json", "{}"))
+    if use_cache:
+        with _USER_AI_CFG_LOCK:
+            _USER_AI_CFG_CACHE[user_id] = (
+                time.monotonic(),
+                (
+                    record.provider,
+                    record.model,
+                    record.custom_base_url,
+                    record.temperature,
+                    all_service_models,
+                ),
+            )
     slot_overrides = all_service_models.get(service_key, {}) if service_key else {}
 
     return ActiveAIConfig(

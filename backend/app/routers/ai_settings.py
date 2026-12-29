@@ -186,4 +186,7 @@ def update_my_ai_settings(
 
     db.commit()
     db.refresh(record)
+    from app.core.service_model_specs import invalidate_user_ai_config_cache
+
+    invalidate_user_ai_config_cache(current_user.id)
     return _build_setting_response(record)

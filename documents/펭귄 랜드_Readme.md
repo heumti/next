@@ -8,6 +8,12 @@
 - **독립 DB**: `backend/service_dbs/next_penguin_land.db` (최고 점수, 최고 스테이지, 클리어 목록, 플레이 횟수)
 - **외부 AI 모델**: 클리어/실패 후 **AI 맞춤 스테이지 생성** 요청 시에만 활성 LLM을 호출하며, `OPENAI_MOCK_MODE=true` 또는 호출 실패 시 결정론적 절차 생성으로 안전하게 폴백합니다.
 
+## 실제 화면
+
+![펭귄 랜드 실제 화면](./screenshots/next-penguin-land.png)
+
+---
+
 ## 2. 디렉토리 구조
 ```text
 backend/app/ai_modules/penguin_land/

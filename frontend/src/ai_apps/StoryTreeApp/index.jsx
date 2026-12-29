@@ -9,6 +9,7 @@ import {
   Settings,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import { getServiceImageUrl } from '../../components/ServiceIconCard';
 import { callStoryTree } from './api';
@@ -41,6 +42,7 @@ export default function StoryTreeApp({ service }) {
   const [draftResetKey, setDraftResetKey] = useState(0);
   const [completedNotice, setCompletedNotice] = useState('');
   const [showExportModal, setShowExportModal] = useState(false);
+  const [savedModalOpen, setSavedModalOpen] = useState(false);
   const [loadingInit, setLoadingInit] = useState(true);
   const [busy, setBusy] = useState(false);
   const [busyLabel, setBusyLabel] = useState('');
@@ -255,9 +257,46 @@ export default function StoryTreeApp({ service }) {
     setDraftResetKey((k) => k + 1);
     setShowDraftForm(true);
     setCompletedNotice(
-      `'${completedTitle}' 스토리의 그림과 글이 저장되었으며, 새 스토리를 시작할 수 있도록 초기화되었습니다.`
+      `'${completedTitle}'의 글과 그림이 DB에 저장되고 종료되었습니다. 상단 [저장된 내용 보기] 버튼에서 언제든 다시 확인할 수 있습니다.`
     );
     refreshProjects().catch(() => {});
+  };
+
+  const handleOpenSavedModal = async () => {
+    setSavedModalOpen(true);
+    try {
+      await refreshProjects();
+    } catch {
+      // Keep cached list if refresh fails
+    }
+  };
+
+  const handleDeleteSavedProject = async (projectId) => {
+    setBusy(true);
+    setErrorMsg('');
+    try {
+      await callStoryTree(slug, 'delete_project', { project_id: projectId });
+      const remaining = await refreshProjects();
+      if (activeProject?.project_id === projectId) {
+        if (remaining.length > 0) {
+          await loadProject(remaining[0].project_id);
+        } else {
+          setActiveProject(null);
+          setBaseSentences([]);
+          setRoundItems([]);
+          setReferences([]);
+          setAutoExpansion(null);
+          setUsedSentenceCount(0);
+          setNodes([]);
+          setSelectedNodeId(null);
+          setShowDraftForm(true);
+        }
+      }
+    } catch (err) {
+      setErrorMsg(err.response?.data?.detail || '저장된 스토리 삭제에 실패했습니다.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleDeleteCurrentProject = async () => {
@@ -695,6 +734,16 @@ export default function StoryTreeApp({ service }) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleOpenSavedModal}
+              data-testid="story-view-saved-btn"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-xs font-bold text-violet-700 hover:bg-violet-100 transition-colors"
+            >
+              <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>저장된 내용 보기{projects.length > 0 ? ` (${projects.length})` : ''}</span>
+            </button>
+
             {projects.length > 0 && (
               <select
                 value={activeProject?.project_id || ''}
@@ -839,6 +888,107 @@ export default function StoryTreeApp({ service }) {
           projectId={activeProject.project_id}
           onClose={() => setShowExportModal(false)}
         />
+      )}
+
+      {savedModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/50 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label="저장된 스토리 내용 보기"
+          data-testid="story-saved-modal"
+          onClick={() => setSavedModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-xl max-h-[80vh] rounded-2xl bg-white border border-slate-200 shadow-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 px-5 py-4 bg-slate-50 border-b border-slate-200">
+              <div className="flex items-center gap-2">
+                <BookOpen className="w-5 h-5 text-violet-600" aria-hidden="true" />
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">저장된 스토리 목록</h2>
+                  <p className="text-xs text-slate-500">
+                    DB(story_tree.db)에 저장된 글과 그림을 다시 열어 확인하거나 삭제할 수 있습니다.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSavedModalOpen(false)}
+                aria-label="닫기"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+              >
+                <X className="w-5 h-5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-2.5">
+              {projects.length === 0 ? (
+                <p className="text-sm text-slate-500 text-center py-8">
+                  아직 DB에 저장된 스토리가 없습니다.
+                </p>
+              ) : (
+                projects.map((p) => {
+                  const isCurrent = activeProject?.project_id === p.project_id && !showDraftForm;
+                  return (
+                    <div
+                      key={p.project_id}
+                      data-testid={`story-saved-item-${p.project_id}`}
+                      className={`rounded-xl border px-4 py-3 flex items-center justify-between gap-3 ${
+                        isCurrent
+                          ? 'border-violet-400 bg-violet-50/70'
+                          : 'border-slate-200 bg-white hover:border-violet-200'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-slate-900 truncate">{p.title}</p>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          {p.node_count}노드
+                          {p.updated_at ? ` · ${new Date(p.updated_at).toLocaleString('ko-KR')}` : ''}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          data-testid={`story-saved-open-${p.project_id}`}
+                          onClick={async () => {
+                            await loadProject(p.project_id);
+                            setSavedModalOpen(false);
+                          }}
+                          className="rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-50"
+                        >
+                          열어보기
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          data-testid={`story-saved-delete-${p.project_id}`}
+                          onClick={() => handleDeleteSavedProject(p.project_id)}
+                          aria-label={`${p.title} 삭제`}
+                          className="rounded-lg border border-red-200 bg-white p-1.5 text-red-600 hover:bg-red-50 disabled:opacity-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setSavedModalOpen(false)}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                닫기
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

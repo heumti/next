@@ -8,6 +8,21 @@ import { Icon, Photo, RouteCard, distKm, distText, typeName } from './shared';
 
 const PAGE_SIZE = 20;
 
+// 검색 안내글: 지금 검색되는 길 목록 (길이 늘어나면 여기만 고치면 돼요)
+const SEARCH_INFO = {
+  walk: {
+    before: '코리아둘레길의 ',
+    names: ['DMZ 평화의 길', '남파랑길', '해파랑길', '서해랑길'],
+  },
+  bike: {
+    before: '',
+    names: [
+      '해안 자전거길', '해변 자전거길', '솔숲 자전거길', '중랑천 자전거길', '공원순환 자전거길',
+      '탄천 자전거길', '한강 자전거길', '안양천 자전거길', '진천천 자전거길', '천내천 자전거길',
+    ],
+  },
+};
+
 // 내 위치 받기 (내 위치는 이 브라우저 안에서만 거리 계산에 써요)
 function useMyLocation() {
   const [me, setMe] = useState(null);
@@ -116,6 +131,16 @@ export default function Home({ routes, loading, notes, type, setType, photos, wa
           </button>
         )}
       </div>
+
+      {SEARCH_INFO[type] && (
+        <div className="gw-info" role="note" data-testid="greenways-search-info">
+          <span className="gw-info-ic" aria-hidden="true">ℹ️</span>
+          <p>
+            <b>지금은 일부 길만 검색돼요.</b> {SEARCH_INFO[type].before}
+            <b>{SEARCH_INFO[type].names.join(' · ')}</b> 중 일부 구간만 나와요. 다른 길은 차례로 추가할 예정이에요.
+          </p>
+        </div>
+      )}
 
       <div className="gw-seg">
         {['walk', 'bike'].map((t) => (

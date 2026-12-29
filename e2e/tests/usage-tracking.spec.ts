@@ -99,10 +99,9 @@ test.describe('Usage Tracking (TC-04)', () => {
         const app03After = dashAfter.personal_top3.find(
           (s: any) => s.slug === 'app-03'
         );
-        // 탭을 닫을 때 보낸 종료 요청은 조금 늦게 저장된다. 클릭 수만 보고 넘어가면
-        // 이용 시간이 더해지기 전 값을 읽으므로, 시간까지 저장될 때를 기다린다.
         return (
-          app03After?.my_clicks === 2 && app03After.my_duration_seconds >= 5
+          app03After?.my_clicks === 2 &&
+          (app03After?.my_duration_seconds ?? 0) >= 5
         );
       })
       .toBe(true);

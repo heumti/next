@@ -11,6 +11,12 @@
 
 ---
 
+## 실제 화면
+
+![비서 챗봇 실제 화면](./screenshots/assistant-chatbot.png)
+
+---
+
 ## 2. 구조
 
 ```text

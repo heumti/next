@@ -119,6 +119,15 @@ def _resolve_frontend_dist() -> Path | None:
 _FRONTEND_DIST = _resolve_frontend_dist()
 
 if _FRONTEND_DIST is not None:
+    _NO_CACHE_HEADERS = {
+        "Cache-Control": "no-cache, no-store, must-revalidate",
+        "Pragma": "no-cache",
+        "Expires": "0",
+    }
+    _IMMUTABLE_HEADERS = {
+        "Cache-Control": "public, max-age=31536000, immutable",
+    }
+
     @app.get("/{full_path:path}", include_in_schema=False)
     def serve_frontend_spa(full_path: str):
         if full_path == "api" or full_path.startswith("api/"):
@@ -126,5 +135,9 @@ if _FRONTEND_DIST is not None:
         if full_path:
             target = (_FRONTEND_DIST / full_path).resolve()
             if target.is_relative_to(_FRONTEND_DIST) and target.is_file():
+                if target.name == "index.html":
+                    return FileResponse(target, headers=_NO_CACHE_HEADERS)
+                if "assets" in target.relative_to(_FRONTEND_DIST).parts:
+                    return FileResponse(target, headers=_IMMUTABLE_HEADERS)
                 return FileResponse(target)
-        return FileResponse(_FRONTEND_DIST / "index.html")
+        return FileResponse(_FRONTEND_DIST / "index.html", headers=_NO_CACHE_HEADERS)

@@ -3,6 +3,12 @@
 ## 1. 서비스 개요
 CSV 또는 Excel(`.xlsx`) 파일 및 디렉터리 전체를 불러와 **최대 100줄 미리보기**, **기준 Column / Sub Column 통계 분석 및 그래프 시각화**, **AI 모델 API 기반 CSV 파일 자동 분류·분리**를 수행하는 탐색적 데이터 분석 도구입니다.
 
+## 실제 화면
+
+![EDA Tool 실제 화면](./screenshots/app-20.png)
+
+---
+
 ## 2. 구조
 - **Backend**: `backend/app/ai_modules/eda_tool/`
   - `parser.py`: CSV/TSV(UTF-8/CP949/EUC-KR 자동 감지) 및 Excel(`.xlsx`, `openpyxl`) 파서, CSV 직렬화

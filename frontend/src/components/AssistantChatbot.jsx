@@ -24,13 +24,39 @@ const DEFAULT_META = {
   model: '',
 };
 
+const ASSISTANT_OPEN_KEY_PREFIX = 'next_assistant_chatbot_open_v1';
+
+function getAssistantOpenKey(user) {
+  const key = user?.username || (user?.id ? String(user.id) : 'guest');
+  return `${ASSISTANT_OPEN_KEY_PREFIX}:${key}`;
+}
+
+function readStoredAssistantOpen(user) {
+  try {
+    const raw = localStorage.getItem(getAssistantOpenKey(user));
+    if (raw === 'false') return false;
+    if (raw === 'true') return true;
+  } catch {
+    // ignore storage access errors
+  }
+  return true;
+}
+
 // onOpenChange(isOpen): 접기·열기를 메인 화면에 알려, 옆에 놓인 카드의 배치를 바꿀 수 있게 한다.
 export default function AssistantChatbot({ onOpenChange }) {
   const { user, token } = useAuth();
-  const [isOpen, setIsOpen] = useState(true);
+  const [isOpen, setIsOpen] = useState(() => readStoredAssistantOpen(user));
   useEffect(() => {
+    setIsOpen(readStoredAssistantOpen(user));
+  }, [user?.id, user?.username]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(getAssistantOpenKey(user), String(isOpen));
+    } catch {
+      // ignore storage access errors
+    }
     onOpenChange?.(isOpen);
-  }, [isOpen, onOpenChange]);
+  }, [isOpen, onOpenChange, user?.id, user?.username]);
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [meta, setMeta] = useState(DEFAULT_META);

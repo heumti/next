@@ -78,20 +78,25 @@ def _hearts_total(session: Session, owner_id: int) -> int:
     return session.query(func.count(GardenHeart.id)).filter(GardenHeart.owner_id == owner_id).scalar() or 0
 
 
+def get_mine_in_session(session: Session, user_id: int, today: date) -> MyShowcase:
+    """이미 열린 DB 세션을 재사용해 내 전시 설정과 받은 하트 수를 조회한다."""
+    row = session.get(GardenShowcase, user_id)
+    total = _hearts_total(session, user_id)
+    today_n = (
+        session.query(func.count(GardenHeart.id))
+        .filter(GardenHeart.owner_id == user_id, GardenHeart.day == today)
+        .scalar()
+        or 0
+    )
+    if row is None:
+        return MyShowcase(False, None, None, [], total, today_n)
+    return MyShowcase(row.is_on, row.showcase_id, row.nickname, _flowers(row), total, today_n)
+
+
 def get_mine(user_id: int, today: date, core_database_url: Optional[str] = None) -> MyShowcase:
     """내 전시 설정과 받은 하트 수. 한 번도 켜지 않았으면 꺼진 빈 설정."""
     with service_session(core_database_url) as session:
-        row = session.get(GardenShowcase, user_id)
-        total = _hearts_total(session, user_id)
-        today_n = (
-            session.query(func.count(GardenHeart.id))
-            .filter(GardenHeart.owner_id == user_id, GardenHeart.day == today)
-            .scalar()
-            or 0
-        )
-        if row is None:
-            return MyShowcase(False, None, None, [], total, today_n)
-        return MyShowcase(row.is_on, row.showcase_id, row.nickname, _flowers(row), total, today_n)
+        return get_mine_in_session(session, user_id, today)
 
 
 def set_showcase(

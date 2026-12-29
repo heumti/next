@@ -1,3 +1,4 @@
+import asyncio
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -71,16 +72,18 @@ async def get_assistant_greeting(
         x_real_ip=request.headers.get("x-real-ip"),
         remote_host=request.client.host if request.client else None,
     )
-    # Reuse user's per-user hourly SQLite DB cache for both weather and news
-    weather = await fetch_today_weather(
-        city=city,
-        client_ip=client_ip,
-        force_refresh=False,
-        user_id=current_user.id,
-    )
-    news = await fetch_today_news(
-        force_refresh=False,
-        user_id=current_user.id,
+    # Fetch weather and news in parallel (each reuses per-user hourly SQLite DB cache)
+    weather, news = await asyncio.gather(
+        fetch_today_weather(
+            city=city,
+            client_ip=client_ip,
+            force_refresh=False,
+            user_id=current_user.id,
+        ),
+        fetch_today_news(
+            force_refresh=False,
+            user_id=current_user.id,
+        ),
     )
 
     active_cfg = _load_active_ai_config(db, current_user.id)

@@ -23,6 +23,7 @@ RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir -r /app/backend/requirements.txt
 
 COPY backend/ /app/backend/
+COPY eda*.csv /app/
 COPY --from=frontend-builder /build/frontend/dist /app/frontend/dist
 
 WORKDIR /app/backend

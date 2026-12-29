@@ -51,6 +51,15 @@ import { BOOKCLUB_SUBDIR } from '../../storage/dataDirectory';
 import DataDirectoryNotice from '../../components/DataDirectoryNotice';
 
 const LEARNER_AVATAR = '/study-partners/learner.jpg';
+const SAMPLE_BOOKS = [
+  {
+    id: 'pride-and-prejudice',
+    title: '오만과 편견 (Pride and Prejudice)',
+    author: 'Jane Austen',
+    fileName: 'pride_and_prejudice.txt',
+    url: '/reading-samples/pride_and_prejudice.txt',
+  },
+];
 const PARTICIPANT_AVATARS = {
   ai_1: '/study-partners/partner-en.jpg',
   ai_2: '/study-partners/partner-male.jpg',
@@ -590,6 +599,34 @@ export default function ReadingClubApp({ service }) {
     window.addEventListener('ai-settings-updated', onSettingsUpdated);
     return () => window.removeEventListener('ai-settings-updated', onSettingsUpdated);
   }, [slug, applyModelInfo]);
+
+  const [loadingSampleId, setLoadingSampleId] = useState('');
+
+  const handleSelectSampleBook = async (sample) => {
+    setErrorMsg('');
+    setNoticeMsg('');
+    setLoadingSampleId(sample.id);
+    try {
+      const resp = await fetch(sample.url);
+      if (!resp.ok) {
+        throw new Error(`예시 도서 파일을 불러오지 못했습니다 (HTTP ${resp.status}).`);
+      }
+      const buf = await resp.arrayBuffer();
+      setNewTitle(sample.title);
+      setNewAuthor(sample.author);
+      setTxtFileName(sample.fileName);
+      setTxtFileSize(buf.byteLength);
+      setTxtBase64(arrayBufferToBase64(buf));
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      setNoticeMsg(
+        `'${sample.title}' 예시 원문(${formatKb(buf.byteLength)})을 불러왔습니다. [도서 등록 및 로컬 저장] 버튼을 눌러 시작하세요.`
+      );
+    } catch (err) {
+      setErrorMsg(err?.message || '예시 도서를 불러오지 못했습니다.');
+    } finally {
+      setLoadingSampleId('');
+    }
+  };
 
   const handleFileChange = async (e) => {
     const file = e.target.files?.[0];
@@ -1454,6 +1491,27 @@ export default function ReadingClubApp({ service }) {
               <span className="text-sm text-teal-800">
                 저장 위치(내 PC 로컬): <code className="font-mono font-semibold">{clientFolderName}</code>
               </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-teal-100 bg-white/80 px-3 py-2">
+              <span className="text-xs font-bold text-teal-900 shrink-0">예시 도서 선택</span>
+              {SAMPLE_BOOKS.map((sample) => (
+                <button
+                  key={sample.id}
+                  type="button"
+                  disabled={loadingSampleId === sample.id || creatingBook}
+                  data-testid={`reading-sample-${sample.id}-btn`}
+                  onClick={() => handleSelectSampleBook(sample)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-900 hover:bg-teal-100 disabled:opacity-60"
+                >
+                  {loadingSampleId === sample.id ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                  <span>{sample.title} · {sample.author}</span>
+                </button>
+              ))}
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5">

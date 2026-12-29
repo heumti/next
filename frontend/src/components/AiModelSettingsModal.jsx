@@ -136,8 +136,14 @@ export default function AiModelSettingsModal({ isOpen, onClose, onSettingsLoaded
   const fetchSettings = useCallback(() => {
     setLoading(true);
     setErrorMsg('');
-    return apiClient
-      .get('/api/ai-settings/me')
+    if (!window.__NEXT_INFLIGHT_AI_SETTINGS_PROMISE__) {
+      window.__NEXT_INFLIGHT_AI_SETTINGS_PROMISE__ = apiClient
+        .get('/api/ai-settings/me')
+        .finally(() => {
+          window.__NEXT_INFLIGHT_AI_SETTINGS_PROMISE__ = null;
+        });
+    }
+    return window.__NEXT_INFLIGHT_AI_SETTINGS_PROMISE__
       .then((res) => {
         syncFormFromData(res.data);
       })
@@ -269,6 +275,7 @@ export default function AiModelSettingsModal({ isOpen, onClose, onSettingsLoaded
         temperature: Number(temperature),
         service_models: serviceModelsPayload,
       });
+      window.__NEXT_INFLIGHT_AI_SETTINGS_PROMISE__ = null;
       syncFormFromData(res.data);
       setSavedMsg(
         `${PROVIDER_LABELS[res.data.provider] || res.data.provider} · ${res.data.model} 및 서비스별 모델 설정이 저장되었습니다.`

@@ -1,16 +1,23 @@
 import { Suspense, useEffect, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import apiClient from '../api/client';
 import Header from '../components/Header';
 import ServiceErrorBoundary from '../components/ServiceErrorBoundary';
 import { resolveAppComponent } from '../ai_apps/registry';
 import { useUsageTracker } from '../hooks/useUsageTracker';
 
-function ServiceMount({ slug }) {
-  const [service, setService] = useState(null);
+function ServiceMount({ slug, initialService }) {
+  const matchedInitial =
+    initialService && initialService.slug === slug ? initialService : null;
+  const [service, setService] = useState(matchedInitial);
   const [loadError, setLoadError] = useState(null);
 
   useEffect(() => {
+    if (matchedInitial) {
+      setService(matchedInitial);
+      setLoadError(null);
+      return undefined;
+    }
     let active = true;
     setService(null);
     setLoadError(null);
@@ -32,7 +39,7 @@ function ServiceMount({ slug }) {
     return () => {
       active = false;
     };
-  }, [slug]);
+  }, [slug, matchedInitial]);
 
   if (loadError) {
     throw loadError;
@@ -65,6 +72,8 @@ export default function AppWorkspacePage() {
   const { slug } = useParams();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const initialService = location.state?.service || null;
 
   const initialSessionId = searchParams.get('session');
   const { endSession } = useUsageTracker({
@@ -83,7 +92,7 @@ export default function AppWorkspacePage() {
     return (
       <div className="min-h-screen bg-slate-100 p-3 sm:p-4" data-testid="app-workspace-app-19-popup">
         <ServiceErrorBoundary slug={slug} onReset={() => window.close()}>
-          <ServiceMount slug={slug} />
+          <ServiceMount slug={slug} initialService={initialService} />
         </ServiceErrorBoundary>
       </div>
     );
@@ -124,7 +133,7 @@ export default function AppWorkspacePage() {
           slug={slug}
           onReturnDashboard={handleReturnDashboard}
         >
-          <ServiceMount slug={slug} />
+          <ServiceMount slug={slug} initialService={initialService} />
         </ServiceErrorBoundary>
       </div>
     </div>
